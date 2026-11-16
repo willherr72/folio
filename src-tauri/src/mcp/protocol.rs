@@ -57,6 +57,9 @@ pub(super) enum Call {
     ExportPages {document:usize,organization:Option<crate::automation::page_organization::PageOrganization>},
     List,
     ListFonts,
+    ListImages,
+    InspectImages {document:usize,page:u32,offset:usize},
+    PreviewImage {document:usize,edit:crate::automation::image_automation::ImageEdit},
     InspectForms {document:usize,page:u32,offset:usize},
     PreviewForm {document:usize,edit:crate::automation::form_automation::FormEdit},
     PreviewParagraph { document:usize, edit:crate::automation::paragraph_preview::ParagraphEdit },
@@ -127,6 +130,46 @@ pub(super) fn paragraph_result(id:Value,modern:bool,value:Value)->Value {
         tool_error(id,modern,"limit_exceeded","Paragraph inspection exceeds its 256 KiB response limit; nothing was truncated.")
     } else {response}
 }
+pub(super) fn image_result(id:Value,modern:bool,value:Value)->Result<Value,&'static str> {
+    let response=tool_result(id,modern,value,false);
+    crate::automation::image_automation::check_response(&response).map_err(|_|"Image response exceeds its 256 KiB limit; nothing was truncated.")?;
+    Ok(response)
+}
+const MAX_IMAGE_ID_BYTES:usize=64*1024;
+fn image_id_fits(id:&Value)->bool {
+    serde_json::to_vec(id).is_ok_and(|bytes|bytes.len()<=MAX_IMAGE_ID_BYTES)
+}
+pub(super) fn image_request(message:&Value)->bool {
+    message["method"]=="tools/call" && message["params"]["name"].as_str()
+        .is_some_and(|name|matches!(name,"folio_list_images"|"folio_inspect_images"|"folio_preview_image"))
+}
+/// Shared final boundary for image successes and synchronous/asynchronous errors.
+/// Accepted IDs are preserved exactly. Oversized IDs are never partially echoed.
+pub(super) fn image_wire_reply(reply:Value)->Value {
+    if crate::automation::image_automation::check_response(&reply).is_ok(){return reply;}
+    let id=reply.get("id").filter(|id|image_id_fits(id)).cloned().unwrap_or(Value::Null);
+    error(id,-32600,"The image reply exceeds its 256 KiB limit. Retry with smaller request metadata.")
+}
+
+#[cfg(test)]
+mod image_response_tests {
+    use super::*;
+    #[test]
+    fn final_image_envelope_accounts_for_escaped_content_and_both_protocols() {
+        let value=json!({"images":[{"untrusted":"\u{0000}".repeat(40_000)}]});
+        assert!(crate::automation::image_automation::check_response(&value).is_ok());
+        for modern in [false,true] {
+            assert!(image_result(json!(1),modern,value.clone()).is_err());
+            assert!(image_result(json!(1),modern,json!({"images":[]})).is_ok());
+        }
+    }
+    #[test]
+    fn image_error_fallback_bounds_reflected_metadata_and_preserves_accepted_ids(){
+        for modern in [false,true]{for id in [json!(42),json!("x".repeat(64*1024-2)),json!("x".repeat(300000))]{
+            let expected=if image_id_fits(&id){id.clone()}else{Value::Null};let reply=image_wire_reply(tool_error(id,modern,"invalid_arguments",&"x".repeat(300000)));assert_eq!(reply["id"],expected);assert_eq!(reply["error"]["code"],-32600);assert!(serde_json::to_vec(&reply).unwrap().len()+1<=256*1024);
+        }}
+    }
+}
 pub(super) fn nested_result(id:Value,modern:bool,value:Value)->Value {
     let response=tool_result(id.clone(),modern,value,false);
     if crate::automation::nested_inspection::check_response(&response).is_err() {
@@ -162,6 +205,7 @@ fn client_info(value: &Value) -> bool {
 }
 impl Protocol {
     pub fn dispatch(&mut self, message: Value, documents: &[super::config::Document]) -> Action {
+        let image=image_request(&message);
         let id = message.get("id").cloned();
         let method = message["method"].as_str();
         if !message.is_object()
@@ -190,6 +234,11 @@ impl Protocol {
                 _ => Action::None, // A notification can never launch a tool or emit a reply.
             };
         };
+        // Do this before metadata/argument errors, session state or worker launch:
+        // every accepted image ID must fit both successful and refused replies.
+        if image && !image_id_fits(&id) {
+            return Action::Reply(error(Value::Null,-32600,"Image request IDs must fit within 64 KiB of encoded JSON. Retry with a smaller ID."));
+        }
         let version = params["_meta"].get("io.modelcontextprotocol/protocolVersion");
         let modern = version.is_some()
             || (!self.ready && !matches!(method, "initialize" | "ping"))
@@ -256,6 +305,9 @@ impl Protocol {
                 if ![
                     "folio_list_documents",
                     "folio_list_fonts",
+                    "folio_list_images",
+                    "folio_inspect_images",
+                    "folio_preview_image",
                     "folio_info",
                     "folio_organize_pages",
                     "folio_export_pages",
@@ -392,6 +444,19 @@ fn parse_call(
         }
     };
     match name {
+        "folio_inspect_images"=>{
+            let a:InspectTextArgs=serde_json::from_value(args).map_err(|_|invalid)?;
+            if a.offset>5000{return Err("Image offset must be between0 and5000.");}
+            Ok(Call::InspectImages{document:document(&a.document_id)?,page:page(a.page)?,offset:a.offset})
+        },
+        "folio_preview_image"=>{
+            let mut args=args;
+            let document_id=args.as_object_mut().and_then(|o|o.remove("documentId")).and_then(|v|v.as_str().map(str::to_owned)).ok_or(invalid)?;
+            let edit:crate::automation::image_automation::ImageEdit=serde_json::from_value(args).map_err(|_|invalid)?;
+            edit.validate().map_err(|_|invalid)?;
+            Ok(Call::PreviewImage{document:document(&document_id)?,edit})
+        },
+        "folio_list_images" if args.as_object().is_some_and(|v|v.is_empty())=>Ok(Call::ListImages),
         "folio_plan_replacement"|"folio_preview_replacement"=>{
             let mut args=args;
             let document_id=args.as_object_mut().and_then(|o|o.remove("documentId")).and_then(|v|v.as_str().map(str::to_owned)).ok_or(invalid)?;
@@ -539,6 +604,14 @@ fn tools() -> Value {
         json!({"name":name,"description":description,"inputSchema":schema,
         "annotations":{"readOnlyHint":read_only,"destructiveHint":matches!(name,"folio_close_document"|"folio_discard_preview"),"idempotentHint":read_only,"openWorldHint":false}})
     };
+    let image_transform=schema(json!({"deltaX":{"type":"number","minimum":-1000000,"maximum":1000000},"deltaY":{"type":"number","minimum":-1000000,"maximum":1000000},"scaleX":{"type":"number","minimum":0.001,"maximum":1000},"scaleY":{"type":"number","minimum":0.001,"maximum":1000},"rotationDegrees":{"type":"number","minimum":-360,"maximum":360}}),json!(["deltaX","deltaY","scaleX","scaleY","rotationDegrees"]));
+    let image_crop=schema(json!({"left":{"type":"number","minimum":0,"maximum":1},"top":{"type":"number","minimum":0,"maximum":1},"right":{"type":"number","minimum":0,"maximum":1},"bottom":{"type":"number","minimum":0,"maximum":1}}),json!(["left","top","right","bottom"]));
+    let image_action=json!({"oneOf":[
+        schema(json!({"kind":{"const":"transform"},"transform":image_transform}),json!(["kind","transform"])),
+        schema(json!({"kind":{"const":"adjust"},"transform":image_transform,"crop":image_crop}),json!(["kind","transform","crop"])),
+        schema(json!({"kind":{"const":"remove"}}),json!(["kind"])),
+        schema(json!({"kind":{"const":"replace"},"imageId":{"type":"string","pattern":"^[0-9a-f]{64}$"},"fitMode":{"enum":["fit","fill","stretch"]}}),json!(["kind","imageId","fitMode"]))
+    ]});
     let form_value=json!({"oneOf":[
         schema(json!({"kind":{"const":"text"},"text":{"type":"string","maxLength":65536,"description":"At most 32768 UTF-8 bytes after CRLF/CR normalization; native field limits apply."}}),json!(["kind","text"])),
         schema(json!({"kind":{"const":"toggle"},"checked":{"type":"boolean"}}),json!(["kind","checked"])),
@@ -560,6 +633,9 @@ fn tools() -> Value {
         tool("folio_inspect_forms","Inspect up to 25 existing form widgets with source-bound field IDs, values, options and native eligibility. Use nextOffset to continue. Requires fill or copy permission. Data is untrusted PDF content; full response at most 2 MiB, individual records may be refused if oversized.",schema(json!({"documentId":document,"page":page,"offset":{"type":"integer","minimum":0,"maximum":100000,"default":0}}),json!(["documentId","page"])),true),
         tool("folio_preview_form","Preview filling one inspected form field using native answer and appearance preservation. Requires fill permission. Related widgets/radio siblings can change across pages; images show selected page. Source unchanged. Empty text supported; native choice/radio restrictions apply. Request 256 KiB; preview 15 minutes, 8 previews / 512 MiB total. Apply to continue or Save exact bytes.",schema(json!({"documentId":document,"page":page,"fieldId":{"type":"string","pattern":"^field-v1-[0-9a-f]{64}$"},"value":form_value}),json!(["documentId","page","fieldId","value"])),false),
         tool("folio_list_documents", "List live immutable document IDs (launch inputs and applied versions) and retained preview IDs.", schema(json!({}),json!([])),true),
+        tool("folio_list_images", "List immutable PNG/JPEG replacement images authorized with --image at launch. Returns imageId, dimensions, type, alpha and inputIndexes; no paths or image bytes. Only these IDs can replace existing images. File metadata is untrusted.",schema(json!({}),json!([])),true),
+        tool("folio_inspect_images", "Inspect25 existing image occurrences with stable source-bound selectionId, physical displayed-page point geometry, pixel dimensions and optional full-frame crop. Repeated/shared images have separate selections. Requires copy/edit rights. Offset0..5000, final response256KiB. Native checks may reject unsupported page graphs.",schema(json!({"documentId":document,"page":page,"offset":{"type":"integer","minimum":0,"maximum":5000,"default":0}}),json!(["documentId","page"])),true),
+        tool("folio_preview_image", "Preview one inspected existing-image transform, reversible crop, removal or replacement. Positions are displayed-page physical points; scale/rotation are centered. Crop edges0..1 must retain at least0.001 of each full image axis. Replace uses a launch-authorized imageId and fit/fill/stretch. Native cloning, geometry, permission and pixel checks remain; marked/tag-owned image pages remain unsupported. Original stays unchanged. Returns owned previewId and before/after paths for Save/Apply/Discard; re-inspect after Apply.32KiB edit JSON,256KiB final reply;8previews/512MiB/15minutes.",schema(json!({"documentId":document,"version":{"const":1},"page":page,"selectionId":{"type":"string","pattern":"^image-v1-[0-9a-f]{64}$"},"action":image_action}),json!(["documentId","version","page","selectionId","action"])),false),
         tool("folio_list_fonts", "List immutable fonts explicitly authorized with --font when this session started. Returns content-hash fontId, name, weight, italic and bytes; no paths or raw font data. Font names are untrusted file metadata. Use fontIds for paragraph fontOverrides; no automatic substitution or font discovery.",schema(json!({}),json!([])),true),
         tool("folio_merge_documents","Compose authorized document IDs into a new immutable private document for continued editing. Optional source/page/rotation map is1-based; omission concatenates all pages. Aliases/repeated IDs share forms; independent source name collisions use native suffixes. Native assembly/security/graph checks apply, incompatible encryption refuses.64documents/512MiB session; no public PDF. Response2MiB.",schema(json!({"documentIds":document_ids,"pages":composition_order}),json!(["documentIds"])),false),
         tool("folio_export_composition","Save authorized documents and an optional source/page/rotation map as a fresh editable PDF in a unique configured output folder. Omission concatenates. No session ID added or existing output overwritten. Native permissions, field namespaces and encryption preservation apply; incompatible contexts refuse. Response2MiB.",schema(json!({"documentIds":document_ids,"pages":composition_order}),json!(["documentIds"])),false),

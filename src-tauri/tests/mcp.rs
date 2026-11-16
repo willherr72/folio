@@ -7,6 +7,8 @@ mod composition_mcp;
 mod page_organization;
 #[path="support/automation_forms.rs"]
 mod automation_forms;
+#[path="support/image_automation_mcp.rs"]
+mod image_automation;
 
 #[test]
 fn form_previews_apply_and_fill_consecutively_without_restart() {
@@ -55,6 +57,9 @@ impl Session {
         Self::start_options(sources,output,&[],credentials)
     }
     fn start_options(sources:&[&Path],output:&Path,fonts:&[&Path],credentials:Option<&Path>)->Self{
+        Self::start_asset_options(sources,output,fonts,&[],credentials)
+    }
+    fn start_asset_options(sources:&[&Path],output:&Path,fonts:&[&Path],images:&[&Path],credentials:Option<&Path>)->Self{
         let mut command=Command::new(env!("CARGO_BIN_EXE_folio-cli"));
         command.arg("mcp")
             .args(
@@ -63,6 +68,7 @@ impl Session {
                     .flat_map(|source| [std::ffi::OsStr::new("--input"), source.as_os_str()]),
             )
             .args(fonts.iter().flat_map(|font|[std::ffi::OsStr::new("--font"),font.as_os_str()]))
+            .args(images.iter().flat_map(|image|[std::ffi::OsStr::new("--image"),image.as_os_str()]))
             .arg("--out-dir")
             .arg(output)
             .arg("--engine")
@@ -268,7 +274,7 @@ fn current_discovery_tools_and_metadata_validation() {
         .contains(&json!("2026-07-28")));
     let v = s.request(2, "tools/list", json!({}));
     let tools = v["result"]["tools"].as_array().unwrap();
-    assert_eq!(tools.len(), 23);
+    assert_eq!(tools.len(), 26);
     let batch=tools.iter().find(|tool|tool["name"]=="folio_preview_text_batch").unwrap();
     assert_eq!(batch["inputSchema"]["properties"]["edits"]["maxItems"],64);
     assert_eq!(batch["annotations"]["readOnlyHint"],false);
@@ -311,7 +317,7 @@ fn legacy_handshake_and_modern_requests_do_not_share_version_state() {
     s.send(json!({"jsonrpc":"2.0","method":"notifications/initialized"}));
     s.send(json!({"jsonrpc":"2.0","id":2,"method":"tools/list"}));
     let v = s.receive();
-    assert_eq!(v["result"]["tools"].as_array().unwrap().len(), 23);
+    assert_eq!(v["result"]["tools"].as_array().unwrap().len(), 26);
     assert!(v["result"]["tools"].as_array().unwrap().iter().any(|tool|tool["name"]=="folio_preview_text_batch"));
     assert!(v["result"].get("resultType").is_none());
     let v = s.request(3, "tools/list", json!({}));

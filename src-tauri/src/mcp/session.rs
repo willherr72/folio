@@ -29,8 +29,10 @@ impl Session {
         }
     }
     pub fn dispatch(&mut self, value: Value) -> Option<Value> {
-        match self.protocol.dispatch(value, &self.config.documents) {
+        let image=protocol::image_request(&value);
+        let reply=match self.protocol.dispatch(value, &self.config.documents) {
             Action::Reply(value) => Some(value),
+            Action::Call {id,modern,call:Call::ListImages}=>Some(match protocol::image_result(id.clone(),modern,self.config.images.catalog()){Ok(value)=>value,Err(message)=>protocol::tool_error(id,modern,"limit_exceeded",message)}),
             Action::Call {id,modern,call:Call::ListFonts} => Some(protocol::tool_result(id,modern,self.config.fonts.catalog(),false)),
             Action::Call {
                 id,
@@ -49,7 +51,8 @@ impl Session {
                 None
             }
             Action::None => None,
-        }
+        };
+        if image {reply.map(protocol::image_wire_reply)}else{reply}
     }
     fn call(&mut self, id: Value, modern: bool, call: Call) -> Option<Value> {
         if self.active.is_some() {
@@ -72,7 +75,7 @@ impl Session {
                 Err(message) => protocol::tool_error(id, modern, "unknown_preview", message),
             });
         }
-        if matches!(&call, Call::PreviewReplacement{..} | Call::PreviewText { .. } | Call::PreviewTextBatch {..} | Call::PreviewParagraph {..} | Call::PreviewForm {..}) && !self.previews.has_room() {
+        if matches!(&call, Call::PreviewImage{..} | Call::PreviewReplacement{..} | Call::PreviewText { .. } | Call::PreviewTextBatch {..} | Call::PreviewParagraph {..} | Call::PreviewForm {..}) && !self.previews.has_room() {
             return Some(protocol::tool_error(
                 id,
                 modern,
@@ -143,6 +146,16 @@ mod tests {
         .unwrap();
         (dir, Session::new(config))
     }
+
+    #[test]
+    fn image_busy_and_start_failure_preserve_admitted_ids_and_bounds(){
+        let (dir,mut session)=fixture();let accepted="x".repeat(64*1024-2);
+        let request=|id:&str|json!({"jsonrpc":"2.0","id":id,"method":"tools/call","params":{"name":"folio_inspect_images","arguments":{"documentId":"document-1","page":1},"_meta":{"io.modelcontextprotocol/protocolVersion":"2026-07-28","io.modelcontextprotocol/clientCapabilities":{}}}});
+        let (_stage,process)=owned_worker(&mut session,"preview");
+        let reply=session.dispatch(request(&accepted)).unwrap();assert_eq!(reply["id"],accepted);assert_eq!(reply["result"]["structuredContent"]["error"]["code"],"busy");assert!(serde_json::to_vec(&reply).unwrap().len()+1<=256*1024);
+        drop(session.active.take());reaped(process);
+        session.config.executable=dir.path().join("unavailable-image-worker.exe");let reply=session.dispatch(request(&accepted)).unwrap();assert_eq!(reply["id"],accepted);assert_eq!(reply["result"]["structuredContent"]["error"]["code"],"worker_failed");assert!(serde_json::to_vec(&reply).unwrap().len()+1<=256*1024);assert!(session.active.is_none());assert_eq!(session.previews.list(),json!([]));
+    }
     fn preview(session: &mut Session) -> (String, PathBuf) {
         let directory = tempfile::tempdir().unwrap();
         fs::write(directory.path().join("edit.json"), b"{}").unwrap();
@@ -199,6 +212,7 @@ mod tests {
             session.previews.expire_for_test(&id);
             let (stage, process) = owned_worker(&mut session, kind);
             let fonts=session.active.as_ref().unwrap().font_paths_for_test();assert_eq!(fonts.len(),1);assert!(fonts[0].exists());
+            let images=session.active.as_ref().unwrap().image_paths_for_test();assert_eq!(images.len(),1);assert!(images[0].exists());
             session.prune();
             assert!(bundle.exists(), "Active worker pins expired preview");
             let busy = session
@@ -222,6 +236,7 @@ mod tests {
             assert!(session.dispatch(json!({"jsonrpc":"2.0","method":"notifications/cancelled","params":{"requestId":1}})).is_none());
             reaped(process);
             assert!(fonts.iter().all(|path|!path.exists()),"Cancellation releases owned font files after reaping");
+            assert!(images.iter().all(|path|!path.exists()),"Cancellation releases owned image files after reaping");
             assert!(!stage.exists());
             assert!(bundle.exists());
             session.prune();
@@ -237,9 +252,11 @@ mod tests {
             let input = session.config.documents[0].path.clone();
             let (stage, process) = owned_worker(&mut session, kind);
             let fonts=session.active.as_ref().unwrap().font_paths_for_test();assert_eq!(fonts.len(),1);assert!(fonts[0].exists());
+            let images=session.active.as_ref().unwrap().image_paths_for_test();assert_eq!(images.len(),1);assert!(images[0].exists());
             drop(session);
             reaped(process);
             assert!(fonts.iter().all(|path|!path.exists()),"Session drop releases owned font files after reaping");
+            assert!(images.iter().all(|path|!path.exists()),"Session drop releases owned image files after reaping");
             assert!(!stage.exists());
             assert!(!bundle.exists());
             assert!(!input.exists());

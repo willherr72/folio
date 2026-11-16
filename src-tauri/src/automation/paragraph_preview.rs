@@ -388,6 +388,7 @@ pub(super) fn preview(
         substitute_font: None,
         paragraph: Some(paragraph),
         form: None,
+        image:None,
     };
     text_preview::publish(engine, info, changed, description, parent, password)
 }

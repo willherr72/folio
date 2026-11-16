@@ -20,6 +20,9 @@ folio-cli preview-replacement INPUT.pdf --request INTENT.json --out-dir EXISTING
 folio-cli export-pages INPUT.pdf --out NEW.pdf [--request PAGES.json] [options]\n\
 folio-cli compose-pages --input PDF [--input PDF ...] --out NEW.pdf [--request PLAN.json] [--passwords-stdin] [--engine PATH]\n\
 folio-cli fonts --font FONT [--font FONT ...]\n\
+folio-cli images --image IMAGE [--image IMAGE ...]\n\
+folio-cli preview-image INPUT.pdf --request EDIT.json --out-dir EXISTING_DIR [--image IMAGE ...] [options]\n\
+folio-cli inspect-images INPUT.pdf --page N [--offset N] [options]\n\
 folio-cli inspect-forms INPUT.pdf --page N [--offset N] [options]\n\
 folio-cli preview-form INPUT.pdf --request EDIT.json --out-dir EXISTING_DIR [options]\n\
 folio-cli inspect-text INPUT.pdf --page N [--offset N] [options]\n\
@@ -47,12 +50,14 @@ struct Invocation {
     engine: Option<PathBuf>,
     password: bool,
     fonts: Vec<PathBuf>,
+    images:Vec<PathBuf>,
 }
 struct ComposeInvocation{request:automation::composition::ComposeRequest,engine:Option<PathBuf>,passwords:bool}
 enum Action {
     Help,
     Version,
     Fonts(Vec<PathBuf>),
+    Images(Vec<PathBuf>),
     Execute(Invocation),
     Compose(ComposeInvocation),
 }
@@ -90,7 +95,7 @@ fn parse(args: Vec<OsString>) -> Result<Action, &'static str> {
     }
     if (args.len() == 1 && args[0] == "--help")
         || (args.len() == 2
-            && matches!(args[0].to_str(), Some("plan-replacement" | "preview-replacement" | "fonts" | "info" | "export-pages" | "compose-pages" | "text" | "render" | "inspect-nested-text" | "inspect-text" | "inspect-paragraph" | "preview-text" | "preview-text-batch" | "preview-paragraph" | "preview-form" | "inspect-forms" | "save-text-preview"))
+            && matches!(args[0].to_str(), Some("preview-image" | "images" | "inspect-images" | "plan-replacement" | "preview-replacement" | "fonts" | "info" | "export-pages" | "compose-pages" | "text" | "render" | "inspect-nested-text" | "inspect-text" | "inspect-paragraph" | "preview-text" | "preview-text-batch" | "preview-paragraph" | "preview-form" | "inspect-forms" | "save-text-preview"))
             && args[1] == "--help")
     {
         return Ok(Action::Help);
@@ -99,6 +104,17 @@ fn parse(args: Vec<OsString>) -> Result<Action, &'static str> {
         .first()
         .and_then(|s| s.to_str())
         .ok_or("Choose info, inspect-text, text or render. See --help.")?;
+    if command=="images" {
+        if args.len()<3 || (args.len()-1)%2!=0 {return Err("Supply images with --image PATH. See images --help.");}
+        let mut paths=Vec::new();
+        for pair in args[1..].chunks_exact(2) {
+            if pair[0]!="--image" || pair[1].is_empty() || paths.len()>=automation::image_inputs::MAX_FILES {
+                return Err("Supply 1 to16 image files with repeated --image PATH.");
+            }
+            paths.push(PathBuf::from(&pair[1]));
+        }
+        return Ok(Action::Images(paths));
+    }
     if command=="fonts" {
         if args.len()<3 || (args.len()-1)%2!=0 {return Err("Supply fonts with --font PATH. See fonts --help.");}
         let mut paths=Vec::new();
@@ -111,7 +127,7 @@ fn parse(args: Vec<OsString>) -> Result<Action, &'static str> {
         return Ok(Action::Fonts(paths));
     }
     if command=="compose-pages"{return parse_compose(&args);}
-    if !matches!(command, "plan-replacement" | "preview-replacement" | "info" | "export-pages" | "text" | "render" | "inspect-nested-text" | "inspect-text" | "inspect-paragraph" | "preview-text" | "preview-text-batch" | "preview-paragraph" | "preview-form" | "inspect-forms" | "save-text-preview") {
+    if !matches!(command, "preview-image" | "inspect-images" | "plan-replacement" | "preview-replacement" | "info" | "export-pages" | "text" | "render" | "inspect-nested-text" | "inspect-text" | "inspect-paragraph" | "preview-text" | "preview-text-batch" | "preview-paragraph" | "preview-form" | "inspect-forms" | "save-text-preview") {
         return Err("Unknown command. See --help.");
     }
     let input = args
@@ -124,11 +140,11 @@ fn parse(args: Vec<OsString>) -> Result<Action, &'static str> {
     let mut selection_id = None;
     let (mut request_file,mut manifest_hash)=(None,None);
     let mut seen = HashSet::new();
-    let mut fonts=Vec::new();
+    let mut fonts=Vec::new();let mut images=Vec::new();
     let mut i = 2;
     while i < args.len() {
         let flag = args[i].to_str().ok_or("Options must be valid UTF-8.")?;
-        if flag!="--font" && !seen.insert(flag) {
+        if flag!="--font" && flag!="--image" && !seen.insert(flag) {
             return Err("An option was repeated.");
         }
         if flag == "--password-stdin" && command!="save-text-preview" {
@@ -142,14 +158,15 @@ fn parse(args: Vec<OsString>) -> Result<Action, &'static str> {
             continue;
         }
         if !(flag == "--engine"
+            || (flag=="--image" && command=="preview-image")
             || (flag=="--font" && matches!(command,"preview-text"|"preview-text-batch"|"preview-paragraph"))
             || (flag == "--out" && matches!(command,"text"|"save-text-preview"|"export-pages"))
-            || (flag == "--out-dir" && matches!(command,"preview-replacement"|"render"|"preview-text"|"preview-text-batch"|"preview-paragraph"|"preview-form"))
-            || (flag == "--request" && matches!(command,"plan-replacement"|"preview-replacement"|"preview-text"|"preview-text-batch"|"preview-paragraph"|"preview-form"|"export-pages"))
+            || (flag == "--out-dir" && matches!(command,"preview-image"|"preview-replacement"|"render"|"preview-text"|"preview-text-batch"|"preview-paragraph"|"preview-form"))
+            || (flag == "--request" && matches!(command,"preview-image"|"plan-replacement"|"preview-replacement"|"preview-text"|"preview-text-batch"|"preview-paragraph"|"preview-form"|"export-pages"))
             || (flag == "--manifest-sha256" && command=="save-text-preview")
-            || (flag == "--page" && matches!(command,"text"|"render"|"inspect-nested-text"|"inspect-text"|"inspect-paragraph"|"inspect-forms"))
+            || (flag == "--page" && matches!(command,"inspect-images"|"text"|"render"|"inspect-nested-text"|"inspect-text"|"inspect-paragraph"|"inspect-forms"))
             || (flag == "--selection-id" && command == "inspect-paragraph")
-            || (flag == "--offset" && matches!(command,"inspect-text"|"inspect-nested-text"|"inspect-forms"))
+            || (flag == "--offset" && matches!(command,"inspect-images"|"inspect-text"|"inspect-nested-text"|"inspect-forms"))
             || (flag == "--dpi" && command == "render"))
         {
             return Err("Unknown option or option not valid for this command.");
@@ -159,6 +176,7 @@ fn parse(args: Vec<OsString>) -> Result<Action, &'static str> {
             .filter(|s| !s.is_empty() && !s.to_string_lossy().starts_with("--"))
             .ok_or("An option requires a value.")?;
         match flag {
+            "--image"=>{if images.len()>=automation::image_inputs::MAX_FILES{return Err("Supply at most16 image files.");}images.push(PathBuf::from(value));},
             "--font" => {
                 if fonts.len()>=automation::font_inputs::MAX_FILES {return Err("Supply at most16 font files.");}
                 fonts.push(PathBuf::from(value));
@@ -201,6 +219,8 @@ fn parse(args: Vec<OsString>) -> Result<Action, &'static str> {
         "preview-replacement"=>Request::PreviewReplacement{input,request_file:request_file.ok_or("Replacement preview requires --request INTENT.json.")?,parent:parent.ok_or("Replacement preview requires --out-dir EXISTING_DIR.")?},
         "info" => Request::Info { input },
         "export-pages"=>Request::ExportPages {input,request_file,output:out.ok_or("Page export requires --out NEW.pdf.")?},
+        "preview-image"=>Request::PreviewImage{input,request_file:request_file.ok_or("Image preview requires --request EDIT.json.")?,parent:parent.ok_or("Image preview requires --out-dir EXISTING_DIR.")?},
+        "inspect-images"=>Request::InspectImages{input,page:page.ok_or("Image inspection requires --page N.")?,offset:offset as usize},
         "inspect-forms"=>Request::InspectForms {input,page:page.ok_or("Form inspection requires --page N.")?,offset:offset as usize},
         "preview-form"=>Request::PreviewForm {input,request_file:request_file.ok_or("Form preview requires --request EDIT.json.")?,parent:parent.ok_or("Form preview requires --out-dir EXISTING_DIR.")?},
         "preview-paragraph"=>Request::PreviewParagraph {input,request_file:request_file.ok_or("Paragraph preview requires --request EDIT.json.")?,parent:parent.ok_or("Paragraph preview requires --out-dir EXISTING_DIR.")?},
@@ -230,6 +250,7 @@ fn parse(args: Vec<OsString>) -> Result<Action, &'static str> {
         engine,
         password,
         fonts,
+        images,
     }))
 }
 fn number(value: &OsString) -> Result<u32, &'static str> {
@@ -302,6 +323,7 @@ fn success_response(command: &str, result: Value) -> Result<Value, EngineError> 
         automation::paragraph_inspection::check_response(&response)?;
     }
     if command=="inspect-nested-text" {automation::nested_inspection::check_response(&response)?;}
+    if matches!(command,"inspect-images"|"preview-image"|"images") {automation::image_automation::check_response(&response)?;}
     if command=="inspect-forms" {automation::form_automation::check_response(&response)?;}
     if matches!(command,"export-pages"|"compose-pages") {automation::page_organization::check_cli_response(&response)?;}
     Ok(response)
@@ -342,6 +364,7 @@ pub fn run(
                 .and_then(|engine|automation::composition::execute(&engine,invocation.request,&credentials))
                 .and_then(|result|success_response("compose-pages",result))
         }
+        Action::Images(paths) => automation::image_inputs::ImageInputs::load(&paths).and_then(|images|success_response("images",images.catalog())),
         Action::Fonts(paths) => automation::font_inputs::FontInputs::load(&paths)
             .and_then(|fonts|success_response("fonts",fonts.catalog())),
         Action::Help | Action::Version => {
@@ -367,17 +390,18 @@ pub fn run(
             };
             let command = invocation.request.command();
             let path = invocation.engine.map(Ok).unwrap_or_else(engine_path);
-            automation::font_inputs::FontInputs::load(&invocation.fonts).and_then(|fonts|path.and_then(PdfEngine::start)
+            automation::font_inputs::FontInputs::load(&invocation.fonts).and_then(|fonts|automation::image_inputs::ImageInputs::load(&invocation.images).and_then(|images|path.and_then(PdfEngine::start)
                 .and_then(|engine| {
-                    automation::execute_with_fonts(
+                    automation::execute_with_assets(
                         &engine,
                         invocation.request,
                         password
                             .as_ref()
                             .map(|p| std::str::from_utf8(&p.0).expect("password validated")),
                         &fonts,
+                        &images,
                     )
-                }))
+                })))
                 .and_then(|result| success_response(command, result))
         }
     };

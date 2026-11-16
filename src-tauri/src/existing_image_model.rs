@@ -810,6 +810,106 @@ fn clone_chain(
     ))
 }
 impl Model {
+    /// A tagged document may contain an entirely unmarked image page. This
+    /// private publication check never authorizes changing MCIDs, tagged
+    /// XObjects, or structure references to the page/resource graph we clone.
+    pub(crate) fn require_unmarked_publication(&self) -> EngineResult<()> {
+        let page = self.pdf.get_dictionary(self.page).map_err(bad)?;
+        if page.has(b"StructParents") || page.has(b"StructParent") {
+            return Err(bad("image page has accessibility tag ownership"));
+        }
+        fn scopes(pdf: &Document, node: &Node, touched: &mut HashSet<usize>) -> EngineResult<()> {
+            if node.template.as_ref().is_some_and(|d| d.has(b"StructParents") || d.has(b"StructParent")) {
+                return Err(bad("image form has accessibility tag ownership"));
+            }
+            for op in &node.ops {
+                if matches!(op.operator.as_str(), "BMC" | "BDC" | "EMC" | "MP" | "DP") {
+                    return Err(bad("marked image-page content is not supported yet"));
+                }
+                if op.operator == "Do" {
+                    let name = op.operands.first().ok_or_else(|| bad("invalid image invocation"))?.as_name().map_err(bad)?;
+                    let value = resolve(pdf, resource(pdf, &node.resources, name)?)?;
+                    let stream = value.as_stream().map_err(bad)?;
+                    if stream.dict.has(b"StructParents") || stream.dict.has(b"StructParent") {
+                        return Err(bad("image resource has accessibility tag ownership"));
+                    }
+                    touched.insert(value as *const Object as usize);
+                }
+            }
+            for child in node.children.values() { scopes(pdf, child, touched)?; }
+            Ok(())
+        }
+        let mut touched = HashSet::from([self.pdf.get_object(self.page).map_err(bad)? as *const Object as usize]);
+        // Publication imports the resource dictionary, including unused entries.
+        // Checking only Do operators would let an unused tagged sibling XObject
+        // be cloned with its original StructParent key and a new object identity.
+        let mut pending: Vec<&Object> = self.root.resources.iter().map(|(_, value)| value).collect();
+        let mut resources = HashSet::new();
+        let mut visits = 0usize;
+        while let Some(value) = pending.pop() {
+            visits += 1;
+            if visits > 100_000 { return Err(bad("image resource tag proof exceeds limits")); }
+            let value = resolve(&self.pdf, value)?;
+            let identity = value as *const Object as usize;
+            if !resources.insert(identity) { continue; }
+            touched.insert(identity);
+            let dict = match value {
+                Object::Dictionary(dict) => Some(dict),
+                Object::Stream(stream) => Some(&stream.dict),
+                Object::Array(items) => {
+                    if items.len() > 100_000 - visits - pending.len() { return Err(bad("image resource tag proof exceeds limits")); }
+                    pending.extend(items); None
+                },
+                _ => None,
+            };
+            if let Some(dict) = dict {
+                if dict.has(b"StructParents") || dict.has(b"StructParent")
+                    || dict.get(b"Type").ok().map(|v| resolve(&self.pdf,v)).transpose()?
+                        .is_some_and(|v|v.as_name().is_ok_and(|n|matches!(n,b"Page"|b"Pages"|b"Catalog"|b"StructTreeRoot"|b"StructElem"))) {
+                    return Err(bad("image resources have document or accessibility ownership"));
+                }
+                if dict.len() > 100_000 - visits - pending.len() { return Err(bad("image resource tag proof exceeds limits")); }
+                pending.extend(dict.iter().map(|(_, value)| value));
+            }
+        }
+        scopes(&self.pdf, &self.root, &mut touched)?;
+        fn structure(pdf: &Document, value: &Object, touched: &HashSet<usize>, seen: &mut HashSet<ObjectId>, remaining: &mut usize, depth: usize) -> EngineResult<()> {
+            if depth > 64 || *remaining == 0 { return Err(bad("image tag proof exceeds limits")); }
+            *remaining -= 1;
+            if let Object::Reference(id) = value {
+                if !seen.insert(*id) { return Err(bad("cyclic or aliased image tag structure")); }
+            }
+            let value = resolve(pdf, value)?;
+            match value {
+                Object::Array(items) => {
+                    if items.len() > *remaining { return Err(bad("image tag proof exceeds limits")); }
+                    for item in items { structure(pdf, item, touched, seen, remaining, depth + 1)?; }
+                },
+                Object::Dictionary(dict) => {
+                    if dict.has(b"Stm") || dict.has(b"StmOwn") {
+                        return Err(bad("stream-owned accessibility tags are not supported yet"));
+                    }
+                    for key in [b"Pg".as_slice(), b"Obj"] {
+                        if let Ok(value) = dict.get(key) {
+                            if !matches!(value, Object::Reference(_))
+                                || touched.contains(&(resolve(pdf, value)? as *const Object as usize)) {
+                                return Err(bad("accessibility structure refers to the edited image page"));
+                            }
+                        }
+                    }
+                    if let Ok(kids) = dict.get(b"K") { structure(pdf, kids, touched, seen, remaining, depth + 1)?; }
+                },
+                Object::Integer(_) | Object::Null => {},
+                _ => return Err(bad("unsupported image tag structure")),
+            }
+            Ok(())
+        }
+        if let Ok(root) = self.pdf.catalog().map_err(bad)?.get(b"StructTreeRoot") {
+            structure(&self.pdf, root, &touched, &mut HashSet::new(), &mut 65_536, 0)?;
+        }
+        Ok(())
+    }
+
     pub fn read(bytes: &[u8], page_index: usize) -> EngineResult<Self> {
         crate::form_graph::preflight(bytes)?;
         let pdf = crate::pdf_output::load(bytes)?;

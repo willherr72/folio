@@ -235,7 +235,7 @@ impl WorkerRuntime {
                 reply,
             } => {
                 let result = self
-                    .publish_text_occurrence(&source, &occurrences, selected, |rt, page| {
+                    .publish_image_occurrence(&source, &occurrences, selected, |rt, page| {
                         rt.image_source_preflight(&source, page)?;
                         rt.with_text_projection(&source, page, |rt, projection| {
                             rt.replace_projected_image(
@@ -275,7 +275,7 @@ impl WorkerRuntime {
                 reply,
             } => {
                 let result = self
-                    .publish_text_occurrence(&source, &occurrences, selected, |rt, page| {
+                    .publish_image_occurrence(&source, &occurrences, selected, |rt, page| {
                         rt.image_source_preflight(&source, page)?;
                         let source_doc = rt.editing_document(&source)?;
                         rt.images.authorize(

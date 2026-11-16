@@ -1,5 +1,69 @@
 # Folio automation
 
+## Existing-image automation in development
+
+Current development source adds image inspection, movement, resizing, rotation,
+reversible cropping, removal and replacement to CLI and MCP. This work follows
+the merged 0.56 baseline; the existing 0.56 archive and selected 0.50 executable
+do not include these commands.
+
+```powershell
+.\folio-cli.exe images --image Logo.png
+.\folio-cli.exe inspect-images Original.pdf --page 1
+.\folio-cli.exe preview-image Original.pdf --request image-edit.json --out-dir Previews --image Logo.png
+.\folio-cli.exe save-text-preview "Previews\Folio preview-..." --manifest-sha256 <returned hash> --out Edited.pdf
+```
+
+Use an inspected selection in a UTF-8 JSON request:
+
+```json
+{"version":1,"page":1,"selectionId":"image-v1-<inspection hash>","action":{"kind":"transform","transform":{"deltaX":12,"deltaY":0,"scaleX":1,"scaleY":1,"rotationDegrees":0}}}
+```
+
+Translation uses physical displayed-page points; scaling and rotation act around
+the image center. Other actions are `remove`, `adjust` with both `transform` and
+`crop`, and `replace` with a catalog `imageId` and `fitMode` of `fit`, `fill` or
+`stretch`. Crop edges `left`, `top`, `right`, `bottom` are fractions of the full
+image, from 0 to 1, retaining at least 0.001 of each axis. Cropping hides pixels
+and can be restored after saving; it does not redact them.
+
+For MCP, authorize replacement files with repeatable launch `--image` options.
+Use `folio_list_images`, `folio_inspect_images` and `folio_preview_image`. The
+preview arguments add `documentId` to the JSON request above. Existing Save,
+Apply and Discard tools accept the returned `previewId`. Apply returns a new
+document ID; inspect that document again before the next edit. Tool calls do not
+accept image paths or passwords. Launch image bytes remain available even if
+their original files later change or disappear.
+
+The catalog reports input positions, dimensions, type and alpha information.
+There are at most 16 configured files, 64 MiB encoded per file and 128 MiB total;
+duplicates count toward those limits. Existing image dimension and decoded-memory
+limits still apply. Inspection returns 25 occurrences at a time. Edit requests
+and version-7 manifests are limited to 32 KiB; complete image responses to
+256 KiB. Existing eight-preview, 512 MiB and 15-minute limits remain.
+Image tools accept JSON-RPC request IDs of at most 64 KiB when encoded as JSON.
+Larger IDs receive a bounded invalid-request reply with `id: null` before work
+starts. Accepted IDs are echoed intact, including on error replies.
+
+Native permissions, clipping, alias isolation and publication checks apply to
+every edit, including no-ops. An unchanged edit retains original bytes only after
+native validation. An unmarked image page can retain unrelated tags elsewhere in
+the original document. Marked content, image/page tag ownership, layers and other
+unsupported page graphs can still be refused. Source files and existing output
+files are preserved. Older preview versions retain their existing rules.
+
+The corrected local Windows candidate passed 1,771 library tests and 205 tests
+across 13 ordinary optimized integration targets. The normal GUI/CLI build,
+compiled CLI/MCP workflows and actual Windows image editing passed. Five desktop
+saved PDFs passed independent rendering and document-structure checks. The full
+frontend result (1,805 tests in 252 files) was reused only after verifying that
+frontend inputs were unchanged. The final review's Important response-budget
+finding is fixed; its Minor terminating-newline accounting issue remains deferred.
+The 256 KiB serialized-response measurement excludes that one newline byte.
+See the [component evidence](../artifacts/image-automation-20261116/component-completion.json).
+This is a local development component; the existing portable archives and launch
+target remain unchanged.
+
 ## Atomic text batches in development
 
 Newer development source adds `preview-text-batch` and

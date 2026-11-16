@@ -134,6 +134,21 @@ impl WorkerRuntime {
         context:Option<&text_edit::PublicationProof>,
         create:impl FnOnce(&mut Self,usize)->EngineResult<DocumentInfo>,
     )->EngineResult<PageContentReplacement> {
+        self.publish_edit_occurrence(source_id,occurrences,selected_occurrence,context,false,create)
+    }
+
+    pub(super) fn publish_image_occurrence(
+        &mut self,source_id:&str,occurrences:&[usize],selected_occurrence:usize,
+        create:impl FnOnce(&mut Self,usize)->EngineResult<DocumentInfo>,
+    )->EngineResult<PageContentReplacement> {
+        self.publish_edit_occurrence(source_id,occurrences,selected_occurrence,None,true,create)
+    }
+
+    fn publish_edit_occurrence(
+        &mut self,source_id:&str,occurrences:&[usize],selected_occurrence:usize,
+        context:Option<&text_edit::PublicationProof>, image:bool,
+        create:impl FnOnce(&mut Self,usize)->EngineResult<DocumentInfo>,
+    )->EngineResult<PageContentReplacement> {
         if occurrences.is_empty() || occurrences.len()>100_000 || selected_occurrence>=occurrences.len() {
             return Err(invalid("Invalid text page occurrence selection."));
         }
@@ -167,6 +182,8 @@ impl WorkerRuntime {
             let expanded=if duplicate {self.append_page_copy(source,selected_page)?.into()}else{source.bytes()?};
             let bytes={let _phase=crate::native_phase!("publication.graph");if let Some(context)=context {
                 page_content_replace::replace_context_text(&expanded,replace_index,incoming.bytes()?.as_ref(),target_geometry,source_geometry,context)?
+            } else if image {
+                page_content_replace::replace_edited_image(&expanded,replace_index,incoming.bytes()?.as_ref(),target_geometry,source_geometry)?
             } else {
                 page_content_replace::replace_edited_text(&expanded,replace_index,incoming.bytes()?.as_ref(),target_geometry,source_geometry)?
             }};

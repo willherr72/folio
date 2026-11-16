@@ -222,6 +222,7 @@ pub(super) fn preview(
             substitute_font: None,
             paragraph: None,
             form: Some(metadata),
+            image:None,
         },
         parent,
         password,

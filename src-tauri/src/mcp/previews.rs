@@ -112,6 +112,7 @@ impl PreviewStore {
         let mut response = json!({"previewId":id,"page":manifest.page,"sourceFingerprint":manifest.source_fingerprint,
             "oldText":manifest.old_text,"replacement":manifest.replacement,"candidateSha256":manifest.candidate.sha256,"expiresInSeconds":TTL.as_secs()});
         if let Some(paragraph)=&manifest.paragraph {response["paragraphId"]=json!(manifest.selection_id);response["paragraph"]=json!(paragraph);}
+        if let Some(image)=&manifest.image {response.as_object_mut().unwrap().remove("oldText");response.as_object_mut().unwrap().remove("replacement");response["selectionId"]=json!(manifest.selection_id);response["image"]=json!(image);}
         if let Some(font)=&manifest.substitute_font {response["substituteFont"]=json!(font);}
         if let Some(form)=&manifest.form {response.as_object_mut().unwrap().remove("oldText");response.as_object_mut().unwrap().remove("replacement");response["fieldId"]=json!(manifest.selection_id);response["form"]=json!(form);}
         response = path_result(response, "before", &bundle.join("before.png"));

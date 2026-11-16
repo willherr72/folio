@@ -40,7 +40,18 @@ fn resolve<'a>(pdf: &'a Document, value: &'a Object) -> EngineResult<&'a Object>
     }
     Ok(current)
 }
-fn guard(pdf: &Document, page: ObjectId, incoming: bool, context: Option<&text_edit::PublicationProof>) -> EngineResult<()> {
+#[derive(Clone, Copy)]
+enum Publication<'a> {
+    Generic,
+    Text(&'a text_edit::PublicationProof),
+    UnmarkedImage,
+}
+impl<'a> Publication<'a> {
+    fn text(self) -> Option<&'a text_edit::PublicationProof> {
+        if let Self::Text(proof) = self { Some(proof) } else { None }
+    }
+}
+fn guard(pdf: &Document, page: ObjectId, incoming: bool, publication: Publication<'_>) -> EngineResult<()> {
     let catalog = pdf.catalog().map_err(bad)?;
     if [
         b"StructTreeRoot".as_slice(),
@@ -48,7 +59,7 @@ fn guard(pdf: &Document, page: ObjectId, incoming: bool, context: Option<&text_e
         b"OutputIntents",
     ]
     .iter()
-    .any(|key| catalog.has(key) && !(context.is_some() && *key==b"StructTreeRoot"))
+    .any(|key| catalog.has(key) && !( !matches!(publication, Publication::Generic) && *key==b"StructTreeRoot"))
     {
         return Err(bad(
             "tagged, layered, or output-intent documents are not supported yet",
@@ -65,7 +76,7 @@ fn guard(pdf: &Document, page: ObjectId, incoming: bool, context: Option<&text_e
         b"B",
     ]
     .iter()
-    .any(|key| page.has(key) && !(context.is_some() && matches!(*key,b"Group"|b"StructParents")))
+    .any(|key| page.has(key) && !(publication.text().is_some() && matches!(*key,b"Group"|b"StructParents")))
     {
         return Err(bad(
             "this page has document-linked content or transparency metadata",
@@ -438,7 +449,7 @@ pub(super) fn replace(
     target_geometry: PageGeometry,
     source_geometry: PageGeometry,
 ) -> EngineResult<Vec<u8>> {
-    replace_impl(destination, destination_page, incoming, incoming_page, target_geometry, source_geometry, false, None)
+    replace_impl(destination, destination_page, incoming, incoming_page, target_geometry, source_geometry, false, Publication::Generic)
 }
 
 /// Exact text publication has no fitting transform and carries disposable
@@ -447,19 +458,29 @@ pub(super) fn replace_edited_text(
     destination: &[u8], destination_page: usize, incoming: &[u8],
     target_geometry: PageGeometry, source_geometry: PageGeometry,
 ) -> EngineResult<Vec<u8>> {
-    replace_impl(destination, destination_page, incoming, 0, target_geometry, source_geometry, true, None)
+    replace_impl(destination, destination_page, incoming, 0, target_geometry, source_geometry, true, Publication::Generic)
+}
+
+/// Only the native image editor calls this route, after its isolated clone,
+/// geometry, image-fingerprint and raster checks. The complete source page and
+/// candidate must additionally be unmarked before retaining unrelated tags.
+pub(super) fn replace_edited_image(
+    destination: &[u8], destination_page: usize, incoming: &[u8],
+    target_geometry: PageGeometry, source_geometry: PageGeometry,
+) -> EngineResult<Vec<u8>> {
+    replace_impl(destination, destination_page, incoming, 0, target_geometry, source_geometry, true, Publication::UnmarkedImage)
 }
 
 pub(super) fn replace_context_text(
     destination: &[u8], destination_page: usize, incoming: &[u8],
     target_geometry: PageGeometry, source_geometry: PageGeometry, context: &text_edit::PublicationProof,
 ) -> EngineResult<Vec<u8>> {
-    replace_impl(destination,destination_page,incoming,0,target_geometry,source_geometry,true,Some(context))
+    replace_impl(destination,destination_page,incoming,0,target_geometry,source_geometry,true,Publication::Text(context))
 }
 
 fn replace_impl(
     destination: &[u8], destination_page: usize, incoming: &[u8], incoming_page: usize,
-    target_geometry: PageGeometry, source_geometry: PageGeometry, exact_text: bool, context: Option<&text_edit::PublicationProof>,
+    target_geometry: PageGeometry, source_geometry: PageGeometry, exact_text: bool, publication: Publication<'_>,
 ) -> EngineResult<Vec<u8>> {
     crate::form_graph::preflight(destination)?;
     crate::form_graph::preflight(incoming)?;
@@ -475,9 +496,15 @@ fn replace_impl(
         .values()
         .nth(incoming_page)
         .ok_or_else(|| bad("incoming page is missing"))?;
+    let context = publication.text();
     if let Some(context)=context {context.publication(&target,target_page,&source,source_page)?;}
-    guard(&target, target_page, false, context)?;
-    guard(&source, source_page, true, context)?;
+    if matches!(publication, Publication::UnmarkedImage)
+        && (target.catalog().map_err(bad)?.has(b"StructTreeRoot") || source.catalog().map_err(bad)?.has(b"StructTreeRoot")) {
+        crate::existing_image_model::Model::read(destination, destination_page)?.require_unmarked_publication()?;
+        crate::existing_image_model::Model::read(incoming, incoming_page)?.require_unmarked_publication()?;
+    }
+    guard(&target, target_page, false, publication)?;
+    guard(&source, source_page, true, publication)?;
     let (matrix, clip) = placement(source_geometry, target_geometry)?;
     if exact_text && (matrix != [1., 0., 0., 1., 0., 0.] || clip
         || target_geometry.rotation != source_geometry.rotation

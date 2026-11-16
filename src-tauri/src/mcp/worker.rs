@@ -29,6 +29,8 @@ enum Kind {
     InspectNestedText,
     InspectParagraph,
     InspectForms,
+    InspectImages,
+    PreviewImage,
     PreviewForm,
     Text,
     Render,
@@ -56,6 +58,7 @@ pub(super) struct Worker {
     composition_selected:Vec<bool>,
     // Drop runs after stop() has killed/reaped the child, including cancellation.
     _font_files: Vec<tempfile::NamedTempFile>,
+    _image_files: Vec<tempfile::NamedTempFile>,
 }
 impl Worker {
     #[cfg(all(test, windows))]
@@ -63,6 +66,8 @@ impl Worker {
         use std::os::windows::process::CommandExt;
         let mut font=super::config::font_snapshot().unwrap();
         font.write_all(b"owned test font input").unwrap();
+        let mut image=super::config::image_snapshot().unwrap();
+        image.write_all(b"owned test image input").unwrap();
         let child = Command::new("powershell.exe")
             .args([
                 "-NoProfile",
@@ -102,6 +107,7 @@ impl Worker {
             composition_credentials:Vec::new(),
             composition_selected:Vec::new(),
             _font_files: vec![font],
+            _image_files: vec![image],
         }
     }
     #[cfg(all(test, windows))]
@@ -112,6 +118,8 @@ impl Worker {
     pub(super) fn font_paths_for_test(&self) -> Vec<std::path::PathBuf> {
         self._font_files.iter().map(|file|file.path().to_owned()).collect()
     }
+    #[cfg(all(test, windows))]
+    pub(super) fn image_paths_for_test(&self)->Vec<std::path::PathBuf>{self._image_files.iter().map(|file|file.path().to_owned()).collect()}
     pub fn start(
         config: &Config,
         id: Value,
@@ -127,6 +135,8 @@ impl Worker {
             Call::OrganizePages {document,..}=>(*document,Kind::OrganizePages),
             Call::ExportPages {document,..}=>(*document,Kind::ExportPages),
             Call::InspectForms {document,..}=>(*document,Kind::InspectForms),
+            Call::InspectImages {document,..}=>(*document,Kind::InspectImages),
+            Call::PreviewImage {document,..}=>(*document,Kind::PreviewImage),
             Call::PreviewForm {document,..}=>(*document,Kind::PreviewForm),
             Call::Info { document } => (*document, Kind::Info),
             Call::InspectParagraph {document,..} => (*document,Kind::InspectParagraph),
@@ -139,7 +149,7 @@ impl Worker {
             Call::PreviewTextBatch {document,..}=>(*document,Kind::PreviewBatch),
             Call::SavePreview { .. } => (0, Kind::Save),
             Call::ApplyPreview { .. } => (0, Kind::Apply),
-            Call::List | Call::ListFonts | Call::DiscardPreview { .. } | Call::CloseDocument { .. } => {
+            Call::List | Call::ListFonts | Call::ListImages | Call::DiscardPreview { .. } | Call::CloseDocument { .. } => {
                 return Err("This operation does not require a worker.")
             }
         };
@@ -171,6 +181,7 @@ impl Worker {
                 font_assets.insert(change.font_id.clone(),asset);
             }
         }
+        let image_asset=if let Call::PreviewImage{edit,..}=&call{edit.action.image_id().map(|id|config.images.get(id).map_err(|_|"Unknown authorized image ID. Use folio_list_images; configure images at launch.")).transpose()?}else{None};
         let (input, name) = if matches!(kind, Kind::Save | Kind::Apply) {
             (
                 preview
@@ -185,7 +196,7 @@ impl Worker {
         };
         let directory = if matches!(
             kind,
-            Kind::PlanReplacement | Kind::PreviewReplacement | Kind::Info | Kind::InspectForms | Kind::PreviewForm | Kind::InspectText | Kind::InspectNestedText | Kind::InspectParagraph | Kind::Preview | Kind::PreviewBatch | Kind::PreviewParagraph | Kind::Apply | Kind::OrganizePages | Kind::MergeDocuments
+            Kind::PlanReplacement | Kind::PreviewReplacement | Kind::Info | Kind::InspectForms | Kind::PreviewForm | Kind::InspectImages | Kind::PreviewImage | Kind::InspectText | Kind::InspectNestedText | Kind::InspectParagraph | Kind::Preview | Kind::PreviewBatch | Kind::PreviewParagraph | Kind::Apply | Kind::OrganizePages | Kind::MergeDocuments
         ) {
             tempfile::tempdir()
         } else {
@@ -202,6 +213,8 @@ impl Worker {
             Kind::OrganizePages | Kind::ExportPages=>"export-pages",
             Kind::Info => "info",
             Kind::InspectForms => "inspect-forms",
+            Kind::InspectImages => "inspect-images",
+            Kind::PreviewImage => "preview-image",
             Kind::PreviewForm => "preview-form",
             Kind::InspectText => "inspect-text",
             Kind::InspectNestedText => "inspect-nested-text",
@@ -221,6 +234,12 @@ impl Worker {
             let mut file=super::config::font_snapshot().map_err(|_|"Cannot create a private font input.")?;
             file.write_all(&asset.bytes).and_then(|_|file.as_file().sync_all()).map_err(|_|"Cannot store a private font input.")?;
             command.arg("--font").arg(file.path());font_files.push(file);
+        }
+        let mut image_files=Vec::new();
+        if let Some(asset)=image_asset{
+            let mut file=super::config::image_snapshot().map_err(|_|"Cannot create a private image input.")?;
+            file.write_all(asset.bytes()).and_then(|_|file.as_file().sync_all()).map_err(|_|"Cannot store a private image input.")?;
+            command.arg("--image").arg(file.path());image_files.push(file);
         }
         match call {
             Call::PlanReplacement{intent,..}|Call::PreviewReplacement{intent,..}=>{
@@ -248,6 +267,14 @@ impl Worker {
                     command.arg("--request").arg(path);
                 }
                 command.arg("--out").arg(directory.path().join(if matches!(kind,Kind::OrganizePages){"Edited.pdf"}else{"Pages.pdf"}));
+            }
+            Call::InspectImages {page,offset,..}=>{command.arg("--page").arg(page.to_string()).arg("--offset").arg(offset.to_string());}
+            Call::PreviewImage {edit,..}=>{
+                edit.validate().map_err(|_|"Invalid image edit.")?;
+                let bytes=serde_json::to_vec(&edit).map_err(|_|"Cannot serialize the image edit.")?;
+                if bytes.len()>crate::automation::image_automation::MAX_REQUEST{return Err("Image edit exceeds its byte limit.");}
+                let request=directory.path().join("edit.json");std::fs::write(&request,bytes).map_err(|_|"Cannot store the image edit.")?;
+                command.arg("--request").arg(request).arg("--out-dir").arg(directory.path());
             }
             Call::InspectForms {page,offset,..}=>{command.arg("--page").arg(page.to_string()).arg("--offset").arg(offset.to_string());}
             Call::PreviewForm {edit,..}=>{
@@ -371,6 +398,7 @@ impl Worker {
             composition_credentials,
             composition_selected,
             _font_files: font_files,
+            _image_files: image_files,
         })
     }
     fn stop(&mut self) {
@@ -380,7 +408,8 @@ impl Worker {
     }
     fn finish_stdin(&mut self)->Result<(),()>{if let Some(thread)=self.feeder.take(){thread.join().map_err(|_|())?}else{Ok(())}}
     fn failure(&self, code: &str, message: &str) -> Value {
-        protocol::tool_error(self.id.clone(), self.modern, code, message)
+        let reply=protocol::tool_error(self.id.clone(), self.modern, code, message);
+        if matches!(self.kind,Kind::InspectImages|Kind::PreviewImage){protocol::image_wire_reply(reply)}else{reply}
     }
     fn pages_completed(&mut self,result:Value,config:&mut Config)->Value{
         let malformed="The page worker returned an invalid document result.";
@@ -477,7 +506,7 @@ impl Worker {
                             }
                         }
                     }
-                    Kind::PreviewReplacement | Kind::Preview | Kind::PreviewBatch | Kind::PreviewParagraph | Kind::PreviewForm => {
+                    Kind::PreviewReplacement | Kind::Preview | Kind::PreviewBatch | Kind::PreviewParagraph | Kind::PreviewForm | Kind::PreviewImage => {
                       let Some(protected)=result["protected"].as_bool()else{return Some(self.failure("worker_failed","Invalid preview protection status."))};
                       let credential=if protected{self.credential.clone()}else{None};
                       match previews.adopt_authenticated(self.directory.take().unwrap(), result,credential) {
@@ -502,7 +531,16 @@ impl Worker {
                             }
                         }
                     }
-                    Kind::PlanReplacement | Kind::Render | Kind::InspectText | Kind::InspectNestedText | Kind::InspectParagraph | Kind::InspectForms | Kind::Save | Kind::OrganizePages | Kind::ExportPages | Kind::MergeDocuments | Kind::ExportComposition => {}
+                    Kind::PlanReplacement | Kind::Render | Kind::InspectText | Kind::InspectNestedText | Kind::InspectParagraph | Kind::InspectForms | Kind::InspectImages | Kind::Save | Kind::OrganizePages | Kind::ExportPages | Kind::MergeDocuments | Kind::ExportComposition => {}
+                }
+                if matches!(self.kind,Kind::InspectImages|Kind::PreviewImage){
+                    return Some(match protocol::image_result(self.id.clone(),self.modern,result.clone()){
+                        Ok(response)=>response,
+                        Err(message)=>{
+                            if matches!(self.kind,Kind::PreviewImage){if let Some(id)=result["previewId"].as_str(){let _=previews.discard(id);}}
+                            self.failure("limit_exceeded",message)
+                        }
+                    });
                 }
                 // The response is composed before keeping any exported files. The CLI
                 // already uses lossless native-path JSON rather than serializing PathBuf.
@@ -648,6 +686,7 @@ mod tests {
             composition_credentials:Vec::new(),
             composition_selected:Vec::new(),
             _font_files: vec![],
+            _image_files: vec![],
         }
     }
 
@@ -674,6 +713,29 @@ mod tests {
             "timeout"
         );
         assert!(worker.child.try_wait().unwrap().is_some());
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn image_deadline_refusal_has_a_bounded_final_envelope(){
+        let mut worker=sleeping_worker();worker.kind=Kind::InspectImages;worker.id=json!("x".repeat(300000));worker.started=Instant::now()-DEADLINE-Duration::from_secs(1);
+        let dir=tempfile::tempdir().unwrap();let source=dir.path().join("source.pdf");std::fs::write(&source,b"source").unwrap();let mut config=Config::load(vec!["--input".into(),source.into_os_string(),"--out-dir".into(),dir.path().as_os_str().to_owned()]).unwrap();
+        let reply=worker.poll(&mut PreviewStore::default(),&mut config).unwrap();assert!(reply["id"].is_null());assert_eq!(reply["error"]["code"],-32600);assert!(serde_json::to_vec(&reply).unwrap().len()+1<=256*1024);assert!(worker.child.try_wait().unwrap().is_some());
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn image_preview_budget_refusal_releases_owned_stage_and_capability(){
+        use sha2::{Digest,Sha256};use std::os::windows::process::CommandExt;
+        let dir=tempfile::tempdir().unwrap();let source=dir.path().join("source.pdf");std::fs::write(&source,b"source").unwrap();let mut config=Config::load(vec!["--input".into(),source.into_os_string(),"--out-dir".into(),dir.path().as_os_str().to_owned()]).unwrap();
+        let stage=tempfile::tempdir().unwrap();let stage_path=stage.path().to_owned();let bundle=stage.path().join("Folio preview-test");std::fs::create_dir(&bundle).unwrap();std::fs::write(stage.path().join("edit.json"),b"{}").unwrap();
+        let digest=Sha256::digest(b"fixture").iter().map(|b|format!("{b:02x}")).collect::<String>();let proof=json!({"bytes":7,"sha256":digest});for name in ["candidate.pdf","before.png","after.png"]{std::fs::write(bundle.join(name),b"fixture").unwrap();}
+        let manifest=json!({"version":7,"sourceFingerprint":"a".repeat(64),"page":1,"selectionId":format!("image-v1-{}","a".repeat(64)),"oldText":"","replacement":"","candidate":proof,"before":proof,"after":proof,"image":{"action":{"kind":"remove"},"oldImage":{"corners":[{"x":0,"y":0},{"x":1,"y":0},{"x":1,"y":1},{"x":0,"y":1}],"bounds":{"x":0,"y":0,"width":1,"height":1},"pixelWidth":1,"pixelHeight":1}}});let bytes=serde_json::to_vec(&manifest).unwrap();let hash=Sha256::digest(&bytes).iter().map(|b|format!("{b:02x}")).collect::<String>();std::fs::write(bundle.join("manifest.json"),bytes).unwrap();
+        crate::automation::text_preview::read_manifest(&bundle,&hash).unwrap();
+        let mut child=Command::new("cmd.exe").args(["/c","exit","0"]).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).creation_flags(0x08000000).spawn().unwrap();assert!(child.wait().unwrap().success());
+        let mut stdout=tempfile::tempfile().unwrap();stdout.write_all(&serde_json::to_vec(&json!({"ok":true,"result":{"bundleName":"Folio preview-test","manifestSha256":hash,"protected":false}})).unwrap()).unwrap();
+        let mut worker=Worker{id:json!("x".repeat(300000)),modern:true,child,stdout,stderr:tempfile::tempfile().unwrap(),directory:Some(stage),started:Instant::now(),kind:Kind::PreviewImage,name:"test".into(),candidate:None,expected_pages:None,credential:None,feeder:None,composition_credentials:vec![],composition_selected:vec![],_font_files:vec![],_image_files:vec![]};
+        let mut previews=PreviewStore::default();let reply=worker.poll(&mut previews,&mut config).unwrap();assert!(reply["id"].is_null());assert_eq!(reply["error"]["code"],-32600);assert!(serde_json::to_vec(&reply).unwrap().len()+1<=256*1024);assert_eq!(previews.list(),json!([]));assert!(!bundle.exists());assert!(!stage_path.exists());assert!(worker.directory.is_none());
     }
 
     #[cfg(windows)]

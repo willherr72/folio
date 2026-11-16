@@ -161,13 +161,15 @@ pub(crate) struct PreviewManifest {
     #[serde(default,skip_serializing_if="Option::is_none",deserialize_with="paragraph_preview::non_null")]
     pub form: Option<FormMetadata>,
     #[serde(default,skip_serializing_if="Option::is_none",deserialize_with="paragraph_preview::non_null")]
+    pub image:Option<super::image_automation::ImageMetadata>,
+    #[serde(default,skip_serializing_if="Option::is_none",deserialize_with="paragraph_preview::non_null")]
     pub batch:Option<super::text_batch_preview::BatchMetadata>,
     pub candidate: FileProof,
     pub before: FileProof,
     pub after: FileProof,
 }
 impl PreviewManifest {
-    pub fn manifest_limit(&self)->u64 {match self.version{3=>form_automation::MAX_MANIFEST as u64,6=>super::text_batch_preview::MAX_MANIFEST as u64,_=>MAX_MANIFEST}}
+    pub fn manifest_limit(&self)->u64 {match self.version{3=>form_automation::MAX_MANIFEST as u64,6=>super::text_batch_preview::MAX_MANIFEST as u64,7=>super::image_automation::MAX_MANIFEST as u64,_=>MAX_MANIFEST}}
     pub fn request_limit(&self)->u64 {match self.version{3=>form_automation::MAX_REQUEST as u64,6=>super::text_batch_preview::MAX_REQUEST as u64,_=>32*1024}}
     pub fn file_proofs(&self)->Vec<(String,&FileProof,u64)>{
         let mut files=vec![("candidate.pdf".into(),&self.candidate,MAX_BUNDLE)];
@@ -180,6 +182,12 @@ impl PreviewManifest {
         self.file_proofs().iter().fold(0u64,|n,(_,proof,_)|n.saturating_add(proof.bytes))
     }
     pub(super) fn validate(&self) -> EngineResult<()> {
+        if self.version==7{
+            let image=self.image.as_ref().ok_or_else(||invalid("Missing image preview metadata."))?;image.validate()?;
+            if self.paragraph.is_some()||self.form.is_some()||self.batch.is_some()||self.substitute_font.is_some()
+                ||!(1..=10000).contains(&self.page)||!super::image_automation::valid_selection(&self.selection_id)
+                ||!self.old_text.is_empty()||!self.replacement.is_empty(){return Err(invalid("Invalid image preview envelope."));}
+        }else if self.image.is_some(){return Err(invalid("Image metadata requires preview version7."));}
         if self.version==6{
             let batch=self.batch.as_ref().ok_or_else(||invalid("Missing batch preview metadata."))?;batch.validate()?;
             if self.paragraph.is_some()||self.form.is_some()||self.substitute_font.is_some()||!super::text_batch_preview::valid_selection(&self.selection_id)||!self.old_text.is_empty()||!self.replacement.is_empty()
@@ -192,6 +200,7 @@ impl PreviewManifest {
             font.validate()?;
         }
         match (self.version, &self.paragraph, &self.form) {
+            (7,None,None)=>{},
             (6,None,None)=>{},
             (version @ (1 | 4), None, None) => {
                 let valid = if version == 1 {valid_selection(&self.selection_id)} else {nested_inspection::valid_selection(&self.selection_id)};
@@ -308,6 +317,7 @@ pub(super) fn preview(
             substitute_font,
             paragraph: None,
             form: None,
+            image:None,
         },
         parent,
         password,
@@ -325,6 +335,7 @@ pub(super) struct PreviewDescription<'a> {
     pub substitute_font: Option<FontChoice>,
     pub paragraph: Option<ParagraphMetadata>,
     pub form: Option<FormMetadata>,
+    pub image:Option<super::image_automation::ImageMetadata>,
 }
 
 pub(super) fn publish(
@@ -385,7 +396,7 @@ pub(super) fn publish(
         file.sync_all().map_err(io)?;
     }
     let manifest = PreviewManifest {
-        version: if description.form.is_some() {3} else if description.paragraph.is_some() {
+        version: if description.image.is_some(){7}else if description.form.is_some() {3} else if description.paragraph.is_some() {
             if paragraph_preview::valid_nested_paragraph(&description.selection_id) {5} else {2}
         } else if nested_inspection::valid_selection(&description.selection_id) {
             4
@@ -400,6 +411,7 @@ pub(super) fn publish(
         substitute_font: description.substitute_font,
         paragraph: description.paragraph,
         form: description.form,
+        image:description.image,
         batch:None,
         candidate: candidate_proof,
         before: copy_hash(&folder.join("before.png"), MAX_PNG, std::io::sink())?,
@@ -422,6 +434,7 @@ pub(super) fn publish(
     }
     if let Some(font) = &manifest.substitute_font { result["substituteFont"] = json!(font); }
     if let Some(form)=&manifest.form {result.as_object_mut().unwrap().remove("oldText");result.as_object_mut().unwrap().remove("replacement");result["fieldId"]=json!(manifest.selection_id);result["form"]=json!(form);}
+    if let Some(image)=&manifest.image{result.as_object_mut().unwrap().remove("oldText");result.as_object_mut().unwrap().remove("replacement");result["selectionId"]=json!(manifest.selection_id);result["image"]=json!(image);}
     result = path_result(result, "folder", folder);
     for (field, name) in [
         ("candidate", "candidate.pdf"),
@@ -430,6 +443,7 @@ pub(super) fn publish(
     ] {
         result = path_result(result, field, &folder.join(name));
     }
+    if manifest.image.is_some(){super::image_automation::check_response(&json!({"schemaVersion":1,"ok":true,"command":"preview-image","result":&result}))?;}
     let _ = staging.keep();
     Ok(result)
 }

@@ -1,5 +1,7 @@
 //! Saved-file automation using the desktop engine. Not a network authorization boundary.
 mod inspection;
+pub(crate) mod image_automation;
+pub(crate) mod image_inputs;
 mod original_snapshot;
 #[cfg(test)]pub(crate) use original_snapshot::install_capture_hook_for_test;
 pub(crate) use original_snapshot::copy_stable_file;
@@ -26,6 +28,8 @@ use std::{
 };
 
 pub enum Request {
+    PreviewImage{input:PathBuf,request_file:PathBuf,parent:PathBuf},
+    InspectImages {input:PathBuf,page:u32,offset:usize},
     PlanReplacement{input:PathBuf,request_file:PathBuf},
     PreviewReplacement{input:PathBuf,request_file:PathBuf,parent:PathBuf},
     ExportPages {input:PathBuf,request_file:Option<PathBuf>,output:PathBuf},
@@ -61,6 +65,8 @@ pub enum Request {
 impl Request {
     pub fn command(&self) -> &'static str {
         match self {
+            Self::PreviewImage{..}=>"preview-image",
+            Self::InspectImages{..}=>"inspect-images",
             Self::PlanReplacement{..}=>"plan-replacement",
             Self::PreviewReplacement{..}=>"preview-replacement",
             Self::ExportPages {..}=>"export-pages",
@@ -80,6 +86,8 @@ impl Request {
     }
     fn input(&self) -> &Path {
         match self {
+            Self::PreviewImage{input,..}=>input,
+            Self::InspectImages{input,..}=>input,
             Self::PlanReplacement{input,..}|Self::PreviewReplacement{input,..}=>input,
             Self::ExportPages {input,..}=>input,
             Self::InspectNestedText {input,..} | Self::InspectForms {input,..} | Self::PreviewForm {input,..} | Self::Info { input } | Self::Text { input, .. } | Self::Render { input, .. }
@@ -146,13 +154,20 @@ pub(crate) fn execute_with_fonts(
     password: Option<&str>,
     fonts: &font_inputs::FontInputs,
 ) -> EngineResult<Value> {
+    execute_with_assets(engine,request,password,fonts,&image_inputs::ImageInputs::default())
+}
+
+pub(crate) fn execute_with_assets(
+    engine:&PdfEngine,request:Request,password:Option<&str>,fonts:&font_inputs::FontInputs,images:&image_inputs::ImageInputs,
+)->EngineResult<Value>{
     if let Request::SaveTextPreview {input,manifest_hash,output}=&request {
         return text_preview::save(input,manifest_hash,output);
     }
     let organization=if let Request::ExportPages {request_file:Some(path),..}=&request {Some(page_organization::PageOrganization::read(path)?)}else{None};
+    let image_edit=if let Request::PreviewImage{request_file,..}=&request{Some(image_automation::ImageEdit::read(request_file)?)}else{None};
     // Keep the exact input (including ciphertext) for a validated no-op. Native
     // opening and eventual no-op publication use the same private snapshot.
-    let original = if matches!(&request, Request::PreviewReplacement{..} | Request::PreviewText { .. } | Request::PreviewTextBatch {..} | Request::PreviewParagraph { .. } | Request::ExportPages {..}) {
+    let original = if matches!(&request, Request::PreviewImage{..} | Request::PreviewReplacement{..} | Request::PreviewText { .. } | Request::PreviewTextBatch {..} | Request::PreviewParagraph { .. } | Request::ExportPages {..}) {
         Some(original_snapshot::OriginalSnapshot::capture(request.input())?)
     } else {
         None
@@ -168,6 +183,8 @@ pub(crate) fn execute_with_fonts(
         return Err(invalid("Choose a PDF with 1 to 10,000 pages."));
     }
     match request {
+        Request::PreviewImage{parent,..}=>image_automation::preview(engine,info,image_edit.ok_or_else(||invalid("Missing image edit request."))?,&parent,password,original.as_ref().ok_or_else(||invalid("Missing immutable image input."))?,images),
+        Request::InspectImages{page,offset,..}=>image_automation::inspect(engine,info,page,offset),
         Request::PlanReplacement{request_file,..}=>replacement::plan(engine,info,replacement::ReplacementRequest::read(&request_file,false)?),
         Request::PreviewReplacement{request_file,parent,..}=>replacement::preview(engine,info,replacement::ReplacementRequest::read(&request_file,true)?,&parent,password,original.as_ref().ok_or_else(||invalid("Missing immutable replacement input."))?,fonts),
         Request::ExportPages {output,..}=>page_organization::export(engine,info,organization.as_ref(),original.as_ref().ok_or_else(||invalid("Missing immutable page-organization input."))?,&output,password),

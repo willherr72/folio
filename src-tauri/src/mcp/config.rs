@@ -46,6 +46,7 @@ enum Snapshot {
 }
 pub(super) struct Config {
     pub fonts: FontInputs,
+    pub images: crate::automation::image_inputs::ImageInputs,
     pub documents: Vec<Document>,
     pub output: PathBuf,
     pub engine: PathBuf,
@@ -56,6 +57,7 @@ impl Config {
     pub fn load(args: Vec<OsString>) -> Result<Self, &'static str> {
         let mut inputs = Vec::new();
         let mut font_paths=Vec::new();
+        let mut image_paths=Vec::new();
         let (mut output, mut engine,mut credential_file) = (None, None,None);
         let mut args = args.into_iter();
         while let Some(flag) = args.next() {
@@ -66,6 +68,7 @@ impl Config {
             match flag.to_str() {
                 Some("--input") if inputs.len() < 64 => inputs.push(PathBuf::from(value)),
                 Some("--font") if font_paths.len()<MAX_FILES => font_paths.push(PathBuf::from(value)),
+                Some("--image") if image_paths.len()<crate::automation::image_inputs::MAX_FILES => image_paths.push(PathBuf::from(value)),
                 Some("--out-dir") if output.is_none() => output = Some(PathBuf::from(value)),
                 Some("--engine") if engine.is_none() => engine = Some(PathBuf::from(value)),
                 Some("--credentials") if credential_file.is_none()=>credential_file=Some(PathBuf::from(value)),
@@ -98,6 +101,7 @@ impl Config {
         let executable =
             std::env::current_exe().map_err(|_| "Cannot locate the Folio executable.")?;
         let fonts=FontInputs::load(&font_paths).map_err(|_|"Cannot load configured fonts. Supply supported standalone fonts, at most16 MiB each and64 MiB total; use the fonts command to validate them.")?;
+        let images=crate::automation::image_inputs::ImageInputs::load(&image_paths).map_err(|_|"Cannot load configured images. Supply PNG/JPEG files, at most16 files,64 MiB each and128 MiB total; use the images command to validate them.")?;
         let mut documents:Vec<Document> = Vec::new();
         let mut identities:Vec<(same_file::Handle,usize)>=Vec::new();
         let mut remaining = MAX_INPUT_BYTES;
@@ -140,6 +144,7 @@ impl Config {
         }
         Ok(Self {
             fonts,
+            images,
             next_document_id: documents.len() as u64 + 1,
             documents,
             output,
@@ -379,6 +384,10 @@ fn snapshot() -> io::Result<NamedTempFile> {
 }
 pub(super) fn font_snapshot() -> io::Result<NamedTempFile> {
     snapshot_file("folio-mcp-font-", ".font")
+}
+
+pub(super) fn image_snapshot() -> io::Result<NamedTempFile> {
+    snapshot_file("folio-mcp-image-", ".image")
 }
 fn snapshot_file(prefix: &str, suffix: &str) -> io::Result<NamedTempFile> {
     // Modern SDKs terminate disposable discovery probes without waiting for Rust

@@ -130,7 +130,7 @@ pub(super) fn preview(engine:&PdfEngine,info:&DocumentInfo,request:BatchEdit,par
         }
         let after=images.pop().unwrap();let before=images.pop().unwrap();pages.push(BatchPage{page,before,after});
     }
-    let manifest=PreviewManifest{version:6,source_fingerprint,page:primary,selection_id,old_text:String::new(),replacement:String::new(),substitute_font:None,paragraph:None,form:None,
+    let manifest=PreviewManifest{version:6,source_fingerprint,page:primary,selection_id,old_text:String::new(),replacement:String::new(),substitute_font:None,paragraph:None,form:None,image:None,
         candidate:candidate_proof,before:pages[0].before.clone(),after:pages[0].after.clone(),batch:Some(BatchMetadata{version:1,edits:items,pages})};
     manifest.validate()?;let bytes=bounded_json(&manifest,MAX_MANIFEST)?;
     if manifest.bytes().checked_add(bytes.len() as u64).is_none_or(|n|n>MAX_BUNDLE){return Err(invalid("The batch preview exceeds its bundle limit."));}
