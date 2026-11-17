@@ -21,6 +21,12 @@ afterEach(async()=>{cleanup();await act(async()=>{await Promise.resolve();await 
 async function open(){render(<App initialDemo={false}/>);fireEvent.click(screen.getByRole("button",{name:"Open a PDF"}));await screen.findByRole("tab",{name:"Source.pdf"});fireEvent.click(screen.getByRole("button",{name:"Choose text"}));await screen.findByRole("textbox",{name:"Replacement text"});}
 async function choose(){fireEvent.click(screen.getByRole("button",{name:"Choose substitute font…"}));fireEvent.click(await screen.findByRole("button",{name:info.name}));await waitFor(()=>expect(screen.getByRole("button",{name:"Apply font"})).toBeEnabled());fireEvent.click(screen.getByRole("button",{name:"Apply font"}));}
 const mapping={sourceId:"source",pageIndex:0,objectIndices:[0,1],anchorIndex:0,paragraphText:"one two",sourceText:"one",sourceStart:0,sourceEnd:3,paragraphStart:0,paragraphEnd:3};
+it("holds an imported font until an abandoned pending native preview settles",async()=>{
+ let finish!:(value:any)=>void;vi.spyOn(nativeAdapter as Required<typeof nativeAdapter>,"replaceTextOccurrence").mockImplementation(()=>new Promise(resolve=>finish=resolve));
+ await open();await choose();fireEvent.click(screen.getByRole("button",{name:"Preview on page"}));await waitFor(()=>expect(nativeAdapter.replaceTextOccurrence).toHaveBeenCalled());
+ fireEvent.click(screen.getByRole("button",{name:"Cancel"}));await act(async()=>{await Promise.resolve();await flushFontReleases();});expect(fontApi.release).not.toHaveBeenCalledWith(info.id);
+ await act(async()=>finish({document:{id:"abandoned-preview",name:"Preview.pdf",pages:[size]},pageIndices:[0]}));await waitFor(()=>expect(fontApi.release).toHaveBeenCalledWith(info.id));expect(nativeAdapter.closeDocument).toHaveBeenCalledWith("abandoned-preview");
+});
 it("keeps chosen font intent and replacement when grouped editing needs the original font",async()=>{
  await open();fireEvent.change(screen.getByRole("textbox",{name:"Replacement text"}),{target:{value:"one this"}});await choose();
  expect(screen.getByRole("button",{name:"Edit together…"})).toBeDisabled();expect(screen.getByText(/Edit together keeps the original font/)).toBeInTheDocument();

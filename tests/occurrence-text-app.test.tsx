@@ -19,10 +19,32 @@ beforeEach(()=>{
  vi.spyOn(nativeAdapter as Required<typeof nativeAdapter>,"replaceTextOccurrence").mockResolvedValue(candidate());
  vi.spyOn(nativeAdapter as Required<typeof nativeAdapter>,"replaceText").mockRejectedValue(new Error("legacy isolation must not run"));
 });
-afterEach(()=>{cleanup();clearSearchTextCache(["source","edited","borrowed"]);vi.restoreAllMocks();delete (window as any).__TAURI_INTERNALS__;});
+afterEach(()=>{cleanup();clearSearchTextCache(["source","edited","borrowed"]);vi.restoreAllMocks();vi.unstubAllGlobals();delete (window as any).__TAURI_INTERNALS__;});
 const plans=()=>JSON.parse(screen.getByTestId("plans").textContent!);
 async function open(){render(<App initialDemo={false}/>);fireEvent.click(screen.getByRole("button",{name:"Open a PDF"}));await screen.findByRole("tab",{name:"Shared.pdf"});fireEvent.click(screen.getByRole("button",{name:"Rotate"}));fireEvent.click(screen.getByRole("button",{name:"Duplicate"}));}
 async function edit(){fireEvent.click(screen.getByRole("button",{name:"Choose text"}));fireEvent.change(await screen.findByRole("textbox",{name:"Replacement text"}),{target:{value:"New content"}});fireEvent.click(screen.getByRole("button",{name:"Apply changes"}));}
+it("renders a native preview without history changes and adopts that exact source once",async()=>{
+ vi.spyOn(nativeAdapter as Required<typeof nativeAdapter>,"renderPagePlan").mockResolvedValue("data:image/png;base64,AA");
+ await open();const original=plans();fireEvent.click(screen.getByRole("button",{name:"Choose text"}));fireEvent.change(await screen.findByRole("textbox",{name:"Replacement text"}),{target:{value:"New content"}});
+ fireEvent.click(screen.getByRole("button",{name:"Preview on page"}));await screen.findByRole("img",{name:"Rendered PDF page with replacement text"});
+ expect(plans()).toEqual(original);expect(nativeAdapter.replaceTextOccurrence).toHaveBeenCalledOnce();
+ expect(nativeAdapter.renderPagePlan).toHaveBeenCalledWith(expect.objectContaining({sourceId:"edited",pageIndex:2,rotation:90,overlays:[expect.objectContaining({id:"note"})]}),1200);
+ fireEvent.click(screen.getByRole("button",{name:"Apply changes"}));await waitFor(()=>expect(plans()[1].sourceId).toBe("edited"));expect(nativeAdapter.replaceTextOccurrence).toHaveBeenCalledOnce();expect(nativeAdapter.closeDocument).not.toHaveBeenCalledWith("edited");
+ fireEvent.click(screen.getByRole("button",{name:"Undo"}));expect(plans()).toEqual(original);fireEvent.click(screen.getByRole("button",{name:"Redo"}));expect(plans()[1].sourceId).toBe("edited");
+});
+it("releases the preview source after render failure and after closing a pending render",async()=>{
+ let finish!:(value:string)=>void,count=0;vi.spyOn(nativeAdapter as Required<typeof nativeAdapter>,"renderPagePlan").mockImplementation(plan=>plan.sourceId!=="edited"?Promise.resolve("data:image/png;base64,AA"):++count===1?Promise.reject(new Error("Renderer unavailable")):new Promise(resolve=>finish=resolve));
+ await open();const original=plans();fireEvent.click(screen.getByRole("button",{name:"Choose text"}));fireEvent.change(await screen.findByRole("textbox",{name:"Replacement text"}),{target:{value:"New content"}});fireEvent.click(screen.getByRole("button",{name:"Preview on page"}));
+ expect(await screen.findByRole("alert")).toHaveTextContent("Renderer unavailable");expect(nativeAdapter.closeDocument).toHaveBeenCalledWith("edited");expect(plans()).toEqual(original);
+ vi.mocked(nativeAdapter.closeDocument).mockClear();fireEvent.click(screen.getByRole("button",{name:"Preview on page"}));await waitFor(()=>expect(count).toBe(2));fireEvent.click(screen.getByRole("button",{name:"Cancel"}));await act(async()=>finish("data:image/png;base64,AA"));await waitFor(()=>expect(nativeAdapter.closeDocument).toHaveBeenCalledWith("edited"));expect(plans()).toEqual(original);expect(screen.queryByRole("img",{name:"Rendered PDF page with replacement text"})).not.toBeInTheDocument();
+});
+it.each([false,true])("revokes the preview blob when cancelled (late=%s)",async(late)=>{
+ const revoke=vi.fn();vi.stubGlobal("URL",class extends URL{static revokeObjectURL=revoke;});let finish!:(url:string)=>void;
+ vi.spyOn(nativeAdapter as Required<typeof nativeAdapter>,"renderPagePlan").mockImplementation(plan=>plan.sourceId!=="edited"?Promise.resolve("data:image/png;base64,AA"):late?new Promise(resolve=>finish=resolve):Promise.resolve("blob:owned-preview"));
+ await open();fireEvent.click(screen.getByRole("button",{name:"Choose text"}));fireEvent.change(await screen.findByRole("textbox",{name:"Replacement text"}),{target:{value:"New content"}});fireEvent.click(screen.getByRole("button",{name:"Preview on page"}));
+ if(late)await waitFor(()=>expect(finish).toBeTypeOf("function"));else await screen.findByRole("img",{name:"Rendered PDF page with replacement text"});
+ fireEvent.click(screen.getByRole("button",{name:"Cancel"}));if(late)await act(async()=>finish("blob:owned-preview"));await waitFor(()=>expect(revoke).toHaveBeenCalledWith("blob:owned-preview"));expect(revoke).toHaveBeenCalledOnce();expect(nativeAdapter.closeDocument).toHaveBeenCalledWith("edited");
+});
 it("edits exact source text while retaining native text as the selection identity",async()=>{
  selectedRun={...run,text:"Old content ",sourceText:"Old content"};
  await open();fireEvent.click(screen.getByRole("button",{name:"Choose text"}));

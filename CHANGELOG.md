@@ -1,5 +1,22 @@
 # Changelog
 
+## Unreleased — native existing-text preview (2026-11-17)
+
+- Preview on page renders the actual original/substitute-font edit before Apply,
+  with crop, rotation and annotation context. Matching Apply adopts that exact
+  native source; direct Apply remains available. Cancel, typing and font changes
+  discard previews and release temporary sources/images, including late replies.
+- Fresh 1,879 frontend tests/261 files, production typecheck and normal optimized
+  GUI passed. Actual root/shared-form duplicate editing, held native replies,
+  narrow windows, imported fonts, Undo/Redo and save/reopen passed. Ten saved
+  public-fixture PDFs matched 60 independent full-page 72/144-dpi renders, exact
+  text/font-program/color and rounded glyph metrics; six corruption controls
+  were rejected. Substitute reference PDF widths explicitly round the pinned
+  font's hmtx advances to integer thousand-em units. Initial harness/reference
+  failures and unused reference cmap warnings remain recorded. Final review
+  found no actionable defects; no new native tests, portable or launcher change.
+  [Evidence and limits](artifacts/existing-text-preview-20261117/completion.json).
+
 ## Unreleased — keep grouped text drafts (2026-11-17)
 
 - Edit together carries a typed replacement into the exact checked source piece.

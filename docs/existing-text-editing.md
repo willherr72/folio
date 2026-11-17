@@ -2,6 +2,15 @@
 
 Folio edits existing text objects in supported PDFs. This changes the PDF content itself: exported and recovered pages contain the replacement as searchable text, and reopening an export exposes the edited run normally.
 
+Current development source also offers **Preview on page** in Edit text. It renders
+the actual native replacement with the page's crop, rotation and annotations.
+Your document stays unchanged until Apply; applying a matching preview uses that
+same source. Changing text/font, switching editors or cancelling discards the
+preview. Direct Apply remains available without requesting a preview. The separate
+[development candidate and finite evidence](../artifacts/existing-text-preview-20261117/completion.json)
+are newer than the existing portable packages. Final review found no actionable
+defects; native/Unicode/input and packaging limits remain in the completion receipt.
+
 Folio supports visible, filled, top-level single-line text using the twelve Latin standard PDF fonts, plus positively verified embedded TrueType fonts. Current source builds also support representable accented Latin text in nominal Standard, WinAnsi and MacRoman standard-font resources. Each selected source operation must prove its exact encoding and advances; a familiar font name alone is insufficient. Current development source can reuse covered unshaped BMP Latin, Greek, Cyrillic, punctuation and symbols in embedded simple fonts and Type0 Identity-H CIDFontType2 fonts, only when their code, glyph and width mappings are unambiguous. Replacement text stays on one line. The desktop replacement field accepts at most 1,000 characters; native and CLI/MCP requests are bounded to 4096 UTF-8 bytes. Original font, size, color and baseline are retained by default. Page crop offsets and intrinsic quarter-turn rotations are supported.
 
 Source development after portable 0.43 applies this shared unshaped repertoire to eligible individual runs, groups, uniform/styled paragraphs and reusable-object text, including paragraphs promoted from one shared invocation and saved re-editing. Explicit substitute fonts use their own proved glyph coverage. Standard-font encoding rules remain unchanged; unproved combining sequences, bidirectional controls and scripts needing shaping remain outside these existing-text paths. The historical 0.43 package predates this extension; selected 0.50 includes it. Native, desktop and CLI/MCP validation on authored fixtures has passed; broader producer and commercial-parity acceptance remains open.

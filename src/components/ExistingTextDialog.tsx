@@ -9,11 +9,18 @@ import "./existing-text.css";
 
 const pastedFontError="The selected font cannot display all of the pasted text. Choose another font.";
 
+export interface ExistingTextDialogPreview {
+  readonly url:string;
+  apply():void|Promise<void>;
+  release():Promise<void>;
+}
+
 interface ExistingTextDialogProps {
   run: EditableTextRun;
   busy: boolean;
   error: string | null;
   onApply(replacement: string, fontId?: string): void | Promise<void>;
+  onPreview?(replacement:string,fontId?:string):Promise<ExistingTextDialogPreview>;
   onDraftChange?(): void;
   onEditTogether?(draft:ExistingTextDraft): void;
   suspended?: boolean;
@@ -21,7 +28,7 @@ interface ExistingTextDialogProps {
   onCancel(): void;
 }
 
-export function ExistingTextDialog({ run, busy, error, onApply, onCancel, onDraftChange, onEditTogether, onEditParagraph, suspended=false }: ExistingTextDialogProps) {
+export function ExistingTextDialog({ run, busy, error, onApply, onPreview, onCancel, onDraftChange, onEditTogether, onEditParagraph, suspended=false }: ExistingTextDialogProps) {
   const originalText = run.sourceText ?? run.text;
   const displayFontSize = run.displayFontSize ?? run.fontSize;
   const [replacement, setReplacement] = useState(originalText);
@@ -30,31 +37,42 @@ export function ExistingTextDialog({ run, busy, error, onApply, onCancel, onDraf
   const fontLease = useRef<(() => Promise<void>) | null>(null);
   const applying = useRef<Promise<void> | null>(null);
   const alive = useRef(false);
+  const previewGeneration=useRef(0),previewButton=useRef<HTMLButtonElement>(null);
+  const checkedPreview=useRef<{text:string;fontId?:string;candidate:ExistingTextDialogPreview}|null>(null);
+  const [previewUrl,setPreviewUrl]=useState<string|null>(null),[previewing,setPreviewing]=useState(false),[previewError,setPreviewError]=useState<string|null>(null);
+  const invalidatePreview=(update=true)=>{
+    previewGeneration.current++;const previous=checkedPreview.current;checkedPreview.current=null;
+    if(previous)void previous.candidate.release().catch(()=>{});
+    if(update){setPreviewUrl(null);setPreviewError(null);}
+  };
   useEffect(() => {
     alive.current = true;
-    return () => { alive.current = false; queueMicrotask(() => { if (!alive.current) {
+    return () => { alive.current = false; invalidatePreview(false); queueMicrotask(() => { if (!alive.current) {
       const release = fontLease.current; fontLease.current = null;
       void Promise.resolve(applying.current).catch(() => {}).then(() => release?.());
     } }); };
   }, []);
+  useLayoutEffect(()=>{if(suspended)invalidatePreview();},[suspended]);
   const chooseFont = (info: FontInfo) => {
     if(suspended||busy)return;
     const previous = fontLease.current;
     fontLease.current = holdCustomFont(info.id);
-    setFont(info); setPickerOpen(false); onDraftChange?.();
+    invalidatePreview();setFont(info); setPickerOpen(false); onDraftChange?.();
     void previous?.();
   };
   const useOriginal = () => {
     if(suspended||busy)return;
     const previous = fontLease.current; fontLease.current = null;
-    setFont(null); onDraftChange?.(); void previous?.();
+    invalidatePreview();setFont(null); onDraftChange?.(); void previous?.();
   };
   const submit = () => {
     if (!canApply || applying.current) return;
-    const result = font ? onApply(replacement, font.id) : onApply(replacement);
+    const cached=checkedPreview.current;
+    const prepared=cached?.text===replacement&&cached.fontId===font?.id?cached.candidate:null;
+    const result = prepared?prepared.apply():font ? onApply(replacement, font.id) : onApply(replacement);
     if (result) {
       const pending = Promise.resolve(result); applying.current = pending;
-      void pending.catch(() => {}).finally(() => { if (applying.current === pending) applying.current = null; });
+      void pending.catch(cause => {if(prepared&&alive.current)setPreviewError(cause instanceof Error?cause.message:String(cause));}).finally(() => { if (applying.current === pending) applying.current = null; });
     }
   };
   const canSubstitute = run.canSubstitute;
@@ -77,19 +95,32 @@ export function ExistingTextDialog({ run, busy, error, onApply, onCancel, onDraf
   const invalid = paragraphPaste ? (font&&customTextError(font,activeText)?pastedFontError:null) : !replacement.trim() ? "Enter replacement text."
     : /[\u0000-\u001f\u007f-\u009f]/.test(replacement) ? "Use a single line without control characters."
     : replacement.length > 1000 ? "Use at most 1,000 characters." : font ? customTextError(font, replacement) : null;
-  const canApply = (run.supported || (!!canSubstitute && !!font)) && !busy && !suspended && !paragraphPaste && !invalid && (replacement !== originalText || !!font);
-  const message = pasteError ?? error ?? (paragraphPaste || replacement !== originalText ? invalid : null);
-  const cancel = () => { if (!busy && !suspended) onCancel(); };
+  const canApply = (run.supported || (!!canSubstitute && !!font)) && !busy && !previewing && !suspended && !paragraphPaste && !invalid && (replacement !== originalText || !!font);
+  const message = pasteError ?? previewError ?? error ?? (paragraphPaste || replacement !== originalText ? invalid : null);
+  const cancel = () => { if (!busy && !suspended&&!applying.current){invalidatePreview();onCancel();} };
+  const requestPreview=async()=>{
+    if(!canApply||!onPreview||applying.current)return;
+    invalidatePreview();const token=previewGeneration.current;setPreviewing(true);onDraftChange?.();
+    const releaseFont=font?holdCustomFont(font.id):null;let received:ExistingTextDialogPreview|undefined;
+    try{
+      received=await(font?onPreview(replacement,font.id):onPreview(replacement));
+      if(!alive.current||token!==previewGeneration.current)return;
+      if(typeof received.url!=='string'||!received.url)throw new Error('The edited page could not be rendered.');
+      checkedPreview.current={text:replacement,fontId:font?.id,candidate:received};setPreviewUrl(received.url);received=undefined;
+      if(document.activeElement===previewButton.current||document.activeElement===inputRef.current||document.activeElement===document.body)inputRef.current?.focus({preventScroll:true});
+    }catch(cause){if(alive.current&&token===previewGeneration.current)setPreviewError(cause instanceof Error?cause.message:String(cause));}
+    finally{await received?.release().catch(()=>{});await releaseFont?.();if(alive.current)setPreviewing(false);}
+  };
   const snapshotDraft=(paste?:ParagraphPaste):ExistingTextDraft=>{
     const input=inputRef.current;
     const copied=font?{...font,coverage:font.coverage.map(range=>Object.freeze([...range]) as [number,number]),...(font.shapedCoverage?{shapedCoverage:font.shapedCoverage.map(range=>Object.freeze([...range]) as [number,number])}:{})}:null;
     if(copied){Object.freeze(copied.coverage);if(copied.shapedCoverage)Object.freeze(copied.shapedCoverage);Object.freeze(copied);}
     return Object.freeze({originalText,replacement:paste?.replacement??replacement,selection:paste?.selection??Object.freeze({start:input?.selectionStart??0,end:input?.selectionEnd??0,direction:input?.selectionDirection==="backward"?"backward":"forward"}),font:copied});
   };
-  const editParagraph=(paste?:ParagraphPaste)=>{if(!busy&&!suspended)onEditParagraph?.(snapshotDraft(paste));};
+  const editParagraph=(paste?:ParagraphPaste)=>{if(!busy&&!suspended){invalidatePreview();onEditParagraph?.(snapshotDraft(paste));}};
   const editTogether=()=>{
     if(busy||suspended||font||paragraphPaste)return;
-    const draft=snapshotDraft();returnSelection.current=draft.selection;onEditTogether?.(draft);
+    const draft=snapshotDraft();invalidatePreview();returnSelection.current=draft.selection;onEditTogether?.(draft);
   };
   const discardPaste=()=>{
     if(busy||suspended||!paragraphPaste)return;
@@ -97,18 +128,19 @@ export function ExistingTextDialog({ run, busy, error, onApply, onCancel, onDraf
     inputRef.current?.focus({preventScroll:true});inputRef.current?.setSelectionRange(previous.start,previous.end,previous.direction);
   };
   if (pickerOpen) return <FontPicker sourceFontName={run.fontDisplayName??run.fontName} text={activeText} textErrorMessage={paragraphPaste?pastedFontError:undefined} currentFontId={font?.id} title="Choose a substitute font" description="Preview a font for this replacement. Your PDF changes only when you apply the text edit." onChoose={chooseFont} onClose={()=>setPickerOpen(false)}/>;
-  return <Modal active={!suspended} title="Edit existing text" onClose={cancel} className="existing-text-dialog" initialFocusRef={editable ? inputRef : undefined}>
-    <form aria-busy={busy} onSubmit={event => { event.preventDefault(); submit(); }}>
+  return <Modal active={!suspended} title="Edit existing text" onClose={cancel} className={`existing-text-dialog${previewUrl?" has-page-preview":""}`} initialFocusRef={editable ? inputRef : undefined}>
+    <form aria-busy={busy||previewing} onSubmit={event => { event.preventDefault(); submit(); }}>
+      <div className="existing-text-preview-body">
       <div className="existing-text-fields">
         <p className="existing-text-font">{run.fontDisplayName??run.fontName} · {Number(displayFontSize.toFixed(2))} pt</p>
         {run.objectPath && <p>Only this occurrence will change. Other copies of this text stay as they are.</p>}
         {editable ? <>
           <label>Replacement text<input ref={inputRef} type="text" value={replacement} maxLength={1000} readOnly={busy}
             aria-describedby={`${hintId}${paragraphPaste?` ${pasteHintId}`:""}${message ? ` ${errorId}` : ""}`} aria-invalid={!!message}
-            onChange={event => { if (!busy&&!suspended) { setReplacement(event.target.value); setPasteError(null); setPendingPaste(null); onDraftChange?.(); } }}
+            onChange={event => { if (!busy&&!suspended) { invalidatePreview();setReplacement(event.target.value); setPasteError(null); setPendingPaste(null); onDraftChange?.(); } }}
             onPaste={event => {
               if(busy||suspended){event.preventDefault();return;}
-              const text=event.clipboardData.getData("text/plain");setPendingPaste(null);setPasteError(null);
+              const text=event.clipboardData.getData("text/plain");invalidatePreview();setPendingPaste(null);setPasteError(null);
               if(onEditParagraph&&/[\r\n]/.test(text)){
                 event.preventDefault();
                 const input=event.currentTarget,before={start:input.selectionStart??0,end:input.selectionEnd??0,direction:input.selectionDirection??"none"};
@@ -137,8 +169,12 @@ export function ExistingTextDialog({ run, busy, error, onApply, onCancel, onDraf
         </div>}
         {message && <p id={errorId} className="existing-text-error" role="alert">{message}</p>}
         {font&&onEditTogether&&!run.objectPath&&<p>Edit together keeps the original font. Use original font, or Edit paragraph to keep your chosen substitute.</p>}
+        {previewing&&<p role="status">Rendering page preview… You can keep editing or cancel.</p>}
+      </div>
+      {previewUrl&&<section className="existing-text-page-preview" aria-label="Page preview"><p>Preview only. Apply changes to update your document.</p><div><img src={previewUrl} alt="Rendered PDF page with replacement text"/></div></section>}
       </div>
       <footer className="dialog-actions">
+        {onPreview&&<button ref={previewButton} type="button" className="button" disabled={!canApply} onClick={()=>void requestPreview()}>Preview on page</button>}
         {onEditParagraph && <button type="button" className="button" disabled={busy} onClick={()=>editParagraph(paragraphPaste?.prepared)}>{paragraphPaste?"Paste as paragraph":"Edit paragraph…"}</button>}
         {onEditTogether && !run.objectPath && <button type="button" className="button" disabled={busy||!!paragraphPaste||!!font} onClick={editTogether}>Edit together…</button>}
         <button type="button" className="button" disabled={busy} onClick={cancel}>Cancel</button>
