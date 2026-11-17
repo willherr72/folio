@@ -1217,10 +1217,6 @@ impl WorkerRuntime {
         if !style_preserved
             || changed_reason.is_some()
             || before.len() != after.len()
-            || !before
-                .iter()
-                .zip(&after)
-                .all(|(a, b)| a.index == object_index || same_run(a, b))
         {
             return Err(invalid(
                 "The replacement could not preserve the font, placement, or surrounding text.",
@@ -1246,7 +1242,7 @@ impl WorkerRuntime {
                 continue;
             }
             if adds_overlap(&selected.bounds, &changed.bounds, &other.bounds) {
-                return Err(invalid("The replacement would overlap neighboring text. Shorten it to fit the available space. Editing existing text does not reflow the paragraph."));
+                return Err(invalid("The replacement would overlap neighboring text. Editing existing text does not reflow the paragraph. Use paragraph editing to wrap the text, or shorten the replacement."));
             }
         }
         for (index, object) in page.objects().iter().enumerate() {
@@ -1262,6 +1258,19 @@ impl WorkerRuntime {
                     "The replacement would overlap neighboring graphics.",
                 ));
             }
+        }
+        // Duplicate overlapping glyphs can change contextual extraction of an
+        // unedited neighbor as well as the selected run. Diagnose a concrete
+        // collision first, but retain the complete neighbor proof before any
+        // candidate is published.
+        if !before
+            .iter()
+            .zip(&after)
+            .all(|(a, b)| a.index == object_index || same_run(a, b))
+        {
+            return Err(invalid(
+                "The replacement could not preserve the font, placement, or surrounding text.",
+            ));
         }
         // Overlapping glyphs can change PDFium's extracted object text even
         // though the encoded replacement is intact. Report the concrete fit

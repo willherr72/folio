@@ -43,6 +43,15 @@ For an eligible run whose subset lacks a needed character, choose **Choose subst
 
 Since v0.7.1, replacements can extend beyond the original run into available space while remaining within the visible page. Folio rejects new or expanded overlap with neighboring source text and graphics using conservative object bounds. Only a proven opaque, unstroked rectangular page fill painted behind the run is treated as a background. Images, forms and compound paths remain subject to conservative collision bounds, even when they cover the whole page. It does not reflow a paragraph or shrink the font to make an edit fit. Collision checks cover source page objects; separately placed annotations and overlays still need visual checking when expanding text.
 
+Current development source diagnoses a concrete overlap before contextual
+reader changes in neighboring text can mask it as a generic preservation error.
+For example, inserting a word can cover an adjacent PDF text fragment even when
+the sentence looks continuous. Choose **Edit paragraph…** to carry your typed
+replacement into the paragraph workspace, inspect the suggested pieces and
+preview the fitted text before applying. A shorter replacement can also fit.
+The original page and draft remain available after a refused single-run edit;
+surrounding-text and appearance checks still apply before publication.
+
 Current development source can reuse verified static embedded CFF1 programs through the supported routes described in the [CFF status](source-cff-status.md). It also supports bounded source-bound ligatures in eligible CID TrueType fonts; the [source-font status](source-font-editing-status.md) describes the proof and remaining limits. Unverified or ambiguous mappings, unsupported Type1/Type3 programs, symbolic fonts and invisible or stroked text remain unsupported. Arbitrary clipping effects are not enabled. Scans do not produce editable source-text runs. Nested forms have the occurrence-editing support described below. Documents containing optional content (PDF layers) remain unsupported by these editing routes.
 
 Current development builds preserve verified rectangular clipping, page transparency groups and marked-content ownership for eligible text, including tagged Word PDFs. Eligible single runs can also use an explicit substitute font within that preserved context. This does not enable arbitrary clipping shapes, transparency effects, custom encodings, pattern paints or ambiguous tag ownership. Some remaining encoding, text-state or placement problems can only be identified when applying the replacement; the editor reports the error and keeps the existing page and draft. See the [single-run font workflow](automation.md#explicit-fonts-for-single-text-runs) for the equivalent CLI/MCP controls.

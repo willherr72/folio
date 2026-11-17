@@ -47,6 +47,58 @@ fn plan(source: &folio_engine::DocumentInfo) -> ExportRequest {
 }
 
 #[test]
+fn overlap_is_reported_before_contextual_neighbor_extraction_changes() {
+    let temp = tempfile::tempdir().unwrap();
+    let engine = engine();
+    for rotation in [0, 90, 180, 270] {
+        for occurrence in [false, true] {
+            let path = temp.path().join(format!("duplicate-overlap-{rotation}-{occurrence}.pdf"));
+            // Inserting "this" paints the same glyphs at the neighbor's origin.
+            // PDFium suppresses duplicate glyphs in contextual extraction, so
+            // an unchanged neighbor can appear to lose text before collision
+            // diagnostics have run. The PDF must still be refused for overlap.
+            fixture(&path, "Helvetica",
+                "BT /F1 12 Tf 60 300 Td (Old) Tj ET BT /F1 12 Tf 82.008 300 Td (this Neighbor) Tj ET BT /F1 12 Tf 60 270 Td (Below) Tj ET",
+                rotation);
+            let source = engine.open_document(&path).unwrap();
+            let original = engine.source_bytes(&source.id).unwrap();
+            let disk_original = std::fs::read(&path).unwrap();
+            let before = engine.list_occurrence_text_runs(&source.id, 0).unwrap().runs;
+            let run = before.iter().find(|run| run.text.trim() == "Old").unwrap();
+            let error = if occurrence {
+                engine.replace_text_occurrence(&source.id, &[0], 0, run.object_index,
+                    &run.text, "Old this", None).unwrap_err().to_string()
+            } else {
+                engine.replace_text(&source.id, 0, run.object_index, &run.text, "Old this")
+                    .unwrap_err().to_string()
+            };
+            assert!(error.contains("overlap neighboring text"), "{rotation}/{occurrence}: {error}");
+            assert!(error.contains("Use paragraph editing"), "{error}");
+            assert_eq!(engine.source_bytes(&source.id).unwrap(), original);
+            assert_eq!(std::fs::read(&path).unwrap(), disk_original);
+
+            let edited = if occurrence {
+                engine.replace_text_occurrence(&source.id, &[0], 0, run.object_index,
+                    &run.text, "O", None).unwrap().document
+            } else {
+                engine.replace_text(&source.id, 0, run.object_index, &run.text, "O").unwrap()
+            };
+            let after = engine.list_occurrence_text_runs(&edited.id, 0).unwrap().runs;
+            for neighbor in before.iter().filter(|r| r.object_index != run.object_index) {
+                let unchanged = after.iter().find(|r| r.object_index == neighbor.object_index).unwrap();
+                assert_eq!(unchanged.text, neighbor.text);
+                assert_eq!(unchanged.bounds, neighbor.bounds);
+                assert_eq!(unchanged.font_name, neighbor.font_name);
+                assert_eq!(unchanged.font_size, neighbor.font_size);
+            }
+            assert_eq!(engine.source_bytes(&source.id).unwrap(), original);
+            engine.close_document(&edited.id).unwrap();
+            engine.close_document(&source.id).unwrap();
+        }
+    }
+}
+
+#[test]
 fn split_line_edits_reject_overlap_but_allow_generated_reader_spaces() {
     let temp = tempfile::tempdir().unwrap();
     let engine = engine();
