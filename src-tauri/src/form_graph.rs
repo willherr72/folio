@@ -3,6 +3,9 @@
 use crate::engine::{EngineError, EngineResult};
 use lopdf::{content::Content, Dictionary, Document, Object, ObjectId, Stream};
 use std::collections::HashSet;
+#[path = "form_free_page.rs"]
+mod form_free_page;
+pub(crate) use form_free_page::proves_form_free_page;
 
 const MAX_BYTES: usize = 64 * 1024 * 1024;
 const MAX_OPERATIONS: usize = 1_000_000;
@@ -228,7 +231,7 @@ impl<'a> Guard<'a> {
         Err(refused("page inheritance exceeds depth limit"))
     }
 
-    fn content(&mut self, data: Vec<u8>, resources: &Dictionary, depth: usize) -> EngineResult<()> {
+    fn operations(&mut self, data: Vec<u8>) -> EngineResult<Content> {
         self.bytes = self
             .bytes
             .checked_add(data.len())
@@ -266,6 +269,11 @@ impl<'a> Guard<'a> {
         if self.operations > MAX_OPERATIONS {
             return Err(refused("expanded content exceeds operation limit"));
         }
+        Ok(content)
+    }
+
+    fn content(&mut self, data: Vec<u8>, resources: &Dictionary, depth: usize) -> EngineResult<()> {
+        let content = self.operations(data)?;
         for op in content.operations {
             if op.operator != "Do" {
                 continue;

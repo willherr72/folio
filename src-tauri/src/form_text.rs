@@ -863,11 +863,7 @@ fn source_has_forms(bytes: &[u8]) -> EngineResult<bool> {
         }))
 }
 fn source_admission(bytes: &[u8], annotations:bool) -> EngineResult<()> {
-    let pdf = Document::load_mem_with_options(
-        bytes,
-        lopdf::LoadOptions::with_max_decompressed_size(LIMIT),
-    )
-    .map_err(err)?;
+    let pdf = crate::request_parse::read(bytes,crate::request_parse::Policy::Compatible16).map_err(err)?;
     for object in pdf.objects.values() {
         let dict = match object {
             Object::Dictionary(d) => Some(d),
@@ -957,6 +953,30 @@ fn can_substitute(run: &RunSnapshot, occurrence: &Occurrence) -> bool {
         || run.proof.as_ref().is_some_and(|proof| !proof.single_byte())
 }
 impl WorkerRuntime {
+    pub(in crate::engine) fn form_source_empty_page(&self,source_id:&str,page_index:usize)->EngineResult<bool> {
+        let source=self.editing_document(source_id)?;
+        // An existing full admission keeps its original cheap per-page path.
+        if source.form_admission.succeeded(true) {return Ok(false);}
+        source.form_admission.check_empty(page_index,|| {
+            let bytes=source.bytes()?;
+            if !crate::form_graph::proves_form_free_page(&bytes,page_index,source.document.page_count() as usize).unwrap_or(false) {
+                return Ok(false);
+            }
+            if let Some(reason)=self.source_text_edit_restriction(source_id)? {return Err(invalid(&reason));}
+            source_admission(&bytes,true)?;
+            // Avoid per-page whole-source parsing during wider navigation.
+            // Success alone sets the original full slot; failure never grants
+            // authority, nor prevents this independently proved empty result.
+            if source.form_admission.should_promote_empty(page_index) {
+                match self.form_source_admission(source_id,true) {
+                    Ok(())|Err(EngineError::InvalidRequest(_))=>{},
+                    Err(error)=>return Err(error),
+                }
+            }
+            Ok(true)
+        })
+    }
+
     pub(in crate::engine) fn form_source_admission(&self,source_id:&str,annotations:bool)->EngineResult<()> {
         // Recheck policy even on a hit. Both predicates below depend only on
         // this document's immutable bytes and the selected annotation mode.

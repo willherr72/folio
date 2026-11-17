@@ -23,10 +23,13 @@ impl PdfEngine {
 
 impl WorkerRuntime {
     pub(super) fn list_complete_form_text_runs(&mut self,source:&str,page:usize)->EngineResult<FormTextRuns>{
-        let result=self.form_source_admission(source,true).and_then(|()| {
+        let _reuse=crate::request_parse::Scope::enter();
+        let result=(|| {
+            if self.form_source_empty_page(source,page)? {return Ok(FormTextRuns{runs:vec![],reason:None});}
+            self.form_source_admission(source,true)?;
             if !self.text_page_has_form_objects(source,page)? {return Ok(FormTextRuns{runs:vec![],reason:None});}
             self.with_text_projection(source,page,|rt,id|rt.list_transaction_form_text_runs(id,0,true))
-        });
+        })();
         match result {Err(EngineError::InvalidRequest(reason))=>Ok(FormTextRuns{runs:vec![],reason:Some(reason)}),other=>other}
     }
     pub(super) fn replace_complete_form_text_occurrence(&mut self,source:&str,occurrences:&[usize],selected:usize,path:&[usize],expected:&str,replacement:&str,font:Option<&str>)->EngineResult<PageContentReplacement>{

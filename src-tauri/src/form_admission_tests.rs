@@ -116,3 +116,82 @@ fn form_admission_graph_refusals_are_not_cached() {
         assert_eq!(cache.check(true, || Err("uncached")), Err("uncached"));
     }
 }
+
+fn empty_page_beside_inline_form_page(tagged:bool)->Vec<u8> {
+    let mut pdf=Document::load_mem(&fixture(false,tagged,false)).unwrap();
+    let pages=pdf.get_pages();
+    let empty=pdf.add_object(Stream::new(dictionary!{},b"q Q".to_vec()));
+    pdf.get_dictionary_mut(pages[&1]).unwrap().set("Contents",empty);
+    // A valid, tiny inline image is safe to open, but remains outside the form
+    // editor's admitted syntax. Do not open the cyclic-form corruption fixtures.
+    let image=pdf.add_object(Stream::new(dictionary!{},b"q BI /W 1 /H 1 /CS /RGB /BPC 8 ID \xff\x00\x00 EI Q /F Do".to_vec()));
+    pdf.get_dictionary_mut(pages[&2]).unwrap().set("Contents",image);
+    crate::pdf_output::save(&mut pdf).unwrap()
+}
+
+#[test]
+fn empty_form_discovery_does_not_expand_unrelated_page_content_or_authorize_forms() {
+    let mut rt=runtime();
+    let source=rt.register_generated_document(empty_page_beside_inline_form_page(false),"Empty-selected.pdf").unwrap();
+    let before=rt.documents.len();
+    for _ in 0..2 {
+        let empty=rt.list_complete_form_text_runs(&source.id,0).unwrap();
+        assert!(empty.runs.is_empty());
+        assert!(empty.reason.is_none(),"An empty selected page must not expand an unrelated page: {:?}",empty.reason);
+        assert!(!is_cached(&rt,&source.id,true),"Empty discovery must not authorize later form operations");
+        let form=rt.list_complete_form_text_runs(&source.id,1).unwrap();
+        assert!(form.runs.is_empty());
+        assert!(form.reason.as_deref().is_some_and(|reason|reason.contains("inline image")),"{:?}",form.reason);
+    }
+    assert_eq!(rt.documents.len(),before);
+    let outside=rt.list_complete_form_text_runs(&source.id,99);
+    assert!(outside.is_err()||outside.unwrap().reason.is_some());
+    rt.documents.get_mut(&source.id).unwrap().for_printing=true;
+    assert!(matches!(rt.list_complete_form_text_runs(&source.id,0),Err(EngineError::PermissionDenied(_))));
+    rt.documents.get_mut(&source.id).unwrap().for_printing=false;
+    let bytes=rt.document(&source.id).unwrap().bytes().unwrap();
+    let change:crate::protection::ProtectionChange=serde_json::from_value(serde_json::json!({"mode":"passwords","userPassword":"test-reader","ownerPassword":"test-owner","permissions":{"print":true,"printHighQuality":true,"copyContent":true,"editContent":false,"annotate":false,"fillForms":false,"assemble":true}})).unwrap();
+    let encrypted=change.apply(&bytes).unwrap();let unlocked=crate::protection::unlock_pdf(&encrypted,Some("test-reader")).unwrap();
+    rt.documents.get_mut(&source.id).unwrap().policy=Some(SourcePolicy::new(unlocked.protection.unwrap(),&source.pages,&Ok(vec![])));
+    assert!(matches!(rt.list_complete_form_text_runs(&source.id,0),Err(EngineError::PermissionDenied(_))));
+    drop(bytes);rt.discard_unpublished_source(&source.id);
+    let closed=rt.list_complete_form_text_runs(&source.id,0);
+    assert!(closed.is_err()||closed.unwrap().reason.is_some());
+}
+
+#[test]
+fn empty_form_discovery_keeps_global_source_policy() {
+    let mut rt=runtime();
+    let source=rt.register_generated_document(empty_page_beside_inline_form_page(true),"Tagged-empty.pdf").unwrap();
+    let result=rt.list_complete_form_text_runs(&source.id,0).unwrap();
+    assert!(result.runs.is_empty());
+    assert!(result.reason.is_some());
+    assert!(!is_cached(&rt,&source.id,true));
+}
+
+#[test]
+fn empty_form_discovery_promotes_wide_clean_sources_only_after_full_validation() {
+    let mut rt=runtime();
+    for unsafe_other_page in [false,true] {
+        let mut pdf=Document::load_mem(&empty_page_beside_inline_form_page(false)).unwrap();
+        let order=pdf.get_pages();let template=pdf.get_dictionary(order[&1]).unwrap().clone();
+        let pages=template.get(b"Parent").unwrap().as_reference().unwrap();
+        if !unsafe_other_page {pdf.get_dictionary_mut(order[&2]).unwrap().set("Contents",template.get(b"Contents").unwrap().clone());}
+        let mut kids=pdf.get_dictionary(pages).unwrap().get(b"Kids").unwrap().as_array().unwrap().clone();
+        for _ in 0..2 {kids.push(Object::Reference(pdf.add_object(template.clone())));}
+        let tree=pdf.get_dictionary_mut(pages).unwrap();tree.set("Kids",kids);tree.set("Count",4);
+        let source=rt.register_generated_document(crate::pdf_output::save(&mut pdf).unwrap(),"Spread.pdf").unwrap();
+        for page in [0,2] {
+            for _ in 0..2 {let found=rt.list_complete_form_text_runs(&source.id,page).unwrap();assert!(found.runs.is_empty()&&found.reason.is_none());}
+            assert!(!is_cached(&rt,&source.id,true),"Two selected-page proofs are not full admission");
+        }
+        let third=rt.list_complete_form_text_runs(&source.id,3).unwrap();
+        assert!(third.runs.is_empty()&&third.reason.is_none());
+        assert_eq!(is_cached(&rt,&source.id,true),!unsafe_other_page,"Spreading discovery must amortize a clean source, without treating unrelated unsafe content as admitted");
+        if unsafe_other_page {
+            let real_form=rt.list_complete_form_text_runs(&source.id,1).unwrap();
+            assert!(real_form.runs.is_empty()&&real_form.reason.as_deref().is_some_and(|r|r.contains("inline image")));
+            assert!(!is_cached(&rt,&source.id,true));
+        }
+    }
+}

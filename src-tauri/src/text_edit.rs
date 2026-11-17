@@ -769,7 +769,7 @@ fn preflight_with_context(bytes: &[u8], proofs: &FontProofs, substitution: bool,
 }
 
 impl WorkerRuntime {
-    fn source_text_edit_restriction(&self, source_id: &str) -> EngineResult<Option<String>> {
+    pub(super) fn source_text_edit_restriction(&self, source_id: &str) -> EngineResult<Option<String>> {
         let _phase=crate::native_phase!("source.restriction");
         let source = self.editing_document(source_id)?;
         let bytes = if source.text_edit_restriction.get().is_none() { Some(source.bytes()?) } else { None };

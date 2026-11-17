@@ -76,6 +76,15 @@ fn repeated_selection_and_seven_edits_keep_exact_discovery() {
                 "firstDiscoverySha256":hash(&serde_json::to_vec(&cold_snapshot).unwrap()),
                 "repeatedDiscoverySha256":hash(&serde_json::to_vec(&warm_snapshot).unwrap())}));
         }
+        // All-page discovery on the original immutable source must not grow
+        // into one whole-document parse per newly visited empty page.
+        let wide_started=Instant::now();let mut wide_pages=vec![];
+        for page in 0..pages {
+            let start=Instant::now();let nested=engine.list_occurrence_form_text_runs(&held[0],page).unwrap();
+            assert!(nested.runs.is_empty()&&nested.reason.is_none());
+            wide_pages.push(json!({"page":page,"nestedNs":start.elapsed().as_nanos()}));
+        }
+        let wide=json!({"elapsedNs":wide_started.elapsed().as_nanos(),"pages":wide_pages});
         let bytes = engine.source_bytes(&document.id).unwrap();
         std::fs::write(output.join(format!("{name}.pdf")), &bytes).unwrap();
         assert_eq!(held.len(), 8);
@@ -86,7 +95,7 @@ fn repeated_selection_and_seven_edits_keep_exact_discovery() {
         assert_eq!(hash(&std::fs::read(&input).unwrap()), expected_hash);
         std::fs::write(output.join(format!("{name}.json")), serde_json::to_vec_pretty(&json!({
             "source":input,"sourceSha256":expected_hash,"outputSha256":hash(&bytes),"pageCount":pages,
-            "cycles":7,"retainedSources":8,"closedAllSources":true,"rows":rows,
+            "cycles":7,"retainedSources":8,"closedAllSources":true,"rows":rows,"wideDiscovery":wide,
             "scope":"optimized public PdfEngine, persistent worker, first and repeated discovery on each immutable version; not GUI/Save or pure worker CPU time"
         })).unwrap()).unwrap();
     }
