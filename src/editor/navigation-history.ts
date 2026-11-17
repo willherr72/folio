@@ -3,7 +3,7 @@ import type {Point} from './geometry';
 /** A PDF-space point at the viewport center; stable across page reordering. */
 export interface ReadingLocation {pageId:string;zoom:number;point?:Point}
 export interface NavigationHistory {back:ReadingLocation[];forward:ReadingLocation[]}
-export interface NavigationRequest {pageId:string;revision:number;rect?:{x:number;y:number;width:number;height:number};point?:Point;origin?:ReadingLocation}
+export interface NavigationRequest {pageId:string;revision:number;rect?:{x:number;y:number;width:number;height:number};point?:Point;origin?:ReadingLocation;focusPage?:boolean}
 export type NavigationDirection='back'|'forward';
 const LIMIT=100;
 export function emptyNavigationHistory():NavigationHistory{return {back:[],forward:[]};}

@@ -24,6 +24,7 @@ import {drainImageAcquisitions,flushImageReleases} from "./editor/image-resource
 import {moveImage,imageBounds} from "./editor/image-geometry";
 import {discardOpenedDocument} from "./editor/discard-opened-document";
 import {canTravelNavigation,recordNavigation,travelNavigation,type NavigationDirection,type NavigationRequest,type ReadingLocation} from './editor/navigation-history';
+import {resolvePageLink,type LinkOwner} from './editor/page-links';
 import {PasswordDialog} from "./components/PasswordDialog";
 import {usePasswordWorkflow} from "./editor/usePasswordWorkflow";
 import {commitOwnerUnlock,pageAllows,canArrangePages,canFlattenPages,toolAllowed,allowsWorkspaceEdit,describeRestrictions} from "./editor/protection";
@@ -296,6 +297,22 @@ export function App({ initialDemo = new URLSearchParams(location.search).get("de
         navigationRequest:{pageId,rect,revision:(tab.navigationRequest?.revision??0)+1,...(origin?{origin}:{})}};
     }));
   },[captureReadingLocation,workspace.activeId]);
+  const followPageLink=useCallback((owner:LinkOwner,link:import('./editor/types').PageLink)=>{
+    const expected=workspace.activeId,live=workspaceCurrent.current;
+    if(blocked||live.activeId!==expected)return;
+    const session=live.tabs.find(tab=>tab.id===expected),page=session?.history.present.pages.find(page=>page.id===owner.id);
+    if(!session||!page||page.sourceId!==owner.sourceId||page.pageIndex!==owner.pageIndex)return;
+    const origin=captureReadingLocation(),target=resolvePageLink(session.history.present.pages,owner,link,origin);
+    if(!target){setNotice('The link destination is no longer in this document.');return;}
+    setWorkspace(value=>{
+      if(value.activeId!==expected)return value;
+      return updateSession(value,expected,tab=>{
+        const destination=resolvePageLink(tab.history.present.pages,owner,link,origin);if(!destination)return tab;
+        return {...tab,history:{...tab.history,present:{...tab.history.present,selectedPageId:destination.pageId,selectedOverlayId:null}},
+          navigationRequest:{...destination,focusPage:true,revision:(tab.navigationRequest?.revision??0)+1,...(origin?{origin}:{})}};
+      });
+    });
+  },[workspace.activeId,blocked,captureReadingLocation]);
   const completeNavigation=useCallback((request:NavigationRequest,destination:ReadingLocation|null)=>{
     if(!request.origin||!destination)return;
     setWorkspace(value=>updateSession(value,workspace.activeId,tab=>{
@@ -307,6 +324,7 @@ export function App({ initialDemo = new URLSearchParams(location.search).get("de
   const travelReading=useCallback((direction:NavigationDirection)=>{
     if(readingBlocked)return;
     const origin=captureReadingLocation();if(!origin)return;
+    const focusPage=!!document.activeElement?.closest('.document-viewport');
     const live=workspaceCurrent.current.tabs.find(tab=>tab.id===workspace.activeId);
     if(!live||!travelNavigation(live.navigationHistory,origin,direction,live.history.present.pages.map(page=>page.id)))return;
     updateSearch({open:false});if(!imageReplacement&&!textParagraph)setTool('select');setPendingSignature(null);
@@ -315,7 +333,7 @@ export function App({ initialDemo = new URLSearchParams(location.search).get("de
       if(!result)return tab;
       return {...tab,navigationHistory:result.history,zoom:result.target.zoom,
         history:{...tab.history,present:{...tab.history.present,selectedPageId:result.target.pageId,selectedOverlayId:null}},
-        navigationRequest:{pageId:result.target.pageId,point:result.target.point,revision:(tab.navigationRequest?.revision??0)+1}};
+        navigationRequest:{pageId:result.target.pageId,point:result.target.point,focusPage,revision:(tab.navigationRequest?.revision??0)+1}};
     }));
   },[textParagraph,imageReplacement,readingBlocked,captureReadingLocation,updateSearch,workspace.activeId]);
   useEffect(()=>{if(tool==="image"&&!imagePlacement.pending&&!imagePlacement.importing)setTool("select");},[tool,imagePlacement.pending,imagePlacement.importing]);
@@ -1199,7 +1217,7 @@ export function App({ initialDemo = new URLSearchParams(location.search).get("de
     })));
     setFontPicker(null);
   };
-  const renderImageViewport=(canvas?:CanvasImageView,paragraph?:CanvasParagraphView)=>current&&activeTab?<DocumentViewport canvasParagraph={paragraph?{...paragraph,enabled:paragraph.enabled&&!readingBlocked}:undefined} canvasImage={canvas?{...canvas,enabled:canvas.enabled&&!readingBlocked}:undefined} nativeNotes={nativeReview.notes} onOpenNativeComment={openNativeComment} onMoveNativeComment={moveNativeComment} key={activeTab!.id} captureViewRef={captureViewRef} onNavigationComplete={completeNavigation} initialScrollPosition={scrollPositions.current.get(activeTab!.id)} onScrollPositionChange={position => { scrollPositions.current.set(activeTab!.id, position); recovery.schedule(); }} adapter={adapter} pages={current.pages} selectedPageId={selectedPage?.id ?? null} selectedOverlayId={current.selectedOverlayId}
+  const renderImageViewport=(canvas?:CanvasImageView,paragraph?:CanvasParagraphView)=>current&&activeTab?<DocumentViewport onFollowPageLink={followPageLink} canvasParagraph={paragraph?{...paragraph,enabled:paragraph.enabled&&!readingBlocked}:undefined} canvasImage={canvas?{...canvas,enabled:canvas.enabled&&!readingBlocked}:undefined} nativeNotes={nativeReview.notes} onOpenNativeComment={openNativeComment} onMoveNativeComment={moveNativeComment} key={activeTab!.id} captureViewRef={captureViewRef} onNavigationComplete={completeNavigation} initialScrollPosition={scrollPositions.current.get(activeTab!.id)} onScrollPositionChange={position => { scrollPositions.current.set(activeTab!.id, position); recovery.schedule(); }} adapter={adapter} pages={current.pages} selectedPageId={selectedPage?.id ?? null} selectedOverlayId={current.selectedOverlayId}
           zoom={zoom} onZoomChange={setZoom} viewMode={preferences.viewMode} tool={formFill?"form":tool} penColor={preferences.penColor} penWidth={preferences.penWidth}
           imageAspectLocked={imageAspectLocked} onTransformPageImage={transformImage}
           pendingImagePlacement={imagePlacement.pending} onMoveImage={imagePlacement.move} onPlaceImage={imagePlacement.place}

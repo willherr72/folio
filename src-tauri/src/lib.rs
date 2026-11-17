@@ -194,6 +194,7 @@ pub use bookmarks::{DocumentBookmark,PdfValue};
 pub use fonts::{FontAsset, FontInfo, FontRegistry, InstalledFont};
 
 pub use engine::native_comments::{NativeComment,EditNativeCommentRequest,DeleteNativeCommentRequest};
+pub use engine::reader_link_inspection::{PageLinks,PageLink,LinkTarget,LinkPoint};
 pub use engine::{EngineError, EngineResult, PdfEngine};
 pub use engine::text_batch::TextBatchEdit;
 pub use engine::workspace_text_batch::{WorkspaceTextBatchEdit,WorkspaceTextBatchResult,WorkspaceSourceReplacement};

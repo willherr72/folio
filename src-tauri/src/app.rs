@@ -38,6 +38,10 @@ async fn list_native_comments(engine:State<'_,PdfEngine>,source_id:String)->Resu
     let engine=engine.inner().clone();on_worker(move||engine.list_native_comments(&source_id)).await
 }
 #[tauri::command]
+async fn list_page_links(engine:State<'_,PdfEngine>,source_id:String,page_index:usize)->Result<crate::PageLinks,String>{
+    let engine=engine.inner().clone();on_worker(move||engine.list_page_links(&source_id,page_index)).await
+}
+#[tauri::command]
 async fn delete_native_comment(engine:State<'_,PdfEngine>,source_id:String,request:crate::DeleteNativeCommentRequest)->Result<DocumentInfo,String> {
     let engine=engine.inner().clone();on_worker(move||engine.delete_native_comment(&source_id,request)).await
 }
@@ -777,6 +781,7 @@ pub fn run(context: tauri::Context<tauri::Wry>) {
             preview_text_paragraph_occurrence,
             replace_text_occurrence,
             list_native_comments,
+            list_page_links,
             edit_native_comment,
             delete_native_comment,
             list_form_fields,

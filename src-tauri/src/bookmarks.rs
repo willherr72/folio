@@ -10,6 +10,9 @@ use std::{
 #[path = "link_navigation.rs"]
 pub(crate) mod links;
 
+#[path = "reader_links.rs"]
+pub(crate) mod reader_links;
+
 pub const MAX_BOOKMARKS: usize = 4000;
 const MAX_BYTES: usize = 4 * 1024 * 1024;
 const MAX_VALUES: usize = 100_000;

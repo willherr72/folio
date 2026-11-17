@@ -10,6 +10,7 @@ import type { SearchMatch } from "../editor/search";
 import { PageView } from "./PageView";
 
 export interface DocumentViewportProps {
+  onFollowPageLink?(owner:import('../editor/page-links').LinkOwner,link:import('../editor/types').PageLink):void;
   canvasImage?:CanvasImageView;
   canvasParagraph?:CanvasParagraphView;
   formSelection?:{pageId:string;annotationIndex?:number};
@@ -60,6 +61,14 @@ export interface DocumentViewportProps {
 interface ZoomAnchor { pageId: string; x: number; y: number; clientX: number; clientY: number }
 
 export function DocumentViewport(props: DocumentViewportProps) {
+  const linkPageNumbers=useMemo(()=>{
+    const byId=new Map<string,number>(),bySource=new Map<string,Map<number,number>>();
+    props.pages.forEach((page,index)=>{
+      byId.set(page.id,index+1);let source=bySource.get(page.sourceId);
+      if(!source){source=new Map();bySource.set(page.sourceId,source);}
+      if(!source.has(page.pageIndex))source.set(page.pageIndex,index+1);
+    });return{byId,bySource};
+  },[props.pages]);
   const searchByPage = useMemo(() => {
     const grouped = new Map<string, SearchMatch[]>();
     for (const match of props.searchMatches ?? []) {
@@ -196,6 +205,7 @@ export function DocumentViewport(props: DocumentViewportProps) {
     } else host.scrollTop += rect.top - viewport.top - 38;
     navigationPosition.current = targetId ? {pageId:targetId,top:host.scrollTop,left:host.scrollLeft} : null;
     measure();
+    if(request?.focusPage&&!modeChanged)target.focus({preventScroll:true});
     if(request&&!modeChanged)props.onNavigationComplete?.(request,captureView());
   }, [props.navigationRequest, props.selectedPageId, props.pages, props.viewMode, props.zoom, measure, captureView]);
 
@@ -246,10 +256,11 @@ export function DocumentViewport(props: DocumentViewportProps) {
         const dimensions = pageVisibleRect(page);
         const pageNumber = props.pages.indexOf(page) + 1;
         const mounted = props.canvasImage?.pageId===page.id || props.canvasParagraph?.pageId===page.id || nearby.has(page.id) || activePage === page.id || props.viewMode === "single";
-        return <div key={page.id} className="document-page" data-page-id={page.id} aria-label={`Page ${pageNumber} container`}
+        return <div key={page.id} className="document-page" data-page-id={page.id} aria-label={`Page ${pageNumber} container`} tabIndex={-1}
           ref={(element) => { if (element) slots.current.set(page.id, element); else slots.current.delete(page.id); }}
           style={{ display:props.viewMode==="single"&&page.id!==(props.selectedPageId??props.pages[0]?.id)?"none":undefined, width: dimensions.width * props.zoom / 100, height: dimensions.height * props.zoom / 100 }}>
           {mounted ? <PageView canvasParagraph={props.canvasParagraph?.pageId===page.id?props.canvasParagraph:undefined} paragraphEditingActive={!!props.canvasParagraph} canvasImage={props.canvasImage?.pageId===page.id?props.canvasImage:undefined} imageEditingActive={!!props.canvasImage} adapter={props.adapter} page={page} pageNumber={pageNumber} zoom={props.zoom} tool={props.tool}
+            onFollowPageLink={props.onFollowPageLink} linkDestinationPageNumber={link=>link.target.pageIndex===page.pageIndex?linkPageNumbers.byId.get(page.id)??null:linkPageNumbers.bySource.get(page.sourceId)?.get(link.target.pageIndex)??null}
             formSelectedAnnotationIndex={props.formSelection?.pageId===page.id?props.formSelection.annotationIndex:undefined} formDirty={props.formDirty} onFormAnchor={props.onFormAnchor} onSelectPageFormField={field=>props.onSelectFormField?.(page,field)}
             nativeComments={props.nativeNotes?.get(page.sourceId)} onOpenPageComment={note=>props.onOpenNativeComment?.(page.id,note)} onMovePageComment={props.onMoveNativeComment?(note,position)=>props.onMoveNativeComment!(page,note,position):undefined}
             searchMatches={searchByPage.get(page.id)} activeSearchMatchId={props.activeSearchMatchId}

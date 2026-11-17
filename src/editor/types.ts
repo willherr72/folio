@@ -3,6 +3,9 @@ export interface ImagePoint {x:number;y:number}
 export interface ImageCrop {left:number;top:number;right:number;bottom:number}
 export interface ExistingImage {objectPath:number[];selectionId:string;corners:[ImagePoint,ImagePoint,ImagePoint,ImagePoint];bounds:AnnotationRect;pixelWidth:number;pixelHeight:number;crop?:ImageCrop}
 export interface ExistingImages {images:ExistingImage[]}
+export interface PageLinkTarget {pageIndex:number;point?:{x:number|null;y:number|null};rect?:AnnotationRect}
+export interface PageLink {annotationIndex:number;regions:Array<[InkPoint,InkPoint,InkPoint,InkPoint]>;target:PageLinkTarget}
+export interface PageLinks {links:PageLink[];unsupportedCount:number;hiddenCount:number}
 export type ImageFitMode="fit"|"fill"|"stretch";
 export interface ImageTransform {deltaX:number;deltaY:number;scaleX:number;scaleY:number;rotationDegrees:number}
 export type ExistingImageEdit={kind:"transform";transform:ImageTransform}|{kind:"adjust";transform:ImageTransform;crop:ImageCrop}|{kind:"remove"};

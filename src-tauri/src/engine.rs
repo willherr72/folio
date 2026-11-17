@@ -101,6 +101,9 @@ mod form_paragraph;
 mod existing_image_edit;
 #[path = "native_comments.rs"]
 pub(crate) mod native_comments;
+
+#[path = "reader_link_inspection.rs"]
+pub(crate) mod reader_link_inspection;
 #[path = "page_search.rs"]
 mod page_search;
 #[path = "search_matching.rs"]
@@ -805,6 +808,7 @@ enum WorkerRequest {
     CancelOpen {challenge_id:String,reply:mpsc::Sender<EngineResult<()>>},
     UnlockSources {source_ids:Vec<String>,password:crate::private_storage::Sensitive,reply:mpsc::Sender<EngineResult<Vec<SourceReplacement>>>},
     ListNativeComments {source_id:String,reply:mpsc::Sender<EngineResult<Vec<crate::NativeComment>>>},
+    ListPageLinks {source_id:String,page_index:usize,reply:mpsc::Sender<EngineResult<crate::PageLinks>>},
     DeleteNativeComment {source_id:String,request:crate::DeleteNativeCommentRequest,reply:mpsc::Sender<EngineResult<DocumentInfo>>},
     EditNativeComment {source_id:String,request:crate::EditNativeCommentRequest,reply:mpsc::Sender<EngineResult<DocumentInfo>>},
     ListFormFields {source_id:String,page_index:usize,reply:mpsc::Sender<EngineResult<Vec<crate::FormField>>>},
@@ -1208,6 +1212,7 @@ impl WorkerRuntime {
                     }
                 }
                 WorkerRequest::ListNativeComments{source_id,reply}=>{let _=reply.send(self.list_native_comments(&source_id));},
+                WorkerRequest::ListPageLinks{source_id,page_index,reply}=>{let _=reply.send(self.list_page_links(&source_id,page_index));},
                 WorkerRequest::DeleteNativeComment{source_id,request,reply}=>{
                     let result=self.delete_native_comment(&source_id,&request);self.reply_document(reply,result);
                 },

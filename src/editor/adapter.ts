@@ -18,6 +18,7 @@ export interface FolioAdapter extends Partial<TextRemovalAdapter>,Partial<Conten
   mapFormParagraphDraft?(sourceId:string,pageIndex:number,objectPath:number[],objectIndices:number[],expectedParagraphText:string,anchorIndex:number,expectedSourceText:string):Promise<import('./paragraph-draft').ParagraphDraftMapping>;
   inspectDocumentProperties?(sourceId:string):Promise<import('./document-properties').DocumentProperties>;
   listExistingImages?(sourceId:string,pageIndex:number):Promise<ExistingImages>;
+  listPageLinks?(sourceId:string,pageIndex:number):Promise<import('./types').PageLinks>;
   previewImageEditOccurrence?(sourceId:string,occurrences:number[],selectedOccurrence:number,objectPath:number[],selectionId:string,edit:ExistingImageEdit):Promise<PageContentReplacement>;
   previewImageReplacementOccurrence?(sourceId:string,occurrences:number[],selectedOccurrence:number,objectPath:number[],selectionId:string,assetId:string,fitMode:ImageFitMode):Promise<PageContentReplacement>;
   listFormParagraphRuns?(sourceId:string,pageIndex:number,objectPath:number[],expectedText:string):Promise<FormParagraphRuns>;
@@ -104,6 +105,7 @@ export const nativeAdapter: FolioAdapter = {
   ...nativeWorkspaceReplacementAdapter,
   startPdfSave,
   listExistingImages:(sourceId,pageIndex)=>invoke("list_existing_images",{sourceId,pageIndex}),
+  listPageLinks:(sourceId,pageIndex)=>invoke('list_page_links',{sourceId,pageIndex}),
   previewImageReplacementOccurrence:(sourceId,occurrences,selectedOccurrence,objectPath,selectionId,assetId,fitMode)=>invoke("preview_image_replacement_occurrence",{sourceId,occurrences,selectedOccurrence,objectPath,selectionId,assetId,fitMode}),
   previewImageEditOccurrence:(sourceId,occurrences,selectedOccurrence,objectPath,selectionId,edit)=>invoke("preview_image_edit_occurrence",{sourceId,occurrences,selectedOccurrence,objectPath,selectionId,edit}),
   mapParagraphDraft:(sourceId,pageIndex,objectIndices,expectedParagraphText,anchorIndex,expectedSourceText,kind)=>invoke("map_paragraph_draft",{sourceId,pageIndex,objectIndices,expectedParagraphText,anchorIndex,expectedSourceText,kind}),

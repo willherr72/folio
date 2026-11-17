@@ -5,6 +5,7 @@ its integration-time snapshot; this guide does not alter those frozen bytes.
 
 | Build | Current state | Evidence |
 | --- | --- | --- |
+| Internal-link source candidate | Verified normal GUI/CLI and corrected Windows workflow; separate from portable packages | [Scope](internal-links.md), [completion](../artifacts/internal-link-navigation-20261116/component-completion.json), [GUI](../artifacts/internal-link-navigation-20261116/normal-build-2/candidate/Folio.exe) |
 | 0.56.0-dev.1 portable | Reviewed separate development portable; full finite history/memory/fidelity passed | [Completion](../artifacts/portable-056-20261116/completion.json), [checkpoint](../artifacts/portable-056-20261116/sealed/checkpoint.json), [ZIP](../artifacts/Folio-v0.56.0-dev.1-windows-x64.zip) |
 | Compact reading source candidate | Reviewed separate normal GUI; finite full-history memory/fidelity workload passed | [Completion](../artifacts/compact-reading-data-20261115/completion.json), [review](../artifacts/compact-reading-data-20261115/review/review.md), [GUI](../artifacts/compact-reading-data-20261115/build-2/candidate/Folio.exe) |
 | 0.50.0-dev.1 | Qualified local portable selected by Launch Folio.cmd | [Selected checkpoint](../artifacts/portable-050-20261113/sealed/checkpoint.json) and [launcher manifest](../artifacts/folio-launch-target.json) |
@@ -193,3 +194,15 @@ Compact reading source milestone — 2026-11-16: inactive uncropped pages receiv
 
 Reviewed Folio 0.56 development integration - 2026-11-16: compact reading and commit-ready Copy passed 23 actual extracted editing/automation/forms/OCR/page/composition stages plus eight alias calls. Original full105-edit/100Undo/100Redo/save/reopen workload passed all300glyph pages/600RGB comparisons/eightcorruptioncontrols. Lifetime job commitment1010.6796875MiB<unchanged1024MiB, original8GiBoperationalcap, finaljobempty; finite host commitment, not leak/resident/physical8GB acceptance. Freshfrontend1805/252; native3073/32 retains opt0library reuse and pre-version optimized integration/bin/doc qualifications. Solefreshreview approves developmentmerge, one width-QA validation minor deferred. Targeted Git attributes preserve all288pinned members on Windows checkout. [Completion and dispositions](../artifacts/portable-056-20261116/completion.json). Selected0.50/olderpackages/workspace preserved; broad goal active.
 
+
+Internal-link source candidate — 2026-11-16: internal destinations follow the
+current page arrangement, including duplicate self-links, crop/rotation and
+Back/Forward. Navigation adds no editing Undo action. The normal optimized
+GUI/CLI and actual Windows workflow passed, including highlighted-link selection.
+Independent checks verified four saved PDFs, 14 pages and 38 links, with eight
+actual PDF corruption controls. The sole final review's two Important findings
+were reproduced, corrected and verified: 1,839 frontend tests in 258 files,
+1,788 complete library correctness passes (11 ignored; Folio opt0 with release
+dependencies), and 173 ordinary optimized integration passes (one ignored).
+One malformed-namespace recovery minor is deferred. [Workflow and limits](internal-links.md).
+Selected launcher and portable packages are unchanged.

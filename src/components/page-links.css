@@ -1,0 +1,3 @@
+.page-link { outline: none; }
+.page-link:focus-visible .page-link-region { stroke: #1767a8; stroke-width: 2px; fill: rgb(23 103 168 / 8%); }
+.page-link-hover .pdf-text-layer { cursor: pointer; }

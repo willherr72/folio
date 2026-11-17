@@ -28,6 +28,9 @@ import {pageImageCache} from "../editor/page-image-cache";
 import {CanvasFormLayer} from "./CanvasFormLayer";
 
 import { PdfTextLayer, clearPageTextCache } from "./PdfTextLayer";
+import {usePageLinks} from '../editor/use-page-links';
+import {hitPageLink,primaryLinkActivation,type LinkOwner} from '../editor/page-links';
+import {PageLinkLayer} from './PageLinkLayer';
 
 export function clearRenderCache(sourceIds: string[]) {
   clearExistingTextCache(sourceIds);
@@ -86,6 +89,8 @@ function bounds(overlay: Overlay) {
 }
 
 interface PageViewProps {
+  onFollowPageLink?(owner:LinkOwner,link:import('../editor/types').PageLink):void;
+  linkDestinationPageNumber?(link:import('../editor/types').PageLink):number|null;
   canvasImage?:CanvasImageView;
   canvasParagraph?:CanvasParagraphView;
   paragraphEditingActive?:boolean;
@@ -171,12 +176,49 @@ export function PageView(props: PageViewProps) {
   // The raster keeps the full source frame; the SVG viewBox performs cropping.
   const composed=useComposedPage(adapter,{...page,crop:undefined,overlays:composedOverlays},pixelWidth,composite&&!props.canvasImage&&!props.canvasParagraph,nativeRotation);
   const rendered=props.canvasParagraph?.raster??props.canvasImage?.raster??(composite?composed:original);
+  const linksAllowed=requestedTool==='select'&&tool==='select'&&!!props.onFollowPageLink&&!!props.linkDestinationPageNumber&&!props.interactionDisabled&&!props.formDirty&&!props.paragraphEditingActive&&!props.imageEditingActive&&!pendingSignature;
+  const pageLinks=usePageLinks(adapter,page,linksAllowed);
+  const linksActive=linksAllowed&&!!rendered.url&&!rendered.error;
+  const linkView=useMemo(()=>({}),[page.sourceId,page.pageIndex,page.width,page.height,page.rotation,page.crop?.x,page.crop?.y,page.crop?.width,page.crop?.height]);
+  const linkGesture=useRef<{pointer:number;x:number;y:number;view:object;frame:{left:number;top:number;width:number;height:number};moved:boolean;up:boolean}|null>(null);
+  const [linkHover,setLinkHover]=useState(false);
+  useEffect(()=>{linkGesture.current=null;setLinkHover(false);},[linkView,linksAllowed]);
   useSyncExternalStore(subscribeShapedText, shapedTextRevision);
-  const cursor = pendingSignature || tool === "image" || tool === "draw" || tool === "comment" || tool === "area" ? "crosshair" : tool === "text" || tool === "highlight" ? "text" : "default";
+  const cursor = pendingSignature || tool === "image" || tool === "draw" || tool === "comment" || tool === "area" ? "crosshair" : tool === "text" || tool === "highlight" ? "text" : linkHover&&linksActive?'pointer':"default";
 
-  const originalPoint = (event: React.PointerEvent) => {
+  const originalPoint = (event: Pick<React.PointerEvent,'clientX'|'clientY'>) => {
     const rect = svgRef.current!.getBoundingClientRect();
     return clientPointToPage(event.clientX, event.clientY, rect, page.width, page.height, page.rotation,page.crop);
+  };
+
+  const linkInteractiveTarget=(target:EventTarget|null)=>target instanceof Element&&!!target.closest('[data-overlay],[data-reader-link],button,input,select,textarea,a,[role="button"],[role="textbox"],[contenteditable="true"]');
+  // Noncomposited highlights paint without DOM hit surfaces. They still own
+  // selection at their coordinates, just like the composited overlay buttons.
+  const highlightAt=(point:InkPoint)=>tool==='select'?[...page.overlays].reverse().find(overlay=>overlay.type==='highlight'&&overlay.rects.some(rect=>point.x>=rect.x&&point.x<=rect.x+rect.width&&point.y>=rect.y&&point.y<=rect.y+rect.height)):undefined;
+  const rememberLinkPointer=(event:React.PointerEvent<SVGSVGElement>)=>{
+    linkGesture.current=null;
+    if(!linksActive||event.isPrimary===false||event.defaultPrevented||linkInteractiveTarget(event.target)||!primaryLinkActivation(event,true)||highlightAt(originalPoint(event)))return;
+    const {left,top,width,height}=event.currentTarget.getBoundingClientRect();
+    linkGesture.current={pointer:event.pointerId,x:event.clientX,y:event.clientY,view:linkView,frame:{left,top,width,height},moved:false,up:false};
+  };
+  const trackLinkPointer=(event:React.PointerEvent<SVGSVGElement>)=>{
+    const gesture=linkGesture.current;
+    if(gesture&&gesture.pointer===event.pointerId&&!gesture.up&&Math.hypot(event.clientX-gesture.x,event.clientY-gesture.y)>4)gesture.moved=true;
+    if(!linksActive||event.buttons||linkInteractiveTarget(event.target)||event.altKey||event.ctrlKey||event.metaKey||event.shiftKey||highlightAt(originalPoint(event))){setLinkHover(false);return;}
+    const hit=hitPageLink(pageLinks.links,page,originalPoint(event));setLinkHover(!!hit&&props.linkDestinationPageNumber!(hit)!==null);
+  };
+  const finishLinkPointer=(event:React.PointerEvent<SVGSVGElement>)=>{
+    const gesture=linkGesture.current;if(!gesture)return;
+    if(gesture.pointer!==event.pointerId){linkGesture.current=null;return;}
+    gesture.up=true;if(Math.hypot(event.clientX-gesture.x,event.clientY-gesture.y)>4)gesture.moved=true;
+  };
+  const followPointerLink=(event:React.MouseEvent<SVGSVGElement>)=>{
+    const gesture=linkGesture.current;linkGesture.current=null;
+    if(!linksActive||event.detail===0||event.defaultPrevented||linkInteractiveTarget(event.target)||!gesture||!gesture.up||gesture.moved||gesture.view!==linkView||!primaryLinkActivation(event,event.currentTarget.ownerDocument.getSelection()?.isCollapsed!==false))return;
+    const now=event.currentTarget.getBoundingClientRect();
+    if((['left','top','width','height']as const).some(key=>Math.abs(now[key]-gesture.frame[key])>0.5))return;
+    const point=originalPoint(event);if(highlightAt(point))return;
+    const link=hitPageLink(pageLinks.links,page,point);if(link){event.preventDefault();props.onFollowPageLink!(page,link);}
   };
 
   const releasePointer = (pointer: number) => {
@@ -228,7 +270,8 @@ export function PageView(props: PageViewProps) {
     else if (tool === "text") { event.preventDefault(); props.onAddText(point); }
     else if (tool === "comment") { event.preventDefault(); props.onAddComment?.(point); }
     else {
-      const highlight = tool === "select" ? [...page.overlays].reverse().find(overlay => overlay.type === "highlight" && overlay.rects.some(rect => point.x >= rect.x && point.x <= rect.x + rect.width && point.y >= rect.y && point.y <= rect.y + rect.height)) : undefined;
+      const highlight=highlightAt(point);
+      if(highlight){linkGesture.current=null;setLinkHover(false);}
       props.onSelectOverlay(highlight?.id ?? null);
     }
   };
@@ -294,9 +337,10 @@ export function PageView(props: PageViewProps) {
     props.onMoveOverlay(drag.id, 0, 0, "end");
   };
   return (
-    <div className="page-stage" aria-label={`Page ${pageNumber}`} aria-busy={props.canvasParagraph?props.canvasParagraph.raster.loading:props.canvasImage?props.canvasImage.raster.loading:composite?composed.loading:!original.url&&!original.error} style={{ width: cssWidth }}>
+    <div className={`page-stage${linkHover&&linksActive?' page-link-hover':''}`} aria-label={`Page ${pageNumber}`} aria-busy={props.canvasParagraph?props.canvasParagraph.raster.loading:props.canvasImage?props.canvasImage.raster.loading:composite?composed.loading:!original.url&&!original.error} style={{ width: cssWidth }}>
       <svg ref={svgRef} className="page-canvas" viewBox={`${dimensions.x} ${dimensions.y} ${dimensions.width} ${dimensions.height}`} style={{ cursor }}
-        onPointerLeave={() => setSignaturePoint(null)} onPointerDown={handleBackground} onPointerMove={moveDrag} onPointerUp={(event) => finishPointer(event)} onPointerCancel={(event) => finishPointer(event, true)} onLostPointerCapture={(event) => finishPointer(event, true)}>
+        onPointerDownCapture={rememberLinkPointer} onPointerMoveCapture={trackLinkPointer} onPointerUpCapture={finishLinkPointer} onPointerCancelCapture={()=>{linkGesture.current=null;setLinkHover(false);}} onClick={followPointerLink}
+        onPointerLeave={() => {setSignaturePoint(null);setLinkHover(false);if(linkGesture.current&&!linkGesture.current.up)linkGesture.current.moved=true;}} onPointerDown={handleBackground} onPointerMove={moveDrag} onPointerUp={(event) => finishPointer(event)} onPointerCancel={(event) => finishPointer(event, true)} onLostPointerCapture={(event) => finishPointer(event, true)}>
         <g transform={pageTransform(page.width, page.height, page.rotation) || undefined}>
           {!rendered.url && <rect width={page.width} height={page.height} fill="#fff" />}
           <image key="page-raster" href={rendered.url} width={rasterDimensions.width} height={rasterDimensions.height} transform={rasterTransform} preserveAspectRatio="none" />
@@ -337,6 +381,7 @@ export function PageView(props: PageViewProps) {
           {props.canvasImage&&<ExistingImageEditingControls view={props.canvasImage} page={page} zoom={zoom}/>}
           {tool === "images" && !props.imageEditingActive && <ExistingImageLayer adapter={adapter} page={page} disabled={props.interactionDisabled} onEditImage={image=>{props.onActivate?.();props.onEditImage?.(image);}}/>}
           {tool === "edit" && !props.paragraphEditingActive && <ExistingTextLayer adapter={adapter} page={page} disabled={props.interactionDisabled} onEditText={run => { props.onActivate?.(); props.onEditText?.(run); }} />}
+          {linksActive&&<PageLinkLayer page={page} links={pageLinks.links} destinationPageNumber={props.linkDestinationPageNumber!} onFollow={props.onFollowPageLink!}/>}
         </g>
         {tool==="form"&&<CanvasFormLayer adapter={adapter} page={page} selectedAnnotationIndex={props.formSelectedAnnotationIndex} onAnchor={props.onFormAnchor} disabled={!!props.interactionDisabled||!rendered.url} dirty={!!props.formDirty} onSelect={field=>props.onSelectPageFormField?.(field)}/>}
       </svg>
