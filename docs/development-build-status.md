@@ -5,6 +5,7 @@ its integration-time snapshot; this guide does not alter those frozen bytes.
 
 | Build | Current state | Evidence |
 | --- | --- | --- |
+| 0.58.0-dev.1 integration | Separate development integration of current Find/draft/native-preview work; acceptance is recorded independently of archive documentation | [Scope, current evidence and limits](portable-058-status.md) |
 | Existing-text native preview source candidate | Reviewed; fresh frontend/normal GUI, root/shared-form native preview and independently audited saves passed | [Scope](superpowers/specs/2026-11-17-existing-text-preview-design.md), [evidence and limits](../artifacts/existing-text-preview-20261117/completion.json), [candidate](../artifacts/existing-text-preview-20261117/build-1/candidate/Folio.exe) |
 | Grouped text draft source candidate | Reviewed; fresh frontend/normal GUI and actual grouped editing/save/reopen passed; rounded glyph metrics and deferred receipt-label minor recorded | [Scope](superpowers/specs/2026-11-17-grouped-draft-design.md), [completion and limits](../artifacts/grouped-draft-20261117/completion.json), [candidate](../artifacts/grouped-draft-20261117/build-1/candidate/Folio.exe) |
 | Progressive Find source candidate | Reviewed correction; fresh normal GUI and finite Find/edit/save checks passed | [Scope](superpowers/specs/2026-11-17-search-progress-design.md), [completion](../artifacts/search-progress-20261117/completion.json), [candidate](../artifacts/search-progress-20261117/build-2/candidate/Folio.exe) |

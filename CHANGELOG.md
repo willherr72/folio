@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.58.0-dev.1 — combined development integration (2026-11-17)
+
+- Combine progressive Find, source-bound Edit together draft preservation and
+  optional native existing-text preview in one desktop/CLI/MCP portable.
+- Preview on page shows the actual original/substitute-font edit; matching Apply
+  uses that exact source. Back retains the original grouped-edit draft and caret.
+- Use the expanded prospective application/capability/icon/helper build guard.
+  The earlier 0.57 capture limitation stays attached to that historical build.
+- This is a separate development candidate. Its source, execution profiles,
+  extracted workflows, sustained resource/fidelity acceptance and remaining
+  limits are recorded in the [integration status](docs/portable-058-status.md).
+  Archive documents remain their build-time snapshot; no public-release or
+  commercial-parity claim follows from this version number.
+
 ## Unreleased — native existing-text preview (2026-11-17)
 
 - Preview on page renders the actual original/substitute-font edit before Apply,
