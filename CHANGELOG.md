@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.59.0-dev.1 — development integration candidate (2026-11-17)
+
+- Add bookmark title type-ahead with visible-row cycling, complete-input Unicode
+  matching, focus ownership and modifier/composition guards.
+- Include an archive-local quick-start guide and preserve existing packages and
+  launcher selection. Native/profile and actual extracted acceptance remain
+  separately recorded; the version number does not establish release or parity.
+
 ## 0.58.0-dev.1 — combined development integration (2026-11-17)
 
 - Combine progressive Find, source-bound Edit together draft preservation and

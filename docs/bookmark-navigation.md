@@ -1,7 +1,7 @@
 # Navigate bookmarks by title
 
-The current source candidate adds title type-ahead to the Bookmarks sidebar.
-It is separate from the unchanged 0.58 portable and selected launcher.
+The 0.59 development candidate includes title type-ahead in the Bookmarks sidebar.
+The earlier 0.58 portable and selected launcher remain separate.
 
 Focus a bookmark and type a short title prefix. Focus and selection move to a
 matching visible bookmark; typing does not jump pages or change the PDF. Press
