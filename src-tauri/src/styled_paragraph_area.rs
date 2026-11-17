@@ -110,9 +110,11 @@ impl WorkerRuntime {
   // last row at the source width if that extra vertical space is clear. Do not
   // make a newly wrapped row fit before trying to retain the source line count.
   let mut source_rows=0;let mut last_baseline:Option<f32>=None;
+  let offsets = prepared.inline_offsets();
   for index in &prepared.selection.object_indices{
    if let Some(run)=prepared.before.iter().find(|r|r.index==*index&&!r.text.trim().is_empty()){
-    if last_baseline.is_none_or(|y|(y-run.matrix[5]).abs()>EPSILON){source_rows+=1;last_baseline=Some(run.matrix[5]);}
+    let baseline = run.matrix[5] - offsets.get(index).copied().unwrap_or(0.);
+    if last_baseline.is_none_or(|y|(y-baseline).abs()>EPSILON){source_rows+=1;last_baseline=Some(baseline);}
    }
   }
   if let Some(mut trial)=anchor(original){

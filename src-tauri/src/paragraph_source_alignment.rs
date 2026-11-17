@@ -21,7 +21,7 @@ fn from_rows(rows:&[[f32;3]],tolerance:f32)->Option<Proposal>{
  Some(Proposal{alignment,anchor})
 }
 
-pub(super) fn infer(selected:&[&RunSnapshot],glyphs:&HashMap<usize,Vec<Glyph>>,unit:f32)->Option<Proposal>{
+pub(super) fn infer(selected:&[&RunSnapshot],glyphs:&HashMap<usize,Vec<Glyph>>,unit:f32,baseline:impl Fn(&RunSnapshot)->f32)->Option<Proposal>{
  if !unit.is_finite()||unit<=0.{return None;}
  let mut rows:Vec<[f32;3]>=vec![];let mut smallest_em=f32::INFINITY;
  for run in selected{
@@ -30,8 +30,9 @@ pub(super) fn infer(selected:&[&RunSnapshot],glyphs:&HashMap<usize,Vec<Glyph>>,u
   let [left,right]=alignment_extents(run,glyphs.get(&run.index)?,size)?;
   if !left.is_finite()||!right.is_finite()||right<=left{return None;}
   smallest_em=smallest_em.min(size);
-  if let Some(row)=rows.last_mut().filter(|r|(r[0]-run.matrix[5]).abs()<=EPSILON){row[1]=row[1].min(left);row[2]=row[2].max(right);}
-  else{rows.push([run.matrix[5],left,right]);}
+  let y = baseline(run);
+  if let Some(row)=rows.last_mut().filter(|r|(r[0]-y).abs()<=EPSILON){row[1]=row[1].min(left);row[2]=row[2].max(right);}
+  else{rows.push([y,left,right]);}
  }
  // Allow small producer/ink differences, bounded in physical points. Distinct
  // widths and exactly one matching anchor remain mandatory; no single-line guess.

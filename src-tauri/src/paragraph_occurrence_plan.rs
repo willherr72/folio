@@ -93,6 +93,7 @@ pub(super) fn canonical_runs(
             let b = &styles[other];
             (style.substitute.is_some() || ids[index] == ids[other])
                 && style.size == b.size
+                && style.baseline_offset == b.baseline_offset
                 && style.rgb() == b.rgb()
                 && style.background_id == b.background_id
                 && style.substitute.as_ref().map(|a| &a.info.id)

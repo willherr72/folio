@@ -213,6 +213,102 @@ fn inline_baseline_changes_do_not_silently_truncate_a_mixed_paragraph() {
 }
 
 #[test]
+fn styled_reflow_retains_inline_offsets_after_save_and_reopen() {
+    use folio_engine::{ParagraphAlignment, StyledParagraphLayoutRequest};
+
+    let engine = engine();
+    let temp = tempfile::tempdir().unwrap();
+    for offset in [4.0_f32, -3.0] {
+        let path = temp.path().join(format!("inline-{offset}.pdf"));
+        fixture(&path, &format!(
+            "BT /F1 12 Tf 1 0 0 1 60 400 Tm (x) Tj /F1 8 Tf 1 0 0 1 66 {} Tm (z) Tj /F1 12 Tf 1 0 0 1 71 400 Tm ( value) Tj 1 0 0 1 60 340 Tm (Unchanged line) Tj ET",
+            400. + offset), 0);
+        let original = std::fs::read(&path).unwrap();
+        let source = engine.open_document(&path).unwrap();
+        let runs = engine.list_occurrence_text_runs(&source.id, 0).unwrap().runs;
+        let indices = runs[..3].iter().map(|run| run.object_index).collect::<Vec<_>>();
+        let selection = engine.inspect_occurrence_styled_paragraph(&source.id, 0, &indices).unwrap();
+        assert_eq!(selection.text, "xz value");
+        assert_eq!(selection.styles.len(), 2);
+        for seed in &runs[..3] {
+            let suggested = engine.suggest_occurrence_styled_paragraph(&source.id, 0, seed.object_index, &seed.text).unwrap();
+            assert_eq!(suggested.object_indices, indices);
+        }
+        let mut request = StyledParagraphLayoutRequest {
+            baseline_anchor: selection.baseline_anchor,
+            object_indices: indices,
+            expected_text: selection.text,
+            runs: selection.runs,
+            style_changes: vec![],
+            bounds: selection.bounds,
+            alignment: ParagraphAlignment::Left,
+            line_spacing: 1.2,
+        };
+        request.runs[2].text.push_str(" added");
+        request.bounds.width += 100.;
+        let layout = engine.layout_occurrence_styled_paragraph(&source.id, 0, &request).unwrap();
+        let line = &layout.lines[0];
+        assert_eq!(line.baseline, 400.);
+        assert_eq!(line.runs[1].origin[1], 400. + offset);
+        assert_eq!(line.runs[2].origin[1], 400.);
+        let edited = engine.preview_styled_paragraph_occurrence(&source.id, &[0], 0, &request).unwrap();
+        let saved_path = temp.path().join(format!("saved-{offset}.pdf"));
+        let saved = engine.source_bytes(&edited.document.id).unwrap();
+        std::fs::write(&saved_path, saved.as_ref()).unwrap();
+        let reopened = engine.open_document(&saved_path).unwrap();
+        let saved_runs = engine.list_occurrence_text_runs(&reopened.id, 0).unwrap().runs;
+        let suffix = saved_runs.iter().find(|run| run.text.trim() == "z").unwrap();
+        let selection = engine.suggest_occurrence_styled_paragraph(&reopened.id, 0, suffix.object_index, &suffix.text).unwrap();
+        assert_eq!(selection.text, "xz value added");
+        assert_eq!(selection.runs, request.runs);
+        assert_eq!(selection.baseline_anchor, request.baseline_anchor);
+        assert_eq!(selection.bounds, request.bounds);
+        assert!(saved_runs.iter().any(|run| run.text.trim() == "Unchanged line" && run.bounds == runs[3].bounds));
+        // Translating the claimed anchor and counter-translating every style
+        // keeps every painted origin identical but changes the re-edit anchor.
+        let mut tampered = Document::load_mem(&saved).unwrap();
+        let page = tampered.get_pages()[&1];
+        let dict = tampered.get_dictionary_mut(page).unwrap();
+        let mut hints: serde_json::Value = serde_json::from_slice(dict.get(b"FolioStyledParagraphs").unwrap().as_str().unwrap()).unwrap();
+        let record = &mut hints["paragraphs"][0];
+        record["first_baseline"] = serde_json::json!(401.);
+        for style in record["styles"].as_array_mut().unwrap() {
+            style["baseline_offset"] = serde_json::json!(style["baseline_offset"].as_f64().unwrap_or(0.) - 1.);
+        }
+        dict.set("FolioStyledParagraphs", lopdf::Object::string_literal(serde_json::to_vec(&hints).unwrap()));
+        let altered = temp.path().join(format!("altered-{offset}.pdf"));
+        tampered.save(&altered).unwrap();
+        let altered = engine.open_document(&altered).unwrap();
+        let suggestion = engine.suggest_occurrence_styled_paragraph(&altered.id, 0, suffix.object_index, &suffix.text).unwrap();
+        assert_ne!(suggestion.bounds, request.bounds);
+        assert_eq!(suggestion.baseline_anchor, request.baseline_anchor);
+        assert_eq!(std::fs::read(path).unwrap(), original);
+        for id in [&source.id, &edited.document.id, &reopened.id, &altered.id] { engine.close_document(id).unwrap(); }
+    }
+}
+
+#[test]
+fn styled_inspection_refuses_ambiguous_inline_attachment() {
+    let engine = engine();
+    let temp = tempfile::tempdir().unwrap();
+    for (name, size, x, y, extra) in [
+        ("same-size", 12, 66., 404., ""),
+        ("word-gap", 8, 69., 404., ""),
+        ("separate-label", 5, 66., 406.5, ""),
+        ("competing-row", 8, 66., 404., "/F1 8 Tf 1 0 0 1 52 404 Tm (q) Tj"),
+    ] {
+        let path = temp.path().join(format!("{name}.pdf"));
+        let right = if name == "word-gap" { 74 } else { 71 };
+        fixture(&path, &format!("BT {extra} /F1 12 Tf 1 0 0 1 60 400 Tm (x) Tj /F1 {size} Tf 1 0 0 1 {x} {y} Tm (z) Tj /F1 12 Tf 1 0 0 1 {right} 400 Tm ( ace) Tj ET"), 0);
+        let source = engine.open_document(&path).unwrap();
+        let runs = engine.list_occurrence_text_runs(&source.id, 0).unwrap().runs;
+        let indices = runs[runs.len()-3..].iter().map(|r| r.object_index).collect::<Vec<_>>();
+        assert!(engine.inspect_occurrence_styled_paragraph(&source.id, 0, &indices).is_err(), "{name}");
+        engine.close_document(&source.id).unwrap();
+    }
+}
+
+#[test]
 fn centered_lines_are_one_suggestion_and_mixed_centered_paragraphs_are_refused() {
     let engine = engine();
     let temp = tempfile::tempdir().unwrap();

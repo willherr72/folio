@@ -101,7 +101,7 @@ fn whitespace_run(run: &RunSnapshot) -> bool {
 }
 
 #[derive(Clone)]
-struct BoundStyle { resource_id:lopdf::ObjectId, resource_name:Vec<u8>, run:RunSnapshot, object_indices:Vec<usize>, background_id:Option<usize>, original_rgb:Option<[f32;3]> }
+struct BoundStyle { resource_id:lopdf::ObjectId, resource_name:Vec<u8>, run:RunSnapshot, object_indices:Vec<usize>, background_id:Option<usize>, original_rgb:Option<[f32;3]>, baseline_offset:f32 }
 #[derive(Clone)]
 struct Prepared {
     occurrence_metrics:bool,
@@ -269,6 +269,8 @@ fn prepare_page(
         .collect::<EngineResult<_>>()?;
     let first = selected[0];
     let size = first.font_size * first.matrix[0];
+    let inline = if mixed { paragraph_selection::inline_baselines(&before, unit, Some(indices)) } else { HashMap::new() };
+    let baseline = |run: &RunSnapshot| inline.get(&run.index).copied().unwrap_or(run.matrix[5]);
     let source_values = if selected.iter().any(|run| run.reason.is_some()
         || run.proof.as_ref().is_some_and(|proof| proof.requires_source_operands)) {
         source_text::values_on_page(&pdf, page_id, &before).unwrap_or_default()
@@ -519,13 +521,15 @@ fn prepare_page(
                     return Err(invalid("The paragraph advance exceeds its limit."));
                 }
                 removals.push((op_index, -distance * 1000.0 / raw_size));
+                let baseline_offset = run.matrix[5] - baseline(run);
                 let style_id=styles.iter().position(|style|style.resource_id==identity
+                    && style.baseline_offset==baseline_offset
                     && style.run.font==run.font && style.run.program==run.program && style.run.proof==run.proof
                     && style.run.standard==run.standard
                     && style.run.color==run.color
                     && style.original_rgb==state.original_rgb
                     && (style.run.font_size*style.run.matrix[0]).to_bits()==(run.font_size*run.matrix[0]).to_bits())
-                    .unwrap_or_else(||{styles.push(BoundStyle{resource_id:identity,resource_name:name.clone(),run:run.clone(),object_indices:vec![],background_id:None,original_rgb:state.original_rgb});styles.len()-1});
+                    .unwrap_or_else(||{styles.push(BoundStyle{resource_id:identity,resource_name:name.clone(),run:run.clone(),object_indices:vec![],background_id:None,original_rgb:state.original_rgb,baseline_offset});styles.len()-1});
                 if styles.len()>64{return Err(invalid("Use at most 64 paragraph styles."));}
                 styles[style_id].object_indices.push(run.index);
                 members.push((run, logical,style_id));
@@ -549,7 +553,7 @@ fn prepare_page(
         while start<members.len() {
             let mut end=start+1;
             let mut maximum=members[start].0.font_size*members[start].0.matrix[0];
-            while end<members.len() && (members[end-1].0.matrix[5]-members[end].0.matrix[5]).abs()<=EPSILON {
+            while end<members.len() && (baseline(members[end-1].0)-baseline(members[end].0)).abs()<=EPSILON {
                 maximum=maximum.max(members[end].0.font_size*members[end].0.matrix[0]);
                 end+=1;
             }
@@ -561,7 +565,7 @@ fn prepare_page(
     let mut consecutive = true;
     for (member_index,(run, text,style_id)) in members.iter().enumerate() {
         if let Some(prev) = previous {
-            let dy = prev.matrix[5] - run.matrix[5];
+            let dy = baseline(prev) - baseline(run);
             if dy.abs() <= EPSILON {
                 if run.matrix[4] < prev.matrix[4] {
                     return Err(invalid("Select paragraph pieces in reading order."));
@@ -623,7 +627,10 @@ fn prepare_page(
         font_size: size,
         color: Some(format!("#{:02X}{:02X}{:02X}",first.color[0],first.color[1],first.color[2])),
         alignment: None, // Filled from glyph origins and verified advances below.
-        line_spacing: if mixed{paragraph_source_alignment::line_spacing(&selected,unit)}else{inferred_line_spacing(&selected,size)},
+        line_spacing: if mixed {
+            let line_members = selected.iter().copied().filter(|run| !inline.contains_key(&run.index)).collect::<Vec<_>>();
+            paragraph_source_alignment::line_spacing(&line_members,unit)
+        } else { inferred_line_spacing(&selected,size) },
         bounds: displayed_bounds(geometry, [
             left,
             top.min(geometry.top) - (top - bottom),
@@ -874,7 +881,11 @@ impl WorkerRuntime {
         }
         prepared.glyphs=page_object_glyphs(&page)?;
         let selected:Vec<_>=prepared.before.iter().filter(|run|indices.contains(&run.index)).collect();
-        let fresh_alignment=if mixed{paragraph_source_alignment::infer(&selected,&prepared.glyphs,prepared.unit)}else{None};
+        let fresh_alignment=if mixed {
+            let offsets = prepared.inline_offsets();
+            paragraph_source_alignment::infer(&selected,&prepared.glyphs,prepared.unit, |run|
+                run.matrix[5] - offsets.get(&run.index).copied().unwrap_or(0.))
+        } else { None };
         if let Some(proposal)=fresh_alignment{prepared.selection.alignment=Some(proposal.alignment);}
         if !mixed {prepared.selection.alignment=inferred_alignment(&selected,prepared.selection.font_size,&prepared.glyphs,&prepared.source_text);}
         // Re-estimate the horizontal edit area with the same metrics. Retained

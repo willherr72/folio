@@ -8,7 +8,7 @@ const MAX_BYTES:usize=4*1024*1024;
 
 #[derive(Clone,Serialize,Deserialize)]
 #[serde(deny_unknown_fields)]
-pub(super) struct Style {resource:Vec<u8>,sample:Vec<u8>,size:f32,color:[u8;4],#[serde(default,skip_serializing_if="Option::is_none")]background_id:Option<usize>}
+pub(super) struct Style {resource:Vec<u8>,sample:Vec<u8>,size:f32,color:[u8;4],#[serde(default,skip_serializing_if="Option::is_none")]background_id:Option<usize>,#[serde(default,deserialize_with="present_baseline",skip_serializing_if="Option::is_none")]baseline_offset:Option<f32>}
 impl Style {
     pub(super) fn source(style:&ResolvedStyle)->EngineResult<Self>{
         if let Some(bound)=&style.source.source_encoding{
@@ -16,20 +16,21 @@ impl Style {
             let index=encoded.atoms().iter().position(|a|!encoded.text()[a.unicode.clone()].trim().is_empty())
                 .ok_or_else(||invalid("The source style has no visible verified glyph sample."))?;
             let boundaries=encoded.byte_boundaries();
-            return Ok(Self{resource:style.resource_name.clone(),sample:encoded.bytes()[boundaries[index]..boundaries[index+1]].to_vec(),size:style.size,color:style.color,background_id:style.background_id});
+            return Ok(Self{resource:style.resource_name.clone(),sample:encoded.bytes()[boundaries[index]..boundaries[index+1]].to_vec(),size:style.size,color:style.color,background_id:style.background_id,baseline_offset:(style.baseline_offset!=0.).then_some(style.baseline_offset)});
         }
         let ch=style.source.proof.as_ref().and_then(|p|p.sample()).unwrap_or('A');
-        Ok(Self{resource:style.resource_name.clone(),sample:positioned_text::encoded(&style.source,&ch.to_string())?,size:style.size,color:style.color,background_id:style.background_id})
+        Ok(Self{resource:style.resource_name.clone(),sample:positioned_text::encoded(&style.source,&ch.to_string())?,size:style.size,color:style.color,background_id:style.background_id,baseline_offset:(style.baseline_offset!=0.).then_some(style.baseline_offset)})
     }
     fn published(style:&ResolvedStyle)->EngineResult<Self>{
         if let Some(asset)=&style.substitute{
             let ch=asset.info.coverage.iter().flat_map(|r|r[0]..=r[1].min(0xffff)).filter_map(char::from_u32)
                 .find(|c|embedded_font::unshaped(&c.to_string())&&asset.glyph_id(*c).is_ok()).ok_or_else(||invalid("The saved font has no verified unshaped sample."))?;
-            Ok(Self{resource:style.resource_name.clone(),sample:paragraph_font::encode(&ch.to_string()),size:style.size,color:style.color,background_id:style.background_id})
+            Ok(Self{resource:style.resource_name.clone(),sample:paragraph_font::encode(&ch.to_string()),size:style.size,color:style.color,background_id:style.background_id,baseline_offset:(style.baseline_offset!=0.).then_some(style.baseline_offset)})
         }else{Self::source(style)}
     }
     fn valid(&self,unit:f32)->bool{!self.resource.is_empty()&&self.resource.len()<=512&&(1..=2).contains(&self.sample.len())
-        &&physical_units::paragraph_size(self.size,unit)&&self.color[3]==255}
+        &&physical_units::paragraph_size(self.size,unit)&&self.color[3]==255
+        &&self.baseline_offset.is_none_or(|offset|offset.is_finite()&&offset!=0.&&offset.abs()<=100_000.)}
 }
 #[derive(Clone,Serialize,Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -43,7 +44,16 @@ fn present_bool<'de,D:serde::Deserializer<'de>>(deserializer:D)->Result<Option<b
 fn present_baseline<'de,D:serde::Deserializer<'de>>(deserializer:D)->Result<Option<f32>,D::Error>{f32::deserialize(deserializer).map(Some)}
 fn is_false(value:&bool)->bool{!*value}
 fn zero_insets(value:&[f32;2])->bool{*value==[0.;2]}
-fn version(records:&[Record])->u32{if records.iter().any(|r|r.occurrence_metrics==Some(true)){9}else if records.iter().any(|r|r.backgrounds.iter().any(|b|b.cell.is_some())){8}else if records.iter().any(|r|r.first_baseline.is_some()){7}else if records.iter().any(|r|r.context.is_some()){6}else if records.iter().any(|r|r.ink_vertical.is_some()){5}else if records.iter().any(|r|r.text_alignment){4}else if records.iter().any(|r|r.native_ink){3}else if records.iter().any(|r|!r.backgrounds.is_empty()){2}else{1}}
+fn has_inline_offsets(styles: &[Style]) -> bool {
+    styles.iter().any(|style| style.baseline_offset.is_some())
+}
+
+fn has_baseline_witness(layout: &StyledParagraphLayout, styles: &[ResolvedStyle]) -> bool {
+    layout.lines.iter().find(|line| line.runs.iter().any(|run| !run.text.trim().is_empty()))
+        .is_some_and(|line| line.runs.iter().any(|run|
+            !run.text.trim().is_empty() && styles[run.style_id].baseline_offset == 0.))
+}
+fn version(records:&[Record])->u32{if records.iter().any(|r|r.styles.iter().any(|s|s.baseline_offset.is_some())){10}else if records.iter().any(|r|r.occurrence_metrics==Some(true)){9}else if records.iter().any(|r|r.backgrounds.iter().any(|b|b.cell.is_some())){8}else if records.iter().any(|r|r.first_baseline.is_some()){7}else if records.iter().any(|r|r.context.is_some()){6}else if records.iter().any(|r|r.ink_vertical.is_some()){5}else if records.iter().any(|r|r.text_alignment){4}else if records.iter().any(|r|r.native_ink){3}else if records.iter().any(|r|!r.backgrounds.is_empty()){2}else{1}}
 #[derive(Serialize,Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Records {version:u32,paragraphs:Vec<Record>}
@@ -52,7 +62,8 @@ fn read(pdf:&Document,page:lopdf::ObjectId)->Vec<Record>{
     let Some(bytes)=pdf.get_dictionary(page).ok().and_then(|d|d.get(KEY).ok()).and_then(|v|v.as_str().ok())else{return vec![];};
     if bytes.len()>MAX_BYTES{return vec![];}
     let Ok(records)=serde_json::from_slice::<Records>(bytes)else{return vec![];};
-    if !matches!(records.version,1|2|3|4|5|6|7|8|9)||records.paragraphs.len()>64||records.paragraphs.iter().map(|r|r.fragments.len()).sum::<usize>()>4096
+    if !matches!(records.version,1|2|3|4|5|6|7|8|9|10)||records.paragraphs.len()>64||records.paragraphs.iter().map(|r|r.fragments.len()).sum::<usize>()>4096
+        ||(records.version<10&&records.paragraphs.iter().any(|r|r.styles.iter().any(|s|s.baseline_offset.is_some())))
         ||(records.version<9&&records.paragraphs.iter().any(|r|r.occurrence_metrics.is_some()))
         ||records.paragraphs.iter().any(|r|r.occurrence_metrics==Some(false))
         ||(records.version<8&&records.paragraphs.iter().any(|r|r.backgrounds.iter().any(|b|b.cell.is_some())))
@@ -63,6 +74,7 @@ fn read(pdf:&Document,page:lopdf::ObjectId)->Vec<Record>{
         ||(records.version<3&&records.paragraphs.iter().any(|r|r.native_ink))
         ||(records.version==1&&records.paragraphs.iter().any(|r|!r.backgrounds.is_empty()||r.styles.iter().any(|s|s.background_id.is_some()))){return vec![];}
     records.paragraphs.into_iter().filter(|r|!r.fragments.is_empty()&&r.fragments.len()<=4096
+        &&(!has_inline_offsets(&r.styles)||r.first_baseline.is_some())
         &&r.first_baseline.is_none_or(|y|y.is_finite()&&y.abs()<=1_000_000.&&y>=r.bounds[1]&&y<=r.bounds[3])
         &&r.context.as_ref().is_none_or(|s|s.len()==64&&s.bytes().all(|b|b.is_ascii_hexdigit()))
         &&!r.styles.is_empty()&&r.styles.len()<=64&&r.styles.iter().all(|s|s.valid(unit))
@@ -167,7 +179,7 @@ impl WorkerRuntime {
             if before.len()!=1||before[0].index!=0{return Err(invalid("The saved style resources cannot be mapped uniquely."));}
             let checked=prepare_page(pdf.clone(),id,before,&[0],page_geometry(&page)?,true)?;
             if checked.styles.len()!=1{return Err(invalid("Missing saved style resource."));}
-            let mut style=checked.styles[0].clone();style.run=checked.before[0].clone();style.object_indices.clear();styles.push(style);
+            let mut style=checked.styles[0].clone();style.run=checked.before[0].clone();style.object_indices.clear();style.baseline_offset=definitions[index].baseline_offset.unwrap_or(0.);styles.push(style);
         }
         Ok((document,styles))
     }
@@ -204,10 +216,15 @@ impl WorkerRuntime {
             paragraph_occurrence_plan::bind_fragments(&mut styles,atoms,&result)?;result.layout
         }else{paragraph_highlight_geometry::layout_with_baseline(&record.runs,&metrics,padded.as_deref(),record.bounds,record.alignment,record.spacing,p.unit,record.text_insets,record.text_alignment,record.ink_vertical.unwrap_or(false),record.first_baseline)?};
         let fragments=layout.lines.iter().flat_map(|line|&line.runs).collect::<Vec<_>>();
+        let observed_offsets = p.inline_offsets();
+        if has_inline_offsets(&record.styles) && !has_baseline_witness(&layout, &styles) { return Ok(false); }
         if fragments.len()!=p.removals.len(){return Ok(false);}
         for ((fragment,(op_index,_)),id) in fragments.iter().zip(&p.removals).zip(&p.selection.object_indices){
             if show_bytes(&p.content.operations[*op_index])!=Some(styles[fragment.style_id].encode_at(&fragment.text,fragment.origin)?.as_slice()){return Ok(false);}
             let actual=p.before.iter().find(|r|r.index==*id).unwrap();
+            if observed_offsets.get(id).is_some_and(|offset| (styles[fragment.style_id].baseline_offset - *offset).abs() > EPSILON) {
+                return Ok(false);
+            }
             // These are writer-owned identity matrices with persisted f32
             // origins. Even a subpixel shift that happens to rasterize equally
             // at one zoom must not authorize a different default placement.
@@ -245,6 +262,9 @@ impl WorkerRuntime {
 }
 
 pub(super) fn write(runtime:&WorkerRuntime,bytes:&[u8],prepared:&Prepared,layout:&StyledParagraphLayout,styles:&[ResolvedStyle],request:&StyledParagraphLayoutRequest)->EngineResult<Vec<u8>>{
+    if styles.iter().any(|style| style.baseline_offset != 0.) && !has_baseline_witness(layout, styles) {
+        return Err(invalid("Keep some text on the normal baseline of the first visible line to preserve the raised or lowered text."));
+    }
     let mut pdf=Document::load_mem_with_options(bytes,lopdf::LoadOptions::with_max_decompressed_size(LIMIT)).map_err(|_|invalid("Invalid saved paragraph page."))?;
     let page=*pdf.get_pages().values().next().ok_or_else(||invalid("Missing saved paragraph page."))?;
     let mut records=read(&pdf,page).into_iter().filter(|r|indices(r,&prepared.before).is_some_and(|ids|!ids.iter().any(|id|prepared.selection.object_indices.contains(id)))).collect::<Vec<_>>();
@@ -252,7 +272,7 @@ pub(super) fn write(runtime:&WorkerRuntime,bytes:&[u8],prepared:&Prepared,layout
         let s=&styles[fragment.style_id];Ok(Fragment{font:s.substitute.as_ref().map_or_else(||s.source.font.clone(),|a|format!("Folio{}Paragraph",a.info.id)),
             program:s.substitute.as_ref().map(|a|a.info.id.clone()).or_else(||s.source.program.clone()),size:s.size,color:s.color,origin:fragment.origin,digest:digest(&s.encode_at(&fragment.text,fragment.origin)?)})
     }).collect::<EngineResult<Vec<_>>>()?;
-    records.push(Record{occurrence_metrics:styles.iter().any(|s|s.fragments.is_some()).then_some(true),first_baseline:request.baseline_anchor.and_then(|_|layout.lines.first().map(|line|line.baseline)),bounds:layout.pdf_bounds,alignment:request.alignment,spacing:request.line_spacing,runs:request.runs.clone(),styles:styles.iter().map(Style::published).collect::<EngineResult<_>>()?,fragments,backgrounds:prepared.backgrounds.clone(),native_ink:prepared.native_ink,text_alignment:prepared.text_alignment,text_insets:prepared.text_insets,ink_vertical:prepared.ink_vertical.then_some(true),context:prepared.context_binding()?});
+    records.push(Record{occurrence_metrics:styles.iter().any(|s|s.fragments.is_some()).then_some(true),first_baseline:(request.baseline_anchor.is_some()||styles.iter().any(|s|s.baseline_offset!=0.)).then(||layout.lines.first().map(|line|line.baseline)).flatten(),bounds:layout.pdf_bounds,alignment:request.alignment,spacing:request.line_spacing,runs:request.runs.clone(),styles:styles.iter().map(Style::published).collect::<EngineResult<_>>()?,fragments,backgrounds:prepared.backgrounds.clone(),native_ink:prepared.native_ink,text_alignment:prepared.text_alignment,text_insets:prepared.text_insets,ink_vertical:prepared.ink_vertical.then_some(true),context:prepared.context_binding()?});
     let encode=|records:&Vec<Record>|serde_json::to_vec(&Records{version:version(records),paragraphs:records.clone()}).map_err(|_|invalid("The paragraph settings could not be encoded."));
     let mut data=encode(&records)?;
     if records.len()>64||records.iter().map(|r|r.fragments.len()).sum::<usize>()>4096||data.len()>MAX_BYTES{
@@ -287,6 +307,43 @@ pub(super) fn write(runtime:&WorkerRuntime,bytes:&[u8],prepared:&Prepared,layout
 #[cfg(test)]
 mod probe_tests {
     use super::*;
+#[test]
+fn occurrence_canonicalization_distinguishes_identical_fonts_on_different_baselines() {
+    let runtime = WorkerRuntime::new(&PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("resources/pdfium/pdfium.dll"), Arc::new(FontRegistry::new())).unwrap();
+    let bytes = include_bytes!("../../tests/fixtures/paragraphs/legacy-tight-v4.pdf");
+    let pdf = runtime.pdfium.load_pdf_from_byte_slice(bytes, None).unwrap();
+    let page = pdf.pages().get(0).unwrap();
+    let proofs = FontProofs::read(bytes).unwrap();
+    let before = bound_snapshot(&page, Some(&proofs), bytes).unwrap();
+    let index = before[0].index;
+    let prepared = prepare(bytes, before, &[index], page_geometry(&page).unwrap(), true).unwrap();
+    let base = ResolvedStyle::original(&prepared.styles[0]);
+    let mut raised = base.clone();
+    raised.baseline_offset = 4.;
+    let runs = vec![StyledParagraphRun { text: "x".into(), style_id: 0 }, StyledParagraphRun { text: "z".into(), style_id: 1 }];
+    assert_eq!(paragraph_occurrence_plan::canonical_runs(&prepared, &runs, &[base, raised]).unwrap(), runs);
+}
+#[test]
+fn source_style_offsets_require_v10_and_a_finite_nonzero_value() {
+    let original = Document::load_mem(include_bytes!("../../tests/fixtures/paragraphs/legacy-tight-v4.pdf")).unwrap();
+    let page = *original.get_pages().get(&1).unwrap();
+    let saved: serde_json::Value = serde_json::from_slice(original.get_dictionary(page).unwrap().get(KEY).unwrap().as_str().unwrap()).unwrap();
+    let mut pdf = original.clone();
+    for envelope in [9, 10] {
+        for (value, valid) in [(serde_json::json!(4.), true), (serde_json::json!(-3.), true),
+            (serde_json::json!(0.), false), (serde_json::Value::Null, false),
+            (serde_json::json!("4"), false), (serde_json::json!(1e40), false)] {
+            let mut changed = saved.clone();
+            changed["version"] = serde_json::json!(envelope);
+            changed["paragraphs"][0]["first_baseline"] = serde_json::json!(700.);
+            changed["paragraphs"][0]["styles"][0]["baseline_offset"] = value;
+            pdf.get_dictionary_mut(page).unwrap().set(KEY, Object::string_literal(serde_json::to_vec(&changed).unwrap()));
+            let records = read(&pdf, page);
+            assert_eq!(records.len(), usize::from(envelope == 10 && valid));
+            if !records.is_empty() { assert_eq!(version(&records), 10); }
+        }
+    }
+}
 #[test]
 fn occurrence_metric_hint_requires_v9_true_and_never_accepts_legacy_presence() {
     let original=Document::load_mem(include_bytes!("../../tests/fixtures/paragraphs/legacy-tight-v4.pdf")).unwrap();
@@ -390,7 +447,7 @@ fn legacy_paragraph_versions_reject_presence_of_new_vertical_policy() {
             let page=pdf.add_object(dictionary!{"Type"=>"Page","Parent"=>pages,"MediaBox"=>vec![0.into(),0.into(),300.into(),400.into()],"Resources"=>resources});
             pdf.objects.insert(pages,dictionary!{"Type"=>"Pages","Kids"=>vec![Object::Reference(page)],"Count"=>1}.into());let catalog=pdf.add_object(dictionary!{"Type"=>"Catalog","Pages"=>pages});pdf.trailer.set("Root",catalog);
             let mut before=Vec::new();pdf.clone().save_to(&mut before).unwrap();FontProofs::read(&before).unwrap();
-            let definitions=(0..64).map(|i|Style{resource:b"F0".to_vec(),sample:b"A".to_vec(),size:36.,color:[i,30,60,255],background_id:None}).collect::<Vec<_>>();
+            let definitions=(0..64).map(|i|Style{resource:b"F0".to_vec(),sample:b"A".to_vec(),size:36.,color:[i,30,60,255],background_id:None,baseline_offset:None}).collect::<Vec<_>>();
             let(probes,bindings)=runtime.styled_font_probes(&pdf,page,&definitions).unwrap();assert_eq!(probes.pages().len(),64);assert_eq!(bindings.len(),64);
             for(index,binding)in bindings.iter().enumerate(){assert_eq!(binding.resource_name,b"F0");assert_eq!(binding.run.text,"A");assert_eq!(binding.run.color,[index as u8,30,60,255]);assert!(binding.object_indices.is_empty());}
             let mut after=Vec::new();pdf.clone().save_to(&mut after).unwrap();assert!(before==after,"Probe construction changed the source document");

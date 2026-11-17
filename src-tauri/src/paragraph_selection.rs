@@ -38,6 +38,52 @@ fn horizontal(run: &RunSnapshot,unit:f32) -> bool {
         && (run.matrix[0] - run.matrix[3]).abs() <= 0.0001
         && physical_units::paragraph_size(run.font_size * run.matrix[0],unit)
 }
+
+/// A smaller inline fragment can share the line of two adjacent, unshifted
+/// runs. Require both neighbors in the selection when using this for layout.
+pub(super) fn inline_baselines(
+    runs: &[RunSnapshot], unit: f32, selected: Option<&[usize]>,
+) -> HashMap<usize, f32> {
+    let selected = selected.map(|ids| ids.iter().copied().collect::<HashSet<_>>());
+    let mut result = HashMap::new();
+    for (start, triple) in runs.windows(3).enumerate() {
+        let [left, middle, right] = triple else { continue };
+        if triple.iter().any(|run| !horizontal(run, unit) || run.text.trim().is_empty()
+            || bare_marker(&run.text)
+            || selected.as_ref().is_some_and(|ids| !ids.contains(&run.index))) {
+            continue;
+        }
+        let base = left.matrix[5];
+        let size = left.font_size * left.matrix[0];
+        let middle_size = middle.font_size * middle.matrix[0];
+        let right_size = right.font_size * right.matrix[0];
+        let offset = middle.matrix[5] - base;
+        let left_gap = middle.bounds[0] - left.bounds[2];
+        let right_gap = right.bounds[0] - middle.bounds[2];
+        let attachment_gap = (-size * 0.1)..=(size * 0.2);
+        let following_gap = (-size * 0.1)..=(size * 0.3);
+        if (right.matrix[5] - base).abs() <= EPSILON
+            && (right_size - size).abs() <= EPSILON
+            && middle_size >= 0.35 * size && middle_size <= 0.85 * size
+            && offset.abs() >= 0.12 * size && offset.abs() <= 0.55 * size
+            && middle.text.chars().count() <= 8 && !middle.text.chars().any(char::is_whitespace)
+            && left.matrix[4] < middle.matrix[4] && middle.matrix[4] < right.matrix[4]
+            && middle.bounds[1] < left.bounds[3].min(right.bounds[3])
+            && middle.bounds[3] > left.bounds[1].max(right.bounds[1])
+            && attachment_gap.contains(&left_gap) && following_gap.contains(&right_gap) {
+            let adjacent = start.checked_sub(1).and_then(|index| runs.get(index));
+            if adjacent.into_iter().chain(runs.get(start + 3)).any(|other| {
+                let gap = (other.bounds[0] - middle.bounds[2]).max(middle.bounds[0] - other.bounds[2]);
+                !other.text.trim().is_empty() && (other.matrix[5] - middle.matrix[5]).abs() <= EPSILON
+                    && gap <= size
+            }) {
+                continue;
+            }
+            result.insert(middle.index, base);
+        }
+    }
+    result
+}
 struct Row<'a> {
     runs: Vec<&'a RunSnapshot>,
     bounds: [f32;2],
@@ -80,6 +126,8 @@ pub(super) fn suggest_mode(before:&[RunSnapshot],anchor:usize,expected:&str,exte
             "Select the paragraph text, or choose its pieces manually.",
         ));
     }
+    let inline = if mixed { inline_baselines(before, unit, None) } else { HashMap::new() };
+    let baseline = |run: &RunSnapshot| inline.get(&run.index).copied().unwrap_or(run.matrix[5]);
     let mut rows: Vec<Row<'_>> = Vec::new();
     for run in before.iter().filter(|run| !run.text.trim().is_empty()) {
         let bounds=extents.get(&run.index).copied().unwrap_or([run.matrix[4],run.bounds[2]]);
@@ -92,10 +140,10 @@ pub(super) fn suggest_mode(before:&[RunSnapshot],anchor:usize,expected:&str,exte
                 && horizontal(run,unit)
                 && !row.marker()
                 && !bare_marker(&run.text)
-                && (last.matrix[5] - run.matrix[5]).abs() <= EPSILON
+                && (baseline(last) - baseline(run)).abs() <= EPSILON
                 && (!mixed || {
-                    let low=row.runs.iter().map(|r|r.matrix[5]).fold(run.matrix[5],f32::min);
-                    let high=row.runs.iter().map(|r|r.matrix[5]).fold(run.matrix[5],f32::max);
+                    let low=row.runs.iter().map(|r|baseline(r)).fold(baseline(run),f32::min);
+                    let high=row.runs.iter().map(|r|baseline(r)).fold(baseline(run),f32::max);
                     high-low<=EPSILON
                 })
                 && run.matrix[4] >= last.matrix[4]
@@ -119,7 +167,7 @@ pub(super) fn suggest_mode(before:&[RunSnapshot],anchor:usize,expected:&str,exte
             let shared_size=if mixed {rows[block[0]].runs.iter().map(|r|r.font_size*r.matrix[0]).find(|size|
                 block.iter().copied().chain(std::iter::once(index)).all(|i|rows[i].runs.iter().any(|r|(r.font_size*r.matrix[0]-size).abs()<=EPSILON)))}else{None};
             let margin_size=shared_size.unwrap_or(size);
-            let leading = previous.first().matrix[5] - row.first().matrix[5];
+            let leading = baseline(previous.first()) - baseline(row.first());
             let margin = if block.len() > 1 {
                 rows[block[1]].left()
             } else {

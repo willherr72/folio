@@ -3,6 +3,11 @@ use super::*;
 use styled_paragraph_layout::{GlyphMetric,StyleMetrics};
 
 impl Prepared {
+    pub(super) fn inline_offsets(&self) -> HashMap<usize, f32> {
+        self.styles.iter().filter(|style| style.baseline_offset != 0.)
+            .flat_map(|style| style.object_indices.iter().map(|index| (*index, style.baseline_offset)))
+            .collect()
+    }
     fn source_baseline(&self)->Option<(f32,f32)>{
         let index=self.selection.object_indices.first()?;
         let run=self.before.iter().find(|run|run.index==*index)?;
@@ -37,10 +42,11 @@ pub(super) struct ResolvedStyle {
     pub color:[u8;4],
     pub substitute:Option<Arc<FontAsset>>,
     pub background_id:Option<usize>,
+    pub baseline_offset:f32,
 }
 impl ResolvedStyle {
     pub(super) fn original(style:&BoundStyle)->Self {
-        Self{fragments:None,original_rgb:style.original_rgb,source:style.run.clone(),resource_name:style.resource_name.clone(),size:style.run.font_size*style.run.matrix[0],color:style.run.color,substitute:None,background_id:style.background_id}
+        Self{fragments:None,original_rgb:style.original_rgb,source:style.run.clone(),resource_name:style.resource_name.clone(),size:style.run.font_size*style.run.matrix[0],color:style.run.color,substitute:None,background_id:style.background_id,baseline_offset:style.baseline_offset}
     }
     pub(super) fn rgb(&self)->[f32;3] {
         if self.color==self.source.color {if let Some(rgb)=self.original_rgb {return rgb;}}
@@ -110,6 +116,7 @@ pub(super) fn same_attribution(prepared:&Prepared,runs:&[StyledParagraphRun],sty
         &&style.source.program==source.run.program&&style.source.font==source.run.font
         &&style.size==source.run.font_size*source.run.matrix[0]
         &&style.color==source.run.color&&style.background_id==source.background_id
+        &&style.baseline_offset==source.baseline_offset
     ).collect::<Vec<_>>()).collect::<Vec<_>>();
     let mut original=prepared.runs.iter().flat_map(|r|r.text.chars().map(move|ch|(ch,r.style_id)));
     for (ch,id) in runs.iter().flat_map(|r|r.text.chars().map(move|ch|(ch,r.style_id))){
@@ -217,7 +224,7 @@ pub(super) fn measure(document:&PdfDocument<'_>,runs:&[StyledParagraphRun],style
                     let ink=if ch==' ' {[0.;4]}else{bbox.map_or([0.;4],|b|[b.x_min as f32*scale,b.y_min as f32*scale,b.x_max as f32*scale,b.y_max as f32*scale])};
                     glyphs.insert(ch,GlyphMetric{advance:style.advance(ch)?,ink});
                 }
-                metrics.push(StyleMetrics{baseline_offset:0.,em:size,ascent:face.ascender() as f32*scale,descent:-(face.descender() as f32)*scale,glyphs});
+                metrics.push(StyleMetrics{baseline_offset:style.baseline_offset,em:size,ascent:face.ascender() as f32*scale,descent:-(face.descender() as f32)*scale,glyphs});
                 continue;
             }
             let run=&style.source;
@@ -240,7 +247,7 @@ pub(super) fn measure(document:&PdfDocument<'_>,runs:&[StyledParagraphRun],style
                     let ink=if ch==' ' {[0.;4]}else{face.glyph_bounding_box(ttf_parser::GlyphId(glyph)).map_or([0.;4],|b|[b.x_min as f32*scale,b.y_min as f32*scale,b.x_max as f32*scale,b.y_max as f32*scale])};
                     glyphs.insert(ch,GlyphMetric{advance:style.advance(ch)?,ink});
                 }
-                metrics.push(StyleMetrics{baseline_offset:0.,em:size,ascent:face.ascender() as f32*scale,descent:-(face.descender() as f32)*scale,glyphs});continue;
+                metrics.push(StyleMetrics{baseline_offset:style.baseline_offset,em:size,ascent:face.ascender() as f32*scale,descent:-(face.descender() as f32)*scale,glyphs});continue;
                 }
             }
             let ascent=font.ascent(PdfPoints::new(size))?.value;
@@ -258,7 +265,7 @@ pub(super) fn measure(document:&PdfDocument<'_>,runs:&[StyledParagraphRun],style
                 let ink=if ch==' ' {[0.;4]}else{[rect.left().value,rect.bottom().value,rect.right().value,rect.top().value]};
                 glyphs.insert(ch,GlyphMetric{advance:width,ink});
             }
-            metrics.push(StyleMetrics{baseline_offset:0.,em:size,ascent,descent,glyphs});
+            metrics.push(StyleMetrics{baseline_offset:style.baseline_offset,em:size,ascent,descent,glyphs});
         }
         Ok(metrics)
 }

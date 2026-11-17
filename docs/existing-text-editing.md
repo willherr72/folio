@@ -65,8 +65,12 @@ returns keyboard focus to the tool that opened the workspace. Folio suggests
 adjacent pieces and supported wrapped lines, including mixed fonts, sizes, colors
 and verified source highlights. Review the selected text and piece count. Use
 **Adjust selection** and **Check selection** when the suggestion needs correction.
-Column gaps, list boundaries, shifted baselines and ambiguous layouts can still
-require manual selection. A complete paragraph previously saved by this editor can be restored
+Styled editing can preserve a small raised or lowered fragment between two
+verified pieces on the same baseline, such as an ordinal suffix. Include the
+text on both sides when adjusting the selection. Keep some unshifted text on the
+first visible line so Folio can restore the paragraph's baseline when reopened.
+Column gaps, list boundaries and ambiguous layouts can still require adjustment.
+A complete paragraph previously saved by this editor can be restored
 from any of its verified pieces, including its entered line breaks and formatting.
 
 Current source builds also keep the replacement you already typed when choosing
