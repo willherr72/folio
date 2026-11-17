@@ -21,6 +21,22 @@ afterEach(async()=>{cleanup();await act(async()=>{await Promise.resolve();await 
 async function open(){render(<App initialDemo={false}/>);fireEvent.click(screen.getByRole("button",{name:"Open a PDF"}));await screen.findByRole("tab",{name:"Source.pdf"});fireEvent.click(screen.getByRole("button",{name:"Choose text"}));await screen.findByRole("textbox",{name:"Replacement text"});}
 async function choose(){fireEvent.click(screen.getByRole("button",{name:"Choose substitute font…"}));fireEvent.click(await screen.findByRole("button",{name:info.name}));await waitFor(()=>expect(screen.getByRole("button",{name:"Apply font"})).toBeEnabled());fireEvent.click(screen.getByRole("button",{name:"Apply font"}));}
 const mapping={sourceId:"source",pageIndex:0,objectIndices:[0,1],anchorIndex:0,paragraphText:"one two",sourceText:"one",sourceStart:0,sourceEnd:3,paragraphStart:0,paragraphEnd:3};
+it.each(["Cancel", "Apply font"])("restores the replacement selection after %s in the font picker", async action => {
+  await open();
+  const input = screen.getByRole<HTMLInputElement>("textbox", { name: "Replacement text" });
+  fireEvent.change(input, { target: { value: "one this" } });
+  input.setSelectionRange(4, 7, "backward");
+  fireEvent.click(screen.getByRole("button", { name: "Choose substitute font…" }));
+  if (action === "Apply font") {
+    fireEvent.click(await screen.findByRole("button", { name: info.name }));
+    await waitFor(() => expect(screen.getByRole("button", { name: action })).toBeEnabled());
+  }
+  fireEvent.click(screen.getByRole("button", { name: action }));
+  const restored = screen.getByRole<HTMLInputElement>("textbox", { name: "Replacement text" });
+  expect(restored).toHaveFocus();
+  expect(restored).toHaveValue("one this");
+  expect([restored.selectionStart, restored.selectionEnd, restored.selectionDirection]).toEqual([4, 7, "backward"]);
+});
 it("holds an imported font until an abandoned pending native preview settles",async()=>{
  let finish!:(value:any)=>void;vi.spyOn(nativeAdapter as Required<typeof nativeAdapter>,"replaceTextOccurrence").mockImplementation(()=>new Promise(resolve=>finish=resolve));
  await open();await choose();fireEvent.click(screen.getByRole("button",{name:"Preview on page"}));await waitFor(()=>expect(nativeAdapter.replaceTextOccurrence).toHaveBeenCalled());

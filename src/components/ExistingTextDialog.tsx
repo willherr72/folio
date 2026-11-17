@@ -86,11 +86,13 @@ export function ExistingTextDialog({ run, busy, error, onApply, onPreview, onCan
   const pasteHintId=useId();
   const returnSelection=useRef<ExistingTextDraft["selection"]|null>(null);
   useLayoutEffect(() => {
-    if(suspended)return;
-    const input=inputRef.current,selection=returnSelection.current;
-    if(selection){input?.focus({preventScroll:true});input?.setSelectionRange(selection.start,selection.end,selection.direction);}
+    const input = inputRef.current;
+    if (suspended || pickerOpen || !input) return;
+    const selection = returnSelection.current;
+    returnSelection.current = null;
+    if(selection){input.focus({preventScroll:true});input.setSelectionRange(selection.start,selection.end,selection.direction);}
     else input?.select();
-  }, [suspended]);
+  }, [suspended, pickerOpen]);
   const activeText=paragraphPaste?.prepared.replacement??replacement;
   const invalid = paragraphPaste ? (font&&customTextError(font,activeText)?pastedFontError:null) : !replacement.trim() ? "Enter replacement text."
     : /[\u0000-\u001f\u007f-\u009f]/.test(replacement) ? "Use a single line without control characters."
@@ -111,11 +113,23 @@ export function ExistingTextDialog({ run, busy, error, onApply, onPreview, onCan
     }catch(cause){if(alive.current&&token===previewGeneration.current)setPreviewError(cause instanceof Error?cause.message:String(cause));}
     finally{await received?.release().catch(()=>{});await releaseFont?.();if(alive.current)setPreviewing(false);}
   };
-  const snapshotDraft=(paste?:ParagraphPaste):ExistingTextDraft=>{
+  const replacementSelection = (): ExistingTextDraft["selection"] => {
     const input=inputRef.current;
+    return Object.freeze({
+      start: input?.selectionStart ?? 0,
+      end: input?.selectionEnd ?? 0,
+      direction: input?.selectionDirection === "backward" ? "backward" : "forward",
+    });
+  };
+  const openFontPicker = () => {
+    if (busy || suspended) return;
+    returnSelection.current = replacementSelection();
+    setPickerOpen(true);
+  };
+  const snapshotDraft=(paste?:ParagraphPaste):ExistingTextDraft=>{
     const copied=font?{...font,coverage:font.coverage.map(range=>Object.freeze([...range]) as [number,number]),...(font.shapedCoverage?{shapedCoverage:font.shapedCoverage.map(range=>Object.freeze([...range]) as [number,number])}:{})}:null;
     if(copied){Object.freeze(copied.coverage);if(copied.shapedCoverage)Object.freeze(copied.shapedCoverage);Object.freeze(copied);}
-    return Object.freeze({originalText,replacement:paste?.replacement??replacement,selection:paste?.selection??Object.freeze({start:input?.selectionStart??0,end:input?.selectionEnd??0,direction:input?.selectionDirection==="backward"?"backward":"forward"}),font:copied});
+    return Object.freeze({originalText,replacement:paste?.replacement??replacement,selection:paste?.selection??replacementSelection(),font:copied});
   };
   const editParagraph=(paste?:ParagraphPaste)=>{if(!busy&&!suspended){invalidatePreview();onEditParagraph?.(snapshotDraft(paste));}};
   const editTogether=()=>{
@@ -161,7 +175,7 @@ export function ExistingTextDialog({ run, busy, error, onApply, onPreview, onCan
           : run.isEmbedded && run.objectPath && <p>Font substitution is not available for this occurrence.</p>)}
         {canSubstitute && <div className="existing-text-font-choice">
           <div><span>Replacement font</span><strong>{font?.name ?? "Original PDF font"}</strong></div>
-          <button type="button" className="button" disabled={busy||suspended} onClick={()=>{if(!suspended)setPickerOpen(true);}}>Choose substitute font…</button>
+          <button type="button" className="button" disabled={busy||suspended} onClick={openFontPicker}>Choose substitute font…</button>
           {font && <>
             <p className="existing-text-preview" aria-label="Replacement font preview" style={{fontFamily:customFontState(font.id)?.family,fontSize:Math.min(28,Math.max(16,displayFontSize)),fontKerning:"none",fontVariantLigatures:"none",fontSynthesis:"none",whiteSpace:paragraphPaste?"pre-wrap":undefined}}>{invalid ? "Update the replacement text to preview this font." : activeText}</p>
             <button type="button" className="existing-text-original-button" disabled={busy} onClick={useOriginal}>Use original font</button>
