@@ -2,12 +2,14 @@ use super::*;
 fn styles() -> Vec<StyleMetrics> {
     vec![
         StyleMetrics {
+            baseline_offset: 0.,
             em: 10.,
             ascent: 8.,
             descent: 2.,
             glyphs: HashMap::new(),
         },
         StyleMetrics {
+            baseline_offset: 0.,
             em: 20.,
             ascent: 16.,
             descent: 4.,
@@ -62,6 +64,20 @@ fn layout(atoms: &[MeasuredOccurrence], width: f32) -> EngineResult<OccurrenceLa
 }
 fn text(line: &StyledParagraphLayoutLine) -> String {
     line.runs.iter().map(|r| r.text.as_str()).collect()
+}
+
+#[test]
+fn occurrence_fragments_keep_the_shifted_origin_after_wrapping() {
+    let mut styles = styles();
+    styles[1].baseline_offset = 4.;
+    let atoms = [glyph("a", 0, 5., 1), glyph(" ", 0, 3., 2), glyph("b", 1, 5., 3)];
+    let result = layout_occurrences(&atoms, &styles, [0., 0., 8., 100.],
+        ParagraphAlignment::Left, 1., 1., true, true, Some(90.)).unwrap();
+    assert_eq!(result.layout.lines.len(), 2);
+    let line = &result.layout.lines[1];
+    assert_eq!(line.ascent, 12.);
+    assert_eq!(line.runs[0].origin, [0., line.baseline + 4.]);
+    assert_eq!(result.fragments[1], [PlacedOccurrence { ordinal: 2, origin: line.runs[0].origin }]);
 }
 
 #[test]

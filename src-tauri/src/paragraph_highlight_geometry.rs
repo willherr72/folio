@@ -104,7 +104,7 @@ pub(super) fn padded_metrics_in_units(metrics:&[StyleMetrics],ids:&[Option<usize
     let paint=if let Some(cell)=b.cell{cell.paint(0.,metric.advance,metric.ink,style.em)?}else{[metric.ink[0]-p[0],metric.ink[1]-p[1],metric.ink[2]+p[2],metric.ink[3]+p[3]]};
     metric.ink=[metric.ink[0].min(paint[0]),metric.ink[1].min(paint[1]),metric.ink[2].max(paint[2]),metric.ink[3].max(paint[3])];}}
   }
-  Ok(StyleMetrics{em:style.em,ascent:style.ascent,descent:style.descent,glyphs})
+  Ok(StyleMetrics{baseline_offset:style.baseline_offset,em:style.em,ascent:style.ascent,descent:style.descent,glyphs})
  }).collect()
 }
 

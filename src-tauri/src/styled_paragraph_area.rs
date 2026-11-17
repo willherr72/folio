@@ -167,7 +167,7 @@ mod tests {
  fn combined_fitting_retains_safe_width_before_extending_height(){
   use styled_paragraph_layout::{GlyphMetric,StyleMetrics,first_line_ascent,layout_in_units};
   let metrics=(1..=2).map(|scale|{let scale=scale as f32;
-   StyleMetrics{em:10.*scale,ascent:8.*scale,descent:2.*scale,
+   StyleMetrics{baseline_offset:0.,em:10.*scale,ascent:8.*scale,descent:2.*scale,
     glyphs:"abcdef ".chars().map(|ch|(ch,GlyphMetric{
      advance:if ch==' '{3.*scale}else{5.*scale},
      ink:if ch==' '{[0.;4]}else{[0.,-2.*scale,5.*scale,8.*scale]},

@@ -5,6 +5,8 @@ use super::*;
 pub(super) struct GlyphMetric { pub advance:f32, pub ink:[f32;4] }
 pub(super) struct StyleMetrics {
     pub em:f32, pub ascent:f32, pub descent:f32,
+    /// Signed displacement from the logical line baseline in raw PDF units.
+    pub baseline_offset: f32,
     pub glyphs:HashMap<char,GlyphMetric>,
 }
 pub(super) struct MeasuredOccurrence {
@@ -71,13 +73,14 @@ pub(super) fn validate_draft(runs:&[StyledParagraphRun])->EngineResult<()> {
 
 fn extent(atoms:&[Atom],styles:MetricView<'_>,blank_style:usize,gaps:&[usize],extra:f32)->Extents {
     let fallback=&styles[atoms.first().map_or(blank_style,|atom|atom.style)];
-    let mut result=Extents{left:0.,right:0.,ascent:fallback.ascent,descent:fallback.descent,em:fallback.em};
+    let shift = if atoms.is_empty() { 0. } else { fallback.baseline_offset };
+    let mut result=Extents{left:0.,right:0.,ascent:(fallback.ascent + shift).max(0.),descent:(fallback.descent - shift).max(0.),em:fallback.em};
     let visible_end=atoms.iter().rposition(|a|a.ch!=' ').map_or(0,|i|i+1);
     let mut cursor=0.;
     for (index,atom) in atoms.iter().enumerate() {
         let style=&styles[atom.style];let metric=styles.metric(atom);
-        result.ascent=result.ascent.max(style.ascent).max(metric.ink[3]);
-        result.descent=result.descent.max(style.descent).max(-metric.ink[1]);
+        result.ascent = result.ascent.max(style.ascent.max(metric.ink[3]) + style.baseline_offset);
+        result.descent = result.descent.max(style.descent.max(-metric.ink[1]) - style.baseline_offset);
         result.em=result.em.max(style.em);
         if index>=visible_end {continue;}
         if gaps.binary_search(&index).is_ok(){cursor+=extra;}
@@ -99,7 +102,8 @@ fn row_extent(atoms:&[Atom],styles:MetricView<'_>,blank_style:usize,gaps:&[usize
             let bounds=styles.metric(atom).ink;
             if atom.ch.is_whitespace()||bounds[2]<=bounds[0]||bounds[3]<=bounds[1]{continue;}
             let (ascent,descent)=ink.unwrap_or((0.,0.));
-            ink=Some((ascent.max(bounds[3]),descent.max(-bounds[1])));
+            let offset = styles[atom.style].baseline_offset;
+            ink=Some((ascent.max(bounds[3] + offset),descent.max(-bounds[1] - offset)));
         }
         if let Some((ascent,descent))=ink {result.ascent=ascent;result.descent=descent;}
     }
@@ -159,6 +163,7 @@ fn checked_styles(styles:&[StyleMetrics],unit:f32)->EngineResult<()> {
     for style in styles {
         if !physical_units::paragraph_size(style.em,unit)
             ||[style.ascent,style.descent].iter().any(|v|!v.is_finite()||!(0.0..=100_000.).contains(v))
+            ||!style.baseline_offset.is_finite()||style.baseline_offset.abs()>100_000.
             ||style.ascent+style.descent<=0. {
             return Err(invalid("The paragraph font has invalid vertical metrics."));
         }
@@ -318,9 +323,10 @@ fn place_rows(rows:Vec<Row>,styles:MetricView<'_>,text_styles:MetricView<'_>,bou
         for (index,atom) in row.atoms.iter().enumerate(){
             let expanded=extra>0.&&gaps.binary_search(&index).is_ok();
             if expanded {cursor+=extra;}
+            let origin = [cursor, baseline + styles[atom.style].baseline_offset];
             if let Some(last)=placed.last_mut().filter(|r|r.style_id==atom.style&&!expanded){styles.append(atom,&mut last.text);}
-            else{placed.push(StyledParagraphPlacedRun{text:styles.text(atom),style_id:atom.style,origin:[cursor,baseline]});physical.push(Vec::new());}
-            if let Some(ordinal)=atom.occurrence{physical.last_mut().unwrap().push(PlacedOccurrence{ordinal,origin:[cursor,baseline]});}
+            else{placed.push(StyledParagraphPlacedRun{text:styles.text(atom),style_id:atom.style,origin});physical.push(Vec::new());}
+            if let Some(ordinal)=atom.occurrence{physical.last_mut().unwrap().push(PlacedOccurrence{ordinal,origin});}
             cursor+=styles.metric(atom).advance;
             if !cursor.is_finite()||cursor.abs()>1_000_000. {return Err(invalid("The paragraph cursor exceeds the supported limit."));}
         }

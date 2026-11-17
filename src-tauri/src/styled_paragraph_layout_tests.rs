@@ -5,10 +5,34 @@ fn styles()->Vec<StyleMetrics>{
   let glyphs="abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ ".chars().map(|c|(c,GlyphMetric{
    advance:if c==' '{3.*scale}else{5.*scale},
    ink:if c==' '{[0.;4]}else{[0.,-2.*scale,5.*scale,8.*scale]},
-  })).collect();StyleMetrics{em:10.*scale,ascent:8.*scale,descent:2.*scale,glyphs}
+  })).collect();StyleMetrics{baseline_offset:0.,em:10.*scale,ascent:8.*scale,descent:2.*scale,glyphs}
  }).collect()
 }
 fn text(line:&StyledParagraphLayoutLine)->String{line.runs.iter().map(|r|r.text.as_str()).collect()}
+#[test]
+fn inline_baseline_offsets_move_glyphs_and_reserve_vertical_space() {
+    for offset in [4., -5.] {
+        let mut metrics = styles();
+        metrics[1].baseline_offset = offset;
+        let runs = [run("a", 0), run("b", 1), run("c", 0)];
+        for ink_vertical in [false, true] {
+            let ascent = (16. + offset).max(8.);
+            let descent = (4. - offset).max(2.);
+            let bounds = [0., 50. - descent, 80., 50. + ascent];
+            let layout = |area| layout_with_metrics(&runs, &metrics, &metrics, area,
+                ParagraphAlignment::Left, 1., 1., true, ink_vertical, Some(50.));
+            let result = layout(bounds).unwrap();
+            let line = &result.lines[0];
+            assert_eq!((line.baseline, line.ascent, line.descent), (50., ascent, descent));
+            assert_eq!(line.runs.iter().map(|r| r.origin).collect::<Vec<_>>(),
+                [[0., 50.], [5., 50. + offset], [15., 50.]]);
+            assert_eq!(first_line_ascent_with_text_metrics(&runs, &metrics, &metrics, 80., 1., ink_vertical).unwrap(), ascent);
+            let mut clipped = bounds;
+            if offset > 0. { clipped[3] -= 0.1; } else { clipped[1] += 0.1; }
+            assert!(layout(clipped).is_err());
+        }
+    }
+}
 #[test]
 fn measured_vertical_policy_keeps_requested_leading_and_legacy_font_extents(){
  let mut metrics=styles();metrics[0].ascent=13.;metrics[0].descent=5.;

@@ -7,7 +7,7 @@ fn cell_policy_reserves_full_ink_and_scales_each_style(){
  let cell=CellPolicy{offsets:[-0.004,-0.004,0.004,0.2]};
  let background=Background{cell:Some(cell),color:[255,255,0],padding:[0.;4]};
  for em in [1.,12.,300.]{
-  let m=StyleMetrics{em,ascent:em,descent:em*0.2,glyphs:HashMap::from([('w',GlyphMetric{advance:em*0.7,ink:[-em*0.02,-em*0.2,em*0.8,em*0.6]})])};
+  let m=StyleMetrics{baseline_offset:0.,em,ascent:em,descent:em*0.2,glyphs:HashMap::from([('w',GlyphMetric{advance:em*0.7,ink:[-em*0.02,-em*0.2,em*0.8,em*0.6]})])};
   let padded=padded_metrics(std::slice::from_ref(&m),&[Some(0)],&[background.clone()]).unwrap();
   let original=m.glyphs[&'w'].ink;let reserved=padded[0].glyphs[&'w'].ink;
   assert_eq!(reserved[0],original[0]);assert_eq!(reserved[1],original[1]);assert_eq!(reserved[2],original[2]);assert!(reserved[3]>original[3]);
@@ -25,7 +25,7 @@ fn cell_policy_reserves_full_ink_and_scales_each_style(){
 }
 fn glyph(text:&str,x:f32)->Glyph{Glyph{text:text.into(),position:[x,20.,x,20.,x+6.,30.]}}
 fn mark()->BoundHighlight{BoundHighlight{cell:None,rectangle:Rectangle{object_index:0,bounds:[10.,18.,30.,33.],color:[255,255,0]},paint_operator:4,spans:vec![SourceSpan{object_index:1,byte_start:0,byte_end:3}]}}
-fn metrics(scale:f32)->StyleMetrics{StyleMetrics{em:10.*scale,ascent:8.*scale,descent:2.*scale,glyphs:"ABCD ".chars().map(|ch|(ch,GlyphMetric{advance:if ch==' '{5.*scale}else{10.*scale},ink:if ch==' '{[0.;4]}else{[scale,-2.*scale,9.*scale,8.*scale]}})).collect()}}
+fn metrics(scale:f32)->StyleMetrics{StyleMetrics{baseline_offset:0.,em:10.*scale,ascent:8.*scale,descent:2.*scale,glyphs:"ABCD ".chars().map(|ch|(ch,GlyphMetric{advance:if ch==' '{5.*scale}else{10.*scale},ink:if ch==' '{[0.;4]}else{[scale,-2.*scale,9.*scale,8.*scale]}})).collect()}}
 fn run(text:&str,style_id:usize)->StyledParagraphRun{StyledParagraphRun{text:text.into(),style_id}}
 #[test]
 fn measured_vertical_ink_keeps_highlight_clearance_at_tight_leading(){

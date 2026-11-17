@@ -217,7 +217,7 @@ pub(super) fn measure(document:&PdfDocument<'_>,runs:&[StyledParagraphRun],style
                     let ink=if ch==' ' {[0.;4]}else{bbox.map_or([0.;4],|b|[b.x_min as f32*scale,b.y_min as f32*scale,b.x_max as f32*scale,b.y_max as f32*scale])};
                     glyphs.insert(ch,GlyphMetric{advance:style.advance(ch)?,ink});
                 }
-                metrics.push(StyleMetrics{em:size,ascent:face.ascender() as f32*scale,descent:-(face.descender() as f32)*scale,glyphs});
+                metrics.push(StyleMetrics{baseline_offset:0.,em:size,ascent:face.ascender() as f32*scale,descent:-(face.descender() as f32)*scale,glyphs});
                 continue;
             }
             let run=&style.source;
@@ -240,7 +240,7 @@ pub(super) fn measure(document:&PdfDocument<'_>,runs:&[StyledParagraphRun],style
                     let ink=if ch==' ' {[0.;4]}else{face.glyph_bounding_box(ttf_parser::GlyphId(glyph)).map_or([0.;4],|b|[b.x_min as f32*scale,b.y_min as f32*scale,b.x_max as f32*scale,b.y_max as f32*scale])};
                     glyphs.insert(ch,GlyphMetric{advance:style.advance(ch)?,ink});
                 }
-                metrics.push(StyleMetrics{em:size,ascent:face.ascender() as f32*scale,descent:-(face.descender() as f32)*scale,glyphs});continue;
+                metrics.push(StyleMetrics{baseline_offset:0.,em:size,ascent:face.ascender() as f32*scale,descent:-(face.descender() as f32)*scale,glyphs});continue;
                 }
             }
             let ascent=font.ascent(PdfPoints::new(size))?.value;
@@ -258,7 +258,7 @@ pub(super) fn measure(document:&PdfDocument<'_>,runs:&[StyledParagraphRun],style
                 let ink=if ch==' ' {[0.;4]}else{[rect.left().value,rect.bottom().value,rect.right().value,rect.top().value]};
                 glyphs.insert(ch,GlyphMetric{advance:width,ink});
             }
-            metrics.push(StyleMetrics{em:size,ascent,descent,glyphs});
+            metrics.push(StyleMetrics{baseline_offset:0.,em:size,ascent,descent,glyphs});
         }
         Ok(metrics)
 }
