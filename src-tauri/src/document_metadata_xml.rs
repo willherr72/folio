@@ -1,4 +1,4 @@
-//! Bounded selective XMP preservation for recomposed document metadata.
+//! Bounded XML preservation, with stricter XMP admission for property editing.
 use crate::{EngineError, EngineResult};
 use quick_xml::{events::Event, Reader};
 use std::{borrow::Cow, ops::Range};
@@ -121,9 +121,15 @@ fn claim(namespace: Option<&str>, name: &str) -> bool {
         || (namespace == Some("http://ns.adobe.com/pdfx/1.3/") && matches!(name, "GTS_PDFXVersion" | "GTS_PDFXConformance"))
 }
 fn parse(text: &str) -> EngineResult<roxmltree::Document<'_>> {
-    let document = roxmltree::Document::parse_with_options(text, roxmltree::ParsingOptions {
+    roxmltree::Document::parse_with_options(text, roxmltree::ParsingOptions {
         allow_dtd: false, nodes_limit: MAX_EVENTS, entity_resolver: None,
-    }).map_err(|_| bad())?;
+    }).map_err(|_| bad())
+}
+
+// Saving an existing packet need not interpret its property model. Editing
+// properties does: do not normalize a custom XML root into an XMP document.
+fn parse_xmp(text: &str) -> EngineResult<roxmltree::Document<'_>> {
+    let document = parse(text)?;
     let root = document.root_element().tag_name();
     require((root.namespace() == Some("adobe:ns:meta/") && matches!(root.name(), "xmpmeta" | "xapmeta"))
         || (root.namespace() == Some(RDF) && root.name() == "RDF"))?;
@@ -135,7 +141,7 @@ fn parse(text: &str) -> EngineResult<roxmltree::Document<'_>> {
 pub(crate) fn normalized(bytes:&[u8],check:&mut impl FnMut()->EngineResult<()>)->EngineResult<String>{
     let (text,encoding)=decode(bytes,check)?;
     let declaration=preflight(&text,encoding,check)?;
-    parse(&text)?;check()?;
+    parse_xmp(&text)?;check()?;
     let mut result=text.into_owned();
     if encoding!=Encoding::Utf8 {if let Some(range)=declaration{result.replace_range(range,"");}}
     Ok(result)

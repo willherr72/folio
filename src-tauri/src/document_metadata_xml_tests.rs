@@ -8,6 +8,48 @@ fn changed(input: &[u8]) -> String {
 }
 
 #[test]
+fn non_xmp_xml_is_preserved_but_not_accepted_as_editable_properties() {
+    for text in ["<retained>original catalog</retained>", "<?xml version='1.0'?><v:catalog xmlns:v='urn:vendor' xmlns:pdfaid='urn:ordinary' pdfaid:part='custom'><!--keep--><v:data><![CDATA[<unknown>]]>Résumé 文書 📝</v:data></v:catalog>"] {
+        assert!(filter(text.as_bytes(), &mut ||Ok(())).unwrap().is_none());
+        assert!(normalized(text.as_bytes(), &mut ||Ok(())).is_err());
+    }
+    for wide in [16,32] {for little in [false,true] {
+        let text=format!("<?xml version='1.0' encoding='UTF-{wide}'?><catalog xmlns='urn:vendor'>Résumé 文書 📝</catalog>");
+        let mut bytes=Vec::new();
+        if wide==16 {bytes.extend(if little{[0xff,0xfe]}else{[0xfe,0xff]});for c in text.encode_utf16(){bytes.extend(if little{c.to_le_bytes()}else{c.to_be_bytes()});}}
+        else {bytes.extend(if little{[0xff,0xfe,0,0]}else{[0,0,0xfe,0xff]});for c in text.chars(){bytes.extend(if little{(c as u32).to_le_bytes()}else{(c as u32).to_be_bytes()});}}
+        assert!(filter(&bytes,&mut ||Ok(())).unwrap().is_none());
+        assert!(normalized(&bytes,&mut ||Ok(())).is_err());
+    }}
+}
+
+#[test]
+fn non_xmp_xml_still_filters_claims_by_namespace_without_rewriting_custom_data() {
+    let text="<catalog xmlns:a='http://www.aiim.org/pdfa/ns/&#x69;d/' xmlns:u='http://www.aiim.org/pdfua/ns/id/' xmlns:p='http://ns.adobe.com/pdfx/1.3/' xmlns:v='urn:vendor' a:part='2' p:Company='Keep'><u:part>1</u:part><p:GTS_PDFXVersion>PDF/X-4</p:GTS_PDFXVersion><v:Keep>Résumé &amp; 文書</v:Keep></catalog>";
+    let wanted=text.replace("a:part='2'","").replace("<u:part>1</u:part>","").replace("<p:GTS_PDFXVersion>PDF/X-4</p:GTS_PDFXVersion>","");
+    let output=changed(text.as_bytes());assert_eq!(output,wanted);
+    assert!(filter(output.as_bytes(),&mut ||Ok(())).unwrap().is_none());
+    assert!(normalized(output.as_bytes(),&mut ||Ok(())).is_err());
+    let root="<a:part xmlns:a='http://www.aiim.org/pdfa/ns/id/'>2</a:part>";
+    assert!(filter(root.as_bytes(),&mut ||Ok(())).is_err(),"filtering must never publish a missing XML root");
+}
+
+#[test]
+fn non_xmp_xml_preservation_retains_cancellation_and_validation_guards() {
+    let ordinary="<catalog xmlns='urn:vendor'><item>Keep</item></catalog>";
+    let mut total=0;filter(ordinary.as_bytes(),&mut ||{total+=1;Ok(())}).unwrap();
+    for stop in [1,total/2,total] {let mut calls=0;
+        assert!(filter(ordinary.as_bytes(),&mut ||{calls+=1;if calls==stop{Err(crate::EngineError::InvalidRequest("cancelled".into()))}else{Ok(())}}).is_err());
+        assert_eq!(calls,stop);
+    }
+    for invalid in ["<catalog>","<catalog/><other/>","<!DOCTYPE catalog [<!ENTITY e SYSTEM 'file:///unread'>]><catalog>&e;</catalog>","<catalog xmlns:a='urn:x' xmlns:b='urn:x' a:k='1' b:k='2'/>","<?xml version='1.0' encoding='UTF-16'?><catalog/>"] {
+        assert!(filter(invalid.as_bytes(),&mut ||Ok(())).is_err());
+    }
+    let deep=format!("{}{}","<catalog>".repeat(65),"</catalog>".repeat(65));
+    assert!(filter(deep.as_bytes(),&mut ||Ok(())).is_err());
+}
+
+#[test]
 fn ordinary_multilingual_rights_and_custom_xmp_stay_byte_identical() {
     let xml=packet(r#"<rdf:Description rdf:about="" xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:v="urn:custom"><dc:title><rdf:Alt><rdf:li xml:lang="x-default">Résumé &amp; résumé</rdf:li><rdf:li xml:lang="ja">文書</rdf:li></rdf:Alt></dc:title><dc:rights>Author rights</dc:rights><v:Nested rdf:parseType="Resource"><v:Value>📝</v:Value></v:Nested></rdf:Description>"#);
     assert!(filter(xml.as_bytes(),&mut ||Ok(())).unwrap().is_none());

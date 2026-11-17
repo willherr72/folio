@@ -66,6 +66,28 @@ fn plain_reordered_save_preserves_ordinary_and_custom_metadata() {reordered_save
 fn structured_reordered_save_preserves_ordinary_and_custom_metadata() {reordered_save(true);}
 
 #[test]
+fn non_xmp_metadata_survives_plain_and_tagged_reordered_save_and_reopen() {
+    let engine=engine();let temp=tempfile::tempdir().unwrap();
+    for tagged in [false,true] {for compressed in [false,true] {
+        let label=format!("{tagged}-{compressed}");let input=temp.path().join(format!("source-{label}.pdf"));fixture(&input,tagged);
+        let mut doc=Document::load(&input).unwrap();let id=doc.catalog().unwrap().get(b"Metadata").unwrap().as_reference().unwrap();
+        let packet="<?xml version='1.0'?><catalog xmlns='urn:vendor' xmlns:pdfaid='urn:ordinary' pdfaid:part='custom'><Keep>Résumé &amp; 文書</Keep><!--retain--></catalog>";
+        let stream=doc.get_object_mut(id).unwrap().as_stream_mut().unwrap();stream.set_content([packet.as_bytes(),&[b' ';256]].concat());if compressed{stream.compress().unwrap();}
+        let original_stream=stream.clone();doc.save(&input).unwrap();let before=fs::read(&input).unwrap();
+        let source=engine.open_document(&input).unwrap();let mut plan=request(&source);plan.pages.reverse();let saved=temp.path().join(format!("saved-{label}.pdf"));
+        engine.export_pdf(plan,&saved).unwrap();let reopened=engine.open_document(&saved).unwrap();let resaved=temp.path().join(format!("resaved-{label}.pdf"));engine.export_pdf(request(&reopened),&resaved).unwrap();
+        for path in [&saved,&resaved] {
+            let output=Document::load(path).unwrap();let stream=output.catalog().unwrap().get(b"Metadata").unwrap().as_reference().and_then(|id|output.get_object(id)).unwrap().as_stream().unwrap();
+            assert_eq!(stream.content,original_stream.content);assert_eq!(stream.dict.get(b"Filter").ok(),original_stream.dict.get(b"Filter").ok());
+            let info=output.trailer.get(b"Info").unwrap().as_reference().and_then(|id|output.get_dictionary(id)).unwrap();assert_eq!(info.get(b"CustomCompany").unwrap().as_str().unwrap(),b"Retain custom Info");assert!(!info.has(b"GTS_PDFXVersion"));
+            assert_eq!(output.catalog().unwrap().has(b"StructTreeRoot"),tagged);
+        }
+        assert_eq!(fs::read(&input).unwrap(),before);
+        if let Ok(root)=std::env::var("FOLIO_METADATA_XML_OUTPUT") {let root=PathBuf::from(root);fs::create_dir_all(&root).unwrap();for (kind,path) in [("source",&input),("saved",&saved),("resaved",&resaved)]{fs::copy(path,root.join(format!("{kind}-{label}.pdf"))).unwrap();}}
+    }}
+}
+
+#[test]
 fn first_output_source_owns_document_metadata_in_both_composition_routes() {
     let engine=engine();let temp=tempfile::tempdir().unwrap();
     for tagged in [false,true] {

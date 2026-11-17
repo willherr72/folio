@@ -92,7 +92,14 @@ The legacy shared-form seed has a 37-byte XML placeholder outside Folio's admitt
 XMP root formats. Recomposition Save refused it, retained the original input and
 dirty draft, and created no destination. The positive form input is explicitly an
 authored counterpart with supported XMP carrying the legacy text as a custom
-property. General non-XMP metadata preservation remains unsupported.
+property. That checkpoint did not support custom XML during recomposition.
+
+The subsequent [custom XML compatibility change](metadata-preservation.md)
+closes this specific limitation using the original packet unchanged, including
+duplicate-page text/paragraph editing and Save/reopen. The earlier refused run
+and authored-XMP counterpart remain historical evidence. Malformed XML and other
+preservation limits still apply during recomposition; complete-source graph
+retention keeps its existing opaque-metadata policy.
 
 These checks do not cover arbitrary PDF producers, exact destination zoom,
 printing, physical clipboard/IME, comprehensive accessibility or hardware/resource

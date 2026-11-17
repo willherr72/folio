@@ -23,6 +23,24 @@ fn clean_local_metadata_and_info_keep_exact_source_identities() {
     let prepared=prepare(&doc,root,Some(&Object::Reference(info)),doc.max_id,false,&mut ||Ok(())).unwrap();
     assert_eq!(prepared.metadata,Some(metadata.into()));assert_eq!(prepared.info,Some(info.into()));assert!(prepared.objects.is_empty());
 }
+
+#[test]
+fn non_xmp_metadata_keeps_packet_compression_and_shared_import_references() {
+    let (mut source,root,info,metadata)=fixture(false,false);
+    let packet=b"<retained>original catalog</retained>";
+    let stream=source.get_object_mut(metadata).unwrap().as_stream_mut().unwrap();
+    stream.set_content([packet.as_slice(),&[b' ';256]].concat());stream.compress().unwrap();
+    let original=source.get_object(metadata).unwrap().clone();
+    let local=prepare(&source,root,Some(&info.into()),source.max_id,false,&mut ||Ok(())).unwrap();
+    assert_eq!(local.metadata,Some(metadata.into()));assert!(local.objects.is_empty());
+    let imported=prepare(&source,root,Some(&info.into()),100,true,&mut ||Ok(())).unwrap();
+    let mut output=Document::with_version("1.7");let (new_metadata,new_info)=imported.install(&mut output);
+    let copied=output.get_object(new_metadata.unwrap().as_reference().unwrap()).unwrap().as_stream().unwrap();
+    let old=original.as_stream().unwrap();assert_eq!(copied.content,old.content);assert_eq!(copied.dict.get(b"Filter").unwrap(),old.dict.get(b"Filter").unwrap());
+    let title=output.get_dictionary(new_info.unwrap().as_reference().unwrap()).unwrap().get(b"Title").unwrap();
+    assert_eq!(copied.dict.get(b"Custom").unwrap(),title);assert!(title.as_reference().unwrap().0>100);
+    assert_eq!(source.get_object(metadata).unwrap(),&original);
+}
 #[test]
 fn filtered_local_roots_are_private_and_other_aliases_stay_unchanged() {
     let (mut doc,root,info,metadata)=fixture(true,true);

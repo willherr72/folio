@@ -1100,10 +1100,16 @@ fn replaces_one_duplicate_retaining_shared_fields_and_links() {
 }
 
 #[test]
-fn composed_save_refuses_non_xmp_metadata_without_changing_inputs_or_destination() {
+fn composed_save_preserves_valid_xml_and_refuses_malformed_metadata_atomically() {
     let engine = engine();
+    for malformed in [false, true] {
     let temp = tempfile::tempdir().unwrap();
-    let source = open(&engine, &temp, "original.pdf", &mut fixture(false));
+    let mut original_pdf = fixture(false);
+    if malformed {
+        let metadata = original_pdf.catalog().unwrap().get(b"Metadata").unwrap().as_reference().unwrap();
+        original_pdf.get_object_mut(metadata).unwrap().as_stream_mut().unwrap().set_content(b"<broken>".to_vec());
+    }
+    let source = open(&engine, &temp, "original.pdf", &mut original_pdf);
     let incoming = open(&engine, &temp, "incoming.pdf", &mut fixture(true));
     let original = engine.source_bytes(&source.id).unwrap();
     let incoming_bytes = engine.source_bytes(&incoming.id).unwrap();
@@ -1111,17 +1117,31 @@ fn composed_save_refuses_non_xmp_metadata_without_changing_inputs_or_destination
     let candidate = engine.source_bytes(&result.document.id).unwrap();
     let output = temp.path().join("existing.pdf");
     fs::write(&output, b"preserve existing destination").unwrap();
-    let error = engine.export_pdf(ExportRequest {
+    let saved = engine.export_pdf(ExportRequest {
         pages: plans(&result.document, &result.page_indices), flatten: false,
-    }, &output).unwrap_err();
-    assert!(error.to_string().contains("Document metadata is malformed"), "{error}");
-    assert_eq!(fs::read(&output).unwrap(), b"preserve existing destination");
+    }, &output);
+    if malformed {
+        let error = saved.unwrap_err();
+        assert!(error.to_string().contains("Document metadata is malformed"), "{error}");
+        assert_eq!(fs::read(&output).unwrap(), b"preserve existing destination");
+    } else {
+        saved.unwrap();
+        let pdf = Document::load(&output).unwrap();
+        assert_eq!(pdf.get_pages().len(), 4);
+        let metadata = pdf.catalog().unwrap().get(b"Metadata").unwrap().as_reference().unwrap();
+        let expected = original_pdf.catalog().unwrap().get(b"Metadata").unwrap().as_reference().unwrap();
+        let actual = pdf.get_object(metadata).unwrap().as_stream().unwrap();
+        let expected = original_pdf.get_object(expected).unwrap().as_stream().unwrap();
+        assert_eq!(actual.content, expected.content);
+        assert_eq!(actual.dict.get(b"Filter").ok(), expected.dict.get(b"Filter").ok());
+    }
     assert_eq!(engine.source_bytes(&source.id).unwrap(), original);
     assert_eq!(engine.source_bytes(&incoming.id).unwrap(), incoming_bytes);
     assert_eq!(engine.source_bytes(&result.document.id).unwrap(), candidate);
     assert_eq!(fs::read(temp.path().join("original.pdf")).unwrap(), original.as_ref());
     assert_eq!(fs::read(temp.path().join("incoming.pdf")).unwrap(), incoming_bytes.as_ref());
     for id in [&result.document.id, &source.id, &incoming.id] { engine.close_document(id).unwrap(); }
+    }
 }
 
 #[test]
