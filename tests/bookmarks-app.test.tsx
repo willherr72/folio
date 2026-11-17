@@ -14,6 +14,14 @@ beforeEach(()=>{
 });
 afterEach(()=>{cleanup();clearSearchTextCache(["source","other"]);vi.restoreAllMocks();});
 async function open(){render(<App initialDemo={false}/>);fireEvent.click(screen.getByRole("button",{name:"Open a PDF"}));await screen.findByRole("tab",{name:"Book.pdf"});fireEvent.click(screen.getByRole("button",{name:"Bookmarks"}));}
+it("types bookmark titles without page navigation, dirty state or edit history until activation",async()=>{
+ await open();const section=screen.getByRole("treeitem",{name:/^Section/}),chapter=screen.getByRole("treeitem",{name:/^Chapter/});
+ act(()=>chapter.focus());fireEvent.keyDown(chapter,{key:"s"});expect(section).toHaveFocus();
+ expect(screen.getByText("Page 1 of 3")).toBeInTheDocument();expect(screen.queryByLabelText("Unsaved changes")).not.toBeInTheDocument();
+ expect(screen.getByRole("button",{name:"Undo"})).toBeDisabled();expect(screen.getByRole("button",{name:"Redo"})).toBeDisabled();
+ fireEvent.keyDown(section,{key:"Enter"});expect(screen.getByText("Page 3 of 3")).toBeInTheDocument();
+ expect(screen.queryByLabelText("Unsaved changes")).not.toBeInTheDocument();expect(nativeAdapter.exportPdf).not.toHaveBeenCalled();
+});
 it("navigates imported nested bookmarks without changing dirty status and exports mapped targets after page moves",async()=>{
  await open();fireEvent.click(screen.getByRole("treeitem",{name:/^Chapter/}));expect(screen.getByText("Page 2 of 3")).toBeInTheDocument();expect(screen.queryByLabelText("Unsaved changes")).not.toBeInTheDocument();
  fireEvent.click(screen.getByRole("button",{name:"Move down"}));fireEvent.click(screen.getByRole("button",{name:"Save a copy"}));await waitFor(()=>expect(nativeAdapter.exportPdf).toHaveBeenCalled());

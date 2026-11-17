@@ -3,6 +3,8 @@ import type {PageSearchOptions} from "./types";
 
 export const DEFAULT_SEARCH_OPTIONS:Readonly<PageSearchOptions>=Object.freeze({matchCase:false,wholeWords:false});
 const folds=new Map(unicode.folds as [number,string][]);
+/** A single Unicode scalar's default case fold, without whitespace/query rules. */
+export function foldSearchScalar(scalar:string):string {return folds.get(scalar.codePointAt(0)!)??scalar;}
 const encoder=new TextEncoder();
 const whitespace=/^[\u0009-\u000d\u0020\u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000\ufeff]$/u;
 
