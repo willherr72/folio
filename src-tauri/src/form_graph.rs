@@ -6,6 +6,7 @@ use std::collections::HashSet;
 #[path = "form_free_page.rs"]
 mod form_free_page;
 pub(crate) use form_free_page::proves_form_free_page;
+pub(crate) use form_free_page::canonical_pages;
 
 const MAX_BYTES: usize = 64 * 1024 * 1024;
 const MAX_OPERATIONS: usize = 1_000_000;

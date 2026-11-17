@@ -75,6 +75,8 @@ use document_policy::{CompositionIntent, OpenSecurity, RecoveryPolicy, SourcePol
 mod password_workflow;
 #[path = "physical_units.rs"]
 mod physical_units;
+#[path = "page_admission.rs"]
+mod page_admission;
 use physical_units::Scale;
 pub(crate) fn source_unit_from_pdf(document: &lopdf::Document, page: lopdf::ObjectId) -> EngineResult<f32> {
     physical_units::page_unit(document, page)
@@ -1801,6 +1803,8 @@ impl WorkerRuntime {
         let mut imported_fonts = Vec::new();
         let mut imported_images = Vec::new();
         {let _phase=crate::native_phase!("open.page_admission");
+        let lightweight={let _phase=crate::native_phase!("open.page_sizes");page_admission::sizes(&source_bytes,&document)};
+        if let Some(sizes)=lightweight {pages=sizes;} else {
         for index in 0..document.pages().len() {
             let mut page = document.pages().get(index)?;
             let geometry = page_geometry(&page)?;
@@ -1821,7 +1825,7 @@ impl WorkerRuntime {
                 )?;
             }
             pages.push(info);
-        }}
+        }}}
         let id = Uuid::new_v4().to_string();
         let name = canonical
             .file_name()

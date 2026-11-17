@@ -10,8 +10,8 @@ fn type_name<'a>(doc:&'a Document,dict:&'a Dictionary)->Option<&'a [u8]> {
 
 /// Prove the raw selected-page mapping without relying on repair heuristics or
 /// lopdf's iterator (which can omit indirect /Type names).
-fn canonical_page(doc:&Document,index:usize,count:usize)->Option<ObjectId> {
-    if count==0 || count>MAX_TREE_NODES || index>=count || doc.objects.len()>MAX_TREE_NODES {return None;}
+pub(crate) fn canonical_pages(doc:&Document,count:usize)->Option<Vec<ObjectId>> {
+    if count==0 || count>MAX_TREE_NODES || doc.objects.len()>MAX_TREE_NODES {return None;}
     let catalog_id=doc.trailer.get(b"Root").ok()?.as_reference().ok()?;
     let catalog=doc.objects.get(&catalog_id)?.as_dict().ok()?;
     if type_name(doc,catalog)!=Some(b"Catalog".as_slice()) {return None;}
@@ -54,7 +54,12 @@ fn canonical_page(doc:&Document,index:usize,count:usize)->Option<ObjectId> {
             if matches!(name,b"Page"|b"Pages") && !seen.contains(id) {return None;}
         }
     }
-    leaves.get(index).copied()
+    Some(leaves)
+}
+
+fn canonical_page(doc:&Document,index:usize,count:usize)->Option<ObjectId> {
+    if index>=count {return None;}
+    canonical_pages(doc,count)?.get(index).copied()
 }
 
 pub(crate) fn proves_form_free_page(bytes:&[u8],page_index:usize,native_count:usize)->EngineResult<bool> {
