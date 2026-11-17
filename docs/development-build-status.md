@@ -1,10 +1,12 @@
 # Development build status
 
-Repository status as of 2026-11-16. Documents inside an existing archive remain
+Repository status as of 2026-11-17. Documents inside an existing archive remain
 its integration-time snapshot; this guide does not alter those frozen bytes.
 
 | Build | Current state | Evidence |
 | --- | --- | --- |
+| 0.57.0-dev.1 portable | Reviewed finite development acceptance; historical source-capture limitation retained | [Acceptance and limits](../artifacts/portable-057-20261117/bounded-acceptance.json), [review dispositions](../artifacts/portable-057-20261117/review/dispositions.json) |
+| Page-enumeration source candidate | Reviewed separate normal GUI/CLI and saved-output acceptance; historical dependency-capture limitation retained | [Scope and evidence](native-page-enumeration.md), [prospective capture correction](build-fingerprints.md) |
 | Internal-link source candidate | Verified normal GUI/CLI and corrected Windows workflow; separate from portable packages | [Scope](internal-links.md), [completion](../artifacts/internal-link-navigation-20261116/component-completion.json), [GUI](../artifacts/internal-link-navigation-20261116/normal-build-2/candidate/Folio.exe) |
 | 0.56.0-dev.1 portable | Reviewed separate development portable; full finite history/memory/fidelity passed | [Completion](../artifacts/portable-056-20261116/completion.json), [checkpoint](../artifacts/portable-056-20261116/sealed/checkpoint.json), [ZIP](../artifacts/Folio-v0.56.0-dev.1-windows-x64.zip) |
 | Compact reading source candidate | Reviewed separate normal GUI; finite full-history memory/fidelity workload passed | [Completion](../artifacts/compact-reading-data-20261115/completion.json), [review](../artifacts/compact-reading-data-20261115/review/review.md), [GUI](../artifacts/compact-reading-data-20261115/build-2/candidate/Folio.exe) |
@@ -206,3 +208,29 @@ were reproduced, corrected and verified: 1,839 frontend tests in 258 files,
 dependencies), and 173 ordinary optimized integration passes (one ignored).
 One malformed-namespace recovery minor is deferred. [Workflow and limits](internal-links.md).
 Selected launcher and portable packages are unchanged.
+
+
+0.57 integration preparation — 2026-11-17: fresh current pre-version native
+qualification passed 3,147 tests with 32 explicit skips: complete library
+1,808/11 using release dependencies and Folio opt0 for correctness, plus
+1,339/21 across all 153 ordinary optimized integration targets and both binaries,
+and standalone documentation tests. Expanded source capture includes all five
+configured local Cargo patch trees; shared/native membership was independently
+enumerated. Exactly six root version metadata tokens then changed from 0.56 to
+0.57. This qualifies metadata-only reuse for 0.57, rather than claiming native
+tests executed after that version change. Fresh frontend, normal portable build,
+extraction, actual package workflows and final review remain pending.
+
+0.57 completed all 33 extracted workflow stages and the unchanged sustained
+history/fidelity workload: 854.94 MiB lifetime job commitment against 1,024 MiB.
+Fresh frontend passed 1,839 tests/258 files. Fresh pre-version native passed
+3,147 tests/32 skips with explicit opt0-library/optimized-integration profiles;
+the six-token version transition qualifies reuse, not fresh post-version tests.
+The successor checkpoint freezes all recorded frontend sources. Tauri capability
+and referenced icon inputs, plus four renderer/OCR build helpers, were omitted
+from the pre-build capture and first recorded after compilation. Their historical
+bytes cannot now be proved. No complete pre-build source equality is claimed;
+the next expanded-capture build must qualify those inputs prospectively.
+The original candidate and failure receipts remain preserved. One inherited
+width-wait QA minor is deferred. Physical input, printing, accessibility, broad
+producer coverage, leak freedom and commercial parity remain open.

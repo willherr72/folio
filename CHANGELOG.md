@@ -1,5 +1,22 @@
 # Changelog
 
+## 0.57.0-dev.1 — separate development portable (2026-11-17)
+
+- Combine internal-link navigation, XML metadata preservation, image automation
+  and bounded source-opening improvements with existing editing workflows.
+- Fresh pre-version native qualification: 3,147 passes/32 explicit skips;
+  library opt0 correctness and ordinary optimized integrations remain distinct.
+  Six version tokens qualify reuse. Fresh frontend: 1,839 tests/258 files.
+- All 33 extracted editing/CLI/MCP/forms/OCR/recovery stages passed. Original
+  105-edit/100-Undo/100-Redo workload, 300 saved pages and 600 raster checks passed;
+  lifetime job commitment was 854.94 MiB against the unchanged 1,024 MiB target.
+- Review corrected missing frozen frontend/helper sources. Capabilities/icons
+  and four build-preparation helpers were first captured after compilation:
+  historical complete-source equality remains unproved. The tested package and
+  old receipts are preserved. [Acceptance and limits](artifacts/portable-057-20261117/bounded-acceptance.json).
+- Selected launcher stays unchanged; no public release or commercial-parity claim.
+  The archive retains its build-time documentation snapshot.
+
 ## 0.56.0-dev.1 — development integration candidate (2026-11-16)
 
 - Integrate reviewed compact logical reading and immediate exact Copy when

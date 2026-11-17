@@ -14,6 +14,7 @@ are separate from published releases.
 
 | Local build | Status | Included work |
 | --- | --- | --- |
+| **0.57.0-dev.1 portable** | Reviewed separate development package; historical source-capture limitation | Internal links, metadata, image automation and source-opening improvements; [acceptance and limits](artifacts/portable-057-20261117/bounded-acceptance.json) |
 | **Internal-link source candidate** | Verified normal GUI/CLI; separate from portable packages | Follow existing internal links with reading history and current page mapping; [scope](docs/internal-links.md) |
 | **0.56.0-dev.1 portable** | Reviewed separate development portable; not selected | Compact reading, commit-ready Copy, editing/automation/forms/OCR and full 300-page history; [completion](artifacts/portable-056-20261116/completion.json) |
 | **Compact reading source candidate** | Reviewed normal GUI; finite memory workload passed | String-only inactive reading, exact ready-to-copy selection, 105/100/100 history and 300-page fidelity; [completion](artifacts/compact-reading-data-20261115/completion.json) |
