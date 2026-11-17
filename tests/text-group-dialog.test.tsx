@@ -6,6 +6,29 @@ const runs: EditableTextRun[] = ["Hello ", "world", "!"].map((text, objectIndex)
 const preview: TextGroupPreview = {objectIndices:[0,1],text:"Hello world",fontName:"Helvetica",fontSize:12};
 const options=()=>({anchor:runs[0],runs,busy:false,error:null,onInspect:vi.fn().mockResolvedValue(preview),onApply:vi.fn(),onCancel:vi.fn()});
 afterEach(cleanup);
+it("preserves the edited group and caret across a refused recheck and retry",async()=>{
+ const props=options();render(<TextGroupDialog {...props}/>);
+ fireEvent.click(screen.getByRole("checkbox",{name:"world"}));fireEvent.click(screen.getByRole("button",{name:"Check selection"}));
+ let field=await screen.findByRole("textbox",{name:"Replacement text"}) as HTMLInputElement;
+ fireEvent.change(field,{target:{value:"Keep this group"}});field.setSelectionRange(5,9,"backward");
+ props.onInspect.mockRejectedValueOnce(new Error("Try again"));
+ fireEvent.click(screen.getByRole("button",{name:"Check selection"}));expect(await screen.findByRole("alert")).toHaveTextContent("Try again");
+ fireEvent.click(screen.getByRole("button",{name:"Check selection"}));field=await screen.findByRole("textbox",{name:"Replacement text"}) as HTMLInputElement;
+ expect(field).toHaveValue("Keep this group");expect(field).toHaveFocus();expect([field.selectionStart,field.selectionEnd,field.selectionDirection]).toEqual([5,9,"backward"]);
+});
+it("ignores a delayed group check after Back even before unmount",async()=>{
+ let resolve!:(value:TextGroupPreview)=>void;const props=options(),back=vi.fn();props.onInspect.mockImplementation(()=>new Promise(done=>resolve=done));
+ render(<TextGroupDialog {...props} onBack={back}/>);fireEvent.click(screen.getByRole("checkbox",{name:"world"}));fireEvent.click(screen.getByRole("button",{name:"Check selection"}));
+ fireEvent.click(screen.getByRole("button",{name:"Back to Edit text"}));await act(async()=>resolve(preview));
+ expect(back).toHaveBeenCalledOnce();expect(screen.queryByRole("textbox")).not.toBeInTheDocument();
+});
+it("refuses changed source text on a same-membership retry without losing the draft",async()=>{
+ const props=options();render(<TextGroupDialog {...props}/>);fireEvent.click(screen.getByRole("checkbox",{name:"world"}));fireEvent.click(screen.getByRole("button",{name:"Check selection"}));
+ fireEvent.change(await screen.findByRole("textbox",{name:"Replacement text"}),{target:{value:"Keep this group"}});
+ props.onInspect.mockResolvedValueOnce({...preview,text:"changed source"});fireEvent.click(screen.getByRole("button",{name:"Check selection"}));
+ expect(await screen.findByRole("alert")).toHaveTextContent("checked source text changed");
+ fireEvent.click(screen.getByRole("button",{name:"Check selection"}));expect(await screen.findByRole("textbox",{name:"Replacement text"})).toHaveValue("Keep this group");
+});
 it("shows the group's measured size and preserves the inspected payload",async()=>{
  const measured={...preview,fontSize:1,displayFontSize:20.4};const props=options();render(<TextGroupDialog {...props} onInspect={vi.fn().mockResolvedValue(measured)}/>);
  fireEvent.click(screen.getByRole("checkbox",{name:"world"}));fireEvent.click(screen.getByRole("button",{name:"Check selection"}));

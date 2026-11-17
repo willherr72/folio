@@ -5,6 +5,7 @@ import { ConfirmDialog } from "../src/components/ConfirmDialog";
 import { SettingsDialog } from "../src/components/SettingsDialog";
 import { SignaturePad } from "../src/components/SignaturePad";
 import { usePreferences } from "../src/editor/preferences";
+import { Modal } from "../src/components/Modal";
 
 afterEach(() => { cleanup(); localStorage.clear(); });
 
@@ -15,6 +16,14 @@ function ConfirmationExample() {
 }
 
 describe("shared dialogs", () => {
+  it("suspends a portal without removing its input or trapping background focus",()=>{
+    const close=vi.fn();const content=(active:boolean)=><><button>Background</button><Modal title="Retained" active={active} onClose={close}><input aria-label="Retained draft"/></Modal></>;
+    const view=render(content(true));const input=screen.getByRole("textbox");
+    fireEvent.change(input,{target:{value:"Keep"}});view.rerender(content(false));
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();expect(input).toBeInTheDocument();expect(input).toHaveValue("Keep");
+    const background=screen.getByRole("button",{name:"Background"});background.focus();expect(background).toHaveFocus();expect(view.container).not.toHaveAttribute("inert");
+    view.rerender(content(true));expect(screen.getByRole("textbox")).toBe(input);expect(input).toHaveFocus();expect(view.container).toHaveAttribute("inert");
+  });
   it("focuses cancel, traps both tab directions, and restores the trigger after Escape", async () => {
     render(<ConfirmationExample />);
     const trigger = screen.getByRole("button", { name: "Open decision" });

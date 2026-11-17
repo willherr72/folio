@@ -23,6 +23,28 @@ beforeEach(()=>{
 afterEach(()=>{cleanup();clearSearchTextCache(["text-old","text-new"]);vi.restoreAllMocks();nativeAdapter.suggestStyledParagraph=suggestStyledParagraph;nativeAdapter.replaceTextOccurrence=replaceTextOccurrence;nativeAdapter.listOccurrenceTextRuns=listOccurrenceTextRuns;});
 async function open(){render(<App initialDemo={false}/>);fireEvent.click(screen.getByRole("button",{name:"Open a PDF"}));await screen.findByRole("tab",{name:"Editable.pdf"});fireEvent.click(screen.getByRole("button",{name:"Edit text"}));}
 async function edit(){fireEvent.click(screen.getByRole("button",{name:"Choose existing run"}));const input=await screen.findByRole("textbox",{name:"Replacement text"});fireEvent.change(input,{target:{value:"New"}});fireEvent.click(screen.getByRole("button",{name:"Apply changes"}));}
+it("carries an uncommitted replacement into the checked group",async()=>{
+ vi.spyOn(nativeAdapter as Required<typeof nativeAdapter>,"listTextRuns").mockResolvedValue({runs:[run,{...run,objectIndex:3,text:" suffix"}]});
+ vi.spyOn(nativeAdapter as Required<typeof nativeAdapter>,"inspectTextGroup").mockResolvedValue({objectIndices:[2,3],text:"Original suffix",fontName:"Helvetica",fontSize:12});
+ await open();fireEvent.click(screen.getByRole("button",{name:"Choose existing run"}));
+ fireEvent.change(await screen.findByRole("textbox",{name:"Replacement text"}),{target:{value:"Original this"}});
+ fireEvent.click(screen.getByRole("button",{name:"Edit together…"}));fireEvent.click(await screen.findByRole("checkbox",{name:"suffix"}));
+ fireEvent.click(screen.getByRole("button",{name:"Check selection"}));
+ expect(await screen.findByRole("textbox",{name:"Replacement text"})).toHaveValue("Original this suffix");
+ expect(screen.getAllByRole("dialog")).toHaveLength(1);expect(nativeAdapter.replaceText).not.toHaveBeenCalled();
+});
+it("returns from a refused grouped selection to the original replacement and caret",async()=>{
+ vi.spyOn(nativeAdapter as Required<typeof nativeAdapter>,"listTextRuns").mockRejectedValue(new Error("Nearby text unavailable"));
+ await open();fireEvent.click(screen.getByRole("button",{name:"Choose existing run"}));
+ const input=await screen.findByRole("textbox",{name:"Replacement text"})as HTMLInputElement;
+ fireEvent.change(input,{target:{value:"Keep this draft"}});input.setSelectionRange(5,9,"backward");
+ fireEvent.click(screen.getByRole("button",{name:"Edit together…"}));await screen.findByText("Nearby text unavailable");
+ fireEvent.click(screen.getByRole("button",{name:"Back to Edit text"}));
+ const restored=await screen.findByRole("textbox",{name:"Replacement text"})as HTMLInputElement;
+ expect(restored).toBe(input);expect(restored).toHaveValue("Keep this draft");expect(restored).toHaveFocus();
+ expect([restored.selectionStart,restored.selectionEnd,restored.selectionDirection]).toEqual([5,9,"backward"]);
+ expect(screen.getAllByRole("dialog")).toHaveLength(1);
+});
 it("keeps Edit text active after Apply and through Undo/Redo for the next existing-text edit",async()=>{
  await open();await edit();await waitFor(()=>expect(screen.getByTestId("sources")).toHaveTextContent("text-new"));
  expect(screen.getByRole("button",{name:"Edit text"})).toHaveAttribute("aria-pressed","true");

@@ -135,6 +135,14 @@ describe("existing text dialog", () => {
 });
 
 function pasteLines(input:HTMLInputElement,value="first\r\nsecond"){return fireEvent.paste(input,{clipboardData:{getData:()=>value}});}
+it("snapshots typed text and caret for grouped editing instead of forwarding a click event",()=>{
+ const begin=vi.fn();render(<ExistingTextDialog {...options()} onEditTogether={begin}/>);
+ const input=screen.getByRole("textbox",{name:"Replacement text"}) as HTMLInputElement;
+ fireEvent.change(input,{target:{value:"Original this"}});input.setSelectionRange(4,8,"backward");
+ fireEvent.click(screen.getByRole("button",{name:"Edit together…"}));
+ expect(begin).toHaveBeenCalledWith({originalText:run.text,replacement:"Original this",selection:{start:4,end:8,direction:"backward"},font:null});
+ expect(Object.isFrozen(begin.mock.calls[0][0])).toBe(true);
+});
 it("stages a multiline paste without changing or applying the single-line draft",()=>{
  const props=options(),onEditParagraph=vi.fn();render(<ExistingTextDialog {...props} onEditParagraph={onEditParagraph}/>);
  const input=screen.getByRole("textbox",{name:"Replacement text"}) as HTMLInputElement;

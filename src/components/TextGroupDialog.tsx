@@ -1,6 +1,8 @@
 import {useEffect, useId, useRef, useState} from "react";
 import type {EditableTextRun, TextGroupPreview} from "../editor/types";
 import {Modal} from "./Modal";
+import {ownGroupPreview,transferGroupDraft,type GroupDraft} from "../editor/group-draft";
+import type {ExistingTextDraft} from "../editor/paragraph-draft";
 import "./existing-text.css";
 
 interface TextGroupDialogProps {
@@ -13,9 +15,11 @@ interface TextGroupDialogProps {
   onApply(preview: TextGroupPreview, replacement: string): void | Promise<void>;
   onDraftChange?(): void;
   onCancel(): void;
+  onBack?(): void;
+  initialDraft?: ExistingTextDraft;
 }
 
-export function TextGroupDialog({anchor,runs,busy,error,loading=false,onInspect,onApply,onDraftChange,onCancel}: TextGroupDialogProps) {
+export function TextGroupDialog({anchor,runs,busy,error,loading=false,onInspect,onApply,onDraftChange,onCancel,onBack,initialDraft}: TextGroupDialogProps) {
   const [selected,setSelected]=useState([anchor.objectIndex]);
   const [preview,setPreview]=useState<TextGroupPreview|null>(null);
   const [replacement,setReplacement]=useState("");
@@ -26,10 +30,22 @@ export function TextGroupDialog({anchor,runs,busy,error,loading=false,onInspect,
   const alive=useRef(true);
   const applying=useRef(false);
   const input=useRef<HTMLInputElement>(null);
+  const checkedDraft=useRef<{indices:readonly number[];text:string;draft:GroupDraft}|null>(null);
+  const desiredSelection=useRef<GroupDraft["selection"]|null>(null);
   const hintId=useId();
   const errorId=useId();
   useEffect(()=>{alive.current=true;return ()=>{alive.current=false;request.current++;};},[]);
-  useEffect(()=>{if(preview)input.current?.select();},[preview]);
+  useEffect(()=>{
+    if(!preview)return;
+    const range=desiredSelection.current;
+    input.current?.focus({preventScroll:true});
+    if(range)input.current?.setSelectionRange(range.start,range.end,range.direction);
+    else input.current?.select();
+  },[preview]);
+  const remember=()=>{
+    if(!preview)return;
+    checkedDraft.current={indices:preview.objectIndices,text:preview.text,draft:Object.freeze({replacement,selection:Object.freeze({start:input.current?.selectionStart??0,end:input.current?.selectionEnd??0,direction:input.current?.selectionDirection==="backward"?"backward":"forward"})})};
+  };
   const ordered=[...runs].sort((a,b)=>a.objectIndex-b.objectIndex);
   const anchorPosition=ordered.findIndex(run=>run.objectIndex===anchor.objectIndex);
   const nearby=anchorPosition<0 ? [anchor] : ordered.slice(Math.max(0,anchorPosition-8),anchorPosition+9);
@@ -43,21 +59,30 @@ export function TextGroupDialog({anchor,runs,busy,error,loading=false,onInspect,
   const toggle=(index:number)=>{
     if(busy || applying.current || index===anchor.objectIndex)return;
     if(!selected.includes(index) && selected.length>=8)return;
+    remember();
     request.current++;setChecking(false);setPreview(null);setCheckError(null);setPasteError(null);onDraftChange?.();
     setSelected(value=>value.includes(index) ? value.filter(item=>item!==index) : [...value,index].sort((a,b)=>a-b));
   };
   const check=async()=>{
     if(!canCheck)return;
+    remember();const indices=[...selected];
     const token=++request.current;setChecking(true);setPreview(null);setCheckError(null);onDraftChange?.();
     try {
-      const result=await onInspect([...selected]);
+      const value=await onInspect([...indices]);
       if(!alive.current || token!==request.current)return;
-      setPreview(result);setReplacement(result.text);
+      const result=ownGroupPreview(value,indices),previous=checkedDraft.current;
+      const same=previous&&previous.indices.length===indices.length&&previous.indices.every((id,i)=>id===indices[i]);
+      if(same&&previous.text!==result.text)throw new Error("The checked source text changed. Back to Edit text keeps your original draft.");
+      const draft=same?previous.draft:initialDraft&&initialDraft.replacement!==initialDraft.originalText?transferGroupDraft(anchor,runs,result,initialDraft):null;
+      desiredSelection.current=draft?.selection??null;
+      checkedDraft.current={indices:result.objectIndices,text:result.text,draft:draft??{replacement:result.text,selection:{start:0,end:result.text.length,direction:"forward"}}};
+      setPreview(result);setReplacement(draft?.replacement??result.text);
     } catch(error) {
       if(alive.current && token===request.current)setCheckError(error instanceof Error ? error.message : String(error));
     } finally {if(alive.current && token===request.current)setChecking(false);}
   };
   const cancel=()=>{if(busy || applying.current)return;request.current++;setChecking(false);onCancel();};
+  const back=()=>{if(busy||applying.current)return;request.current++;setChecking(false);onBack?.();};
   const submit=async()=>{
     if(!canApply || !preview || applying.current)return;
     applying.current=true;
@@ -69,6 +94,7 @@ export function TextGroupDialog({anchor,runs,busy,error,loading=false,onInspect,
     <form aria-busy={busy || checking || loading} onSubmit={event=>{event.preventDefault();void submit();}}>
       <div className="existing-text-fields">
         <p>Select 2–8 consecutive pieces of the same line. Check the selection to see whether they can be edited together without changing the original layout.</p>
+        {onBack&&<p>Back keeps your original edit. Checking a different group starts a new grouped draft.</p>}
         {loading ? <p role="status">Loading nearby text…</p> : <fieldset className="text-group-pieces">
           <legend>Nearby text · {selected.length} selected</legend>
           {nearby.map(run=><label key={run.objectIndex}>
@@ -88,7 +114,7 @@ export function TextGroupDialog({anchor,runs,busy,error,loading=false,onInspect,
         </>}
         {message && <p id={errorId} className="existing-text-error" role="alert">{message}</p>}
       </div>
-      <footer className="dialog-actions"><button type="button" className="button" disabled={busy} onClick={cancel}>Cancel</button>
+      <footer className="dialog-actions">{onBack&&<button type="button" className="button" disabled={busy} onClick={back}>Back to Edit text</button>}<button type="button" className="button" disabled={busy} onClick={cancel}>Cancel</button>
         {preview && <button type="submit" className="button primary" disabled={!canApply}>{busy ? "Applying…" : "Apply changes"}</button>}
       </footer>
     </form>

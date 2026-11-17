@@ -21,6 +21,12 @@ afterEach(async()=>{cleanup();await act(async()=>{await Promise.resolve();await 
 async function open(){render(<App initialDemo={false}/>);fireEvent.click(screen.getByRole("button",{name:"Open a PDF"}));await screen.findByRole("tab",{name:"Source.pdf"});fireEvent.click(screen.getByRole("button",{name:"Choose text"}));await screen.findByRole("textbox",{name:"Replacement text"});}
 async function choose(){fireEvent.click(screen.getByRole("button",{name:"Choose substitute font…"}));fireEvent.click(await screen.findByRole("button",{name:info.name}));await waitFor(()=>expect(screen.getByRole("button",{name:"Apply font"})).toBeEnabled());fireEvent.click(screen.getByRole("button",{name:"Apply font"}));}
 const mapping={sourceId:"source",pageIndex:0,objectIndices:[0,1],anchorIndex:0,paragraphText:"one two",sourceText:"one",sourceStart:0,sourceEnd:3,paragraphStart:0,paragraphEnd:3};
+it("keeps chosen font intent and replacement when grouped editing needs the original font",async()=>{
+ await open();fireEvent.change(screen.getByRole("textbox",{name:"Replacement text"}),{target:{value:"one this"}});await choose();
+ expect(screen.getByRole("button",{name:"Edit together…"})).toBeDisabled();expect(screen.getByText(/Edit together keeps the original font/)).toBeInTheDocument();
+ expect(screen.getByRole("button",{name:"Edit paragraph…"})).toBeEnabled();expect(screen.getByRole("textbox",{name:"Replacement text"})).toHaveValue("one this");
+ fireEvent.click(screen.getByRole("button",{name:"Use original font"}));expect(screen.getByRole("button",{name:"Edit together…"})).toBeEnabled();expect(screen.getByRole("textbox",{name:"Replacement text"})).toHaveValue("one this");
+});
 it("retains a chosen font across handoff, local history and Cancel",async()=>{
  const previous=nativeAdapter.mapParagraphDraft;nativeAdapter.mapParagraphDraft=vi.fn().mockResolvedValue(mapping);
  try{

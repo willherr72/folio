@@ -230,7 +230,7 @@ export function App({ initialDemo = new URLSearchParams(location.search).get("de
   const [securityCopy,setSecurityCopy]=useState<{pages:PagePlan[];bookmarks?:DocumentBookmark[];metadata?:EditorDocument["metadata"]}|null>(null);
   const [imageExport,setImageExport]=useState<{pages:PagePlan[];currentPageId:string|null}|null>(null);
   const [ocr,setOcr]=useState<{tabId:string;document:EditorDocument;adapter:FolioAdapter}|null>(null);
-  const [textGroup,setTextGroup] = useState<{tabId:string;document:EditorDocument;page:PagePlan;run:EditableTextRun;adapter:FolioAdapter;runs:EditableTextRun[];loading:boolean}|null>(null);
+  const [textGroup,setTextGroup] = useState<{tabId:string;document:EditorDocument;page:PagePlan;run:EditableTextRun;adapter:FolioAdapter;runs:EditableTextRun[];loading:boolean;draft:ExistingTextDraft}|null>(null);
   const [textGroupError,setTextGroupError] = useState<string|null>(null);
   const groupGeneration=useRef(0);
   const [signatureOpen, setSignatureOpen] = useState(false);
@@ -940,16 +940,18 @@ export function App({ initialDemo = new URLSearchParams(location.search).get("de
     setTextParagraph(null); setTool("edit"); setNotice("PDF paragraph updated");
     return true;
   };
-  const beginTextGroup = async () => {
+  const beginTextGroup = async (draft:ExistingTextDraft) => {
     if(!textEdit || textEdit.run.objectPath || operation.current || !supportsTextGroup(textEdit.adapter))return;
-    const request={...textEdit,runs:[] as EditableTextRun[],loading:true};
+    if(draft.font||draft.originalText!==(textEdit.run.sourceText??textEdit.run.text))return;
+    const request={...textEdit,draft,runs:[] as EditableTextRun[],loading:true};
     const generation=++groupGeneration.current;
-    setTextGroup(request);setTextEdit(null);setTextEditError(null);setTextGroupError(null);
+    setTextGroup(request);setTextEditError(null);setTextGroupError(null);
     try {
       const list=supportsOccurrenceGroup(request.adapter)?request.adapter.listOccurrenceTextRuns!:request.adapter.listTextRuns!;
       const result=await list(request.page.sourceId,request.page.pageIndex);
       if(mounted.current && generation===groupGeneration.current){
-        setTextGroup({...request,runs:result.runs,loading:false});
+        const runs=result.runs.map(run=>Object.freeze({...run,bounds:Object.freeze({...run.bounds}),...(run.objectPath?{objectPath:Object.freeze([...run.objectPath]) as unknown as number[]}: {})}));
+        setTextGroup({...request,runs,loading:false});
         if(result.reason)setTextGroupError(result.reason);
       }
     } catch(error) {
@@ -978,7 +980,7 @@ export function App({ initialDemo = new URLSearchParams(location.search).get("de
       const apply=(tab:DocumentSession)=>occurrenceResult?commitPageReplacement(tab,request.document,request.page,occurrenceResult):commitTextReplacement(tab,request.page,result);
       apply(session);
       setWorkspace(value=>updateSession(value,request.tabId,apply));
-      orphanSource=null;groupGeneration.current++;setTextGroup(null);setTool("edit");setNotice("PDF text updated");
+      orphanSource=null;groupGeneration.current++;setTextGroup(null);setTextEdit(null);setTextEditError(null);setTool("edit");setNotice("PDF text updated");
     } catch(error) {if(mounted.current)setTextGroupError(errorMessage(error));}
     finally {
       if(orphanSource)await editingAdapter.closeDocument(orphanSource).catch(()=>{});
@@ -1248,10 +1250,11 @@ export function App({ initialDemo = new URLSearchParams(location.search).get("de
     }}/>}
     {pageJump&&current&&<PageJumpDialog current={selectedIndex} total={current.pages.length} onClose={()=>setPageJump(false)} onGo={index=>{updateSearch({open:false});navigateToPage(current.pages[index].id);setPageJump(false);}}/>}
     {fontPicker && <FontPicker title={fontPicker.createAt ? "Choose a font for your text area" : undefined} fontSize={fontPicker.fontSize} shaping={fontPicker.shaping} area={fontPicker.area} currentFontId={fontPicker.fontId} text={fontPicker.text} onChoose={chooseFont} onClose={() => setFontPicker(null)}/>}
-    {textEdit && <ExistingTextDialog run={textEdit.run} busy={!!busy} error={textEditError} onApply={applyTextEdit} onDraftChange={()=>setTextEditError(null)} onEditParagraph={(textEdit.run.objectPath?supportsFormParagraph(textEdit.adapter):paragraphEditorKind(textEdit.adapter)!==null) ? draft=>void beginTextParagraph(draft) : undefined} onEditTogether={!textEdit.run.objectPath && supportsTextGroup(textEdit.adapter) ? ()=>void beginTextGroup() : undefined} onCancel={()=>{if(!operation.current){setTextEdit(null);setTextEditError(null);}}}/> }
-    {textGroup && <TextGroupDialog anchor={textGroup.run} runs={textGroup.runs} loading={textGroup.loading} busy={!!busy} error={textGroupError}
+    {textEdit && <ExistingTextDialog suspended={!!textGroup} run={textEdit.run} busy={!!busy} error={textEditError} onApply={applyTextEdit} onDraftChange={()=>setTextEditError(null)} onEditParagraph={(textEdit.run.objectPath?supportsFormParagraph(textEdit.adapter):paragraphEditorKind(textEdit.adapter)!==null) ? draft=>void beginTextParagraph(draft) : undefined} onEditTogether={!textEdit.run.objectPath && supportsTextGroup(textEdit.adapter) ? draft=>void beginTextGroup(draft) : undefined} onCancel={()=>{if(!operation.current){setTextEdit(null);setTextEditError(null);}}}/> }
+    {textGroup && <TextGroupDialog initialDraft={textGroup.draft} anchor={textGroup.run} runs={textGroup.runs} loading={textGroup.loading} busy={!!busy} error={textGroupError}
       onInspect={indices=>(supportsOccurrenceGroup(textGroup.adapter)?textGroup.adapter.inspectOccurrenceTextGroup!:textGroup.adapter.inspectTextGroup!)(textGroup.page.sourceId,textGroup.page.pageIndex,indices)} onApply={applyTextGroup} onDraftChange={()=>setTextGroupError(null)}
-      onCancel={()=>{if(!operation.current){groupGeneration.current++;setTextGroup(null);setTextGroupError(null);}}}/>}
+      onBack={()=>{if(!operation.current){groupGeneration.current++;setTextGroup(null);setTextGroupError(null);}}}
+      onCancel={()=>{if(!operation.current){groupGeneration.current++;setTextGroup(null);setTextGroupError(null);setTextEdit(null);setTextEditError(null);}}}/>}
     {(recovery.pending||recovery.error)&&<RecoveryDialog count={recovery.pending?.tabs.length??0} error={recovery.error} busy={recovery.working} onRestore={()=>void recovery.restore()} onDiscard={()=>void recovery.discard()} onSkip={recovery.skip}/>}
     {organizer&&<PageOrganizerDialog document={organizer.document} adapter={organizer.adapter} onApply={applyOrganization} onExtract={extractOrganizedPages} onClose={()=>{if(!operation.current)setOrganizer(null);}}/>}
     {extraction&&<ExtractPagesDialog pages={extraction.pages} currentPageId={extraction.currentPageId} onClose={()=>setExtraction(null)} onExport={extractPages}/>}

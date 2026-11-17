@@ -1,5 +1,22 @@
 # Changelog
 
+## Unreleased — keep grouped text drafts (2026-11-17)
+
+- Edit together carries a typed replacement into the exact checked source piece.
+  Back restores the original input, selection and local Undo; a same-group
+  recheck retains the grouped draft, including after a refused check.
+- Grouping keeps the original font. A chosen substitute stays available through
+  Edit paragraph or Use original font, with grouping disabled until that choice
+  is resolved. Cancel ends the edit; Back returns to the original draft.
+- Fresh 1,857 frontend tests/260 files, production typecheck, normal optimized
+  GUI and actual Windows editing passed. Three saved public-fixture PDFs matched
+  all nine independently rendered expected pages and exact text/font/color and
+  second-reader text checks; glyph origins were rounded to 0.001 pt and sizes to
+  0.0001 pt for comparison. Final review found no blocking defects. The historical
+  audit's “exact” metric label remains a deferred reporting minor; this precision
+  clarification leaves its receipt unchanged. No new portable or launcher change.
+  [Evidence and limits](artifacts/grouped-draft-20261117/completion.json).
+
 ## Unreleased — progressive Find responsiveness (2026-11-17)
 
 - Classify new page matches once instead of repeatedly scanning earlier page

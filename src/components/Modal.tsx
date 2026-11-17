@@ -8,11 +8,12 @@ interface ModalProps {
   className?: string;
   description?: string;
   initialFocusRef?: RefObject<HTMLElement>;
+  active?: boolean;
 }
 
 const focusableSelector = 'button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), a[href], [tabindex]:not([tabindex="-1"])';
 
-export function Modal({ title, children, onClose, className = "", description, initialFocusRef }: ModalProps) {
+export function Modal({ title, children, onClose, className = "", description, initialFocusRef, active = true }: ModalProps) {
   const dialogRef = useRef<HTMLElement>(null);
   const initialFocus = useRef(initialFocusRef);
   const openerRef = useRef<HTMLElement | null>(null);
@@ -20,6 +21,7 @@ export function Modal({ title, children, onClose, className = "", description, i
   const descriptionId = useId();
 
   useLayoutEffect(() => {
+    if (!active) return;
     if (!openerRef.current && document.activeElement instanceof HTMLElement) openerRef.current = document.activeElement;
     const previousFocus = openerRef.current;
     const dialog = dialogRef.current;
@@ -53,9 +55,10 @@ export function Modal({ title, children, onClose, className = "", description, i
         }
       });
     };
-  }, []);
+  }, [active]);
 
   const handleKeyDown = (event: KeyboardEvent<HTMLElement>) => {
+    if (!active) return;
     event.stopPropagation();
     if (event.nativeEvent.isComposing || event.keyCode === 229) return;
     if (event.key === "Escape") { event.preventDefault(); onClose(); return; }
@@ -73,7 +76,7 @@ export function Modal({ title, children, onClose, className = "", description, i
   };
 
   return createPortal(
-    <div className="modal-backdrop" onPointerDown={(event) => { if (event.target === event.currentTarget) onClose(); }}>
+    <div className="modal-backdrop" hidden={!active} style={active ? undefined : {display: "none"}} onPointerDown={(event) => { if (active && event.target === event.currentTarget) onClose(); }}>
       <section ref={dialogRef} className={`modal-dialog ${className}`} role="dialog" aria-modal="true" aria-labelledby={headingId}
         aria-describedby={description ? descriptionId : undefined} tabIndex={-1} onKeyDown={handleKeyDown}>
         <header className="modal-heading"><h2 id={headingId}>{title}</h2>{description && <p id={descriptionId}>{description}</p>}</header>
