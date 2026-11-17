@@ -52,6 +52,18 @@ class PortableVerificationTests(unittest.TestCase):
     def refuses(self,reason):
         result=self.run_verifier();self.assertNotEqual(result.returncode,0);self.assertIn(reason,result.stderr)
 
+    def test_expanded_local_dependency_manifest_keeps_package_contract(self):
+        manifest=json.loads((self.root/'build-source-fingerprint.json').read_text())
+        for name in ['src-tauri/vendor/harfrust-0.13.3/src/lib.rs',
+                     'src-tauri/vendor/jpeg-decoder-0.3.2/src/lib.rs',
+                     'scripts/build-fingerprint.py']:
+            manifest['files'][name]=digest(name.encode())
+        manifest['fingerprint']=digest(json.dumps(manifest['files'],sort_keys=True,separators=(',',':')).encode())
+        info=json.loads((self.root/'build-info.json').read_text());info['sourceFingerprint']=manifest['fingerprint']
+        self.write_json('build-source-fingerprint.json',manifest);self.write_json('build-info.json',info);self.pack()
+        result=self.run_verifier();self.assertEqual(result.returncode,0,result.stderr)
+        self.assertEqual(json.loads(result.stdout)['source_fingerprint'],manifest['fingerprint'])
+
     def test_explicit_extracted_package_outside_checkout(self):
         result=self.run_verifier();self.assertEqual(result.returncode,0,result.stderr)
         report=json.loads(result.stdout);self.assertEqual(report['cli_executable_sha256'],digest(b'console executable'))

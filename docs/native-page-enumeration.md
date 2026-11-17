@@ -74,3 +74,7 @@ now; that does not prove their bytes during historical builds. The native
 comparison therefore establishes equality of the recorded input set and outputs,
 not every compiled dependency. Extend dependency capture before subsequent
 integration gates; preserve the original receipts.
+
+The subsequent [fingerprint correction](build-fingerprints.md) closes this gap
+for future captures. The page-enumeration component's historical receipts retain
+the limitation above.
