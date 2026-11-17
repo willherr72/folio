@@ -83,6 +83,11 @@ additional traced open/duplicate/save cycles do not close this reliability issue
 The diagnostic observed 184 native requests and callbacks, all settled. It is
 excluded from the principal acceptance counts.
 
+Subsequent [dialog-driver investigation](release-test-dialogs.md) reproduced and
+corrected a hidden-chooser initialization race using controlled early submission.
+That establishes a driver failure mechanism, but the untraced edit-5 attempt
+remains unclassified; its original evidence is preserved.
+
 The legacy shared-form seed has a 37-byte XML placeholder outside Folio's admitted
 XMP root formats. Recomposition Save refused it, retained the original input and
 dirty draft, and created no destination. The positive form input is explicitly an
