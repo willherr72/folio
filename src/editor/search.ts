@@ -137,6 +137,7 @@ export function useDocumentSearch(adapter: FolioAdapter, pages: PagePlan[], quer
         for (let index = 0; index < pages.length; index++) {
           if (cancelled) return;
           const page = pages[index];
+          const pageMatches: SearchMatch[] = [];
           let text: PageText = { characters: [] };
           try {
             if(page.protection?.permissions.copyContent===false) {
@@ -145,14 +146,14 @@ export function useDocumentSearch(adapter: FolioAdapter, pages: PagePlan[], quer
               let request=restricted.get(key);
               if(!request){request=adapter.searchPage(page.sourceId,page.pageIndex,query,flags);restricted.set(key,request);}
               const found=await request;if(cancelled)return;
-              matches.push(...found.matches.map((rects,index)=>({id:`${page.id}:source:${index}`,pageId:page.id,rects})));
+              pageMatches.push(...found.matches.map((rects,index)=>({id:`${page.id}:source:${index}`,pageId:page.id,rects})));
               hasText ||= found.hasText;
               if(found.truncated)errors.push(`Page ${index+1}: search result limit reached. Refine the query to find more specific text.`);
             } else text = await readSearchPageText(adapter, page.sourceId, page.pageIndex);
           }
           catch (error) { errors.push(`Page ${index + 1}: ${error instanceof Error ? error.message : String(error)}`); }
           if (cancelled) return;
-          matches.push(...findTextMatches(page.id, "source", text, query,flags));
+          pageMatches.push(...findTextMatches(page.id, "source", text, query,flags));
           for (const overlay of page.overlays) {
             if (overlay.type !== "text") continue;
             if (overlay.shaping) {
@@ -162,14 +163,18 @@ export function useDocumentSearch(adapter: FolioAdapter, pages: PagePlan[], quer
                 const prepared = await lease.promise;
                 if (cancelled) return;
                 const text = {intrinsicRotation: overlay.rotation ?? 0, characters: prepared.characters.map(character=>({text:character.text,...rotateTextRect(overlay,character)}))};
-                matches.push(...findTextMatches(page.id, `overlay:${overlay.id}`, text, query,flags));
+                pageMatches.push(...findTextMatches(page.id, `overlay:${overlay.id}`, text, query,flags));
               } catch (error) { errors.push(`Page ${index+1}: ${String(error)}`); }
               finally { lease.release(); if(activePreparation === lease) activePreparation=undefined; }
-            } else matches.push(...findTextMatches(page.id, `overlay:${overlay.id}`, textOverlayCharacters(overlay), query,flags));
+            } else pageMatches.push(...findTextMatches(page.id, `overlay:${overlay.id}`, textOverlayCharacters(overlay), query,flags));
             if (cancelled) return;
           }
           hasText ||= text.characters.some((character) => !!character.text.trim()) || page.overlays.some((overlay) => overlay.type === "text" && !!overlay.text.trim());
-          setState({ adapter, pages, query: needle,matchCase,wholeWords, matches: matches.filter(match=>{const owner=pages.find(page=>page.id===match.pageId);return !owner?.crop||match.rects.some(rect=>rectVisibleOnPage(rect,owner));}), hasText, error: errors.length ? `Some pages could not be searched. ${errors[0]}` : null, searching: index < pages.length - 1 });
+          // This page owns its new matches. Classify them once instead of
+          // repeatedly finding owners/crops for all earlier progress results.
+          const cropped=!!page.crop;
+          for(const match of pageMatches)if(!cropped||match.rects.some(rect=>rectVisibleOnPage(rect,page)))matches.push(match);
+          setState({ adapter, pages, query: needle,matchCase,wholeWords, matches: [...matches], hasText, error: errors.length ? `Some pages could not be searched. ${errors[0]}` : null, searching: index < pages.length - 1 });
           // Let rendering and input run even when every extraction is cached.
           if (index < pages.length - 1) await new Promise<void>((resolve) => setTimeout(resolve, 0));
         }

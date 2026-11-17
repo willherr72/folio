@@ -5,6 +5,7 @@ its integration-time snapshot; this guide does not alter those frozen bytes.
 
 | Build | Current state | Evidence |
 | --- | --- | --- |
+| Progressive Find source candidate | Reviewed correction; fresh normal GUI and finite Find/edit/save checks passed | [Scope](superpowers/specs/2026-11-17-search-progress-design.md), [completion](../artifacts/search-progress-20261117/completion.json), [candidate](../artifacts/search-progress-20261117/build-2/candidate/Folio.exe) |
 | 0.57.0-dev.1 portable | Reviewed finite development acceptance; historical source-capture limitation retained | [Acceptance and limits](../artifacts/portable-057-20261117/bounded-acceptance.json), [review dispositions](../artifacts/portable-057-20261117/review/dispositions.json) |
 | Page-enumeration source candidate | Reviewed separate normal GUI/CLI and saved-output acceptance; historical dependency-capture limitation retained | [Scope and evidence](native-page-enumeration.md), [prospective capture correction](build-fingerprints.md) |
 | Internal-link source candidate | Verified normal GUI/CLI and corrected Windows workflow; separate from portable packages | [Scope](internal-links.md), [completion](../artifacts/internal-link-navigation-20261116/component-completion.json), [GUI](../artifacts/internal-link-navigation-20261116/normal-build-2/candidate/Folio.exe) |

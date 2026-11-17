@@ -1,5 +1,21 @@
 # Changelog
 
+## Unreleased — progressive Find responsiveness (2026-11-17)
+
+- Classify new page matches once instead of repeatedly scanning earlier page
+  owners and crop visibility on each progress update. Preserve immutable result
+  snapshots, source/overlay matching, protected search and cancellation.
+- Fresh corrected frontend: 1,842 tests/259 files, production typecheck and normal optimized
+  GUI passed. Both baseline and candidate retained all 960 matches in the public
+  80-page fixture, crop/Undo, duplicate-source and protected/narrow-window search.
+- Current GUI text/paragraph save/reopen checks and four independently audited
+  saved PDFs passed. A real unchanged late native reply cannot erase newer search
+  matches. The first nonintercepting cancellation probe is preserved as a harness
+  failure. The final review found an aggregate argument-limit regression;
+  iterative append now retains all 262,144 matches from eight bounded overlays.
+  Fresh corrected GUI/runtime checks passed. [Completion and limits](artifacts/search-progress-20261117/completion.json).
+  No new portable or launcher change.
+
 ## 0.57.0-dev.1 — separate development portable (2026-11-17)
 
 - Combine internal-link navigation, XML metadata preservation, image automation
