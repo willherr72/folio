@@ -1,4 +1,4 @@
-"""Capture/check source, local Cargo patch trees and the renderer (Python 3.11+)."""
+"""Capture/check application inputs, local Cargo patches and renderer (Python 3.11+)."""
 from pathlib import Path
 import hashlib
 import json
@@ -11,7 +11,9 @@ import tomllib
 def strict_files(directory, root):
     """Enumerate every member or raise; glob deliberately suppresses I/O errors."""
     directory.resolve(strict=True).relative_to(root)
-    if not stat.S_ISDIR(directory.lstat().st_mode):
+    info = directory.lstat()
+    if (not stat.S_ISDIR(info.st_mode) or
+            getattr(info, 'st_file_attributes', 0) & getattr(stat, 'FILE_ATTRIBUTE_REPARSE_POINT', 0)):
         raise ValueError('Source input directory is missing or unsupported')
     paths = set()
     pending = [directory]
@@ -32,6 +34,69 @@ def strict_files(directory, root):
                     paths.add(path)
                 else:
                     raise ValueError('Source input entry is not a regular file or directory')
+    return paths
+
+
+def strict_file(path, root):
+    """Require a regular repository file without linked ancestor directories."""
+    normalized = Path(os.path.abspath(path))
+    relative = normalized.relative_to(root)
+    current = root
+    for part in relative.parts:
+        current = current / part
+        info = current.lstat()
+        if (stat.S_ISLNK(info.st_mode) or
+                getattr(info, 'st_file_attributes', 0) & getattr(stat, 'FILE_ATTRIBUTE_REPARSE_POINT', 0)):
+            raise ValueError('Linked application input is unsupported')
+    if not stat.S_ISREG(info.st_mode) or path.resolve(strict=True) != normalized:
+        raise ValueError('Application input must be a regular repository file')
+    return normalized
+
+
+def application_files(root):
+    paths = strict_files(root / 'src-tauri/capabilities', root)
+    config = strict_file(root / 'src-tauri/tauri.conf.json', root)
+    configurations = {config}
+    platform_names = {f'tauri.{platform}.conf.json' for platform in ['windows', 'linux', 'macos', 'android', 'ios']}
+    with os.scandir(config.parent) as entries:
+        for entry in entries:
+            name = entry.name.casefold()
+            if name in platform_names:
+                configurations.add(strict_file(config.parent / entry.name, root))
+            elif ((name.startswith('tauri.') and name.endswith('.json5')) or
+                    (name.startswith('tauri') and name.endswith('.toml'))):
+                raise ValueError('Alternative Tauri configuration formats require explicit capture support')
+    paths.update(configurations)
+    # Conservatively bind icon references from the base and every platform
+    # override; do not try to reproduce Tauri's full JSON merge semantics.
+    for configuration in configurations:
+        settings = json.loads(configuration.read_text(encoding='utf-8-sig'))
+        if not isinstance(settings, dict) or not isinstance(settings.get('bundle', {}), dict):
+            raise ValueError('Invalid Tauri configuration object')
+        bundle = settings.get('bundle', {})
+        if configuration != config and 'icon' not in bundle:
+            continue
+        icons = bundle.get('icon')
+        if not isinstance(icons, list) or not icons:
+            raise ValueError('Tauri must explicitly declare its icon input paths')
+        for name in icons:
+            if not isinstance(name, str) or not name or Path(name).is_absolute():
+                raise ValueError('Invalid Tauri icon input path')
+            paths.add(strict_file(config.parent / name, root))
+    # These files drive the existing renderer/OCR preparation and packaging chain.
+    for name in ['scripts/build-portable.ps1', 'scripts/collect-licenses.ps1',
+                 'scripts/fetch-pdfium.ps1', 'scripts/setup-ocr.mjs',
+                 'scripts/ocr-assets.mjs', 'scripts/ocr-assets.json',
+                 'index.html', 'tsconfig.json', 'vite.config.ts', 'vitest.config.ts']:
+        paths.add(strict_file(root / name, root))
+    # Bind additional root frontend configurations if introduced later.
+    with os.scandir(root) as entries:
+        for entry in entries:
+            name = entry.name.casefold()
+            if ((name.startswith('tsconfig') and name.endswith('.json')) or
+                    name.startswith(('vite.config.', 'vitest.config.')) or
+                    name == '.env' or name.startswith('.env.')):
+                paths.add(strict_file(root / entry.name, root))
     return paths
 
 
@@ -63,8 +128,9 @@ def local_patch_files(root):
 def capture(root):
     root = root.resolve()
     paths = set()
-    for name in ['src', 'src-tauri/src', 'src-tauri/native', 'src-tauri/vendor/libjpeg-turbo-3.2.1']:
+    for name in ['src', 'tests', 'public', 'src-tauri/src', 'src-tauri/native', 'src-tauri/vendor/libjpeg-turbo-3.2.1']:
         paths.update(strict_files(root / name, root))
+    paths.update(application_files(root))
     paths.add(root / 'src-tauri/build.rs')
     # Derive membership from every Cargo patch table, not a list of crate names
     # or extensions: include build scripts, embedded data and future packages.
@@ -76,6 +142,7 @@ def capture(root):
                  'patches/pdfium/fractional-horizontal-advances.patch', 'patches/pdfium/ordered-default-colors.patch',
                  'patches/pdfium/embedded-form-font-preference.patch', 'patches/pdfium/fractional-form-borders.patch',
                  'patches/pdfium/form-separator-coordinates.patch', 'patches/pdfium/list-selection-state.patch'])
+    paths = {strict_file(path, root) for path in paths}
     return {p.relative_to(root).as_posix(): hashlib.sha256(p.read_bytes()).hexdigest() for p in sorted(paths)}
 
 

@@ -19,10 +19,19 @@ class VendoredParserFingerprintTests(unittest.TestCase):
         for node in ast.walk(ast.parse(SCRIPT.read_text(encoding='utf-8'))):
             if isinstance(node,ast.Constant)and isinstance(node.value,str):
                 path=Path(node.value)
-                if not path.is_absolute()and path.suffix in {'.json','.toml','.rs','.patch','.dll','.lock'}:
+                if not path.is_absolute()and path.suffix in {'.json','.toml','.rs','.patch','.dll','.lock','.ps1','.mjs','.ts','.html'}:
                     target=self.root/path;target.parent.mkdir(parents=True,exist_ok=True);target.write_bytes(b'fixture')
-        for name in ['src','src-tauri/src','src-tauri/native','src-tauri/vendor/libjpeg-turbo-3.2.1']:
+        for name in ['src','src-tauri/src','src-tauri/native','src-tauri/vendor/libjpeg-turbo-3.2.1',
+                     'src-tauri/capabilities','src-tauri/icons','tests','public/ocr']:
             (self.root/name).mkdir(parents=True,exist_ok=True)
+        (self.root/'src-tauri/tauri.conf.json').write_text(json.dumps({'bundle':{'icon':['icons/icon.ico','icons/icon.png']}}))
+        for name in ['src-tauri/icons/icon.ico','src-tauri/icons/icon.png',
+                     'src-tauri/capabilities/main.json','index.html','vite.config.ts',
+                     'vitest.config.ts','tsconfig.json','tests/typechecked.test.tsx',
+                     'public/ocr/manifest.json','scripts/build-portable.ps1',
+                     'scripts/collect-licenses.ps1','scripts/fetch-pdfium.ps1',
+                     'scripts/setup-ocr.mjs','scripts/ocr-assets.mjs','scripts/ocr-assets.json']:
+            path=self.root/name;path.write_bytes(b'fixture input')
         self.cargo=self.root/'src-tauri/Cargo.toml'
         self.cargo.write_text('[package]\nname="fixture"\nversion="1.0.0"\n[patch.crates-io]\n'+
             ''.join(f'{name} = {{path="vendor/{directory}"}}\n'for name,directory in PATCHES.items()))
@@ -180,5 +189,123 @@ class VendoredParserFingerprintTests(unittest.TestCase):
 
     def test_unchanged_inputs_pass_check(self):
         self.call('check',success=True)
+
+    def test_changed_capability_permissions_are_rejected(self):
+        (self.root/'src-tauri/capabilities/main.json').write_text('{"permissions":["core:window:allow-destroy"]}')
+        self.call('check',False)
+
+    def test_capability_membership_changes_are_rejected(self):
+        path=self.root/'src-tauri/capabilities/extra.json';path.write_text('{}')
+        self.call('check',False);path.unlink()
+        (self.root/'src-tauri/capabilities/main.json').unlink()
+        self.call('check',False)
+
+    def test_referenced_icon_bytes_are_rejected_when_changed(self):
+        for name in ['icon.ico','icon.png']:
+            with self.subTest(name=name):
+                path=self.root/'src-tauri/icons'/name;before=path.read_bytes()
+                path.write_bytes(before+b'changed');self.call('check',False)
+                path.write_bytes(before)
+
+    def test_referenced_icon_outside_default_directory_is_captured(self):
+        icon=self.root/'branding/custom.ico';icon.parent.mkdir();icon.write_bytes(b'custom icon')
+        (self.root/'src-tauri/tauri.conf.json').write_text(json.dumps({'bundle':{'icon':['../branding/custom.ico']}}))
+        directory=self.root/'new-evidence';directory.mkdir();self.call('write',True,directory)
+        files=json.loads((directory/'build-source-fingerprint.json').read_text())['files']
+        self.assertIn('branding/custom.ico',files)
+        icon.write_bytes(b'changed');self.call('check',False,directory)
+
+    def test_missing_icon_refuses_new_capture(self):
+        (self.root/'src-tauri/icons/icon.png').unlink()
+        directory=self.root/'new-evidence';directory.mkdir();self.call('write',False,directory)
+        self.assertFalse((directory/'build-source-fingerprint.json').exists())
+
+    def test_invalid_icon_configuration_refuses_new_capture(self):
+        for index,icons in enumerate([None,'icons/icon.ico',[],[7],[''],['missing.ico']]):
+            with self.subTest(icons=icons):
+                (self.root/'src-tauri/tauri.conf.json').write_text(json.dumps({'bundle':{'icon':icons}}))
+                directory=self.root/f'bad-{index}';directory.mkdir();self.call('write',False,directory)
+                self.assertFalse((directory/'build-source-fingerprint.json').exists())
+
+    def test_outside_repository_icon_refuses_new_capture(self):
+        outside=Path(self.temp.name)/'outside.ico';outside.write_bytes(b'outside')
+        for index,name in enumerate(['../../outside.ico',str(outside)]):
+            with self.subTest(name=name):
+                (self.root/'src-tauri/tauri.conf.json').write_text(json.dumps({'bundle':{'icon':[name]}}))
+                directory=self.root/f'outside-{index}';directory.mkdir();self.call('write',False,directory)
+
+    def test_linked_icon_refuses_new_capture(self):
+        icon=self.root/'src-tauri/icons/icon.ico';icon.unlink()
+        try:icon.symlink_to(self.root/'src-tauri/icons/icon.png')
+        except OSError as error:self.skipTest(f'OS cannot create fixture link: {error}')
+        directory=self.root/'new-evidence';directory.mkdir();self.call('write',False,directory)
+
+    def test_unreadable_capability_directory_refuses_new_capture(self):
+        directory=self.root/'new-evidence';directory.mkdir();driver=self.loaded_driver()
+        with self.deny_directory(self.root/'src-tauri/capabilities'),mock.patch.object(sys,'argv',[str(self.script),'write',str(directory)]):
+            with self.assertRaises(PermissionError):driver.main()
+        self.assertFalse((directory/'build-source-fingerprint.json').exists())
+
+    def test_frontend_entry_configuration_typecheck_and_assets_are_bound(self):
+        for name in ['index.html','vite.config.ts','vitest.config.ts','tsconfig.json',
+                     'tests/typechecked.test.tsx','public/ocr/manifest.json']:
+            with self.subTest(name=name):
+                path=self.root/name;before=path.read_bytes()
+                path.write_bytes(before+b'changed');self.call('check',False)
+                path.write_bytes(before)
+
+    def test_new_frontend_configuration_or_public_member_is_bound(self):
+        for name in ['tsconfig.extra.json','public/new-asset.bin','tests/new.test.tsx']:
+            with self.subTest(name=name):
+                path=self.root/name;path.write_bytes(b'new input');self.call('check',False);path.unlink()
+
+    def test_repository_build_preparation_helpers_are_bound(self):
+        for name in ['build-portable.ps1','collect-licenses.ps1','fetch-pdfium.ps1',
+                     'setup-ocr.mjs','ocr-assets.mjs','ocr-assets.json']:
+            with self.subTest(name=name):
+                path=self.root/'scripts'/name;before=path.read_bytes()
+                path.write_bytes(before+b'changed');self.call('check',False);path.write_bytes(before)
+
+    def test_platform_override_membership_and_bytes_are_bound(self):
+        path=self.root/'src-tauri/tauri.windows.conf.json'
+        path.write_text('{"app":{"windows":[{"title":"Override"}]}}')
+        self.call('check',False)
+        directory=self.root/'override-evidence';directory.mkdir();self.call('write',True,directory)
+        original=path.read_bytes();path.write_text('{"app":{"windows":[{"title":"Changed"}]}}')
+        self.call('check',False,directory);path.write_bytes(original);path.unlink()
+        self.call('check',False,directory)
+
+    def test_platform_override_icon_is_captured_and_checked(self):
+        icon=self.root/'src-tauri/icons/windows.ico';icon.write_bytes(b'override icon')
+        (self.root/'src-tauri/tauri.windows.conf.json').write_text('{"bundle":{"icon":["icons/windows.ico"]}}')
+        directory=self.root/'override-evidence';directory.mkdir();self.call('write',True,directory)
+        files=json.loads((directory/'build-source-fingerprint.json').read_text())['files']
+        self.assertIn('src-tauri/tauri.windows.conf.json',files)
+        self.assertIn('src-tauri/icons/windows.ico',files)
+        self.assertIn('src-tauri/icons/icon.ico',files)
+        icon.write_bytes(b'changed');self.call('check',False,directory)
+
+    def test_missing_or_linked_override_icon_refuses_capture(self):
+        (self.root/'src-tauri/tauri.windows.conf.json').write_text('{"bundle":{"icon":["icons/windows.ico"]}}')
+        directory=self.root/'missing-override';directory.mkdir();self.call('write',False,directory)
+        icon=self.root/'src-tauri/icons/windows.ico'
+        try:icon.symlink_to(self.root/'src-tauri/icons/icon.ico')
+        except OSError as error:self.skipTest(f'OS cannot create fixture link: {error}')
+        directory=self.root/'linked-override';directory.mkdir();self.call('write',False,directory)
+
+    def test_vite_env_membership_and_bytes_are_bound(self):
+        for name in ['.env','.env.local','.env.production','.env.production.local']:
+            with self.subTest(name=name):
+                path=self.root/name;path.write_text('NODE_ENV=development\n')
+                self.call('check',False)
+                directory=self.root/('evidence-'+name[1:]);directory.mkdir();self.call('write',True,directory)
+                path.write_text('NODE_ENV=production\n');self.call('check',False,directory)
+                path.unlink();self.call('check',False,directory)
+
+    def test_linked_vite_env_refuses_capture(self):
+        path=self.root/'.env.production'
+        try:path.symlink_to(self.root/'public/ocr/manifest.json')
+        except OSError as error:self.skipTest(f'OS cannot create fixture link: {error}')
+        directory=self.root/'linked-env';directory.mkdir();self.call('write',False,directory)
 
 if __name__=='__main__':unittest.main()
