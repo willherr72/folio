@@ -1,4 +1,4 @@
-import {useEffect,useLayoutEffect,useMemo,useRef,useState} from 'react';
+import {useEffect,useLayoutEffect,useMemo,useRef,useState,type CSSProperties} from 'react';
 import {Modal} from './Modal';
 import type {WorkspaceReplacementRequest,WorkspaceReplacementResult} from '../editor/workspace-replacement';
 import {WorkspaceReplacementWorkflow,type CheckedWorkspaceReplacementPreview} from '../editor/workspace-replacement-workflow';
@@ -24,6 +24,7 @@ export function WorkspaceReplacementDialog(props:Props){
  const [plan,setPlan]=useState<WorkspaceReplacementPlan|null>(null),[preview,setPreview]=useState<CheckedWorkspaceReplacementPreview|null>(null);
  const [previewFailed,setPreviewFailed]=useState(false);
  const [pageId,setPageId]=useState('');
+ const [detailIndex,setDetailIndex]=useState<number|null>(null);
  const [markMatches,setMarkMatches]=useState(true);
  const [expired,setExpired]=useState(false);
  const [matchPage,setMatchPage]=useState(0),[recheckReason,setRecheckReason]=useState<'selection'|'preview-stopped'|null>(null);
@@ -90,6 +91,7 @@ export function WorkspaceReplacementDialog(props:Props){
  }
  async function showPreview(){
   const value=flow.current;if(!value||!plan||recheckReason)return;const current=++version.current;setBusy('Creating preview…');setError(null);setPreview(null);setPreviewFailed(false);
+  setDetailIndex(null);
   setProgress(null);
   try{
    const result=await value.preview(plan,event=>{
@@ -104,7 +106,6 @@ export function WorkspaceReplacementDialog(props:Props){
  const previewIndex=preview?.affectedPageIds.indexOf(pageId)??-1;
  const previewPage=preview?.before.find(page=>page.id===pageId);
  const previewRect=previewPage&&pageVisibleRect(previewPage);
- const previewAspect=previewRect?`${previewRect.width} / ${previewRect.height}`:undefined;
  const previewMarkers=useMemo(()=>{
   const matches=plan?.pages.find(page=>page.pageId===pageId)?.matches;
   if(!previewPage||!matches)return [];
@@ -115,6 +116,21 @@ export function WorkspaceReplacementDialog(props:Props){
    return rect?[{index:match.matchIndex,rect:pageVisibleRect({...previewPage,crop:rect})}]:[];
   });
  },[plan,pageId,previewPage]);
+ const detailMatch=previewMarkers.find(marker=>marker.index===detailIndex)?.rect;
+ let previewArea=previewRect;
+ let detailImage:CSSProperties|undefined;
+ if(previewRect&&detailMatch){
+  const width=Math.min(previewRect.width,Math.max(previewRect.width/2,detailMatch.width+48));
+  const height=Math.min(previewRect.height,Math.max(previewRect.height/4,detailMatch.height+48));
+  const x=Math.max(previewRect.x,Math.min(detailMatch.x+(detailMatch.width-width)/2,previewRect.x+previewRect.width-width));
+  const y=Math.max(previewRect.y,Math.min(detailMatch.y+(detailMatch.height-height)/2,previewRect.y+previewRect.height-height));
+  previewArea={x,y,width,height};
+  detailImage={
+   left:`${100*(previewRect.x-x)/width}%`,top:`${100*(previewRect.y-y)/height}%`,
+   width:`${100*previewRect.width/width}%`,height:`${100*previewRect.height/height}%`,
+  };
+ }
+ const previewAspect=previewArea?`${previewArea.width} / ${previewArea.height}`:undefined;
  useLayoutEffect(()=>{if(preview)previewPicker.current?.focus();},[preview]);
  function stepPreview(direction:-1|1){
   if(!preview||busy)return;
@@ -122,6 +138,7 @@ export function WorkspaceReplacementDialog(props:Props){
   const nextPage=preview.affectedPageIds[nextIndex];
   if(!nextPage)return;
   setPageId(nextPage);
+  setDetailIndex(null);
   if(nextIndex===(direction<0?0:preview.affectedPageIds.length-1))previewPicker.current?.focus();
  }
  useEffect(()=>{
@@ -275,7 +292,7 @@ export function WorkspaceReplacementDialog(props:Props){
    {expired&&<p role="status">This preview expired. Preview replacements again before applying.</p>}
    <div className="replacement-options">
     {preview.affectedPageIds.length>1&&<button type="button" disabled={!!busy||previewIndex<=0} onClick={()=>stepPreview(-1)}>Previous changed page</button>}
-    <label>Preview page<select ref={previewPicker} disabled={!!busy} value={pageId} onChange={event=>setPageId(event.target.value)}>
+    <label>Preview page<select ref={previewPicker} disabled={!!busy} value={pageId} onChange={event=>{setPageId(event.target.value);setDetailIndex(null);}}>
      {preview.affectedPageIds.map(id=><option key={id} value={id}>Page {pageNumbers.get(id)}</option>)}
     </select></label>
     {preview.affectedPageIds.length>1&&<>
@@ -283,18 +300,22 @@ export function WorkspaceReplacementDialog(props:Props){
      <span role="status">{previewIndex+1} of {preview.affectedPageIds.length}</span>
     </>}
     {previewMarkers.length>0&&<label><input type="checkbox" checked={markMatches} onChange={event=>setMarkMatches(event.target.checked)}/>Show match locations</label>}
+    {previewMarkers.length>0&&<label>Preview area<select disabled={!!busy} value={detailIndex??''} onChange={event=>setDetailIndex(event.target.value===''?null:Number(event.target.value))}>
+     <option value="">Full page</option>
+     {previewMarkers.map(({index})=><option key={index} value={index}>Match {index+1} detail</option>)}
+    </select></label>}
    </div>
    <p>{preview.affectedPageIds.length} page{preview.affectedPageIds.length===1?'':'s'} will change.</p>
    {rasterError&&<p role="alert" className="replacement-error">{rasterError}</p>}
    <div className="replacement-preview-pair">{(['before','after'] as const).map(side=><figure key={side}>
     <figcaption>{side==='before'?'Before':'After'}</figcaption>
-    <div className="replacement-preview-frame" style={{aspectRatio:previewAspect}}>
+    <div className={`replacement-preview-frame${detailImage?' replacement-preview-detail':''}`} style={{aspectRatio:previewAspect}}>
      {side==='before'&&!imagesLoaded&&!rasterError&&<span role="status" className="replacement-preview-loading">Loading page preview…</span>}
-     {raster.key===rasterKey&&raster[side]&&<img key={rasterKey+side} src={raster[side]} alt={side==='before'?'Page before replacement':'Page after replacement'} onLoad={()=>setRaster(value=>value.key===rasterKey?{...value,[side==='before'?'beforeLoaded':'afterLoaded']:true}:value)} onError={()=>setRaster(value=>value.key===rasterKey?{...value,error:'The page preview could not be displayed. Try previewing again.'}:value)}/>}
-     {side==='before'&&imagesLoaded&&markMatches&&previewRect&&previewMarkers.map(({index,rect})=>
+     {raster.key===rasterKey&&raster[side]&&<img key={rasterKey+side} src={raster[side]} style={detailImage} alt={side==='before'?'Page before replacement':'Page after replacement'} onLoad={()=>setRaster(value=>value.key===rasterKey?{...value,[side==='before'?'beforeLoaded':'afterLoaded']:true}:value)} onError={()=>setRaster(value=>value.key===rasterKey?{...value,error:'The page preview could not be displayed. Try previewing again.'}:value)}/>}
+     {side==='before'&&imagesLoaded&&markMatches&&previewArea&&previewMarkers.map(({index,rect})=>
       <span key={index} aria-hidden="true" className="replacement-preview-marker" data-testid="replacement-preview-marker" style={{
-       left:`${100*(rect.x-previewRect.x)/previewRect.width}%`,top:`${100*(rect.y-previewRect.y)/previewRect.height}%`,
-       width:`${100*rect.width/previewRect.width}%`,height:`${100*rect.height/previewRect.height}%`,
+       left:`${100*(rect.x-previewArea.x)/previewArea.width}%`,top:`${100*(rect.y-previewArea.y)/previewArea.height}%`,
+       width:`${100*rect.width/previewArea.width}%`,height:`${100*rect.height/previewArea.height}%`,
       }}/>)}
     </div>
    </figure>)}</div>
