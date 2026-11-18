@@ -4,15 +4,17 @@ import type {WorkspaceReplacementRequest,WorkspaceReplacementResult} from '../ed
 import {WorkspaceReplacementWorkflow,type CheckedWorkspaceReplacementPreview} from '../editor/workspace-replacement-workflow';
 import type {WorkspaceReplacementIntent,WorkspaceReplacementPlan} from '../editor/workspace-replacement-transport';
 import {normalizeSearchQuery} from '../editor/search-matching';
+import {searchNavigationRect,type SearchRect} from '../editor/search';
 import './workspace-replacement.css';
 
-interface Props {request:WorkspaceReplacementRequest;query:string;options:WorkspaceReplacementIntent['options'];isCurrent():boolean;borrowedIds():Iterable<string>;onApply(result:WorkspaceReplacementResult):boolean;onCancel():void}
+type ReplacementDraft=Pick<WorkspaceReplacementIntent,'query'|'replacement'|'options'>;
+interface Props {request:WorkspaceReplacementRequest;query:string;initialReplacement?:string;options:WorkspaceReplacementIntent['options'];isCurrent():boolean;borrowedIds():Iterable<string>;onApply(result:WorkspaceReplacementResult):boolean;onCancel():void;onLocate?(pageId:string,rect:SearchRect,draft:ReplacementDraft):boolean}
 const message=(error:unknown)=>error instanceof Error?error.message:String(error);
 const revoke=(url:string)=>{if(url.startsWith('blob:'))URL.revokeObjectURL(url);};
 export function WorkspaceReplacementDialog(props:Props){
  const latest=useRef(props);latest.current=props;const input=useRef<HTMLInputElement>(null);
  const flow=useRef<WorkspaceReplacementWorkflow|null>(null),version=useRef(0);
- const [intent,setIntent]=useState<WorkspaceReplacementIntent>({query:props.query,replacement:'',options:{...props.options},selected:null});
+ const [intent,setIntent]=useState<WorkspaceReplacementIntent>({query:props.query,replacement:props.initialReplacement??'',options:{...props.options},selected:null});
  const [ready,setReady]=useState(false),[busy,setBusy]=useState<string|null>('Preparing document…'),[error,setError]=useState<string|null>(null);
  const [plan,setPlan]=useState<WorkspaceReplacementPlan|null>(null),[preview,setPreview]=useState<CheckedWorkspaceReplacementPreview|null>(null);
  const [pageId,setPageId]=useState('');
@@ -88,6 +90,11 @@ export function WorkspaceReplacementDialog(props:Props){
   if(!plan)return;const chosen=plan.pages.flatMap(p=>p.matches.filter(m=>m.selected).map(m=>({pageId:p.pageId,matchIndex:m.matchIndex}))).filter(m=>m.pageId!==pageId||m.matchIndex!==index);
   if(checked)chosen.push({pageId,matchIndex:index});chooseMatches(chosen);
  }
+ const locate=(pageId:string,rect:SearchRect)=>{
+  if(busy||!props.isCurrent())return;
+  const {query,replacement,options}=intent;
+  if(props.onLocate?.(pageId,rect,{query,replacement,options}))flow.current?.dispose();
+ };
  return <Modal title="Replace text" onClose={cancel} initialFocusRef={input} className="workspace-replacement-dialog" description="Check matches, preview changes, then apply them as one Undo action.">
   <div className="replacement-fields">
    <label>Find text<input ref={input} value={intent.query} onChange={event=>edit({query:event.target.value})}/></label>
@@ -105,10 +112,17 @@ export function WorkspaceReplacementDialog(props:Props){
    <p role="status">{total} match{total===1?'':'es'} · {plan.selectedCount} selected · {plan.blockedCount} blocked</p>
    <div className="replacement-options"><button disabled={!!busy} onClick={()=>chooseMatches(null)}>Select all matches</button><button disabled={!!busy} onClick={()=>chooseMatches([])}>Clear selection</button></div>
    {selectionChanged&&<p>Selection changed. Check matches again before previewing.</p>}
-   <div className="replacement-match-list">{listed.slice(matchPage*100,(matchPage+1)*100).map(({pageId,match})=><label key={JSON.stringify([pageId,match.matchIndex])}>
+   <div className="replacement-match-list">{listed.slice(matchPage*100,(matchPage+1)*100).map(({pageId,match})=>{
+    const number=pageNumbers.get(pageId)!;
+    const page=props.request.document.pages[number-1];
+    const rect=searchNavigationRect({crop:page.crop??{x:0,y:0,width:page.width,height:page.height}},match);
+    return <div className="replacement-match-row" key={JSON.stringify([pageId,match.matchIndex])}><label>
     <input type="checkbox" checked={match.selected} disabled={!!busy} onChange={event=>selectMatch(pageId,match.matchIndex,event.target.checked)}/>
-    <span>Page {pageNumbers.get(pageId)}, match {match.matchIndex+1} · {match.overlayId?'added text':'PDF text'}{match.blocker&&<span className="replacement-error">{match.blocker}</span>}</span>
-   </label>)}</div>
+    <span>Page {number}, match {match.matchIndex+1} · {match.overlayId?'added text':'PDF text'}{match.blocker&&<span className="replacement-error">{match.blocker}</span>}</span>
+   </label>
+    {props.onLocate&&rect&&<button type="button" disabled={!!busy} aria-label={`Go to match ${match.matchIndex+1} on page ${number}`} onClick={()=>locate(pageId,rect)}>Go to match</button>}
+   </div>;
+   })}</div>
    {listed.length>100&&<div className="replacement-options"><button disabled={matchPage===0} onClick={()=>setMatchPage(value=>value-1)}>Previous matches</button><span>Matches {matchPage*100+1}–{Math.min((matchPage+1)*100,listed.length)} of {listed.length}</span><button disabled={(matchPage+1)*100>=listed.length} onClick={()=>setMatchPage(value=>value+1)}>Next matches</button></div>}
    {plan.batchBlocker&&<p className="replacement-error">{plan.batchBlocker}</p>}
   </section>}

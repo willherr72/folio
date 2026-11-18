@@ -230,7 +230,8 @@ export function App({ initialDemo = new URLSearchParams(location.search).get("de
   const [formAuthor,setFormAuthor]=useState<(NonNullable<typeof formFill>&{sourceIds:string[]})|null>(null);
   const [pageReplacement,setPageReplacement]=useState<(NonNullable<typeof formFill>&{sourceIds:string[]})|null>(null);
   const [textRemoval,setTextRemoval]=useState<RemovalRequest|null>(null);
-  const [replacementRequest,setReplacementRequest]=useState<{request:WorkspaceReplacementRequest;query:string;options:PageSearchOptions}|null>(null);
+  const [replacementRequest,setReplacementRequest]=useState<{request:WorkspaceReplacementRequest;query:string;initialReplacement?:string;options:PageSearchOptions}|null>(null);
+  const replacementResume=useRef<{tabId:string;query:string;replacement:string;options:PageSearchOptions}|null>(null);
   const [imageReplacement,setImageReplacement]=useState<(NonNullable<typeof pageReplacement>&{image:ExistingImage})|null>(null);
   const [textExport,setTextExport]=useState<{pages:PagePlan[];currentPageId:string|null}|null>(null);
   const [pdfSave,setPdfSave]=useState<PdfSaveView|null>(null);
@@ -390,9 +391,16 @@ export function App({ initialDemo = new URLSearchParams(location.search).get("de
     const value=workspaceCurrent.current,tab=value.tabs.find(tab=>tab.id===value.activeId);if(!tab)return;
     try{
       const request=captureWorkspaceReplacement(tab,value.tabs.flatMap(tab=>tab.sourceIds));
-      setReplacementRequest({request,query:searchState.query,options:{matchCase:searchState.matchCase,wholeWords:searchState.wholeWords}});setTool('select');setPendingSignature(null);
+      const {query,matchCase,wholeWords}=searchState,previous=replacementResume.current;
+      const initialReplacement=previous?.tabId===tab.id&&previous.query===query&&previous.options.matchCase===matchCase&&previous.options.wholeWords===wholeWords?previous.replacement:undefined;
+      if(previous?.tabId===tab.id)replacementResume.current=null;
+      setReplacementRequest({request,query,initialReplacement,options:{matchCase,wholeWords}});setTool('select');setPendingSignature(null);
     }catch(error){setNotice(error instanceof Error?error.message:String(error));}
   },[blocked,current,adapter,searchState.query,searchState.matchCase,searchState.wholeWords]);
+  const replacementIsCurrent=(request:WorkspaceReplacementRequest)=>{
+    const value=workspaceCurrent.current,tab=value.tabs.find(tab=>tab.id===request.tabId);
+    return mounted.current&&value.activeId===request.tabId&&tab?.adapter===request.adapter&&tab.history===request.history;
+  };
   const moveSearch=useCallback((direction:number)=>{if(search.matches.length&&(!search.searching||searchState.index<search.matches.length))updateSearch({index:(Math.min(searchState.index,search.matches.length-1)+direction+search.matches.length)%search.matches.length});},[search.matches.length,search.searching,searchState.index,updateSearch]);
   const openPrint=useCallback(()=>{
     if(blocked||!current||!canPrint)return;
@@ -411,6 +419,7 @@ export function App({ initialDemo = new URLSearchParams(location.search).get("de
     finally{operation.current=false;setBusy(null);}
   };
   const releaseSession = useCallback(async (tab: DocumentSession) => {
+    if(replacementResume.current?.tabId===tab.id)replacementResume.current=null;
     await drainImageAcquisitions();
     clearRenderCache(tab.sourceIds);
     await Promise.allSettled(tab.sourceIds.map(sourceId => tab.adapter.closeDocument(sourceId)));
@@ -1303,10 +1312,16 @@ export function App({ initialDemo = new URLSearchParams(location.search).get("de
       const next=commitTextRemoval(session,textRemoval,info),updated=updateSession(value,textRemoval.tabId,()=>next);
       workspaceCurrent.current=updated;setWorkspace(updated);setTextRemoval(null);setTool('select');setNotice(`${textRemoval.mode==='content'?'Content':'Text'} removed. Use Undo to restore it, or save a copy.`);return true;
     }}/>} 
-    {replacementRequest&&<WorkspaceReplacementDialog {...replacementRequest} isCurrent={()=>{
-      const value=workspaceCurrent.current,tab=value.tabs.find(tab=>tab.id===replacementRequest.request.tabId);
-      return mounted.current&&value.activeId===replacementRequest.request.tabId&&tab?.adapter===replacementRequest.request.adapter&&tab.history===replacementRequest.request.history;
-    }} borrowedIds={()=>workspaceCurrent.current.tabs.flatMap(tab=>tab.sourceIds)} onCancel={()=>setReplacementRequest(null)} onApply={result=>{
+    {replacementRequest&&<WorkspaceReplacementDialog {...replacementRequest} isCurrent={()=>replacementIsCurrent(replacementRequest.request)}
+    borrowedIds={()=>workspaceCurrent.current.tabs.flatMap(tab=>tab.sourceIds)} onCancel={()=>setReplacementRequest(null)} onLocate={(pageId,rect,draft)=>{
+      const {request}=replacementRequest;
+      if(operation.current||!replacementIsCurrent(request)||!request.document.pages.some(page=>page.id===pageId))return false;
+      replacementResume.current={tabId:request.tabId,...draft};
+      updateSearch({open:false,query:draft.query,index:0,...draft.options});
+      navigateReading(pageId,rect);
+      setReplacementRequest(null);
+      return true;
+    }} onApply={result=>{
       const value=workspaceCurrent.current,request=replacementRequest.request,session=value.tabs.find(tab=>tab.id===request.tabId);
       if(!mounted.current||operation.current||value.activeId!==request.tabId||!session)return false;
       const next=commitWorkspaceReplacement(session,request,result,value.tabs.flatMap(tab=>tab.sourceIds));

@@ -7,7 +7,7 @@ import type {PagePlan} from '../src/editor/types';
 
 vi.mock('../src/editor/useWorkspaceRecovery',()=>({useWorkspaceRecovery:()=>({ready:true,checkpoint:vi.fn().mockResolvedValue(undefined)})}));
 vi.mock('@tauri-apps/api/window',()=>({getCurrentWindow:()=>({onCloseRequested:vi.fn().mockResolvedValue(()=>{})})}));
-vi.mock('../src/components/DocumentViewport',()=>({DocumentViewport:(props:any)=><output data-testid="plans">{JSON.stringify(props.pages)}</output>}));
+vi.mock('../src/components/DocumentViewport',()=>({DocumentViewport:(props:any)=><><output data-testid="plans">{JSON.stringify(props.pages)}</output><output data-testid="navigation">{JSON.stringify(props.navigationRequest)}</output></>}));
 const names=['beginWorkspaceReplacement','planWorkspaceReplacement','previewWorkspaceReplacement','applyWorkspaceReplacement','cancelWorkspaceReplacement','releaseWorkspaceReplacement'] as const;
 const size={width:300,height:400};let pages:PagePlan[]=[];
 let originals:Map<string,PropertyDescriptor|undefined>;
@@ -50,6 +50,29 @@ it('cancels a displayed preview without dirtying the document and releases nativ
  await open();const before=currentPages();const dialog=await preview();fireEvent.click(within(dialog).getByRole('button',{name:'Cancel'}));
  await waitFor(()=>expect(screen.queryByRole('dialog',{name:'Replace text'})).not.toBeInTheDocument());expect(currentPages()).toEqual(before);expect(screen.queryByLabelText('Unsaved changes')).not.toBeInTheDocument();
  await waitFor(()=>expect(api.releaseWorkspaceReplacement).toHaveBeenCalledWith('replacement-session'));expect(api.applyWorkspaceReplacement).not.toHaveBeenCalled();
+});
+it('locates a blocked match without editing and restores the Replace draft when reopened',async()=>{
+ api.planWorkspaceReplacement.mockImplementationOnce(async(_session:string,intent:any)=>({
+  planId:'blocked-plan',query:intent.query,replacement:intent.replacement,options:intent.options,
+  pages:[{pageId:pages[1].id,matches:[{matchIndex:0,overlayId:null,rects:[{x:70,y:142,width:63,height:12}],selected:true,blocker:'This match spans separate PDF text objects.'}]}],
+  selectedCount:1,blockedCount:1,affectedPageIds:[],batchBlocker:null,canApply:false,
+ }));
+ await open();const before=currentPages(),dialog=await enter();
+ fireEvent.change(within(dialog).getByLabelText('Replace with'),{target:{value:'New words'}});
+ fireEvent.click(within(dialog).getByRole('button',{name:'Check matches'}));
+ expect(await within(dialog).findByText('This match spans separate PDF text objects.')).toBeVisible();
+ fireEvent.click(within(dialog).getByRole('button',{name:'Go to match 1 on page 2'}));
+ expect(screen.queryByRole('dialog',{name:'Replace text'})).not.toBeInTheDocument();
+ expect(JSON.parse(screen.getByTestId('navigation').textContent!)).toMatchObject({pageId:before[1].id,rect:{x:70,y:142,width:63,height:12}});
+ expect(currentPages()).toEqual(before);
+ expect(screen.queryByLabelText('Unsaved changes')).not.toBeInTheDocument();
+ await waitFor(()=>expect(api.releaseWorkspaceReplacement).toHaveBeenCalledWith('replacement-session'));
+ expect(api.applyWorkspaceReplacement).not.toHaveBeenCalled();
+ fireEvent.keyDown(window,{key:'h',ctrlKey:true});
+ const reopened=await screen.findByRole('dialog',{name:'Replace text'});
+ expect(within(reopened).getByLabelText('Find text')).toHaveValue('Alpha');
+ expect(within(reopened).getByLabelText('Replace with')).toHaveValue('New words');
+ expect(within(reopened).getByRole('button',{name:'Preview replacements'})).toBeDisabled();
 });
 it('opens from Ctrl+H and invalidates a checked preview when the replacement changes',async()=>{
  await open();fireEvent.keyDown(window,{key:'h',ctrlKey:true});const dialog=await screen.findByRole('dialog',{name:'Replace text'});expect(within(dialog).getByLabelText('Find text')).toHaveFocus();

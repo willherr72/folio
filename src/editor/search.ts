@@ -14,7 +14,7 @@ export interface SearchRect { x: number; y: number; width: number; height: numbe
 export interface SearchMatch { id: string; pageId: string; rects: SearchRect[] }
 
 /** Navigate to visible ink without changing the complete match used for highlighting. */
-export function searchNavigationRect(page: PagePlan, match: SearchMatch): SearchRect | undefined {
+export function searchNavigationRect(page: Pick<PagePlan,"crop">, match: Pick<SearchMatch,"rects">): SearchRect | undefined {
   if(!page.crop)return match.rects[0];
   const crop=page.crop;
   for(const rect of match.rects){
