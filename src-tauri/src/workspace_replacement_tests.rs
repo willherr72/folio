@@ -78,6 +78,49 @@ fn workspace_replacement_blocks_all_selected_failures_and_allows_explicit_subset
     chosen.selected=Some(vec![WorkspaceReplacementSelection{page_id:"foreign".into(),match_index:0}]);assert!(plan(&mut rt,&pages,&chosen).is_err());
 }
 #[test]
+fn workspace_replacement_measures_each_page_without_serializing_the_growing_plan() {
+    let mut rt=runtime();
+    let info=source(&mut rt,1.);
+    let pages=(0..40).map(|i|page(&info.id,&format!("occurrence-\"{i}"),1.)).collect::<Vec<_>>();
+    let mut request=intent("Alpha","Néw");
+    request.selected=Some(vec![WorkspaceReplacementSelection{page_id:pages[39].id.clone(),match_index:0}]);
+    PLANNING_PAGE_SERIALIZATIONS.with(|count|count.set(0));
+    let plan=plan(&mut rt,&pages,&request).unwrap();
+    assert_eq!(plan.pages.len(),40);
+    assert_eq!(plan.affected_page_ids,[pages[39].id.clone()]);
+    assert!(plan.can_apply);
+    assert!(plan.pages.iter().all(|page|page.matches[0].snippet.is_some()));
+    let measured_pages=PLANNING_PAGE_SERIALIZATIONS.with(std::cell::Cell::get);
+    assert!(measured_pages<=2*pages.len(),"40 pages caused {measured_pages} page serializations");
+}
+#[test]
+fn workspace_replacement_plan_budget_counts_json_separators_escapes_and_the_exact_limit() {
+    let mut rt=runtime();
+    let info=source(&mut rt,1.);
+    let pages=[page(&info.id,"one\"é",1.),page(&info.id,"two\\",1.)];
+    let mut plan=plan(&mut rt,&pages,&intent("Alpha","New")).unwrap();
+    let initial_size=serde_json::to_vec(&plan).unwrap().len();
+    let mut budget=PlanJsonBudget::default();
+    for page in std::mem::take(&mut plan.pages){budget.push_page(&mut plan,page);}
+    for id in std::mem::take(&mut plan.affected_page_ids){budget.push_affected(&mut plan,id);}
+    assert_eq!(plan.pages.len(),2);
+    assert_eq!(plan.affected_page_ids.len(),2);
+    plan.replacement.push_str(&"x".repeat(MAX_PLAN_BYTES-initial_size));
+    assert_eq!(bounded(&plan,MAX_PLAN_BYTES).unwrap().len(),MAX_PLAN_BYTES);
+    assert!(budget.fits(&mut plan));
+    plan.replacement.push('x');
+    assert!(bounded(&plan,MAX_PLAN_BYTES).is_err());
+    assert!(!budget.fits(&mut plan));
+
+    let mut include_spans=true;
+    let mut include_snippets=true;
+    budget.check(&mut plan,&mut include_spans,&mut include_snippets).unwrap();
+    assert!(!include_snippets&&include_spans);
+    assert!(plan.pages.iter().all(|page|page.matches[0].snippet.is_none()));
+    assert!(budget.fits(&mut plan));
+    assert!(bounded(&plan,MAX_PLAN_BYTES).is_ok());
+}
+#[test]
 fn workspace_replacement_keeps_the_plan_when_optional_handoff_data_exceeds_its_limit(){
     let mut rt=runtime();let info=source(&mut rt,1.);
     let mut p=plan(&mut rt,&[page(&info.id,"one",1.)],&intent("Alpha","New")).unwrap();
