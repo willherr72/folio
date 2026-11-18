@@ -39,6 +39,25 @@ describe("existing text dialog", () => {
     render(<ExistingTextDialog {...props} onPreview={onPreview}/>);const input=screen.getByRole("textbox",{name:"Replacement text"});fireEvent.change(input,{target:{value:"Changed"}});fireEvent.click(screen.getByRole("button",{name:"Preview on page"}));expect(await screen.findByRole("alert")).toHaveTextContent("Native refuses growth");expect(input).toHaveValue("Changed");
     fireEvent.click(screen.getByRole("button",{name:"Preview on page"}));await screen.findByRole("img");expect(screen.queryByRole("alert")).not.toBeInTheDocument();expect(props.onApply).not.toHaveBeenCalled();
   });
+  it("offers paragraph wrapping at a collision and transfers the checked draft and caret",async()=>{
+    const onEditParagraph=vi.fn(),onPreview=vi.fn().mockRejectedValue(new Error("invalid request: The replacement would overlap neighboring text. Editing existing text does not reflow the paragraph. Use paragraph editing to wrap the text, or shorten the replacement."));
+    render(<ExistingTextDialog {...options()} onEditParagraph={onEditParagraph} onPreview={onPreview}/>);
+    const input=screen.getByRole<HTMLInputElement>("textbox",{name:"Replacement text"});
+    fireEvent.change(input,{target:{value:"Original this text"}});input.setSelectionRange(9,13,"backward");
+    fireEvent.click(screen.getByRole("button",{name:"Preview on page"}));
+    expect(await screen.findByRole("alert")).toHaveTextContent("overlap neighboring text");
+    expect(screen.queryByRole("button",{name:"Edit paragraph…"})).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button",{name:"Wrap in paragraph…"}));
+    expect(onEditParagraph).toHaveBeenCalledWith({originalText:run.text,replacement:"Original this text",selection:{start:9,end:13,direction:"backward"},font:null});
+  });
+  it("keeps the normal paragraph action after a font error",async()=>{
+    render(<ExistingTextDialog {...options()} onEditParagraph={vi.fn()} onPreview={vi.fn().mockRejectedValue(new Error("The embedded font has no verified glyph. Choose an explicit substitute font."))}/>);
+    fireEvent.change(screen.getByRole("textbox",{name:"Replacement text"}),{target:{value:"Changed"}});
+    fireEvent.click(screen.getByRole("button",{name:"Preview on page"}));
+    await screen.findByRole("alert");
+    expect(screen.getByRole("button",{name:"Edit paragraph…"})).toBeEnabled();
+    expect(screen.queryByRole("button",{name:"Wrap in paragraph…"})).not.toBeInTheDocument();
+  });
   it("can apply the latest draft before its discarded preview finishes",async()=>{
     const props=options();
     const candidate={url:"data:image/png;base64,AA",apply:vi.fn(),release:vi.fn().mockResolvedValue(undefined)};

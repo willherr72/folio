@@ -105,6 +105,8 @@ export function ExistingTextDialog({ run, busy, error, onApply, onPreview, onCan
   const canApply = (run.supported || (!!canSubstitute && !!font)) && !busy && !previewing && !suspended && !paragraphPaste && !invalid && (replacement !== originalText || !!font);
   const canPreview = canApply && pendingPreviews < maxPendingPreviews;
   const message = pasteError ?? previewError ?? error ?? (paragraphPaste || replacement !== originalText ? invalid : null);
+  const offerWrap = !!onEditParagraph && !paragraphPaste && !invalid && replacement !== originalText
+    && /^(?:invalid request: )?The replacement would (?:overlap neighboring text|extend outside the visible page)\./.test(message ?? "");
   const cancel = () => {
     if(suspended||applying.current)return;
     if(onCancelParagraphSetup){
@@ -225,6 +227,7 @@ export function ExistingTextDialog({ run, busy, error, onApply, onPreview, onCan
           </>}
         </div>}
         {message && <p id={errorId} className="existing-text-error" role="alert">{message}</p>}
+        {offerWrap && <div><button type="button" className="button" aria-describedby={errorId} disabled={busy||paragraphSetupAtCapacity} onClick={()=>editParagraph()}>Wrap in paragraph…</button></div>}
         {font&&onEditTogether&&!run.objectPath&&<p>Edit together keeps the original font. Use original font, or Edit paragraph to keep your chosen substitute.</p>}
         {previewing&&<p role="status">Rendering page preview… You can keep editing or cancel.</p>}
         {canApply&&onPreview&&!canPreview&&<p role="status">Waiting for earlier previews to finish. You can still apply your changes.</p>}
@@ -234,7 +237,7 @@ export function ExistingTextDialog({ run, busy, error, onApply, onPreview, onCan
       </div>
       <footer className="dialog-actions">
         {onPreview&&<button ref={previewButton} type="button" className="button" disabled={!canPreview} onClick={()=>void requestPreview()}>Preview on page</button>}
-        {onEditParagraph && <button type="button" className="button" disabled={busy||paragraphSetupAtCapacity} onClick={()=>editParagraph(paragraphPaste?.prepared)}>{paragraphPaste?"Paste as paragraph":"Edit paragraph…"}</button>}
+        {onEditParagraph && !offerWrap && <button type="button" className="button" disabled={busy||paragraphSetupAtCapacity} onClick={()=>editParagraph(paragraphPaste?.prepared)}>{paragraphPaste?"Paste as paragraph":"Edit paragraph…"}</button>}
         {onEditTogether && !run.objectPath && <button type="button" className="button" disabled={busy||!!paragraphPaste||!!font} onClick={editTogether}>Edit together…</button>}
         <button type="button" className="button" disabled={busy&&!onCancelParagraphSetup} onClick={cancel}>{onCancelParagraphSetup?"Cancel paragraph setup":"Cancel"}</button>
         {editable && <button type="submit" className="button primary" disabled={!canApply}>{busy ? "Applying…" : "Apply changes"}</button>}
