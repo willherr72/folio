@@ -4,6 +4,7 @@ import {Modal} from "./Modal";
 import {ownGroupPreview,transferGroupDraft,type GroupDraft} from "../editor/group-draft";
 import type {ExistingTextDraft} from "../editor/paragraph-draft";
 import {MAX_SINGLE_LINE_LENGTH,SINGLE_LINE_LENGTH_ERROR,singleLinePasteExceedsLimit} from "../editor/paragraph-paste";
+import type {ExistingTextDialogPreview} from "./ExistingTextDialog";
 import "./existing-text.css";
 
 interface TextGroupDialogProps {
@@ -14,13 +15,14 @@ interface TextGroupDialogProps {
   loading?: boolean;
   onInspect(indices: number[]): Promise<TextGroupPreview>;
   onApply(preview: TextGroupPreview, replacement: string): void | Promise<void>;
+  onPreview?(group:TextGroupPreview,replacement:string):Promise<ExistingTextDialogPreview>;
   onDraftChange?(): void;
   onCancel(): void;
   onBack?(): void;
   initialDraft?: ExistingTextDraft;
 }
 
-export function TextGroupDialog({anchor,runs,busy,error,loading=false,onInspect,onApply,onDraftChange,onCancel,onBack,initialDraft}: TextGroupDialogProps) {
+export function TextGroupDialog({anchor,runs,busy,error,loading=false,onInspect,onApply,onPreview,onDraftChange,onCancel,onBack,initialDraft}: TextGroupDialogProps) {
   const [selected,setSelected]=useState([anchor.objectIndex]);
   const [preview,setPreview]=useState<TextGroupPreview|null>(null);
   const [replacement,setReplacement]=useState("");
@@ -28,6 +30,11 @@ export function TextGroupDialog({anchor,runs,busy,error,loading=false,onInspect,
   const [checkError,setCheckError]=useState<string|null>(null);
   const [pasteError,setPasteError]=useState<string|null>(null);
   const request=useRef(0);
+  const renderGeneration=useRef(0);
+  const rendering=useRef(false);
+  const checkedPage=useRef<ExistingTextDialogPreview|null>(null);
+  const [pageUrl,setPageUrl]=useState<string|null>(null);
+  const [pendingRender,setPendingRender]=useState<number|null>(null);
   const alive=useRef(true);
   const applying=useRef(false);
   const input=useRef<HTMLInputElement>(null);
@@ -35,7 +42,14 @@ export function TextGroupDialog({anchor,runs,busy,error,loading=false,onInspect,
   const desiredSelection=useRef<GroupDraft["selection"]|null>(null);
   const hintId=useId();
   const errorId=useId();
-  useEffect(()=>{alive.current=true;return ()=>{alive.current=false;request.current++;};},[]);
+  const releasePage=()=>{
+    renderGeneration.current++;
+    const previous=checkedPage.current;
+    checkedPage.current=null;
+    void previous?.release().catch(()=>{});
+  };
+  const clearPage=()=>{releasePage();setPageUrl(null);};
+  useEffect(()=>{alive.current=true;return ()=>{alive.current=false;request.current++;releasePage();};},[]);
   useEffect(()=>{
     if(!preview)return;
     const range=desiredSelection.current;
@@ -56,17 +70,20 @@ export function TextGroupDialog({anchor,runs,busy,error,loading=false,onInspect,
     : /[\u0000-\u001f\u007f-\u009f]/.test(replacement) ? "Use a single line without control characters."
     : replacement.length>MAX_SINGLE_LINE_LENGTH ? SINGLE_LINE_LENGTH_ERROR : null;
   const message=pasteError ?? checkError ?? error ?? (preview && replacement!==preview.text ? invalid : null);
-  const canApply=!!preview && !busy && !invalid && replacement!==preview.text;
+  const renderingCurrent=pendingRender===renderGeneration.current;
+  const canApply=!!preview && !busy && !renderingCurrent && !invalid && replacement!==preview.text;
   const toggle=(index:number)=>{
     if(busy || applying.current || index===anchor.objectIndex)return;
     if(!selected.includes(index) && selected.length>=8)return;
     remember();
+    clearPage();
     request.current++;setChecking(false);setPreview(null);setCheckError(null);setPasteError(null);onDraftChange?.();
     setSelected(value=>value.includes(index) ? value.filter(item=>item!==index) : [...value,index].sort((a,b)=>a-b));
   };
   const check=async()=>{
     if(!canCheck)return;
     remember();const indices=[...selected];
+    clearPage();setPasteError(null);
     const token=++request.current;setChecking(true);setPreview(null);setCheckError(null);onDraftChange?.();
     try {
       const value=await onInspect([...indices]);
@@ -84,15 +101,35 @@ export function TextGroupDialog({anchor,runs,busy,error,loading=false,onInspect,
   };
   const cancel=()=>{if(busy || applying.current)return;request.current++;setChecking(false);onCancel();};
   const back=()=>{if(busy||applying.current)return;request.current++;setChecking(false);onBack?.();};
+  const renderPage=async()=>{
+    if(!canApply || !preview || !onPreview || rendering.current || applying.current)return;
+    clearPage();setPasteError(null);setCheckError(null);onDraftChange?.();
+    const token=renderGeneration.current;
+    rendering.current=true;setPendingRender(token);
+    let candidate:ExistingTextDialogPreview|undefined;
+    try {
+      candidate=await onPreview(preview,replacement);
+      if(!alive.current || token!==renderGeneration.current)return;
+      checkedPage.current=candidate;setPageUrl(candidate.url);candidate=undefined;
+    } catch(error) {
+      if(alive.current && token===renderGeneration.current)setCheckError(error instanceof Error ? error.message : String(error));
+    } finally {
+      await candidate?.release().catch(()=>{});
+      rendering.current=false;
+      if(alive.current)setPendingRender(null);
+    }
+  };
   const submit=async()=>{
     if(!canApply || !preview || applying.current)return;
     applying.current=true;
-    try {await onApply(preview,replacement);}
+    setPasteError(null);setCheckError(null);
+    try {if(checkedPage.current)await checkedPage.current.apply();else await onApply(preview,replacement);}
     catch(error) {if(alive.current)setCheckError(error instanceof Error ? error.message : String(error));}
     finally {applying.current=false;}
   };
-  return <Modal title="Edit text together" className="existing-text-dialog" onClose={cancel}>
-    <form aria-busy={busy || checking || loading} onSubmit={event=>{event.preventDefault();void submit();}}>
+  return <Modal title="Edit text together" className={`existing-text-dialog${pageUrl?" has-page-preview":""}`} onClose={cancel}>
+    <form aria-busy={busy || checking || loading || renderingCurrent} onSubmit={event=>{event.preventDefault();void submit();}}>
+      <div className="existing-text-preview-body">
       <div className="existing-text-fields">
         <p>Select 2–8 consecutive pieces of the same line. Check the selection to see whether they can be edited together without changing the original layout.</p>
         {onBack&&<p>Back keeps your original edit. Checking a different group starts a new grouped draft.</p>}
@@ -109,7 +146,7 @@ export function TextGroupDialog({anchor,runs,busy,error,loading=false,onInspect,
           <p className="existing-text-font">{preview.fontDisplayName??preview.fontName} · {Number((preview.displayFontSize??preview.fontSize).toFixed(2))} pt</p>
           <p className="existing-text-original" aria-label="Original text">{preview.text}</p>
           <label>Replacement text<input ref={input} value={replacement} maxLength={MAX_SINGLE_LINE_LENGTH} readOnly={busy} aria-describedby={`${hintId}${message ? ` ${errorId}` : ""}`} aria-invalid={!!message}
-            onChange={event=>{if(!busy){setReplacement(event.target.value);setPasteError(null);setCheckError(null);onDraftChange?.();}}}
+            onChange={event=>{if(!busy){clearPage();setReplacement(event.target.value);setPasteError(null);setCheckError(null);onDraftChange?.();}}}
             onPaste={event=>{
               const text=event.clipboardData.getData("text/plain");
               const problem=/[\u0000-\u001f\u007f-\u009f]/.test(text) ? "Use a single line without control characters."
@@ -120,8 +157,12 @@ export function TextGroupDialog({anchor,runs,busy,error,loading=false,onInspect,
           <p id={hintId}>The replacement uses the original font, size and starting position. Longer text can use available space; the page does not reflow.</p>
         </>}
         {message && <p id={errorId} className="existing-text-error" role="alert">{message}</p>}
+        {renderingCurrent&&<p role="status">Rendering page preview… You can keep editing or cancel.</p>}
+      </div>
+      {pageUrl&&<section className="existing-text-page-preview" aria-label="Page preview"><p>Preview only. Apply changes to update your document.</p><div><img src={pageUrl} alt="Rendered PDF page with replacement text"/></div></section>}
       </div>
       <footer className="dialog-actions">{onBack&&<button type="button" className="button" disabled={busy} onClick={back}>Back to Edit text</button>}<button type="button" className="button" disabled={busy} onClick={cancel}>Cancel</button>
+        {preview && onPreview && <button type="button" className="button" disabled={!canApply || pendingRender!==null} onClick={()=>void renderPage()}>Preview on page</button>}
         {preview && <button type="submit" className="button primary" disabled={!canApply}>{busy ? "Applying…" : "Apply changes"}</button>}
       </footer>
     </form>

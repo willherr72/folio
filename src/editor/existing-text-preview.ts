@@ -1,7 +1,7 @@
 import type {FolioAdapter} from './adapter';
-import type {DocumentInfo,EditorDocument,EditableTextRun,PageContentReplacement,PagePlan} from './types';
+import type {DocumentInfo,EditorDocument,EditableTextRun,PageContentReplacement,PagePlan,TextGroupPreview} from './types';
 import {pageReplacementRequest,replacementPages} from './page-replacement';
-import {supportsOccurrenceForm} from './text-edit';
+import {supportsOccurrenceForm,supportsOccurrenceGroup} from './text-edit';
 
 export interface ExistingTextCandidate {
  readonly document:DocumentInfo;
@@ -29,6 +29,21 @@ export async function prepareExistingTextEdit(adapter:FolioAdapter,document:Edit
   if(path){const copiedPath=[...path],args=[page.sourceId,page.pageIndex,copiedPath,run.text,text]as const;raw=await(fontId?adapter.replaceFormText!(...args,fontId):adapter.replaceFormText!(...args));}
   else{const args=[page.sourceId,page.pageIndex,run.objectIndex,run.text,text]as const;raw=await(fontId?adapter.replaceText!(...args,fontId):adapter.replaceText!(...args));}
  }
+ return ownTextCandidate(adapter,document,page,raw,replacement,isSourceRetained);
+}
+
+export async function prepareGroupedTextEdit(adapter:FolioAdapter,document:EditorDocument,page:PagePlan,group:TextGroupPreview,text:string,isSourceRetained:(id:string)=>boolean):Promise<ExistingTextCandidate> {
+ const target=pageReplacementRequest(document,page);
+ if(supportsOccurrenceGroup(adapter)){
+  const result=await adapter.replaceTextGroupOccurrence!(target.sourceId,target.occurrences,target.selectedOccurrence,group.objectIndices,group.text,text);
+  return ownTextCandidate(adapter,document,page,result?.document,result,isSourceRetained);
+ }
+ if(!adapter.replaceTextGroup)throw new Error('This text edit is unavailable.');
+ const raw=await adapter.replaceTextGroup(page.sourceId,page.pageIndex,group.objectIndices,group.text,text);
+ return ownTextCandidate(adapter,document,page,raw,undefined,isSourceRetained);
+}
+
+async function ownTextCandidate(adapter:FolioAdapter,document:EditorDocument,page:PagePlan,raw:DocumentInfo,replacement:PageContentReplacement|undefined,isSourceRetained:(id:string)=>boolean):Promise<ExistingTextCandidate> {
  const retained=(id:string)=>document.pages.some(value=>value.sourceId===id)||isSourceRetained(id);
  const id=raw?.id;
  if(typeof id!=='string'||!id||retained(id))throw new Error('The text edit must return a new source version.');

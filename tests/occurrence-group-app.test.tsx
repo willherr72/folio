@@ -24,7 +24,37 @@ beforeEach(()=>{
 afterEach(()=>{cleanup();clearSearchTextCache(["source","edited","borrowed"]);vi.restoreAllMocks();(nativeAdapter as any).inspectOccurrenceTextGroup=savedMethods.inspect;(nativeAdapter as any).replaceTextGroupOccurrence=savedMethods.replace;delete (window as any).__TAURI_INTERNALS__;});
 const plans=()=>JSON.parse(screen.getByTestId("plans").textContent!);
 async function open(){render(<App initialDemo={false}/>);fireEvent.click(screen.getByRole("button",{name:"Open a PDF"}));await screen.findByRole("tab",{name:"Shared.pdf"});fireEvent.click(screen.getByRole("button",{name:"Rotate"}));fireEvent.click(screen.getByRole("button",{name:"Duplicate"}));}
-async function edit(){fireEvent.click(screen.getByRole("button",{name:"Choose text"}));fireEvent.click(screen.getByRole("button",{name:"Edit together…"}));fireEvent.click(await screen.findByRole("checkbox",{name:"words"}));fireEvent.click(screen.getByRole("button",{name:"Check selection"}));fireEvent.change(await screen.findByRole("textbox",{name:"Replacement text"}),{target:{value:"New text"}});fireEvent.click(screen.getByRole("button",{name:"Apply changes"}));}
+async function enterDraft(){fireEvent.click(screen.getByRole("button",{name:"Choose text"}));fireEvent.click(screen.getByRole("button",{name:"Edit together…"}));fireEvent.click(await screen.findByRole("checkbox",{name:"words"}));fireEvent.click(screen.getByRole("button",{name:"Check selection"}));fireEvent.change(await screen.findByRole("textbox",{name:"Replacement text"}),{target:{value:"New text"}});}
+async function edit(){await enterDraft();fireEvent.click(screen.getByRole("button",{name:"Apply changes"}));}
+
+it("renders the exact grouped replacement without changing history, then adopts it once",async()=>{
+ const renderPlan=vi.spyOn(nativeAdapter as Required<typeof nativeAdapter>,"renderPagePlan").mockResolvedValue("data:image/png;base64,AA");
+ await open();const before=plans();await enterDraft();
+ fireEvent.click(screen.getByRole("button",{name:"Preview on page"}));
+ await screen.findByRole("img",{name:"Rendered PDF page with replacement text"});
+ expect(renderPlan).toHaveBeenCalledWith(expect.objectContaining({id:before[1].id,sourceId:"edited",pageIndex:2,rotation:before[1].rotation,overlays:before[1].overlays}),1200);
+ expect(plans()).toEqual(before);
+ fireEvent.click(screen.getByRole("button",{name:"Apply changes"}));
+ await waitFor(()=>expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+ expect(nativeAdapter.replaceTextGroupOccurrence).toHaveBeenCalledTimes(1);
+ expect(plans()[1]).toMatchObject({sourceId:"edited",pageIndex:2});
+ expect(nativeAdapter.closeDocument).not.toHaveBeenCalledWith("edited");
+ fireEvent.click(screen.getByRole("button",{name:"Undo"}));expect(plans()).toEqual(before);
+});
+
+it("releases a stale grouped candidate after its render settles",async()=>{
+ let finish!:(value:string)=>void;
+ const renderPlan=vi.spyOn(nativeAdapter as Required<typeof nativeAdapter>,"renderPagePlan").mockReturnValue(new Promise(resolve=>{finish=resolve;}));
+ await open();const before=plans();await enterDraft();
+ fireEvent.click(screen.getByRole("button",{name:"Preview on page"}));
+ await waitFor(()=>expect(renderPlan).toHaveBeenCalled());
+ fireEvent.change(screen.getByRole("textbox",{name:"Replacement text"}),{target:{value:"More recent draft"}});
+ await act(async()=>finish("data:image/png;base64,AA"));
+ await waitFor(()=>expect(nativeAdapter.closeDocument).toHaveBeenCalledWith("edited"));
+ expect(screen.queryByRole("img",{name:"Rendered PDF page with replacement text"})).not.toBeInTheDocument();
+ expect(screen.getByRole("textbox",{name:"Replacement text"})).toHaveValue("More recent draft");
+ expect(plans()).toEqual(before);
+});
 
 it("remaps all linked pages in one undo step while preserving workspace state and saved sources",async()=>{
  await open();const before=plans();await edit();await waitFor(()=>expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
