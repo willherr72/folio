@@ -36,6 +36,9 @@ fn intersects(character:&PdfTextCharacter,bounds:&AnnotationRect)->bool {
 
 impl WorkerRuntime {
     pub(in crate::engine) fn plan_text_replacement_page_raw(&mut self,source:&str,page_index:usize,query:&str,replacement:&str,options:PageSearchOptions,selected:Option<&[usize]>)->EngineResult<TextReplacementPagePlan>{
+        self.plan_text_replacement_page_with_snippets(source,page_index,query,replacement,options,selected,None)
+    }
+    pub(in crate::engine) fn plan_text_replacement_page_with_snippets(&mut self,source:&str,page_index:usize,query:&str,replacement:&str,options:PageSearchOptions,selected:Option<&[usize]>,viewport:Option<(&AnnotationRect,f32)>)->EngineResult<TextReplacementPagePlan>{
         self.copying_document(source)?;self.editing_document(source)?;
         if query.len()>1024||query.chars().all(whitespace)||replacement.len()>4096||replacement.contains('\0')||selected.is_some_and(|s|s.len()>1000){return Err(invalid());}
         let roots=self.list_transaction_text_runs(source,page_index,true)?;
@@ -128,7 +131,8 @@ impl WorkerRuntime {
                 Some(ReplacementParagraphSpan{object_index:run.object_path[0],start:run.text.get(..range.start)?.encode_utf16().count(),end:run.text.get(..range.end)?.encode_utf16().count()})
             }).collect::<Option<Vec<_>>>().unwrap_or_default();
             TextReplacementMatch{match_index:index,character_start:found.characters.start,character_end:found.characters.end,rects,
-                source_range:found.source.map(|range|TextReplacementSourceRange{object_path:bindings[range.run_index].run.object_path.clone(),start:range.start,end:range.end}),selected:found.selected,blocker:found.blocker,source_reason,paragraph_spans}
+                source_range:found.source.map(|range|TextReplacementSourceRange{object_path:bindings[range.run_index].run.object_path.clone(),start:range.start,end:range.end}),selected:found.selected,blocker:found.blocker,source_reason,paragraph_spans,
+                snippet:viewport.and_then(|(visible,unit)|replacement_snippet(&canonical.characters,found.characters,visible,unit))}
         }).collect();
         let edits=planned.edits.into_iter().map(|edit|TextBatchEdit{page_index,object_path:edit.object_path,expected_text:bindings[edit.run_index].expected.clone(),replacement:edit.replacement,font_id:None}).collect();
         let mut result=TextReplacementPagePlan{source_id:source.into(),source_fingerprint:fingerprint,page_index,width:size.width,height:size.height,query:query.into(),replacement:replacement.into(),options,

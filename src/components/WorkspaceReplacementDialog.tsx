@@ -139,7 +139,10 @@ export function WorkspaceReplacementDialog(props:Props){
     const rect=searchNavigationRect({crop:page.crop??{x:0,y:0,width:page.width,height:page.height}},match);
     return <div className="replacement-match-row" key={JSON.stringify([pageId,match.matchIndex])}><label>
     <input type="checkbox" checked={match.selected} disabled={!!busy} onChange={event=>selectMatch(pageId,match.matchIndex,event.target.checked)}/>
-    <span>Page {number}, match {match.matchIndex+1} · {match.overlayId?'added text':'PDF text'}{match.blocker&&<span className="replacement-error">{match.blocker}</span>}</span>
+    <span>Page {number}, match {match.matchIndex+1} · {match.overlayId?'added text':'PDF text'}
+     {match.snippet&&<bdi className="replacement-match-snippet">{match.snippet.before}<mark>{match.snippet.matched}</mark>{match.snippet.after}</bdi>}
+     {match.blocker&&<span className="replacement-error">{match.blocker}</span>}
+    </span>
    </label>
     <div className="replacement-match-actions">
      {props.onLocate&&rect&&<button type="button" disabled={!!busy} aria-label={`Go to match ${match.matchIndex+1} on page ${number}`} onClick={()=>locate(pageId,rect)}>Go to match</button>}

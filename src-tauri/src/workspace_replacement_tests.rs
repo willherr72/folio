@@ -27,6 +27,9 @@ fn workspace_replacement_plans_visible_imported_duplicate_and_added_matches_with
     assert_eq!((source_spans[0].object_index,source_spans[0].start,source_spans[0].end),(0,0,5));
     assert!(p.pages[0].matches[1].paragraph_spans.is_empty());
     assert_eq!(rt.documents.len(),before);let json=serde_json::to_value(&p).unwrap();assert!(json.get("nativeEdits").is_none()&&json.get("binding").is_none()&&json.get("overlayEdits").is_none());
+    assert_eq!(json["pages"][0]["matches"][0]["snippet"],serde_json::json!({"before":"","matched":"Alpha","after":""}));
+    assert_eq!(json["pages"][1]["matches"][0]["snippet"]["matched"],"Alpha");
+    assert_eq!(json["pages"][0]["matches"][1]["snippet"]["after"]," added");
 }
 #[test]
 fn workspace_replacement_blocks_all_selected_failures_and_allows_explicit_subset(){
@@ -42,16 +45,37 @@ fn workspace_replacement_keeps_the_plan_when_optional_handoff_data_exceeds_its_l
     let mut rt=runtime();let info=source(&mut rt,1.);
     let mut p=plan(&mut rt,&[page(&info.id,"one",1.)],&intent("Alpha","New")).unwrap();
     let spans=std::mem::take(&mut p.pages[0].matches[0].paragraph_spans);
+    let snippet=p.pages[0].matches[0].snippet.take().unwrap();
     let original_size=serde_json::to_vec(&p).unwrap().len();
     let row=&mut p.pages[0].matches[0];
     row.blocker=Some("x".repeat(4*1024*1024-original_size-12));
     assert!(bounded(&p,4*1024*1024).is_ok());
+    p.pages[0].matches[0].snippet=Some(snippet);
+    assert!(bounded(&p,4*1024*1024).is_err());
+    let mut include=true;let mut include_snippets=true;
+    bound_workspace_plan(&mut p,&mut include,&mut include_snippets).unwrap();
+    assert!(!include_snippets&&include&&p.pages[0].matches[0].snippet.is_none());
     p.pages[0].matches[0].paragraph_spans=spans;
     assert!(bounded(&p,4*1024*1024).is_err());
-    let mut include=true;
-    bound_workspace_plan(&mut p,&mut include).unwrap();
+    bound_workspace_plan(&mut p,&mut include,&mut include_snippets).unwrap();
     assert!(!include&&p.pages[0].matches[0].paragraph_spans.is_empty());
     assert!(p.pages[0].matches[0].blocker.is_some());
+}
+#[test]
+fn workspace_replacement_snippet_stops_at_the_visible_crop_and_line_break() {
+    let mut rt=runtime();let info=rt.register_generated_document(fixture("Hidden Alpha stays",1.),"Authored.pdf").unwrap();
+    let mut pages=vec![page(&info.id,"one",1.)];
+    let p=plan(&mut rt,&pages,&intent("alpha","New")).unwrap();
+    let snippet=serde_json::to_value(&p.pages[0].matches[0].snippet).unwrap();
+    assert_eq!(snippet,serde_json::json!({"before":"Hidden ","matched":"Alpha","after":" stays"}));
+    let left=p.pages[0].matches[0].rects[0].x;
+    let crop=pages[0].crop.as_mut().unwrap();
+    let right=crop.x+crop.width;
+    crop.x=left-0.1;
+    crop.width=right-crop.x;
+    let cropped=plan(&mut rt,&pages,&intent("alpha","New")).unwrap();
+    let snippet=serde_json::to_value(&cropped.pages[0].matches[0].snippet).unwrap();
+    assert_eq!(snippet,serde_json::json!({"before":"","matched":"Alpha","after":" stays"}));
 }
 #[test]
 fn workspace_replacement_overlay_unicode_literal_multiline_and_page_qualified_ids(){

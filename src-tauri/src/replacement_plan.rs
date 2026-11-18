@@ -32,6 +32,41 @@ pub struct TextReplacementMatch {
     pub match_index:usize,pub character_start:usize,pub character_end:usize,pub rects:Vec<AnnotationRect>,
     pub source_range:Option<TextReplacementSourceRange>,pub selected:bool,pub blocker:Option<TextReplacementBlocker>,pub source_reason:Option<String>,
     #[serde(skip)]pub(super) paragraph_spans:Vec<ReplacementParagraphSpan>,
+    #[serde(skip)]pub(super) snippet:Option<ReplacementSnippet>,
+}
+#[derive(Debug,Clone,Serialize)]
+pub(super) struct ReplacementSnippet {before:String,matched:String,after:String}
+
+/// Display text only. The source range and edit binding are proved separately.
+pub(super) fn replacement_snippet(
+    characters:&[super::PdfTextCharacter],range:Range<usize>,visible:&AnnotationRect,unit:f32,
+)->Option<ReplacementSnippet> {
+    const CONTEXT:usize=24;
+    let inside=|ch:&super::PdfTextCharacter| {
+        let [x,y,w,h]=[ch.x,ch.y,ch.width,ch.height].map(|value|f64::from(value)*f64::from(unit));
+        let [left,top,width,height]=[visible.x,visible.y,visible.width,visible.height].map(f64::from);
+        w>=0.&&h>=0.&&x>=left&&y>=top&&x+w<=left+width&&y+h<=top+height
+    };
+    let context=|ch:&super::PdfTextCharacter|inside(ch)&&!ch.text.contains(['\r','\n','\u{2028}','\u{2029}']);
+    let hit=characters.get(range.clone())?;
+    if hit.is_empty()||!hit.iter().all(inside){return None;}
+    let before=characters[..range.start].iter().rev().take(CONTEXT).take_while(|ch|context(ch)).count();
+    let after=characters[range.end..].iter().take(CONTEXT).take_while(|ch|context(ch)).count();
+    fn excerpt(items:&[super::PdfTextCharacter],limit:usize)->String {
+        let mut scalars=items.iter().flat_map(|ch|ch.text.chars()).filter_map(|ch|{
+            if whitespace(ch){Some(' ')}else if ch.is_control(){None}else{Some(ch)}
+        });
+        let mut value=scalars.by_ref().take(limit).collect::<String>();
+        if scalars.next().is_some(){value.push('…');}
+        value
+    }
+    let matched=excerpt(hit,64);
+    if matched.trim().is_empty(){return None;}
+    Some(ReplacementSnippet{
+        before:excerpt(&characters[range.start-before..range.start],CONTEXT),
+        matched,
+        after:excerpt(&characters[range.end..range.end+after],CONTEXT),
+    })
 }
 #[derive(Debug,Clone,Serialize)]
 #[serde(rename_all="camelCase")]
@@ -340,7 +375,7 @@ mod tests {
         let model=plan_page(&c,&r,"Σ","xx",PageSearchOptions::default(),None).unwrap();assert_eq!(model.edits.len(),64);assert!(model.batch_blocker.is_none());
         for extra in [false,true]{
             let mut plan=TextReplacementPagePlan{source_id:"source".into(),source_fingerprint:"0".repeat(64),page_index:0,width:400.,height:500.,query:"Σ".into(),replacement:"xx".into(),options:Default::default(),
-                matches:model.matches.iter().enumerate().map(|(i,m)|TextReplacementMatch{match_index:i,character_start:m.characters.start,character_end:m.characters.end,rects:vec![],source_range:None,selected:true,blocker:None,source_reason:None,paragraph_spans:vec![]}).collect(),
+                matches:model.matches.iter().enumerate().map(|(i,m)|TextReplacementMatch{match_index:i,character_start:m.characters.start,character_end:m.characters.end,rects:vec![],source_range:None,selected:true,blocker:None,source_reason:None,paragraph_spans:vec![],snippet:None}).collect(),
                 edits:model.edits.iter().map(|edit|TextBatchEdit{page_index:0,object_path:edit.object_path.clone(),expected_text:format!("{}{}",edit.source_text,if extra{" "}else{""}),replacement:edit.replacement.clone(),font_id:None}).collect(),selected_count:64,blocked_count:0,batch_blocker:None,can_apply:true};
             plan.enforce_batch_budget();assert_eq!(plan.matches.len(),64);
             if extra{assert_eq!(plan.batch_blocker,Some(Blocker::BatchBytes));assert!(plan.edits.is_empty());assert!(!plan.can_apply);}

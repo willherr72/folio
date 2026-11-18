@@ -4,7 +4,7 @@ import type {WorkspaceReplacementResult} from './workspace-replacement';
 
 export interface WorkspaceReplacementIntent {query:string;replacement:string;options:PageSearchOptions;selected?:Array<{pageId:string;matchIndex:number}>|null}
 export interface ReplacementParagraphSpan {objectIndex:number;start:number;end:number}
-export interface WorkspaceReplacementMatch {matchIndex:number;overlayId:string|null;rects:AnnotationRect[];selected:boolean;blocker:string|null;paragraphSpans?:ReplacementParagraphSpan[]}
+export interface WorkspaceReplacementMatch {matchIndex:number;overlayId:string|null;rects:AnnotationRect[];selected:boolean;blocker:string|null;paragraphSpans?:ReplacementParagraphSpan[];snippet?:{before:string;matched:string;after:string}}
 export interface WorkspaceReplacementPlan {
  planId:string;query:string;replacement:string;options:PageSearchOptions;
  pages:Array<{pageId:string;matches:WorkspaceReplacementMatch[]}>;

@@ -33,7 +33,7 @@ impl WorkerRuntime{
         for c in &mut characters{let mut r=AnnotationRect{x:c.x,y:c.y,width:c.width,height:c.height};rotate(text,&mut r);c.x=r.x;c.y=r.y;c.width=r.width;c.height=r.height;}
         Ok(characters)
     }
-    pub(super) fn plan_workspace_overlays(&self,page:&PagePlan,intent:&WorkspaceReplacementIntent,chosen:&impl Fn(&str,usize)->bool,rows:&mut Vec<WorkspaceReplacementMatch>,patches:&mut Vec<WorkspaceOverlayReplacement>)->EngineResult<()>{
+    pub(super) fn plan_workspace_overlays(&self,page:&PagePlan,intent:&WorkspaceReplacementIntent,chosen:&impl Fn(&str,usize)->bool,rows:&mut Vec<WorkspaceReplacementMatch>,patches:&mut Vec<WorkspaceOverlayReplacement>,snippet_view:Option<&AnnotationRect>)->EngineResult<()>{
         let annotate=self.document(&page.source_id)?.policy.as_ref().is_none_or(|p|p.protection.permissions().annotate);
         let mut characters_total=0usize;
         for overlay in &page.overlays{
@@ -45,7 +45,8 @@ impl WorkerRuntime{
             for range in SearchMatches::new(characters.iter().map(|c|c.text.as_str()),&intent.query,intent.options){
                 let rects=super::super::page_search::merge_rects(&characters[range.clone()],matches!(text.rotation,90|270));if !visible(&rects,page.crop.as_ref()){continue;}
                 let index=rows.len();let selected=chosen(&page.id,index);if selected{edits.push((offsets[range.start],offsets[range.end]));}
-                rows.push(WorkspaceReplacementMatch{match_index:index,overlay_id:Some(text.id.clone()),rects,selected,blocker:(!annotate).then(||"This PDF does not permit changes to added text annotations.".into()),paragraph_spans:vec![]});
+                let snippet=snippet_view.and_then(|view|super::super::replacement_plan::replacement_snippet(&characters,range,view,1.));
+                rows.push(WorkspaceReplacementMatch{match_index:index,overlay_id:Some(text.id.clone()),rects,selected,blocker:(!annotate).then(||"This PDF does not permit changes to added text annotations.".into()),paragraph_spans:vec![],snippet});
                 if rows.len()>1000{return Err(invalid());}
             }
             if edits.is_empty()||!annotate{continue;}
