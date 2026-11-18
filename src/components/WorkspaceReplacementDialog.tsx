@@ -7,14 +7,13 @@ import {normalizeSearchQuery} from '../editor/search-matching';
 import {searchNavigationRect,type SearchRect} from '../editor/search';
 import './workspace-replacement.css';
 
-type ReplacementDraft=Pick<WorkspaceReplacementIntent,'query'|'replacement'|'options'>;
-interface Props {request:WorkspaceReplacementRequest;query:string;initialReplacement?:string;options:WorkspaceReplacementIntent['options'];isCurrent():boolean;borrowedIds():Iterable<string>;onApply(result:WorkspaceReplacementResult):boolean;onCancel():void;onLocate?(pageId:string,rect:SearchRect,draft:ReplacementDraft):boolean;onEditParagraph?(pageId:string,matches:readonly (readonly ReplacementParagraphSpan[])[],draft:ReplacementDraft,isCurrent:()=>boolean):Promise<boolean>}
+interface Props {request:WorkspaceReplacementRequest;query:string;initialReplacement?:string;initialSelection?:WorkspaceReplacementIntent['selected'];options:WorkspaceReplacementIntent['options'];isCurrent():boolean;borrowedIds():Iterable<string>;onApply(result:WorkspaceReplacementResult):boolean;onCancel():void;onLocate?(pageId:string,rect:SearchRect,draft:WorkspaceReplacementIntent):boolean;onEditParagraph?(pageId:string,matches:readonly (readonly ReplacementParagraphSpan[])[],draft:WorkspaceReplacementIntent,isCurrent:()=>boolean):Promise<boolean>}
 const message=(error:unknown)=>error instanceof Error?error.message:String(error);
 const revoke=(url:string)=>{if(url.startsWith('blob:'))URL.revokeObjectURL(url);};
 export function WorkspaceReplacementDialog(props:Props){
  const latest=useRef(props);latest.current=props;const input=useRef<HTMLInputElement>(null);
  const flow=useRef<WorkspaceReplacementWorkflow|null>(null),version=useRef(0);
- const [intent,setIntent]=useState<WorkspaceReplacementIntent>({query:props.query,replacement:props.initialReplacement??'',options:{...props.options},selected:null});
+ const [intent,setIntent]=useState<WorkspaceReplacementIntent>({query:props.query,replacement:props.initialReplacement??'',options:{...props.options},selected:props.initialSelection??null});
  const [ready,setReady]=useState(false),[busy,setBusy]=useState<string|null>('Preparing document…'),[error,setError]=useState<string|null>(null);
  const [plan,setPlan]=useState<WorkspaceReplacementPlan|null>(null),[preview,setPreview]=useState<CheckedWorkspaceReplacementPreview|null>(null);
  const [pageId,setPageId]=useState('');
@@ -96,24 +95,22 @@ export function WorkspaceReplacementDialog(props:Props){
  }
  const locate=(pageId:string,rect:SearchRect)=>{
   if(busy||!props.isCurrent())return;
-  const {query,replacement,options}=intent;
-  if(props.onLocate?.(pageId,rect,{query,replacement,options}))flow.current?.dispose();
+  if(props.onLocate?.(pageId,rect,intent))flow.current?.dispose();
  };
  const editParagraph=async(pageId:string,matches:readonly (readonly ReplacementParagraphSpan[])[])=>{
   const value=flow.current,edit=props.onEditParagraph;
   if(!value||busy||!edit||!props.isCurrent())return;
   const token=++version.current;
   const current=()=>flow.current===value&&version.current===token&&latest.current.isCurrent();
-  const {query,replacement,options}=intent;
   setBusy('Preparing paragraph…');setError(null);
-  try{if(await edit(pageId,matches,{query,replacement,options},current))value.dispose();}
+  try{if(await edit(pageId,matches,intent,current))value.dispose();}
   catch(cause){if(current())setError(message(cause));}
   finally{if(current())setBusy(null);}
  };
  return <Modal title="Replace text" onClose={cancel} initialFocusRef={input} className="workspace-replacement-dialog" description="Check matches, preview changes, then apply them as one Undo action.">
   <div className="replacement-fields">
    <label>Find text<input ref={input} value={intent.query} onChange={event=>edit({query:event.target.value})}/></label>
-   <label>Replace with<textarea rows={2} value={intent.replacement} onChange={event=>edit({replacement:event.target.value})}/></label>
+   <label>Replace with<textarea rows={2} value={intent.replacement} onChange={event=>edit({replacement:event.target.value},false)}/></label>
   </div>
   <div className="replacement-options">
    <label><input type="checkbox" checked={intent.options.matchCase} onChange={event=>edit({options:{...intent.options,matchCase:event.target.checked}})}/>Match case</label>

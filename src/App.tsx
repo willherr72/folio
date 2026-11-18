@@ -231,8 +231,8 @@ export function App({ initialDemo = new URLSearchParams(location.search).get("de
   const [formAuthor,setFormAuthor]=useState<(NonNullable<typeof formFill>&{sourceIds:string[]})|null>(null);
   const [pageReplacement,setPageReplacement]=useState<(NonNullable<typeof formFill>&{sourceIds:string[]})|null>(null);
   const [textRemoval,setTextRemoval]=useState<RemovalRequest|null>(null);
-  const [replacementRequest,setReplacementRequest]=useState<{request:WorkspaceReplacementRequest;query:string;initialReplacement?:string;options:PageSearchOptions}|null>(null);
-  const replacementResume=useRef<{tabId:string;query:string;replacement:string;options:PageSearchOptions}|null>(null);
+  const [replacementRequest,setReplacementRequest]=useState<{request:WorkspaceReplacementRequest;query:string;initialReplacement?:string;initialSelection?:WorkspaceReplacementIntent['selected'];options:PageSearchOptions}|null>(null);
+  const replacementResume=useRef<(WorkspaceReplacementIntent&{tabId:string;pages:readonly PagePlan[]})|null>(null);
   const [imageReplacement,setImageReplacement]=useState<(NonNullable<typeof pageReplacement>&{image:ExistingImage})|null>(null);
   const [textExport,setTextExport]=useState<{pages:PagePlan[];currentPageId:string|null}|null>(null);
   const [pdfSave,setPdfSave]=useState<PdfSaveView|null>(null);
@@ -393,17 +393,19 @@ export function App({ initialDemo = new URLSearchParams(location.search).get("de
     try{
       const request=captureWorkspaceReplacement(tab,value.tabs.flatMap(tab=>tab.sourceIds));
       const {query,matchCase,wholeWords}=searchState,previous=replacementResume.current;
-      const initialReplacement=previous?.tabId===tab.id&&previous.query===query&&previous.options.matchCase===matchCase&&previous.options.wholeWords===wholeWords?previous.replacement:undefined;
+      const resume=previous?.tabId===tab.id&&previous.query===query&&previous.options.matchCase===matchCase&&previous.options.wholeWords===wholeWords?previous:null;
+      // Reading navigation changes the current page but keeps the page plans.
+      const initialSelection=resume?.pages===tab.history.present.pages?resume.selected:undefined;
       if(previous?.tabId===tab.id)replacementResume.current=null;
-      setReplacementRequest({request,query,initialReplacement,options:{matchCase,wholeWords}});setTool('select');setPendingSignature(null);
+      setReplacementRequest({request,query,initialReplacement:resume?.replacement,initialSelection,options:{matchCase,wholeWords}});setTool('select');setPendingSignature(null);
     }catch(error){setNotice(error instanceof Error?error.message:String(error));}
   },[blocked,current,adapter,searchState.query,searchState.matchCase,searchState.wholeWords]);
   const replacementIsCurrent=(request:WorkspaceReplacementRequest)=>{
     const value=workspaceCurrent.current,tab=value.tabs.find(tab=>tab.id===request.tabId);
     return mounted.current&&value.activeId===request.tabId&&tab?.adapter===request.adapter&&tab.history===request.history;
   };
-  const rememberReplacement=(tabId:string,draft:Pick<WorkspaceReplacementIntent,'query'|'replacement'|'options'>)=>{
-    replacementResume.current={tabId,...draft};
+  const rememberReplacement=(request:WorkspaceReplacementRequest,draft:WorkspaceReplacementIntent)=>{
+    replacementResume.current={tabId:request.tabId,pages:request.history.present.pages,...draft};
     updateSearch({open:false,query:draft.query,index:0,...draft.options});
   };
   const moveSearch=useCallback((direction:number)=>{if(search.matches.length&&(!search.searching||searchState.index<search.matches.length))updateSearch({index:(Math.min(searchState.index,search.matches.length-1)+direction+search.matches.length)%search.matches.length});},[search.matches.length,search.searching,searchState.index,updateSearch]);
@@ -1321,7 +1323,7 @@ export function App({ initialDemo = new URLSearchParams(location.search).get("de
     borrowedIds={()=>workspaceCurrent.current.tabs.flatMap(tab=>tab.sourceIds)} onCancel={()=>setReplacementRequest(null)} onLocate={(pageId,rect,draft)=>{
       const {request}=replacementRequest;
       if(operation.current||!replacementIsCurrent(request)||!request.document.pages.some(page=>page.id===pageId))return false;
-      rememberReplacement(request.tabId,draft);
+      rememberReplacement(request,draft);
       navigateReading(pageId,rect);
       setReplacementRequest(null);
       return true;
@@ -1331,7 +1333,7 @@ export function App({ initialDemo = new URLSearchParams(location.search).get("de
       if(!page||!pageAllows(page,"editContent")||operation.current||!isCurrent())return false;
       const {anchor,draft:initialDraft}=await prepareReplacementParagraph(request.adapter,page,matches,draft,isCurrent);
       if(!isCurrent()||operation.current)return false;
-      rememberReplacement(request.tabId,draft);
+      rememberReplacement(request,draft);
       navigateReading(pageId,anchor.bounds);
       setTextParagraph({tabId:request.tabId,document,page,run:anchor,adapter:request.adapter,initialDraft});
       setReplacementRequest(null);
