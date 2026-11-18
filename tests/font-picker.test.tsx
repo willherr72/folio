@@ -130,6 +130,47 @@ it("releases the previous preview when switching and the last preview when cance
   await waitFor(()=>expect(fontApi.release).toHaveBeenCalledWith(secondId));
   expect(close).toHaveBeenCalledOnce();
 });
+it("keeps an installed preview when the next installed font cannot display the text",async()=>{
+  const next={...secondInfo,coverage:[[32,32]] as [number,number][]};
+  vi.mocked(fontApi.loadInstalled).mockResolvedValueOnce(info).mockResolvedValueOnce(next);
+  const choose=vi.fn();
+  render(<FontPicker text="Hello" onChoose={choose} onClose={vi.fn()}/>);
+  const first=await screen.findByRole("button",{name:"Local Serif"});
+  const second=screen.getByRole("button",{name:"Local Sans"});
+  fireEvent.click(first);
+  await screen.findByLabelText("Font preview");
+  fireEvent.click(second);
+  expect(await screen.findByRole("alert")).toHaveTextContent("U+0048");
+  const apply=screen.getByRole("button",{name:"Apply font"});
+  await waitFor(()=>expect(apply).toBeEnabled());
+  expect(first).toHaveAttribute("aria-pressed","true");
+  expect(second).toHaveAttribute("aria-pressed","false");
+  expect(screen.getByLabelText("Font preview")).toHaveStyle({fontFamily:fontFamily(id)});
+  expect(fontApi.release).toHaveBeenCalledWith(secondId);
+  expect(fontApi.release).not.toHaveBeenCalledWith(id);
+  fireEvent.click(apply);
+  expect(choose).toHaveBeenCalledWith(info);
+});
+it("lets you return to the checked font while another installed choice is loading",async()=>{
+  const pending=deferred<typeof secondInfo>();
+  vi.mocked(fontApi.loadInstalled).mockResolvedValueOnce(info).mockReturnValueOnce(pending.promise);
+  const choose=vi.fn();
+  render(<FontPicker text="Hello" onChoose={choose} onClose={vi.fn()}/>);
+  const first=await screen.findByRole("button",{name:"Local Serif"});
+  fireEvent.click(first);
+  await screen.findByLabelText("Font preview");
+  fireEvent.click(screen.getByRole("button",{name:"Local Sans"}));
+  await waitFor(()=>expect(fontApi.loadInstalled).toHaveBeenCalledTimes(2));
+  fireEvent.click(first);
+  const apply=screen.getByRole("button",{name:"Apply font"});
+  expect(apply).toBeEnabled();
+  await act(async()=>pending.resolve(secondInfo));
+  await waitFor(()=>expect(fontApi.release).toHaveBeenCalledWith(secondId));
+  expect(fontApi.loadInstalled).toHaveBeenCalledTimes(2);
+  expect(screen.getByLabelText("Font preview")).toHaveStyle({fontFamily:fontFamily(id)});
+  fireEvent.click(apply);
+  expect(choose).toHaveBeenCalledWith(info);
+});
 it("allows cancel while a native font load is pending and cleans up its late result",async()=>{
   const pending=deferred<typeof info>();vi.mocked(fontApi.loadInstalled).mockReturnValue(pending.promise);
   const close=vi.fn(),choose=vi.fn();render(<FontPicker text="Hello" onChoose={choose} onClose={close}/>);

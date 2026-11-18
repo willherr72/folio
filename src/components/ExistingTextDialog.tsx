@@ -107,6 +107,8 @@ export function ExistingTextDialog({ run, busy, error, onApply, onPreview, onCan
   const message = pasteError ?? previewError ?? error ?? (paragraphPaste || replacement !== originalText ? invalid : null);
   const offerWrap = !!onEditParagraph && !paragraphPaste && !invalid && replacement !== originalText
     && /^(?:invalid request: )?The replacement would (?:overlap neighboring text|extend outside the visible page)\./.test(message ?? "");
+  const offerSubstitute = !!canSubstitute && !font && !paragraphPaste && replacement !== originalText
+    && /^(?:invalid request: )?The (?:embedded font has no verified glyph for U\+|standard font cannot encode this character\.)/.test(message ?? "");
   const cancel = () => {
     if(suspended||applying.current)return;
     if(onCancelParagraphSetup){
@@ -220,13 +222,14 @@ export function ExistingTextDialog({ run, busy, error, onApply, onPreview, onCan
           : run.isEmbedded && run.objectPath && <p>Font substitution is not available for this occurrence.</p>)}
         {canSubstitute && <div className="existing-text-font-choice">
           <div><span>Replacement font</span><strong>{font?.name ?? "Original PDF font"}</strong></div>
-          <button type="button" className="button" disabled={busy||suspended} onClick={openFontPicker}>Choose substitute font…</button>
+          {!offerSubstitute && <button type="button" className="button" disabled={busy||suspended} onClick={openFontPicker}>Choose substitute font…</button>}
           {font && <>
             <p className="existing-text-preview" aria-label="Replacement font preview" style={{fontFamily:customFontState(font.id)?.family,fontSize:Math.min(28,Math.max(16,displayFontSize)),fontKerning:"none",fontVariantLigatures:"none",fontSynthesis:"none",whiteSpace:paragraphPaste?"pre-wrap":undefined}}>{invalid ? "Update the replacement text to preview this font." : activeText}</p>
             <button type="button" className="existing-text-original-button" disabled={busy} onClick={useOriginal}>Use original font</button>
           </>}
         </div>}
         {message && <p id={errorId} className="existing-text-error" role="alert">{message}</p>}
+        {offerSubstitute && <div><button type="button" className="button" aria-describedby={errorId} disabled={busy||suspended} onClick={openFontPicker}>Choose substitute font…</button></div>}
         {offerWrap && <div><button type="button" className="button" aria-describedby={errorId} disabled={busy||paragraphSetupAtCapacity} onClick={()=>editParagraph()}>Wrap in paragraph…</button></div>}
         {font&&onEditTogether&&!run.objectPath&&<p>Edit together keeps the original font. Use original font, or Edit paragraph to keep your chosen substitute.</p>}
         {previewing&&<p role="status">Rendering page preview… You can keep editing or cancel.</p>}

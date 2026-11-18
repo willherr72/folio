@@ -58,6 +58,19 @@ describe("existing text dialog", () => {
     expect(screen.getByRole("button",{name:"Edit paragraph…"})).toBeEnabled();
     expect(screen.queryByRole("button",{name:"Wrap in paragraph…"})).not.toBeInTheDocument();
   });
+  it("puts the substitute-font action at a verified missing-glyph error",async()=>{
+    const error="invalid request: The embedded font has no verified glyph for U+00E9 (é). Choose an explicit substitute font to use this character.";
+    render(<ExistingTextDialog {...options()} run={{...run,canSubstitute:true}} onPreview={vi.fn().mockRejectedValue(new Error(error))}/>);
+    const field=screen.getByRole<HTMLInputElement>("textbox",{name:"Replacement text"});
+    fireEvent.change(field,{target:{value:"Original café"}});field.setSelectionRange(9,13,"backward");
+    fireEvent.click(screen.getByRole("button",{name:"Preview on page"}));
+    await screen.findByRole("alert");
+    const choice=screen.getByRole("button",{name:"Choose substitute font…"});
+    expect(choice).toHaveAccessibleDescription(error);
+    fireEvent.click(choice);fireEvent.click(screen.getByRole("button",{name:"Cancel"}));
+    expect(screen.getByRole("textbox",{name:"Replacement text"})).toHaveValue("Original café");
+    expect(screen.getByRole<HTMLInputElement>("textbox",{name:"Replacement text"}).selectionDirection).toBe("backward");
+  });
   it("can apply the latest draft before its discarded preview finishes",async()=>{
     const props=options();
     const candidate={url:"data:image/png;base64,AA",apply:vi.fn(),release:vi.fn().mockResolvedValue(undefined)};
