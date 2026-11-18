@@ -59,3 +59,23 @@ it.each([false,true])("returns the menu's keyboard Tab starting point to its tri
  fireEvent.keyDown(screen.getByRole("menuitem",{name:"Save editable PDF"}),{key:"Tab",shiftKey});
  expect(screen.queryByRole("menu")).not.toBeInTheDocument();expect(trigger).toHaveFocus();expect(save).not.toHaveBeenCalled();
 });
+
+it.each([
+ ["ArrowDown","Save editable PDF"],
+ ["ArrowUp","Document properties…"],
+])("opens Save options with %s and focuses %s",async (key,name)=>{
+ const {SaveCopyButton}=await import("../src/components/SaveCopyButton");
+ const save=vi.fn(),properties=vi.fn(),extract=vi.fn();
+ render(<SaveCopyButton disabled={false} demo={false} onSave={save} onProperties={properties} onExtract={extract} allowExtract={false}/>);
+ const trigger=screen.getByRole("button",{name:"Save options"});
+ trigger.focus();
+ expect(fireEvent.keyDown(trigger,{key})).toBe(false);
+ const item=screen.getByRole("menuitem",{name});
+ expect(item).toHaveFocus();
+ expect(screen.getByRole("menuitem",{name:"Extract pages…"})).toBeDisabled();
+ fireEvent.keyDown(item,{key:"Escape"});
+ expect(trigger).toHaveFocus();
+ expect(save).not.toHaveBeenCalled();
+ expect(properties).not.toHaveBeenCalled();
+ expect(extract).not.toHaveBeenCalled();
+});
