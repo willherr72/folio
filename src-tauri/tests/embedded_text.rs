@@ -472,6 +472,86 @@ fn subset_styled_paragraph_publication_uses_verified_output_operands() {
 }
 
 #[test]
+fn direct_embedded_cid_font_survives_paragraph_publication_and_replay() {
+    use folio_engine::{ParagraphAlignment, StyledParagraphLayoutRequest};
+
+    let _guard = TEST_LOCK.lock().unwrap_or_else(|error| error.into_inner());
+    let temp = tempfile::tempdir().unwrap();
+    let path = temp.path().join("direct-cid.pdf");
+    cid_fixture(&path, 0);
+    let mut pdf = Document::load(&path).unwrap();
+    let page = pdf.get_pages()[&1];
+    let font = pdf.get_dictionary(page).unwrap().get(b"Resources").unwrap().as_dict().unwrap()
+        .get(b"Font").unwrap().as_dict().unwrap().get(b"F1").unwrap().as_reference().unwrap();
+    let dictionary = pdf.objects.remove(&font).unwrap();
+    pdf.get_dictionary_mut(page).unwrap().get_mut(b"Resources").unwrap().as_dict_mut().unwrap()
+        .get_mut(b"Font").unwrap().as_dict_mut().unwrap().set("F1", dictionary);
+    pdf.save(&path).unwrap();
+    let original = fs::read(&path).unwrap();
+    let engine = engine();
+    let source = engine.open_document(&path).unwrap();
+    let selected = engine.inspect_occurrence_styled_paragraph(&source.id, 0, &[0]).unwrap();
+    assert_eq!(selected.text, "Old");
+    let mut draft = StyledParagraphLayoutRequest {
+        baseline_anchor: selected.baseline_anchor,
+        object_indices: selected.object_indices,
+        expected_text: selected.text,
+        runs: selected.runs,
+        style_changes: vec![],
+        bounds: selected.bounds,
+        alignment: ParagraphAlignment::Left,
+        line_spacing: 1.2,
+    };
+    draft.runs[0].text = "Edit café".into();
+    draft.bounds = engine.fit_occurrence_styled_paragraph(&source.id, 0, &draft).unwrap();
+    let edited = engine.preview_styled_paragraph_occurrence(&source.id, &[0], 0, &draft).unwrap();
+    let saved_path = temp.path().join("direct-cid-saved.pdf");
+    engine.export_pdf(request(&edited.document), &saved_path).unwrap();
+    let saved = fs::read(&saved_path).unwrap();
+    let published = Document::load_mem(&saved).unwrap();
+    let resources = published.get_page_resources(published.get_pages()[&1]).unwrap().0.unwrap();
+    let fonts = published.dereference(resources.get(b"Font").unwrap()).unwrap().1.as_dict().unwrap();
+    assert!(matches!(fonts.get(b"F1").unwrap(), Object::Dictionary(_)));
+    assert_eq!(font_programs(&saved), font_programs(&original));
+
+    let reopened = engine.open_document(&saved_path).unwrap();
+    let runs = engine.list_occurrence_text_runs(&reopened.id, 0).unwrap().runs;
+    let edited_run = runs.iter().find(|run| run.text.trim() == "Edit café").unwrap();
+    assert!(edited_run.is_embedded);
+    let restored = engine.suggest_occurrence_styled_paragraph(&reopened.id, 0, edited_run.object_index, &edited_run.text).unwrap();
+    assert_eq!(restored.runs, draft.runs);
+    assert_eq!(restored.bounds, draft.bounds);
+    assert!(runs.iter().any(|run| run.text.trim() == "Neighbor"));
+    assert_eq!(fs::read(&path).unwrap(), original);
+    if let Some(root) = std::env::var_os("FOLIO_SUBSET_PARAGRAPH_ARTIFACTS") {
+        let root = PathBuf::from(root);
+        fs::create_dir_all(&root).unwrap();
+        for file in [&path, &saved_path] {
+            fs::copy(file, root.join(file.file_name().unwrap())).unwrap();
+        }
+    }
+    for id in [&source.id, &edited.document.id, &reopened.id] {
+        engine.close_document(id).unwrap();
+    }
+
+    // Keep a verified resource with the same program alongside the malformed
+    // one. A digest/name match alone must not admit the selected dictionary.
+    let direct = pdf.get_dictionary(page).unwrap().get(b"Resources").unwrap().as_dict().unwrap()
+        .get(b"Font").unwrap().as_dict().unwrap().get(b"F1").unwrap().clone();
+    let verified_alias = pdf.add_object(direct);
+    let invalid_map = pdf.add_object(Stream::new(dictionary! {}, b"invalid CMap".to_vec()));
+    let fonts = pdf.get_dictionary_mut(page).unwrap().get_mut(b"Resources").unwrap().as_dict_mut().unwrap()
+        .get_mut(b"Font").unwrap().as_dict_mut().unwrap();
+    fonts.get_mut(b"F1").unwrap().as_dict_mut().unwrap().set("ToUnicode", invalid_map);
+    fonts.set("VerifiedAlias", verified_alias);
+    let bad_path = temp.path().join("direct-cid-unverified.pdf");
+    pdf.save(&bad_path).unwrap();
+    let bad = engine.open_document(&bad_path).unwrap();
+    assert!(engine.inspect_occurrence_styled_paragraph(&bad.id, 0, &[0]).is_err());
+    engine.close_document(&bad.id).unwrap();
+}
+
+#[test]
 fn subset_paragraph_modes_preserve_fonts_neighbors_and_saved_replay_in_rotations() {
     use folio_engine::{AnnotationRect,ParagraphAlignment,StyledParagraphLayoutRequest,StyledParagraphRun};
     let _guard = TEST_LOCK.lock().unwrap_or_else(|error| error.into_inner());

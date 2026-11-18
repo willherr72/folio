@@ -228,7 +228,7 @@ impl WorkerRuntime {
         let bytes=self.preserve_text_edit_comments(source_id,page_index,bytes)?;
         let document=self.pdfium.load_pdf_from_reader(Cursor::new(bytes.clone()),None)?;
         {
-            let page=document.pages().get(0)?;let proofs=FontProofs::read(&bytes)?;
+            let page=document.pages().get(0)?;let proofs=FontProofs::read_for_paragraph(&bytes)?;
             verify_text(&prepared,&layout,&styles,&page,&proofs,&bytes,&original_values)?;
             let after=snapshot(&page,Some(&proofs))?;let count=layout.lines.iter().map(|l|l.runs.len()).sum::<usize>();
             let ids=after[fragment_range(&prepared,count,after.len())?].iter().map(|r|r.index).collect::<Vec<_>>();

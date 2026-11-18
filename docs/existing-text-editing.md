@@ -22,6 +22,9 @@ and reusable-form text, including saved re-editing. Overridden widths, descripto
 custom mappings, ambiguous byte aliases and unavailable characters remain refused.
 Paragraph editing can reuse a verified standard font stored directly in the page's
 font resources. Folio keeps that dictionary with the saved PDF.
+The paragraph editor can also reuse a directly stored embedded CID TrueType
+subset when its original program, glyph mapping and widths can be verified.
+Open the run's inspection dialog and choose **Edit paragraph…**.
 The accepted 0.23 portable package predates this extension; its standard-font path
 still uses printable ASCII. The separate development candidate and its evidence
 are tracked in the [quality record](product-quality-loop.md).

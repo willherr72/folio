@@ -111,8 +111,8 @@ enum ParagraphFontIdentity {
 
 impl ParagraphFontIdentity {
     fn verify_source(&self, run: &RunSnapshot) -> EngineResult<()> {
-        if matches!(self, Self::Direct(_)) && (run.embedded || run.standard.is_none()) {
-            return Err(invalid("Direct paragraph fonts require a verified standard font and encoding."));
+        if matches!(self, Self::Direct(_)) && run.proof.is_none() && run.standard.is_none() {
+            return Err(invalid("Direct paragraph fonts require a verified font program or standard encoding."));
         }
         Ok(())
     }
@@ -412,6 +412,7 @@ fn prepare_page(
     let mut members = Vec::new();
     let mut reproducible_text_state = true;
     let mut resource = None;
+    let mut direct_programs = HashMap::<Vec<u8>, String>::new();
     let mut styles:Vec<BoundStyle>=Vec::new();
     for (op_index, op) in content.operations.iter().enumerate() {
         match op.operator.as_str() {
@@ -510,6 +511,20 @@ fn prepare_page(
                 }
                 let (font, identity) = paragraph_font_binding(&pdf, fonts, name)?;
                 identity.verify_source(run)?;
+                if matches!(&identity, ParagraphFontIdentity::Direct(_)) && run.embedded {
+                    let expected = if let Some(program) = direct_programs.get(name) {
+                        program
+                    } else {
+                        if !embedded_font::verifiable_resource(&pdf, font) {
+                            return Err(invalid("The direct paragraph font type cannot be verified."));
+                        }
+                        let program = embedded_font::key(&embedded_font::program(&pdf, font)?);
+                        direct_programs.entry(name.clone()).or_insert(program)
+                    };
+                    if run.program.as_ref() != Some(expected) {
+                        return Err(invalid("The direct paragraph font differs from its rendered program."));
+                    }
+                }
                 if !mixed && resource.as_ref().is_some_and(|(id, _)| id != &identity) {
                     return Err(invalid("Select text with the same font, size, and color. Mixed-format paragraphs are unchanged."));
                 }
@@ -871,7 +886,7 @@ impl WorkerRuntime {
         let (indices, candidates)={
             let copy=self.editable_page_copy(source_id,page_index)?;
             let bytes=copy.save_to_bytes()?;
-            let proofs=FontProofs::read(&bytes)?;
+            let proofs=FontProofs::read_for_paragraph(&bytes)?;
             let context=self.paragraph_contexts.get(source_id).map(|c|c.paragraph(&[object_index],false)).transpose()?;
             preflight_with_context(&bytes,&proofs,false,context.as_ref())?;
             let page=copy.pages().get(0)?;
@@ -914,7 +929,7 @@ impl WorkerRuntime {
         }
         let copy = self.editable_page_copy(source_id, page_index)?;
         let bytes = copy.save_to_bytes()?;
-        let proofs = FontProofs::read(&bytes)?;
+        let proofs = FontProofs::read_for_paragraph(&bytes)?;
         let context=self.paragraph_contexts.get(source_id).map(|c|c.paragraph(indices,mixed)).transpose()?;
         preflight_with_context(&bytes, &proofs, false,context.as_ref())?;
         let page = copy.pages().get(0)?;
@@ -1018,7 +1033,7 @@ impl WorkerRuntime {
         if let Some(reason)=self.source_text_edit_restriction(source_id)?{return Err(invalid(&reason));}
         let fresh={
             let copy=self.editable_page_copy(source_id,page_index)?;let bytes=copy.save_to_bytes()?;
-            let proofs=FontProofs::read(&bytes)?;let page=copy.pages().get(0)?;let before=bound_snapshot(&page,Some(&proofs),&bytes)?;
+            let proofs=FontProofs::read_for_paragraph(&bytes)?;let page=copy.pages().get(0)?;let before=bound_snapshot(&page,Some(&proofs),&bytes)?;
             if !before.iter().any(|run|run.index==anchor&&run.text==expected_text){return Err(invalid("The selected text changed. Select it again."));}
             let candidate=styled_paragraph_memory::candidate(&bytes,&before,anchor);
             // A verified saved paragraph avoids fresh glyph/geometry work and
@@ -1245,7 +1260,7 @@ impl WorkerRuntime {
             .pdfium
             .load_pdf_from_reader(Cursor::new(bytes.clone()), None)?;
         let page = document.pages().get(0)?;
-        let proofs = FontProofs::read(&bytes)?;
+        let proofs = FontProofs::read_for_paragraph(&bytes)?;
         let after = bound_snapshot(&page, Some(&proofs), &bytes)?;
         let after_glyphs: HashMap<_,_> = after.iter().map(|run| Ok((run.index,object_glyphs(&page,run.index)?))).collect::<EngineResult<_>>()?;
         let remaining: Vec<_> = prepared

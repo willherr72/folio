@@ -233,6 +233,14 @@ pub(super) struct FontProofs {
 
 impl FontProofs {
     pub(super) fn read(bytes: &[u8]) -> EngineResult<Self> {
+        Self::read_resources(bytes, false)
+    }
+
+    pub(super) fn read_for_paragraph(bytes: &[u8]) -> EngineResult<Self> {
+        Self::read_resources(bytes, true)
+    }
+
+    fn read_resources(bytes: &[u8], include_direct: bool) -> EngineResult<Self> {
         let pdf = Document::load_mem_with_options(
             bytes,
             lopdf::LoadOptions::with_max_decompressed_size(MAX_FONT),
@@ -243,6 +251,7 @@ impl FontProofs {
         let mut program_streams = HashSet::new();
         let mut program_count = 0usize;
         let mut total_program_bytes = 0usize;
+        let mut direct_fonts = Vec::new();
         // PDFium's font-data accessor allocates its reported byte length. Bound
         // every embedded program before calling it, including unsupported types.
         let mut stack: Vec<_> = pdf
@@ -270,6 +279,16 @@ impl FontProofs {
             // Indirect references are visited once in pdf.objects. Only descend
             // into direct containers, so aliases cannot expand this traversal.
             stack.extend(descriptor.iter().map(|(_, value)| (value, depth + 1)));
+            if include_direct && depth > 0 {
+                if let Object::Dictionary(font) = object {
+                    if verifiable_resource(&pdf, font) {
+                        direct_fonts.push(font);
+                        if direct_fonts.len() > 64 {
+                            return Err(invalid("Too many embedded font resources for safe editing."));
+                        }
+                    }
+                }
+            }
             for name in [
                 b"FontFile".as_slice(),
                 b"FontFile2".as_slice(),
@@ -295,17 +314,11 @@ impl FontProofs {
             }
         }
         let mut resource_count = 0usize;
-        for (id, object) in &pdf.objects {
-            let Ok(font) = object.as_dict() else {
-                continue;
-            };
-            let subtype = font
-                .get(b"Subtype")
-                .and_then(Object::as_name)
-                .unwrap_or_default();
-            if !matches!(subtype, b"TrueType" | b"Type0") && !(subtype==b"Type1" && cff::uses(&pdf,font)) {
-                continue;
-            }
+        let indirect = pdf.objects.iter().filter_map(|(&id, object)| {
+            let font = object.as_dict().ok()?;
+            verifiable_resource(&pdf, font).then_some((Some(id), font))
+        });
+        for (id, font) in indirect.chain(direct_fonts.into_iter().map(|font| (None, font))) {
             resource_count += 1;
             if resource_count > 64 {
                 return Err(invalid(
@@ -342,8 +355,8 @@ impl FontProofs {
                         .ok_or_else(||invalid("The embedded font glyph maps exceed their aggregate memory budget."))?;
                 }
             }
-            if verified.is_ok() {
-                result.allowed.insert(*id);
+            if let Some(id) = id.filter(|_| verified.is_ok()) {
+                result.allowed.insert(id);
             }
             let name = renderer_name(&pdf, font)?;
             result
@@ -394,6 +407,11 @@ impl FontProofs {
         }
         Ok(first)
     }
+}
+
+pub(super) fn verifiable_resource(pdf: &Document, font: &Dictionary) -> bool {
+    let subtype = font.get(b"Subtype").and_then(Object::as_name).unwrap_or_default();
+    matches!(subtype, b"TrueType" | b"Type0") || (subtype == b"Type1" && cff::uses(pdf, font))
 }
 
 fn dict<'a>(pdf: &'a Document, value: &'a Object) -> EngineResult<&'a Dictionary> {
