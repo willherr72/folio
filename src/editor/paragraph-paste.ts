@@ -1,6 +1,17 @@
 /** Stage clipboard text without changing the single-line input or PDF. */
 import type {StyledEditorRange} from "./styled-paragraph-editor";
 
+export const MAX_SINGLE_LINE_LENGTH = 1000;
+export const SINGLE_LINE_LENGTH_ERROR = "Use at most 1,000 characters.";
+
+export function singleLinePasteExceedsLimit(
+ input:Pick<HTMLInputElement,"value"|"selectionStart"|"selectionEnd">,
+ clipboard:string,
+):boolean {
+ const selectedLength=(input.selectionEnd??0)-(input.selectionStart??0);
+ return input.value.length-selectedLength+clipboard.length>MAX_SINGLE_LINE_LENGTH;
+}
+
 export interface ParagraphPaste {
  readonly replacement:string;
  readonly selection:StyledEditorRange;

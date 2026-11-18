@@ -3,7 +3,7 @@ import { customFontState, customTextError, holdCustomFont, type FontInfo } from 
 import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import type { EditableTextRun } from "../editor/types";
 import type {ExistingTextDraft} from "../editor/paragraph-draft";
-import {prepareParagraphPaste,type ParagraphPaste} from "../editor/paragraph-paste";
+import {MAX_SINGLE_LINE_LENGTH,SINGLE_LINE_LENGTH_ERROR,prepareParagraphPaste,singleLinePasteExceedsLimit,type ParagraphPaste} from "../editor/paragraph-paste";
 import { Modal } from "./Modal";
 import "./existing-text.css";
 
@@ -100,7 +100,7 @@ export function ExistingTextDialog({ run, busy, error, onApply, onPreview, onCan
   const activeText=paragraphPaste?.prepared.replacement??replacement;
   const invalid = paragraphPaste ? (font&&customTextError(font,activeText)?pastedFontError:null) : !replacement.trim() ? "Enter replacement text."
     : /[\u0000-\u001f\u007f-\u009f]/.test(replacement) ? "Use a single line without control characters."
-    : replacement.length > 1000 ? "Use at most 1,000 characters." : font ? customTextError(font, replacement) : null;
+    : replacement.length > MAX_SINGLE_LINE_LENGTH ? SINGLE_LINE_LENGTH_ERROR : font ? customTextError(font, replacement) : null;
   const canApply = (run.supported || (!!canSubstitute && !!font)) && !busy && !previewing && !suspended && !paragraphPaste && !invalid && (replacement !== originalText || !!font);
   const canPreview = canApply && pendingPreviews < maxPendingPreviews;
   const message = pasteError ?? previewError ?? error ?? (paragraphPaste || replacement !== originalText ? invalid : null);
@@ -180,24 +180,28 @@ export function ExistingTextDialog({ run, busy, error, onApply, onPreview, onCan
         <p className="existing-text-font">{run.fontDisplayName??run.fontName} · {Number(displayFontSize.toFixed(2))} pt</p>
         {run.objectPath && <p>Only this occurrence will change. Other copies of this text stay as they are.</p>}
         {editable ? <>
-          <label>Replacement text<input ref={inputRef} type="text" value={replacement} maxLength={1000} readOnly={busy}
+          <label>Replacement text<input ref={inputRef} type="text" value={replacement} maxLength={MAX_SINGLE_LINE_LENGTH} readOnly={busy}
             aria-describedby={`${hintId}${paragraphPaste?` ${pasteHintId}`:""}${message ? ` ${errorId}` : ""}`} aria-invalid={!!message}
             onChange={event => { if (!busy&&!suspended) { invalidatePreview();setReplacement(event.target.value); setPasteError(null); setPendingPaste(null); onDraftChange?.(); } }}
             onPaste={event => {
               if(busy||suspended){event.preventDefault();return;}
               const text=event.clipboardData.getData("text/plain");invalidatePreview();setPendingPaste(null);setPasteError(null);
-              if(onEditParagraph&&/[\r\n]/.test(text)){
+              const input=event.currentTarget,tooLong=singleLinePasteExceedsLimit(input,text);
+              if(onEditParagraph&&(/[\r\n]/.test(text)||tooLong)){
                 event.preventDefault();
-                const input=event.currentTarget,before={start:input.selectionStart??0,end:input.selectionEnd??0,direction:input.selectionDirection??"none"};
+                const before={start:input.selectionStart??0,end:input.selectionEnd??0,direction:input.selectionDirection??"none"};
                 try{const prepared=prepareParagraphPaste(replacement,before,text);setPendingPaste({owner:run,text:replacement,before,prepared});onDraftChange?.();}
                 catch(cause){setPasteError(cause instanceof Error?cause.message:String(cause));}
               }else if(/[\u0000-\u001f\u007f-\u009f]/.test(text)){event.preventDefault();setPasteError("Use a single line without control characters.");}
+              else if(tooLong){event.preventDefault();setPasteError(SINGLE_LINE_LENGTH_ERROR);}
             }} />
           </label>
           <p id={hintId}>Longer text can extend into available space at the same size and position. Folio checks page edges and nearby source text and graphics; the page does not reflow.</p>
         </> : <><p className="existing-text-original">{run.text}</p><p>{run.reason ?? "This text cannot be edited safely with its original font and layout."}</p></>}
         {paragraphPaste&&<div>
-          <p id={pasteHintId} role="status">The pasted text has line breaks. Use Paste as paragraph to keep them.</p>
+          <p id={pasteHintId} role="status">{paragraphPaste.prepared.replacement.includes("\n")
+            ? "The pasted text has line breaks. Use Paste as paragraph to keep them."
+            : "This paste exceeds the single-line limit. Use Paste as paragraph to keep the full text."}</p>
           <button type="button" className="existing-text-original-button" disabled={busy} onClick={discardPaste}>Discard paste</button>
         </div>}
         {run.isEmbedded && <p>The embedded font may contain only some characters.</p>}

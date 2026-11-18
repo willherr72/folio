@@ -3,6 +3,7 @@ import type {EditableTextRun, TextGroupPreview} from "../editor/types";
 import {Modal} from "./Modal";
 import {ownGroupPreview,transferGroupDraft,type GroupDraft} from "../editor/group-draft";
 import type {ExistingTextDraft} from "../editor/paragraph-draft";
+import {MAX_SINGLE_LINE_LENGTH,SINGLE_LINE_LENGTH_ERROR,singleLinePasteExceedsLimit} from "../editor/paragraph-paste";
 import "./existing-text.css";
 
 interface TextGroupDialogProps {
@@ -53,7 +54,7 @@ export function TextGroupDialog({anchor,runs,busy,error,loading=false,onInspect,
   const canCheck=!busy && !loading && !checking && selected.length>=2 && consecutive;
   const invalid=!replacement.trim() ? "Enter replacement text."
     : /[\u0000-\u001f\u007f-\u009f]/.test(replacement) ? "Use a single line without control characters."
-    : replacement.length>1000 ? "Use at most 1,000 characters." : null;
+    : replacement.length>MAX_SINGLE_LINE_LENGTH ? SINGLE_LINE_LENGTH_ERROR : null;
   const message=pasteError ?? checkError ?? error ?? (preview && replacement!==preview.text ? invalid : null);
   const canApply=!!preview && !busy && !invalid && replacement!==preview.text;
   const toggle=(index:number)=>{
@@ -107,9 +108,15 @@ export function TextGroupDialog({anchor,runs,busy,error,loading=false,onInspect,
         {preview && <>
           <p className="existing-text-font">{preview.fontDisplayName??preview.fontName} · {Number((preview.displayFontSize??preview.fontSize).toFixed(2))} pt</p>
           <p className="existing-text-original" aria-label="Original text">{preview.text}</p>
-          <label>Replacement text<input ref={input} value={replacement} maxLength={1000} readOnly={busy} aria-describedby={`${hintId}${message ? ` ${errorId}` : ""}`} aria-invalid={!!message}
+          <label>Replacement text<input ref={input} value={replacement} maxLength={MAX_SINGLE_LINE_LENGTH} readOnly={busy} aria-describedby={`${hintId}${message ? ` ${errorId}` : ""}`} aria-invalid={!!message}
             onChange={event=>{if(!busy){setReplacement(event.target.value);setPasteError(null);setCheckError(null);onDraftChange?.();}}}
-            onPaste={event=>{if(/[\u0000-\u001f\u007f-\u009f]/.test(event.clipboardData.getData("text/plain"))){event.preventDefault();setPasteError("Use a single line without control characters.");}}}/></label>
+            onPaste={event=>{
+              const text=event.clipboardData.getData("text/plain");
+              const problem=/[\u0000-\u001f\u007f-\u009f]/.test(text) ? "Use a single line without control characters."
+                : singleLinePasteExceedsLimit(event.currentTarget,text) ? SINGLE_LINE_LENGTH_ERROR : null;
+              if(problem)event.preventDefault();
+              setPasteError(problem);
+            }}/></label>
           <p id={hintId}>The replacement uses the original font, size and starting position. Longer text can use available space; the page does not reflow.</p>
         </>}
         {message && <p id={errorId} className="existing-text-error" role="alert">{message}</p>}

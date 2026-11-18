@@ -232,6 +232,26 @@ describe("existing text dialog", () => {
 });
 
 function pasteLines(input:HTMLInputElement,value="first\r\nsecond"){return fireEvent.paste(input,{clipboardData:{getData:()=>value}});}
+it("offers paragraph editing for a single-line paste that exceeds the remaining space",()=>{
+ const props=options(),onEditParagraph=vi.fn();
+ render(<ExistingTextDialog {...props} onEditParagraph={onEditParagraph}/>);
+ const input=screen.getByRole<HTMLInputElement>("textbox",{name:"Replacement text"});
+ fireEvent.change(input,{target:{value:"keep THIS tail"}});
+ input.setSelectionRange(5,9);
+ const longText="x".repeat(995);
+ expect(pasteLines(input,longText)).toBe(false);
+ expect(input).toHaveValue("keep THIS tail");
+ fireEvent.click(screen.getByRole("button",{name:"Paste as paragraph"}));
+ expect(onEditParagraph).toHaveBeenCalledWith(expect.objectContaining({replacement:`keep ${longText} tail`}));
+});
+it("rejects an oversized paste without truncation when paragraph editing is unavailable",()=>{
+ render(<ExistingTextDialog {...options()}/>);
+ const input=screen.getByRole<HTMLInputElement>("textbox",{name:"Replacement text"});
+ input.select();
+ expect(pasteLines(input,"x".repeat(1001))).toBe(false);
+ expect(input).toHaveValue(run.text);
+ expect(screen.getByRole("alert")).toHaveTextContent("1,000");
+});
 it("snapshots typed text and caret for grouped editing instead of forwarding a click event",()=>{
  const begin=vi.fn();render(<ExistingTextDialog {...options()} onEditTogether={begin}/>);
  const input=screen.getByRole("textbox",{name:"Replacement text"}) as HTMLInputElement;

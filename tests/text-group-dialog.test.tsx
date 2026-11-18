@@ -6,6 +6,20 @@ const runs: EditableTextRun[] = ["Hello ", "world", "!"].map((text, objectIndex)
 const preview: TextGroupPreview = {objectIndices:[0,1],text:"Hello world",fontName:"Helvetica",fontSize:12};
 const options=()=>({anchor:runs[0],runs,busy:false,error:null,onInspect:vi.fn().mockResolvedValue(preview),onApply:vi.fn(),onCancel:vi.fn()});
 afterEach(cleanup);
+it("rejects a paste that would silently truncate the checked group draft",async()=>{
+ const props=options();render(<TextGroupDialog {...props}/>);
+ fireEvent.click(screen.getByRole("checkbox",{name:"world"}));
+ fireEvent.click(screen.getByRole("button",{name:"Check selection"}));
+ const field=await screen.findByRole<HTMLInputElement>("textbox",{name:"Replacement text"});
+ fireEvent.change(field,{target:{value:"Keep draft"}});
+ field.setSelectionRange(5,10);
+ const paste=(length:number)=>fireEvent.paste(field,{clipboardData:{getData:()=>"x".repeat(length)}});
+ expect(paste(996)).toBe(false);
+ expect(field).toHaveValue("Keep draft");
+ expect(screen.getByRole("alert")).toHaveTextContent("1,000");
+ expect(paste(995)).toBe(true);
+ expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+});
 it("preserves the edited group and caret across a refused recheck and retry",async()=>{
  const props=options();render(<TextGroupDialog {...props}/>);
  fireEvent.click(screen.getByRole("checkbox",{name:"world"}));fireEvent.click(screen.getByRole("button",{name:"Check selection"}));
