@@ -229,6 +229,7 @@ impl VerifiedFont {
 pub(super) struct FontProofs {
     programs: HashMap<(String, String), Vec<Result<Arc<VerifiedFont>, String>>>,
     allowed: HashSet<ObjectId>,
+    has_direct: bool,
 }
 
 impl FontProofs {
@@ -236,8 +237,12 @@ impl FontProofs {
         Self::read_resources(bytes, false)
     }
 
-    pub(super) fn read_for_paragraph(bytes: &[u8]) -> EngineResult<Self> {
+    pub(super) fn read_with_direct(bytes: &[u8]) -> EngineResult<Self> {
         Self::read_resources(bytes, true)
+    }
+
+    pub(super) fn has_direct_resources(&self) -> bool {
+        self.has_direct
     }
 
     fn read_resources(bytes: &[u8], include_direct: bool) -> EngineResult<Self> {
@@ -318,6 +323,7 @@ impl FontProofs {
             let font = object.as_dict().ok()?;
             verifiable_resource(&pdf, font).then_some((Some(id), font))
         });
+        result.has_direct = !direct_fonts.is_empty();
         for (id, font) in indirect.chain(direct_fonts.into_iter().map(|font| (None, font))) {
             resource_count += 1;
             if resource_count > 64 {

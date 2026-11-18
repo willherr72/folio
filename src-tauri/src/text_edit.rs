@@ -148,6 +148,7 @@ struct RunSnapshot {
     proof: Option<Arc<VerifiedFont>>,
     standard: Option<Arc<standard_font::StandardFont>>,
     source_encoding: Option<Arc<source_glyphs::BoundText>>,
+    direct_embedded: bool,
 }
 
 impl RunSnapshot {
@@ -283,6 +284,7 @@ fn snapshot(page: &PdfPage<'_>, proofs: Option<&FontProofs>) -> EngineResult<Vec
             proof,
             standard: None,
             source_encoding: None,
+            direct_embedded: false,
         };
         run.reason = run_content_reason(&run).or(run.reason);
         result.push(run);
@@ -292,9 +294,14 @@ fn snapshot(page: &PdfPage<'_>, proofs: Option<&FontProofs>) -> EngineResult<Vec
 
 fn bound_snapshot(page: &PdfPage<'_>, proofs: Option<&FontProofs>, bytes: &[u8]) -> EngineResult<Vec<RunSnapshot>> {
     let mut runs = snapshot(page, proofs)?;
-    // Failure adds no new authority; existing ASCII/embedded admission remains
-    // available under its original checks. Binding is atomic on full traversal.
-    let _ = source_text::bind_standard(bytes, &mut runs);
+    let resource_proofs = proofs.filter(|proofs| proofs.has_direct_resources());
+    // Direct-font authority requires complete operand mapping. On failure,
+    // retain the previous indirect-only behavior for existing callers.
+    if source_text::bind_resources(bytes, &mut runs, resource_proofs).is_err() && resource_proofs.is_some() {
+        let indirect = FontProofs::read(bytes)?;
+        runs = snapshot(page, Some(&indirect))?;
+        let _ = source_text::bind_resources(bytes, &mut runs, None);
+    }
     Ok(runs)
 }
 
@@ -999,7 +1006,7 @@ impl WorkerRuntime {
         let page = copy.pages().get(0)?;
         let geometry = page_geometry(&page)?;
         let baseline = {let _phase=crate::native_phase!("discovery.serialize");copy.save_to_bytes()?};
-        let proofs = {let _phase=crate::native_phase!("discovery.font_proofs");FontProofs::read(&baseline)?};
+        let proofs = {let _phase=crate::native_phase!("discovery.font_proofs");FontProofs::read_with_direct(&baseline)?};
         let before = {let _phase=crate::native_phase!("discovery.snapshot");bound_snapshot(&page, Some(&proofs), &baseline)?};
         let source_values = {let _phase=crate::native_phase!("discovery.source_mapping");source_text::values(&baseline, &before).unwrap_or_default()};
         let substitution_admission={let _phase=crate::native_phase!("discovery.substitution_admission");if complete_source {text_substitution::admit_all(&baseline,&before,&source_values).unwrap_or_default()}else{vec![]}};
@@ -1079,7 +1086,7 @@ impl WorkerRuntime {
         }
         let copy = self.text_transaction_page_copy(source_id, page_index, complete_source)?;
         let baseline = copy.save_to_bytes()?;
-        let proofs = FontProofs::read(&baseline)?;
+        let proofs = FontProofs::read_with_direct(&baseline)?;
         let before = bound_snapshot(&copy.pages().get(0)?, Some(&proofs), &baseline)?;
         let selected = before
             .iter()
@@ -1112,7 +1119,7 @@ impl WorkerRuntime {
         let planned_substitution=planned.is_some();
         if let (Some(context),Some(plan))=(&mut context,&planned){context.bind_substitution(plan)?;}
         let preserve_state = preflight_with_context(&baseline, &proofs, substitute.is_some()&&planned.is_none(), context.as_ref())?;
-        let preserve_encoding = (selected.standard.is_some()
+        let preserve_encoding = selected.direct_embedded || (selected.standard.is_some()
             && (!selected.text.is_ascii() || !replacement.is_ascii()))
             || selected.proof.as_ref().is_some_and(|proof| proof.preserve_source_encoding);
         // Native regeneration changes every Tj to TJ and renames font resources,
@@ -1143,7 +1150,7 @@ impl WorkerRuntime {
             self.prove_editable(&baseline, &before, object_index, true)?;
             Some(bytes)
         } else {
-            self.prove_editable(&baseline, &before, object_index, preserve_memory||planned.is_some())?;
+            self.prove_editable(&baseline, &before, object_index, selected.direct_embedded||preserve_memory||planned.is_some())?;
             None
         };
         let original_raster = raster(
@@ -1165,7 +1172,7 @@ impl WorkerRuntime {
             // reorder content; retain the original operator slot instead.
             let source_value = source_text::selected(&baseline, &before, object_index);
             let source_run = source_edit_run(selected, source_value.as_deref());
-            let substitution_source=if preserve_memory {baseline.clone()}else{
+            let substitution_source=if preserve_memory || selected.direct_embedded {baseline.clone()}else{
                 replace_in_page(&copy, object_index, &source_run.text)?;
                 copy.save_to_bytes()?
             };
@@ -1193,7 +1200,7 @@ impl WorkerRuntime {
             .pdfium
             .load_pdf_from_reader(Cursor::new(bytes.clone()), None)?;
         let page = document.pages().get(0)?;
-        let after_proofs = FontProofs::read(&bytes)?;
+        let after_proofs = FontProofs::read_with_direct(&bytes)?;
         let after = bound_snapshot(&page, Some(&after_proofs), &bytes)?;
         if let Some(context)=&context {context.candidate(&bytes,&page,&after)?;}
         let changed = after

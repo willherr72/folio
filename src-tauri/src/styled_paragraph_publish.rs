@@ -100,7 +100,7 @@ pub(super) fn emit_located(prepared:&mut Prepared,layout:&StyledParagraphLayout,
     Ok(Emission{bytes,block_start})
 }
 
-fn verify_text(prepared:&Prepared,layout:&StyledParagraphLayout,styles:&[ResolvedStyle],page:&PdfPage<'_>,proofs:&FontProofs,bytes:&[u8],original_values:&HashMap<usize,String>)->EngineResult<()> {
+fn verify_text(prepared:&Prepared,layout:&StyledParagraphLayout,styles:&[ResolvedStyle],page:&PdfPage<'_>,proofs:&FontProofs,bytes:&[u8],original_values:&HashMap<usize,String>)->EngineResult<Vec<RunSnapshot>> {
     let after=bound_snapshot(page,Some(proofs),bytes)?;
     let values=source_text::values(bytes,&after).unwrap_or_default();
     let source_values:HashMap<_,_>=after.iter().zip(values).filter_map(|(run,value)|value.map(|value|(run.index,value))).collect();
@@ -123,7 +123,8 @@ fn verify_text(prepared:&Prepared,layout:&StyledParagraphLayout,styles:&[Resolve
         }
     }
     let actual=after[range].iter().collect::<Vec<_>>();
-    verify_fragments(layout,styles,&actual,page,&source_values)
+    verify_fragments(layout,styles,&actual,page,&source_values)?;
+    Ok(after)
 }
 
 // Source values must be independently decoded from the saved operands, never
@@ -228,9 +229,9 @@ impl WorkerRuntime {
         let bytes=self.preserve_text_edit_comments(source_id,page_index,bytes)?;
         let document=self.pdfium.load_pdf_from_reader(Cursor::new(bytes.clone()),None)?;
         {
-            let page=document.pages().get(0)?;let proofs=FontProofs::read_for_paragraph(&bytes)?;
-            verify_text(&prepared,&layout,&styles,&page,&proofs,&bytes,&original_values)?;
-            let after=snapshot(&page,Some(&proofs))?;let count=layout.lines.iter().map(|l|l.runs.len()).sum::<usize>();
+            let page=document.pages().get(0)?;let proofs=FontProofs::read_with_direct(&bytes)?;
+            let after=verify_text(&prepared,&layout,&styles,&page,&proofs,&bytes,&original_values)?;
+            let count=layout.lines.iter().map(|l|l.runs.len()).sum::<usize>();
             let ids=after[fragment_range(&prepared,count,after.len())?].iter().map(|r|r.index).collect::<Vec<_>>();
             let mut saved=prepare(&bytes,after,&ids,geometry,true)?;
             if !self.restore_styled_memory(&mut saved,&page)? {return Err(invalid("The saved paragraph settings could not be verified."));}

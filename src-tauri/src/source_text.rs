@@ -45,25 +45,41 @@ pub(super) fn values(bytes: &[u8], runs: &[RunSnapshot]) -> EngineResult<Vec<Opt
 // the exact page whose native snapshots are being checked; all operand and
 // resource bounds are identical to the single-page editing path.
 pub(super) fn values_on_page(pdf: &Document, page: lopdf::ObjectId, runs: &[RunSnapshot]) -> EngineResult<Vec<Option<String>>> {
-    Ok(read_on_page(pdf, page, runs)?.into_iter().map(|row| row.0).collect())
+    Ok(read_on_page(pdf, page, runs, None)?.into_iter().map(|row| row.text).collect())
 }
 
-pub(super) fn bind_standard(bytes: &[u8], runs: &mut [RunSnapshot]) -> EngineResult<()> {
+pub(super) fn bind_resources(bytes: &[u8], runs: &mut [RunSnapshot], resource_proofs: Option<&FontProofs>) -> EngineResult<()> {
     let pdf = Document::load_mem_with_options(bytes, lopdf::LoadOptions::with_max_decompressed_size(LIMIT))
         .map_err(|_| invalid("The source font bindings could not be decoded."))?;
     let pages = pdf.get_pages();
     if pages.len() != 1 { return Err(invalid("Source font binding requires an isolated page.")); }
-    bind_standard_on_page(&pdf, *pages.values().next().unwrap(), runs)
+    let page = *pages.values().next().unwrap();
+    bind_on_page(&pdf, page, runs, resource_proofs)
 }
 
 pub(super) fn bind_standard_on_page(pdf: &Document, page: lopdf::ObjectId, runs: &mut [RunSnapshot]) -> EngineResult<()> {
+    bind_on_page(pdf, page, runs, None)
+}
+
+fn bind_on_page(pdf: &Document, page: lopdf::ObjectId, runs: &mut [RunSnapshot], resource_proofs: Option<&FontProofs>) -> EngineResult<()> {
     // Do not assign any authority until the complete operation/native mapping
     // succeeds. Each proof belongs to the actual Tf resource for that show.
-    let values = read_on_page(pdf, page, runs)?;
-    for (run, (_, proof, binding)) in runs.iter_mut().zip(values) {
+    let values = read_on_page(pdf, page, runs, resource_proofs)?;
+    for (run, SourceValue {text, standard, binding, direct_embedded, refused_embedded}) in runs.iter_mut().zip(values) {
         run.source_encoding=binding;
+        if direct_embedded || refused_embedded {
+            run.direct_embedded = text.is_some();
+            if run.direct_embedded {
+                run.reason = run_content_reason(run);
+            } else {
+                run.proof = None;
+                if run.reason.is_none() {
+                    run.reason = Some("The embedded font or its exact source operands could not be verified.".into());
+                }
+            }
+        }
         if !run.embedded {
-            run.standard = proof;
+            run.standard = standard;
             if run.standard.is_some() { run.reason = run_content_reason(run); }
         } else if run.source_encoding.is_some() {
             run.reason=run_content_reason(run);
@@ -72,8 +88,16 @@ pub(super) fn bind_standard_on_page(pdf: &Document, page: lopdf::ObjectId, runs:
     Ok(())
 }
 
-type SourceValue = (Option<String>, Option<Arc<standard_font::StandardFont>>, Option<Arc<source_glyphs::BoundText>>);
-fn read_on_page(pdf: &Document, page: lopdf::ObjectId, runs: &[RunSnapshot]) -> EngineResult<Vec<SourceValue>> {
+#[derive(Default)]
+struct SourceValue {
+    text: Option<String>,
+    standard: Option<Arc<standard_font::StandardFont>>,
+    binding: Option<Arc<source_glyphs::BoundText>>,
+    direct_embedded: bool,
+    refused_embedded: bool,
+}
+
+fn read_on_page(pdf: &Document, page: lopdf::ObjectId, runs: &[RunSnapshot], resource_proofs: Option<&FontProofs>) -> EngineResult<Vec<SourceValue>> {
     if runs.is_empty() { return Ok(vec![]); }
     let error = || invalid("The source text operands cannot be mapped safely.");
     let data = pdf.get_page_content_with_limit(page, LIMIT).map_err(|_| error())?;
@@ -97,6 +121,7 @@ fn read_on_page(pdf: &Document, page: lopdf::ObjectId, runs: &[RunSnapshot]) -> 
     let mut in_text = false;
     let mut result = vec![];
     let mut binding_budget=16*1024*1024usize;
+    let mut direct_programs = HashMap::<Vec<u8>, Option<String>>::new();
     for op in &content.operations {
         match op.operator.as_str() {
             "q" => { if stack.len() >= 64 { return Err(error()); } stack.push(active.clone()); }
@@ -114,8 +139,26 @@ fn read_on_page(pdf: &Document, page: lopdf::ObjectId, runs: &[RunSnapshot]) -> 
                 if positioned_text::cursor_only(op) { continue; }
                 let run = runs.get(result.len()).ok_or_else(error)?;
                 let (name, size) = active.as_ref().ok_or_else(error)?;
-                let font = pdf.dereference(fonts.get(name).map_err(|_| error())?).map_err(|_| error())?.1.as_dict().map_err(|_| error())?;
+                let (id, font) = pdf.dereference(fonts.get(name).map_err(|_| error())?).map_err(|_| error())?;
+                let font = font.as_dict().map_err(|_| error())?;
                 if !embedded_font::matches_name(pdf, font, &run.font, run.embedded) || (size - run.font_size).abs() > EPSILON { return Err(error()); }
+                if run.embedded && resource_proofs.is_some_and(|proofs| id.is_some_and(|id| !proofs.allows_resource(id))) {
+                    result.push(SourceValue {refused_embedded:true, ..Default::default()});
+                    continue;
+                }
+                let direct_embedded = resource_proofs.is_some() && id.is_none() && run.embedded;
+                if direct_embedded {
+                    let program = direct_programs.entry(name.clone()).or_insert_with(|| {
+                        if !embedded_font::verifiable_resource(pdf, font) {
+                            return None;
+                        }
+                        embedded_font::program(pdf, font).ok().map(|bytes| embedded_font::key(&bytes))
+                    });
+                    if run.proof.is_none() || program.is_none() || run.program != *program {
+                        result.push(SourceValue {direct_embedded, ..Default::default()});
+                        continue;
+                    }
+                }
                 let mut source = run.clone();
                 source.source_encoding=None;
                 if !source.embedded {
@@ -123,7 +166,7 @@ fn read_on_page(pdf: &Document, page: lopdf::ObjectId, runs: &[RunSnapshot]) -> 
                 }
                 let run = &source;
                 let max_len = if run.proof.as_ref().is_some_and(|proof| !proof.single_byte()) { 8192 } else { 4096 };
-                let Some(encoded) = operand_bytes(op, max_len)? else { result.push((None, None, None)); continue; };
+                let Some(encoded) = operand_bytes(op, max_len)? else { result.push(SourceValue {direct_embedded, ..Default::default()}); continue; };
                 // A unique mapping and verified encoding are required. Whitespace
                 // may differ in reader extraction; every non-space character must
                 // agree in the same order. The source owns the actual spaces.
@@ -169,8 +212,8 @@ fn read_on_page(pdf: &Document, page: lopdf::ObjectId, runs: &[RunSnapshot]) -> 
                     },
                     None=>(None,None),
                 };
-                let proof = value.as_ref().and(source.standard);
-                result.push((value, proof, binding));
+                let standard = value.as_ref().and(source.standard);
+                result.push(SourceValue {text:value, standard, binding, direct_embedded, refused_embedded:false});
             }
             _ => {}
         }

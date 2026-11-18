@@ -472,21 +472,62 @@ fn subset_styled_paragraph_publication_uses_verified_output_operands() {
 }
 
 #[test]
-fn direct_embedded_cid_font_survives_paragraph_publication_and_replay() {
-    use folio_engine::{ParagraphAlignment, StyledParagraphLayoutRequest};
-
+fn direct_embedded_cid_font_supports_single_run_discovery_and_saved_edits() {
     let _guard = TEST_LOCK.lock().unwrap_or_else(|error| error.into_inner());
     let temp = tempfile::tempdir().unwrap();
-    let path = temp.path().join("direct-cid.pdf");
-    cid_fixture(&path, 0);
-    let mut pdf = Document::load(&path).unwrap();
+    let path = temp.path().join("direct-single.pdf");
+    direct_cid_fixture(&path);
+    let original = fs::read(&path).unwrap();
+    let engine = engine();
+    let opened = engine.open_document(&path).unwrap();
+    let runs = engine.list_occurrence_text_runs(&opened.id, 0).unwrap().runs;
+    assert!(runs[0].supported, "{:?}", runs[0].reason);
+    let edited = engine.replace_text_occurrence(&opened.id, &[0], 0, runs[0].object_index, &runs[0].text, "Edit", None).unwrap();
+    let output = temp.path().join("direct-single-saved.pdf");
+    engine.export_pdf(request(&edited.document), &output).unwrap();
+    let saved = fs::read(&output).unwrap();
+    let pdf = Document::load_mem(&saved).unwrap();
+    let resources = pdf.get_page_resources(pdf.get_pages()[&1]).unwrap().0.unwrap();
+    let fonts = pdf.dereference(resources.get(b"Font").unwrap()).unwrap().1.as_dict().unwrap();
+    assert!(matches!(fonts.get(b"F1").unwrap(), Object::Dictionary(_)));
+    assert_eq!(font_programs(&saved), font_programs(&original));
+    let reopened = engine.open_document(&output).unwrap();
+    let changed = engine.list_occurrence_text_runs(&reopened.id, 0).unwrap().runs;
+    assert_eq!(changed[0].text.trim(), "Edit");
+    assert!(changed[0].supported && changed[0].is_embedded);
+    assert_eq!(changed[0].font_name, runs[0].font_name);
+    assert_eq!(changed[1].bounds, runs[1].bounds);
+    let repeated = engine.replace_text_occurrence(&reopened.id, &[0], 0, changed[0].object_index, &changed[0].text, "Old", None).unwrap();
+    assert_eq!(engine.render_page(&opened.id, 0, 800).unwrap(), engine.render_page(&repeated.document.id, 0, 800).unwrap());
+    assert!(engine.replace_text_occurrence(&reopened.id, &[0], 0, changed[0].object_index, &changed[0].text, "Ω", None).is_err());
+    assert_eq!(fs::read(&path).unwrap(), original);
+    for id in [&opened.id, &edited.document.id, &reopened.id, &repeated.document.id] {
+        engine.close_document(id).unwrap();
+    }
+}
+
+fn direct_cid_fixture(path: &Path) -> Document {
+    cid_fixture(path, 0);
+    let mut pdf = Document::load(path).unwrap();
     let page = pdf.get_pages()[&1];
     let font = pdf.get_dictionary(page).unwrap().get(b"Resources").unwrap().as_dict().unwrap()
         .get(b"Font").unwrap().as_dict().unwrap().get(b"F1").unwrap().as_reference().unwrap();
     let dictionary = pdf.objects.remove(&font).unwrap();
     pdf.get_dictionary_mut(page).unwrap().get_mut(b"Resources").unwrap().as_dict_mut().unwrap()
         .get_mut(b"Font").unwrap().as_dict_mut().unwrap().set("F1", dictionary);
-    pdf.save(&path).unwrap();
+    pdf.save(path).unwrap();
+    pdf
+}
+
+#[test]
+fn direct_embedded_cid_font_survives_paragraph_publication_and_replay() {
+    use folio_engine::{ParagraphAlignment, StyledParagraphLayoutRequest};
+
+    let _guard = TEST_LOCK.lock().unwrap_or_else(|error| error.into_inner());
+    let temp = tempfile::tempdir().unwrap();
+    let path = temp.path().join("direct-cid.pdf");
+    let mut pdf = direct_cid_fixture(&path);
+    let page = pdf.get_pages()[&1];
     let original = fs::read(&path).unwrap();
     let engine = engine();
     let source = engine.open_document(&path).unwrap();
@@ -547,6 +588,10 @@ fn direct_embedded_cid_font_survives_paragraph_publication_and_replay() {
     let bad_path = temp.path().join("direct-cid-unverified.pdf");
     pdf.save(&bad_path).unwrap();
     let bad = engine.open_document(&bad_path).unwrap();
+    let runs = engine.list_occurrence_text_runs(&bad.id, 0).unwrap().runs;
+    let run = runs.iter().find(|run| run.is_embedded).unwrap();
+    assert!(!run.supported, "{run:?}");
+    assert!(engine.replace_text_occurrence(&bad.id, &[0], 0, run.object_index, &run.text, "Edit", None).is_err());
     assert!(engine.inspect_occurrence_styled_paragraph(&bad.id, 0, &[0]).is_err());
     engine.close_document(&bad.id).unwrap();
 }
