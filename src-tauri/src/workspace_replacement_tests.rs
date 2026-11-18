@@ -22,6 +22,10 @@ fn workspace_replacement_plans_visible_imported_duplicate_and_added_matches_with
     let mut pages=vec![page(&a.id,"first",1.),page(&b.id,"imported",1.7),page(&a.id,"duplicate",1.)];pages[0].overlays.push(added("Alpha added"));
     let p=plan(&mut rt,&pages,&intent("Alpha","New")).unwrap();assert!(p.can_apply);assert_eq!(p.pages.len(),3);assert_eq!(p.selected_count,4);assert_eq!(p.blocked_count,0);assert_eq!(p.native_edits.len(),3);assert_eq!(p.overlay_edits.len(),1);
     assert_eq!(p.pages[0].matches.len(),2);assert_eq!(p.pages[0].matches[1].overlay_id.as_deref(),Some("added"));assert!((p.pages[1].matches[0].rects[0].x-51.).abs()<1.);
+    let source_spans=&p.pages[0].matches[0].paragraph_spans;
+    assert_eq!(source_spans.len(),1);
+    assert_eq!((source_spans[0].object_index,source_spans[0].start,source_spans[0].end),(0,0,5));
+    assert!(p.pages[0].matches[1].paragraph_spans.is_empty());
     assert_eq!(rt.documents.len(),before);let json=serde_json::to_value(&p).unwrap();assert!(json.get("nativeEdits").is_none()&&json.get("binding").is_none()&&json.get("overlayEdits").is_none());
 }
 #[test]
@@ -37,11 +41,12 @@ fn workspace_replacement_blocks_all_selected_failures_and_allows_explicit_subset
 fn workspace_replacement_keeps_the_plan_when_optional_handoff_data_exceeds_its_limit(){
     let mut rt=runtime();let info=source(&mut rt,1.);
     let mut p=plan(&mut rt,&[page(&info.id,"one",1.)],&intent("Alpha","New")).unwrap();
+    let spans=std::mem::take(&mut p.pages[0].matches[0].paragraph_spans);
     let original_size=serde_json::to_vec(&p).unwrap().len();
     let row=&mut p.pages[0].matches[0];
     row.blocker=Some("x".repeat(4*1024*1024-original_size-12));
     assert!(bounded(&p,4*1024*1024).is_ok());
-    p.pages[0].matches[0].paragraph_spans.push(super::super::replacement_plan::ReplacementParagraphSpan{object_index:0,start:0,end:5});
+    p.pages[0].matches[0].paragraph_spans=spans;
     assert!(bounded(&p,4*1024*1024).is_err());
     let mut include=true;
     bound_workspace_plan(&mut p,&mut include).unwrap();

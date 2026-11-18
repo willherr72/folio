@@ -156,38 +156,57 @@ export async function prepareParagraphDraft(adapter:FolioAdapter,sourceId:string
  return Object.freeze({kind,...fitted,font:draft.font});
 }
 
-export async function prepareReplacementParagraph(adapter:FolioAdapter,page:PagePlan,spans:readonly ReplacementParagraphSpan[],intent:Pick<WorkspaceReplacementIntent,"query"|"replacement"|"options">,isCurrent:()=>boolean):Promise<{anchor:EditableTextRun;draft:PreparedParagraphDraft}>{
- const reject=():never=>{throw new Error("This match could not be mapped to one paragraph. Your replacement is still available.");};
+export async function prepareReplacementParagraph(adapter:FolioAdapter,page:PagePlan,matches:readonly (readonly ReplacementParagraphSpan[])[],intent:Pick<WorkspaceReplacementIntent,"query"|"replacement"|"options">,isCurrent:()=>boolean):Promise<{anchor:EditableTextRun;draft:PreparedParagraphDraft}>{
+ const reject=():never=>{throw new Error(matches.length===1
+  ?"This match could not be mapped to one paragraph. Your replacement is still available."
+  :"The selected matches could not be mapped to one paragraph. Your replacement is still available.");};
  const {sourceId,pageIndex}=page;
- if(!supportsOccurrenceParagraph(adapter,"styled")||!adapter.mapParagraphDraft||!spans.length||!isCurrent())return reject();
+ const firstSpan=matches[0]?.[0];
+ if(!supportsOccurrenceParagraph(adapter,"styled")||!adapter.mapParagraphDraft||!firstSpan||!isCurrent())return reject();
  const {runs}=await adapter.listOccurrenceTextRuns!(sourceId,pageIndex);
  if(!isCurrent())return reject();
- const pieces=spans.map(span=>{
-  const matching=runs.filter(run=>!run.objectPath&&run.objectIndex===span.objectIndex);
-  if(matching.length!==1)return reject();
-  const run=structuredClone(matching[0]),text=run.sourceText??run.text;
-  if(span.start<0||span.end>text.length||span.start>=span.end||!edges(text).has(span.start)||!edges(text).has(span.end))return reject();
-  return {span,run,text};
- });
- const anchor=pieces[0].run;
+ const required=new Set(matches.flatMap(spans=>spans.map(span=>span.objectIndex)));
+ const sourceRuns=new Map<number,EditableTextRun>();
+ for(const run of runs){
+  if(run.objectPath||!required.has(run.objectIndex))continue;
+  if(sourceRuns.has(run.objectIndex))return reject();
+  sourceRuns.set(run.objectIndex,structuredClone(run));
+ }
+ const anchor=sourceRuns.get(firstSpan.objectIndex);
+ if(!anchor||sourceRuns.size!==required.size)return reject();
  const selection=structuredClone(await adapter.suggestOccurrenceStyledParagraph!(sourceId,pageIndex,anchor.objectIndex,anchor.text));
  if(!isCurrent())return reject();
+ const selectedObjects=new Set(selection.objectIndices);
+ if([...required].some(index=>!selectedObjects.has(index)))return reject();
  const original=createStyledEditor(selection);
- let start:number|undefined,end=0;
- for(const {span,text} of pieces){
-  if(!selection.objectIndices.includes(span.objectIndex))return reject();
-  const owner={sourceId,pageIndex,objectIndices:selection.objectIndices,anchorIndex:span.objectIndex,paragraphText:selection.text,sourceText:text};
+ const mappings=new Map<number,{text:string;boundaries:ReturnType<typeof edges>;map:ReturnType<typeof validateParagraphMapping>}>();
+ for(const [index,run] of sourceRuns){
+  const text=run.sourceText??run.text;
+  const owner={sourceId,pageIndex,objectIndices:selection.objectIndices,anchorIndex:index,paragraphText:selection.text,sourceText:text};
   const map=validateParagraphMapping(await adapter.mapParagraphDraft(sourceId,pageIndex,[...owner.objectIndices],owner.paragraphText,owner.anchorIndex,text,"styled"),owner);
   if(!isCurrent())return reject();
-  const from=Math.max(span.start,map.sourceStart),to=Math.min(span.end,map.sourceEnd);
-  if(from>=to||(span.start<from&&text.slice(span.start,from).trim())||(span.end>to&&text.slice(to,span.end).trim()))return reject();
-  const position=map.paragraphStart+from-map.sourceStart;
-  if(start===undefined)start=position;
-  else if(position<end||selection.text.slice(end,position).trim())return reject();
-  end=map.paragraphStart+to-map.sourceStart;
+  mappings.set(index,{text,boundaries:edges(text),map});
  }
- if(start===undefined||normalizeSearchQuery(selection.text.slice(start,end),intent.options)!==normalizeSearchQuery(intent.query,intent.options))return reject();
- const editor=editStyledEditor(original,{type:"replace",start,end,text:intent.replacement});
+ const query=normalizeSearchQuery(intent.query,intent.options);
+ const ranges=matches.map(spans=>{
+  let start:number|undefined,end=0;
+  for(const span of spans){
+   const mapping=mappings.get(span.objectIndex);
+   if(!mapping||span.start>=span.end||!mapping.boundaries.has(span.start)||!mapping.boundaries.has(span.end))return reject();
+   const {map,text}=mapping;
+   const from=Math.max(span.start,map.sourceStart),to=Math.min(span.end,map.sourceEnd);
+   if(from>=to||(span.start<from&&text.slice(span.start,from).trim())||(span.end>to&&text.slice(to,span.end).trim()))return reject();
+   const position=map.paragraphStart+from-map.sourceStart;
+   if(start===undefined)start=position;
+   else if(position<end||selection.text.slice(end,position).trim())return reject();
+   end=map.paragraphStart+to-map.sourceStart;
+  }
+  if(start===undefined||normalizeSearchQuery(selection.text.slice(start,end),intent.options)!==query)return reject();
+  return {start,end};
+ });
+ const editor=editStyledEditor(original,ranges.length===1
+  ?{type:"replace",...ranges[0],text:intent.replacement}
+  :{type:"replace-many",expectedText:selection.text,ranges,text:intent.replacement});
  const fitted=await fitTransferredParagraphDraft(adapter,sourceId,pageIndex,editor,{width:page.width,height:page.height,crop:page.crop,isCurrent});
  if(!isCurrent())return reject();
  return {anchor,draft:{kind:"styled",...fitted,font:null}};

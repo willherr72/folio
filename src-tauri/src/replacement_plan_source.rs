@@ -121,7 +121,7 @@ impl WorkerRuntime {
         let matches=planned.matches.into_iter().enumerate().map(|(index,found)|{
             let rects=crate::engine::page_search::merge_rects(&canonical.characters[found.characters.clone()],matches!(canonical.intrinsic_rotation,90|270));
             let source_reason=if found.blocker==Some(Blocker::Ineligible){found.source.as_ref().and_then(|range|bindings[range.run_index].reason.clone())}else{None};
-            let ranges=if found.blocker==Some(Blocker::NeedsParagraphLayout){found.source.as_slice()}else{&found.paragraph_ranges};
+            let ranges=if matches!(found.blocker,None|Some(Blocker::NeedsParagraphLayout)){found.source.as_slice()}else{&found.paragraph_ranges};
             let paragraph_spans=ranges.iter().map(|range|{
                 let run=&runs[range.run_index];
                 if run.object_path.len()!=1{return None;}

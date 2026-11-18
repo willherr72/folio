@@ -75,37 +75,53 @@ it('locates a blocked match without editing and restores the Replace draft when 
  expect(within(reopened).getByLabelText('Replace with')).toHaveValue('New words');
  expect(within(reopened).getByRole('button',{name:'Preview replacements'})).toBeDisabled();
 });
-it.each([false,true])('opens only a verified cross-object match as an uncommitted paragraph replacement (bad mapping=%s)',async badMapping=>{
- const text='Alpha Beta Alpha Beta';
+it.each(['single','bad mapping','selected matches','different paragraphs'])('opens only verified occurrences in one paragraph (%s)',async mode=>{
+ const batch=mode==='selected matches'||mode==='different paragraphs';
+ const badMapping=mode==='bad mapping';
+ const text='Alpha Beta Alpha Beta Alpha Beta';
  const style=styledEditorFixture().styles[0];
  const selection={...styledEditorFixture(),text,objectIndices:[0,1],runs:[{text,styleId:0}],styles:[{...style,objectIndices:[0,1]}]};
  const runs=[{objectIndex:0,text:'Alpha ',fontName:'Helvetica',fontSize:12,bounds:{x:30,y:40,width:30,height:12},supported:true},
-  {objectIndex:1,text:'Beta Alpha Beta',fontName:'Helvetica',fontSize:12,bounds:{x:60,y:40,width:90,height:12},supported:true}];
+  {objectIndex:1,text:'Beta Alpha Beta Alpha Beta',fontName:'Helvetica',fontSize:12,bounds:{x:60,y:40,width:140,height:12},supported:true},
+  {objectIndex:2,text:'Alpha Beta',fontName:'Helvetica',fontSize:12,bounds:{x:30,y:140,width:70,height:12},supported:true}];
  vi.spyOn(nativeAdapter as Required<typeof nativeAdapter>,'listOccurrenceTextRuns').mockResolvedValue({runs});
  vi.spyOn(nativeAdapter as Required<typeof nativeAdapter>,'suggestOccurrenceStyledParagraph').mockResolvedValue(selection);
  vi.spyOn(nativeAdapter as Required<typeof nativeAdapter>,'mapParagraphDraft').mockImplementation(async(sourceId,pageIndex,objectIndices,paragraphText,anchorIndex,sourceText)=>({
   sourceId,pageIndex,objectIndices,paragraphText,anchorIndex,sourceText,sourceStart:0,sourceEnd:sourceText.length,
-  paragraphStart:anchorIndex===0?0:badMapping?0:6,paragraphEnd:anchorIndex===0?6:badMapping?15:21,
+  paragraphStart:anchorIndex===0?0:badMapping?0:6,paragraphEnd:anchorIndex===0?6:badMapping?26:32,
  }));
+ const match={matchIndex:0,overlayId:null,rects:[{x:30,y:40,width:63,height:12}],selected:true,blocker:'This match spans separate PDF text objects.',
+  paragraphSpans:[{objectIndex:0,start:0,end:6},{objectIndex:1,start:0,end:4}]};
+ const matches=batch?[match,{...match,matchIndex:1,blocker:null,paragraphSpans:[mode==='different paragraphs'?{objectIndex:2,start:0,end:10}:{objectIndex:1,start:5,end:15}]},
+  {...match,matchIndex:2,selected:false,blocker:null,paragraphSpans:[{objectIndex:1,start:16,end:26}]}]:[match];
  api.planWorkspaceReplacement.mockImplementationOnce(async(_session:string,intent:any)=>({
   planId:'blocked-plan',query:intent.query,replacement:intent.replacement,options:intent.options,
-  pages:[{pageId:pages[1].id,matches:[{matchIndex:0,overlayId:null,rects:[{x:30,y:40,width:63,height:12}],selected:true,blocker:'This match spans separate PDF text objects.',paragraphSpans:[{objectIndex:0,start:0,end:6},{objectIndex:1,start:0,end:4}]}]}],
-  selectedCount:1,blockedCount:1,affectedPageIds:[],batchBlocker:null,canApply:false,
+  pages:[{pageId:pages[1].id,matches:matches.map(row=>({...row,selected:intent.selected==null||intent.selected.some((id:any)=>id.pageId===pages[1].id&&id.matchIndex===row.matchIndex)}))}],
+  selectedCount:intent.selected?.length??matches.length,blockedCount:1,affectedPageIds:[],batchBlocker:null,canApply:false,
  }));
  await open();const before=currentPages(),dialog=await enter();
  fireEvent.change(within(dialog).getByLabelText('Find text'),{target:{value:'Alpha Beta'}});
  fireEvent.change(within(dialog).getByLabelText('Replace with'),{target:{value:'New text'}});
  fireEvent.click(within(dialog).getByRole('button',{name:'Check matches'}));
- fireEvent.click(await within(dialog).findByRole('button',{name:'Edit match 1 on page 2 in paragraph'}));
- if(badMapping){
-  expect(await within(dialog).findByRole('alert')).toHaveTextContent('could not be matched');
+ await within(dialog).findByText(match.blocker);
+ if(batch){
+  api.planWorkspaceReplacement.mockImplementationOnce(async(_session:string,intent:any)=>({
+   planId:'subset',query:intent.query,replacement:intent.replacement,options:intent.options,
+   pages:[{pageId:pages[1].id,matches}],selectedCount:2,blockedCount:1,affectedPageIds:[],batchBlocker:null,canApply:false,
+  }));
+  fireEvent.click(within(dialog).getByRole('checkbox',{name:/Page 2, match 3/}));
+  fireEvent.click(within(dialog).getByRole('button',{name:'Check matches'}));
+ }
+ fireEvent.click(await within(dialog).findByRole('button',{name:batch?'Edit selected in paragraph…':'Edit match 1 on page 2 in paragraph'}));
+ if(badMapping||mode==='different paragraphs'){
+  expect(await within(dialog).findByRole('alert')).toHaveTextContent(badMapping?'could not be matched':'could not be mapped to one paragraph');
   expect(within(dialog).getByLabelText('Replace with')).toHaveValue('New text');
   expect(screen.queryByRole('textbox',{name:'Paragraph text'})).not.toBeInTheDocument();
   expect(currentPages()).toEqual(before);
   expect(api.applyWorkspaceReplacement).not.toHaveBeenCalled();
   return;
  }
- expect(await screen.findByRole('textbox',{name:'Paragraph text'})).toHaveTextContent('New text Alpha Beta');
+ expect(await screen.findByRole('textbox',{name:'Paragraph text'})).toHaveTextContent(batch?'New text New text Alpha Beta':'New text Alpha Beta Alpha Beta');
  expect(screen.queryByRole('dialog',{name:'Replace text'})).not.toBeInTheDocument();
  expect(currentPages()).toEqual(before);
  expect(api.applyWorkspaceReplacement).not.toHaveBeenCalled();

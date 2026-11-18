@@ -8,7 +8,7 @@ import {searchNavigationRect,type SearchRect} from '../editor/search';
 import './workspace-replacement.css';
 
 type ReplacementDraft=Pick<WorkspaceReplacementIntent,'query'|'replacement'|'options'>;
-interface Props {request:WorkspaceReplacementRequest;query:string;initialReplacement?:string;options:WorkspaceReplacementIntent['options'];isCurrent():boolean;borrowedIds():Iterable<string>;onApply(result:WorkspaceReplacementResult):boolean;onCancel():void;onLocate?(pageId:string,rect:SearchRect,draft:ReplacementDraft):boolean;onEditParagraph?(pageId:string,spans:readonly ReplacementParagraphSpan[],draft:ReplacementDraft,isCurrent:()=>boolean):Promise<boolean>}
+interface Props {request:WorkspaceReplacementRequest;query:string;initialReplacement?:string;options:WorkspaceReplacementIntent['options'];isCurrent():boolean;borrowedIds():Iterable<string>;onApply(result:WorkspaceReplacementResult):boolean;onCancel():void;onLocate?(pageId:string,rect:SearchRect,draft:ReplacementDraft):boolean;onEditParagraph?(pageId:string,matches:readonly (readonly ReplacementParagraphSpan[])[],draft:ReplacementDraft,isCurrent:()=>boolean):Promise<boolean>}
 const message=(error:unknown)=>error instanceof Error?error.message:String(error);
 const revoke=(url:string)=>{if(url.startsWith('blob:'))URL.revokeObjectURL(url);};
 export function WorkspaceReplacementDialog(props:Props){
@@ -78,6 +78,10 @@ export function WorkspaceReplacementDialog(props:Props){
  let validQuery=false,queryError:string|null=null;try{validQuery=!!normalizeSearchQuery(intent.query,intent.options);}catch(cause){queryError=message(cause);}
  const total=plan?.pages.reduce((n,p)=>n+p.matches.length,0)??0;
  const listed=plan?.pages.flatMap(page=>page.matches.map(match=>({pageId:page.pageId,match})))??[];
+ const checked=listed.filter(row=>row.match.selected);
+ const checkedPage=checked[0]?.pageId;
+ const canEditChecked=props.onEditParagraph&&!selectionChanged&&checked.length>1&&checked.some(row=>row.match.blocker)
+  &&checked.every(row=>row.pageId===checkedPage&&row.match.paragraphSpans);
  function chooseMatches(selected:WorkspaceReplacementIntent['selected']){
   version.current++;flow.current?.invalidate();setPreview(null);setError(null);setIntent(value=>({...value,selected}));setSelectionChanged(true);
   setPlan(value=>{
@@ -95,14 +99,14 @@ export function WorkspaceReplacementDialog(props:Props){
   const {query,replacement,options}=intent;
   if(props.onLocate?.(pageId,rect,{query,replacement,options}))flow.current?.dispose();
  };
- const editParagraph=async(pageId:string,spans:readonly ReplacementParagraphSpan[])=>{
+ const editParagraph=async(pageId:string,matches:readonly (readonly ReplacementParagraphSpan[])[])=>{
   const value=flow.current,edit=props.onEditParagraph;
   if(!value||busy||!edit||!props.isCurrent())return;
   const token=++version.current;
   const current=()=>flow.current===value&&version.current===token&&latest.current.isCurrent();
   const {query,replacement,options}=intent;
   setBusy('Preparing paragraph…');setError(null);
-  try{if(await edit(pageId,spans,{query,replacement,options},current))value.dispose();}
+  try{if(await edit(pageId,matches,{query,replacement,options},current))value.dispose();}
   catch(cause){if(current())setError(message(cause));}
   finally{if(current())setBusy(null);}
  };
@@ -122,6 +126,7 @@ export function WorkspaceReplacementDialog(props:Props){
   {plan&&<section aria-label="Replacement matches">
    <p role="status">{total} match{total===1?'':'es'} · {plan.selectedCount} selected · {plan.blockedCount} blocked</p>
    <div className="replacement-options"><button disabled={!!busy} onClick={()=>chooseMatches(null)}>Select all matches</button><button disabled={!!busy} onClick={()=>chooseMatches([])}>Clear selection</button></div>
+   {canEditChecked&&<button type="button" disabled={!!busy} onClick={()=>void editParagraph(checkedPage,checked.map(row=>row.match.paragraphSpans!))}>Edit selected in paragraph…</button>}
    {selectionChanged&&<p>Selection changed. Check matches again before previewing.</p>}
    <div className="replacement-match-list">{listed.slice(matchPage*100,(matchPage+1)*100).map(({pageId,match})=>{
     const number=pageNumbers.get(pageId)!;
@@ -133,7 +138,7 @@ export function WorkspaceReplacementDialog(props:Props){
    </label>
     <div className="replacement-match-actions">
      {props.onLocate&&rect&&<button type="button" disabled={!!busy} aria-label={`Go to match ${match.matchIndex+1} on page ${number}`} onClick={()=>locate(pageId,rect)}>Go to match</button>}
-     {props.onEditParagraph&&match.paragraphSpans&&<button type="button" disabled={!!busy} aria-label={`Edit match ${match.matchIndex+1} on page ${number} in paragraph`} onClick={()=>void editParagraph(pageId,match.paragraphSpans!)}>Edit in paragraph…</button>}
+     {props.onEditParagraph&&match.blocker&&match.paragraphSpans&&<button type="button" disabled={!!busy} aria-label={`Edit match ${match.matchIndex+1} on page ${number} in paragraph`} onClick={()=>void editParagraph(pageId,[match.paragraphSpans!])}>Edit in paragraph…</button>}
     </div>
    </div>;
    })}</div>
