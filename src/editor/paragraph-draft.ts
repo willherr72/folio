@@ -41,7 +41,17 @@ export function validateParagraphMapping(value:ParagraphDraftMapping,owner:Mappi
 interface Change {start:number;end:number;text:string}
 /** Bounded grapheme LCS. Equal text keeps styling; ties consume source first. */
 function difference(source:string,replacement:string){
- const a=Array.from(segmenter.segment(source)),b=Array.from(segmenter.segment(replacement));
+ const original=Array.from(segmenter.segment(source)),updated=Array.from(segmenter.segment(replacement));
+ let prefix=0;
+ while(prefix<original.length&&prefix<updated.length&&original[prefix].segment===updated[prefix].segment)prefix++;
+ if(prefix===original.length||prefix===updated.length){
+  const start=original[prefix]?.index??source.length;
+  const text=replacement.slice(updated[prefix]?.index??replacement.length);
+  return {changes:start===source.length&&!text?[]:[{start,end:source.length,text}]};
+ }
+ // The forward diff always matches an equal leading grapheme immediately.
+ // Keep the UTF-16 offsets on the remaining segments for source-style mapping.
+ const a=original.slice(prefix),b=updated.slice(prefix);
  const stride=b.length+1,table=new Uint16Array((a.length+1)*stride);
  for(let i=a.length-1;i>=0;i--)for(let j=b.length-1;j>=0;j--){table[i*stride+j]=a[i].segment===b[j].segment?table[(i+1)*stride+j+1]+1:Math.max(table[(i+1)*stride+j],table[i*stride+j+1]);}
  const changes:Change[]=[];

@@ -1,4 +1,4 @@
-import {expect,it} from "vitest";
+import {expect,it,vi} from "vitest";
 import {prepareParagraphPaste} from "../src/editor/paragraph-paste";
 import {prepareParagraphDraft,transferStyledDraft,validateParagraphMapping,type ExistingTextDraft,type ParagraphDraftMapping} from "../src/editor/paragraph-draft";
 import {createDemoAdapter} from "../src/editor/adapter";
@@ -12,6 +12,22 @@ it("changes only the selected repeated piece, preserving its neighbor and one Un
  expect(styledEditorRequest(editor)).toMatchObject({expectedText:"one one",runs:[{text:"one ",styleId:0},{text:"one this",styleId:1}]});
  expect(editor.past).toHaveLength(1);expect(styledEditorRequest(undoStyledEditor(editor)).runs).toEqual(selection.runs);
  expect(styledEditorRequest(redoStyledEditor(undoStyledEditor(editor)))).toEqual(styledEditorRequest(editor));
+});
+it("compares only the changed tail when transferring a small insertion into a long draft",()=>{
+ const prefix="a".repeat(3900)+" one ",sourceText=prefix+"end",replacement=prefix+"this end";
+ const selection={...selected(),text:"one "+sourceText,runs:[{text:"one ",styleId:0},{text:sourceText,styleId:1}]};
+ const map=mapping({paragraphText:selection.text,sourceText,sourceEnd:sourceText.length,paragraphEnd:selection.text.length});
+ const original=globalThis.Uint16Array,allocationSizes:number[]=[];
+ vi.stubGlobal("Uint16Array",new Proxy(original,{construct(target,args){
+  if(typeof args[0]==="number")allocationSizes.push(args[0]);
+  return Reflect.construct(target,args);
+ }}));
+ try{
+  const editor=transferStyledDraft(selection,map,draft(replacement,sourceText));
+  expect(styledEditorRequest(editor).runs).toEqual([{text:"one ",styleId:0},{text:replacement,styleId:1}]);
+  expect(styledEditorRequest(undoStyledEditor(editor)).runs).toEqual(selection.runs);
+  expect(Math.max(0,...allocationSizes)).toBeLessThan(100);
+ }finally{vi.unstubAllGlobals();}
 });
 it("does not duplicate unchanged trimmed padding, but retains newly inserted edge spaces",()=>{
  const selection=selected(),map=mapping({sourceText:" one ",sourceStart:1,sourceEnd:4});
