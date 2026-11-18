@@ -8,6 +8,7 @@ import { Modal } from "./Modal";
 import "./existing-text.css";
 
 const pastedFontError="The selected font cannot display all of the pasted text. Choose another font.";
+const maxPendingPreviews = 2;
 
 export interface ExistingTextDialogPreview {
   readonly url:string;
@@ -40,10 +41,11 @@ export function ExistingTextDialog({ run, busy, error, onApply, onPreview, onCan
   const previewGeneration=useRef(0),previewButton=useRef<HTMLButtonElement>(null);
   const checkedPreview=useRef<{text:string;fontId?:string;candidate:ExistingTextDialogPreview}|null>(null);
   const [previewUrl,setPreviewUrl]=useState<string|null>(null),[previewing,setPreviewing]=useState(false),[previewError,setPreviewError]=useState<string|null>(null);
+  const [pendingPreviews,setPendingPreviews]=useState(0);
   const invalidatePreview=(update=true)=>{
     previewGeneration.current++;const previous=checkedPreview.current;checkedPreview.current=null;
     if(previous)void previous.candidate.release().catch(()=>{});
-    if(update){setPreviewUrl(null);setPreviewError(null);}
+    if(update){setPreviewUrl(null);setPreviewError(null);setPreviewing(false);}
   };
   useEffect(() => {
     alive.current = true;
@@ -98,11 +100,12 @@ export function ExistingTextDialog({ run, busy, error, onApply, onPreview, onCan
     : /[\u0000-\u001f\u007f-\u009f]/.test(replacement) ? "Use a single line without control characters."
     : replacement.length > 1000 ? "Use at most 1,000 characters." : font ? customTextError(font, replacement) : null;
   const canApply = (run.supported || (!!canSubstitute && !!font)) && !busy && !previewing && !suspended && !paragraphPaste && !invalid && (replacement !== originalText || !!font);
+  const canPreview = canApply && pendingPreviews < maxPendingPreviews;
   const message = pasteError ?? previewError ?? error ?? (paragraphPaste || replacement !== originalText ? invalid : null);
   const cancel = () => { if (!busy && !suspended&&!applying.current){invalidatePreview();onCancel();} };
   const requestPreview=async()=>{
-    if(!canApply||!onPreview||applying.current)return;
-    invalidatePreview();const token=previewGeneration.current;setPreviewing(true);onDraftChange?.();
+    if(!canPreview||!onPreview||applying.current)return;
+    invalidatePreview();const token=previewGeneration.current;setPreviewing(true);setPendingPreviews(count=>count+1);onDraftChange?.();
     const releaseFont=font?holdCustomFont(font.id):null;let received:ExistingTextDialogPreview|undefined;
     try{
       received=await(font?onPreview(replacement,font.id):onPreview(replacement));
@@ -111,7 +114,15 @@ export function ExistingTextDialog({ run, busy, error, onApply, onPreview, onCan
       checkedPreview.current={text:replacement,fontId:font?.id,candidate:received};setPreviewUrl(received.url);received=undefined;
       if(document.activeElement===previewButton.current||document.activeElement===inputRef.current||document.activeElement===document.body)inputRef.current?.focus({preventScroll:true});
     }catch(cause){if(alive.current&&token===previewGeneration.current)setPreviewError(cause instanceof Error?cause.message:String(cause));}
-    finally{await received?.release().catch(()=>{});await releaseFont?.();if(alive.current)setPreviewing(false);}
+    finally{
+      try{await received?.release().catch(()=>{});await releaseFont?.();}
+      finally{
+        if(alive.current){
+          setPendingPreviews(count=>count-1);
+          if(token===previewGeneration.current)setPreviewing(false);
+        }
+      }
+    }
   };
   const replacementSelection = (): ExistingTextDraft["selection"] => {
     const input=inputRef.current;
@@ -184,11 +195,12 @@ export function ExistingTextDialog({ run, busy, error, onApply, onPreview, onCan
         {message && <p id={errorId} className="existing-text-error" role="alert">{message}</p>}
         {font&&onEditTogether&&!run.objectPath&&<p>Edit together keeps the original font. Use original font, or Edit paragraph to keep your chosen substitute.</p>}
         {previewing&&<p role="status">Rendering page preview… You can keep editing or cancel.</p>}
+        {canApply&&onPreview&&!canPreview&&<p role="status">Waiting for earlier previews to finish. You can still apply your changes.</p>}
       </div>
       {previewUrl&&<section className="existing-text-page-preview" aria-label="Page preview"><p>Preview only. Apply changes to update your document.</p><div><img src={previewUrl} alt="Rendered PDF page with replacement text"/></div></section>}
       </div>
       <footer className="dialog-actions">
-        {onPreview&&<button ref={previewButton} type="button" className="button" disabled={!canApply} onClick={()=>void requestPreview()}>Preview on page</button>}
+        {onPreview&&<button ref={previewButton} type="button" className="button" disabled={!canPreview} onClick={()=>void requestPreview()}>Preview on page</button>}
         {onEditParagraph && <button type="button" className="button" disabled={busy} onClick={()=>editParagraph(paragraphPaste?.prepared)}>{paragraphPaste?"Paste as paragraph":"Edit paragraph…"}</button>}
         {onEditTogether && !run.objectPath && <button type="button" className="button" disabled={busy||!!paragraphPaste||!!font} onClick={editTogether}>Edit together…</button>}
         <button type="button" className="button" disabled={busy} onClick={cancel}>Cancel</button>

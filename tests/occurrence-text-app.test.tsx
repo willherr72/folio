@@ -38,6 +38,32 @@ it("releases the preview source after render failure and after closing a pending
  expect(await screen.findByRole("alert")).toHaveTextContent("Renderer unavailable");expect(nativeAdapter.closeDocument).toHaveBeenCalledWith("edited");expect(plans()).toEqual(original);
  vi.mocked(nativeAdapter.closeDocument).mockClear();fireEvent.click(screen.getByRole("button",{name:"Preview on page"}));await waitFor(()=>expect(count).toBe(2));fireEvent.click(screen.getByRole("button",{name:"Cancel"}));await act(async()=>finish("data:image/png;base64,AA"));await waitFor(()=>expect(nativeAdapter.closeDocument).toHaveBeenCalledWith("edited"));expect(plans()).toEqual(original);expect(screen.queryByRole("img",{name:"Rendered PDF page with replacement text"})).not.toBeInTheDocument();
 });
+it("applies the current occurrence edit while an outdated preview renders",async()=>{
+ let finish!:(url:string)=>void;
+ const obsolete={...candidate(),document:{...candidate().document,id:"obsolete-preview"}};
+ vi.mocked(nativeAdapter.replaceTextOccurrence!).mockResolvedValueOnce(obsolete);
+ const revoke=vi.fn();vi.stubGlobal("URL",class extends URL{static revokeObjectURL=revoke;});
+ vi.spyOn(nativeAdapter as Required<typeof nativeAdapter>,"renderPagePlan").mockImplementation(plan=>
+  plan.sourceId==="obsolete-preview"?new Promise(resolve=>finish=resolve):Promise.resolve("data:image/png;base64,AA"));
+ await open();
+ const original=plans();
+ fireEvent.click(screen.getByRole("button",{name:"Choose text"}));
+ const draft=await screen.findByRole("textbox",{name:"Replacement text"});
+ fireEvent.change(draft,{target:{value:"Outdated draft"}});
+ fireEvent.click(screen.getByRole("button",{name:"Preview on page"}));
+ await waitFor(()=>expect(finish).toBeTypeOf("function"));
+ fireEvent.change(draft,{target:{value:"Latest draft"}});
+ fireEvent.click(screen.getByRole("button",{name:"Apply changes"}));
+ await waitFor(()=>expect(plans()[1].sourceId).toBe("edited"));
+ expect(nativeAdapter.replaceTextOccurrence).toHaveBeenLastCalledWith("source",[0,0,1],1,0,"Old content","Latest draft");
+ await act(async()=>finish("blob:obsolete-preview"));
+ await waitFor(()=>expect(nativeAdapter.closeDocument).toHaveBeenCalledWith("obsolete-preview"));
+ expect(nativeAdapter.closeDocument).not.toHaveBeenCalledWith("edited");
+ expect(revoke).toHaveBeenCalledWith("blob:obsolete-preview");
+ expect(revoke).toHaveBeenCalledOnce();
+ fireEvent.click(screen.getByRole("button",{name:"Undo"}));
+ expect(plans()).toEqual(original);
+});
 it.each([false,true])("revokes the preview blob when cancelled (late=%s)",async(late)=>{
  const revoke=vi.fn();vi.stubGlobal("URL",class extends URL{static revokeObjectURL=revoke;});let finish!:(url:string)=>void;
  vi.spyOn(nativeAdapter as Required<typeof nativeAdapter>,"renderPagePlan").mockImplementation(plan=>plan.sourceId!=="edited"?Promise.resolve("data:image/png;base64,AA"):late?new Promise(resolve=>finish=resolve):Promise.resolve("blob:owned-preview"));

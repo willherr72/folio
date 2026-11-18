@@ -39,6 +39,72 @@ describe("existing text dialog", () => {
     render(<ExistingTextDialog {...props} onPreview={onPreview}/>);const input=screen.getByRole("textbox",{name:"Replacement text"});fireEvent.change(input,{target:{value:"Changed"}});fireEvent.click(screen.getByRole("button",{name:"Preview on page"}));expect(await screen.findByRole("alert")).toHaveTextContent("Native refuses growth");expect(input).toHaveValue("Changed");
     fireEvent.click(screen.getByRole("button",{name:"Preview on page"}));await screen.findByRole("img");expect(screen.queryByRole("alert")).not.toBeInTheDocument();expect(props.onApply).not.toHaveBeenCalled();
   });
+  it("can apply the latest draft before its discarded preview finishes",async()=>{
+    const props=options();
+    const candidate={url:"data:image/png;base64,AA",apply:vi.fn(),release:vi.fn().mockResolvedValue(undefined)};
+    let finish!:(value:typeof candidate)=>void;
+    render(<ExistingTextDialog {...props} onPreview={()=>new Promise(resolve=>{finish=resolve;})}/>);
+    const input=screen.getByRole("textbox",{name:"Replacement text"});
+    fireEvent.change(input,{target:{value:"First draft"}});
+    fireEvent.click(screen.getByRole("button",{name:"Preview on page"}));
+    fireEvent.change(input,{target:{value:"Second draft"}});
+    const apply=screen.getByRole("button",{name:"Apply changes"});
+    expect(apply).toBeEnabled();
+    fireEvent.click(apply);
+    expect(props.onApply).toHaveBeenCalledWith("Second draft");
+    await act(async()=>finish(candidate));
+    expect(candidate.release).toHaveBeenCalledOnce();
+    expect(candidate.apply).not.toHaveBeenCalled();
+    expect(screen.queryByRole("img")).not.toBeInTheDocument();
+  });
+  it("keeps the new preview pending when a discarded render settles first",async()=>{
+    const props=options();
+    const first={url:"data:image/png;base64,AA",apply:vi.fn(),release:vi.fn().mockResolvedValue(undefined)};
+    const second={url:"data:image/png;base64,BB",apply:vi.fn(),release:vi.fn().mockResolvedValue(undefined)};
+    let finishFirst!:(value:typeof first)=>void,finishSecond!:(value:typeof second)=>void;
+    const onPreview=vi.fn()
+      .mockImplementationOnce(()=>new Promise(resolve=>{finishFirst=resolve;}))
+      .mockImplementationOnce(()=>new Promise(resolve=>{finishSecond=resolve;}));
+    render(<ExistingTextDialog {...props} onPreview={onPreview}/>);
+    const input=screen.getByRole("textbox",{name:"Replacement text"});
+    const preview=screen.getByRole("button",{name:"Preview on page"});
+    const apply=screen.getByRole("button",{name:"Apply changes"});
+    fireEvent.change(input,{target:{value:"First draft"}});
+    fireEvent.click(preview);
+    fireEvent.change(input,{target:{value:"Second draft"}});
+    fireEvent.click(preview);
+    expect(onPreview).toHaveBeenNthCalledWith(2,"Second draft");
+    await act(async()=>finishFirst(first));
+    expect(first.release).toHaveBeenCalledOnce();
+    expect(apply).toBeDisabled();
+    expect(screen.queryByRole("img")).not.toBeInTheDocument();
+    await act(async()=>finishSecond(second));
+    expect(screen.getByRole("img")).toHaveAttribute("src",second.url);
+    fireEvent.click(apply);
+    expect(second.apply).toHaveBeenCalledOnce();
+    expect(props.onApply).not.toHaveBeenCalled();
+  });
+  it("bounds discarded renders without blocking Apply for the latest draft",async()=>{
+    const props=options();
+    const candidate={url:"data:image/png;base64,AA",apply:vi.fn(),release:vi.fn().mockResolvedValue(undefined)};
+    const finish:Array<(value:typeof candidate)=>void>=[];
+    const onPreview=vi.fn(()=>new Promise<typeof candidate>(resolve=>finish.push(resolve)));
+    render(<ExistingTextDialog {...props} onPreview={onPreview}/>);
+    const input=screen.getByRole("textbox",{name:"Replacement text"});
+    const preview=screen.getByRole("button",{name:"Preview on page"});
+    for(const text of ["First draft","Second draft","Third draft"]){
+      fireEvent.change(input,{target:{value:text}});
+      fireEvent.click(preview);
+    }
+    expect(onPreview).toHaveBeenCalledTimes(2);
+    expect(preview).toBeDisabled();
+    expect(screen.getByRole("button",{name:"Apply changes"})).toBeEnabled();
+    await act(async()=>finish[0](candidate));
+    expect(candidate.release).toHaveBeenCalledOnce();
+    expect(preview).toBeEnabled();
+    expect(input).toHaveValue("Third draft");
+    await act(async()=>finish[1]({...candidate,release:vi.fn().mockResolvedValue(undefined)}));
+  });
   it("passes the exact replacement and caret to paragraph preparation",()=>{
     const props=options(),onEditParagraph=vi.fn();
     render(<ExistingTextDialog {...props} onEditParagraph={onEditParagraph}/>);
