@@ -1,4 +1,4 @@
-.workspace-replacement-dialog { width: min(1100px, calc(100vw - 32px)); max-width: 1100px; }
+.modal-dialog.workspace-replacement-dialog { width: min(1100px, 100%); }
 .replacement-fields { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 12px; }
 .replacement-fields label { display: grid; align-content: start; gap: 6px; }
 .replacement-fields input, .replacement-fields textarea { width: 100%; min-width: 0; }
@@ -13,6 +13,8 @@
 .replacement-error { color: var(--error); overflow-wrap: anywhere; }
 .replacement-preview-pair { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 12px; }
 .replacement-preview-pair figure { margin: 0; min-width: 0; }
-.replacement-preview-pair img { display: block; width: 100%; height: auto; border: 1px solid var(--line); }
+.replacement-preview-frame { position: relative; border: 1px solid var(--line); }
+.replacement-preview-frame img { display: block; width: 100%; height: 100%; object-fit: contain; }
+.replacement-preview-loading { position: absolute; inset: 0; display: grid; place-items: center; color: var(--muted); pointer-events: none; }
 .replacement-preview-pair figcaption { margin: 6px 0; }
 @media (max-width: 650px) { .replacement-fields, .replacement-preview-pair { grid-template-columns: minmax(0,1fr); } }

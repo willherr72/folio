@@ -1,4 +1,4 @@
-import {useEffect,useMemo,useRef,useState} from 'react';
+import {useEffect,useLayoutEffect,useMemo,useRef,useState} from 'react';
 import {Modal} from './Modal';
 import type {WorkspaceReplacementRequest,WorkspaceReplacementResult} from '../editor/workspace-replacement';
 import {WorkspaceReplacementWorkflow,type CheckedWorkspaceReplacementPreview} from '../editor/workspace-replacement-workflow';
@@ -6,6 +6,7 @@ import type {ReplacementParagraphSpan,WorkspaceReplacementDraft,WorkspaceReplace
 import {normalizeSearchQuery} from '../editor/search-matching';
 import {PAGE_RANGE_EXAMPLE,selectPages} from '../editor/page-selection';
 import {searchNavigationRect,type SearchRect} from '../editor/search';
+import {pageVisibleRect} from '../editor/geometry';
 import './workspace-replacement.css';
 
 interface Props {request:WorkspaceReplacementRequest;query:string;initialReplacement?:string;initialSelection?:WorkspaceReplacementIntent['selected'];currentPageId?:string;initialScopePageId?:string;initialPageRange?:string;recheckOnOpen?:boolean;options:WorkspaceReplacementIntent['options'];isCurrent():boolean;borrowedIds():Iterable<string>;onApply(result:WorkspaceReplacementResult,draft:WorkspaceReplacementDraft):boolean;onCancel(draft?:WorkspaceReplacementDraft):void;onLocate?(pageId:string,rect:SearchRect,draft:WorkspaceReplacementDraft):boolean;onEditParagraph?(pageId:string,matches:readonly (readonly ReplacementParagraphSpan[])[],draft:WorkspaceReplacementDraft,isCurrent:()=>boolean):Promise<boolean>}
@@ -14,6 +15,7 @@ const revoke=(url:string)=>{if(url.startsWith('blob:'))URL.revokeObjectURL(url);
 export function WorkspaceReplacementDialog(props:Props){
  const latest=useRef(props);latest.current=props;const input=useRef<HTMLInputElement>(null);
  const checkButton=useRef<HTMLButtonElement>(null);
+ const previewPicker=useRef<HTMLSelectElement>(null);
  const flow=useRef<WorkspaceReplacementWorkflow|null>(null),version=useRef(0);
  const [intent,setIntent]=useState<WorkspaceReplacementIntent>({query:props.query,replacement:props.initialReplacement??'',options:{...props.options},selected:props.initialSelection??null,scopePageId:props.initialScopePageId});
  const [pageRange,setPageRange]=useState(props.initialPageRange);
@@ -79,6 +81,19 @@ export function WorkspaceReplacementDialog(props:Props){
   finally{if(flow.current===value)setBusy(null);}
  }
  const rasterKey=preview?JSON.stringify([preview.previewId,pageId]):'';
+ const previewIndex=preview?.affectedPageIds.indexOf(pageId)??-1;
+ const previewPage=preview?.before.find(page=>page.id===pageId);
+ const previewRect=previewPage&&pageVisibleRect(previewPage);
+ const previewAspect=previewRect?`${previewRect.width} / ${previewRect.height}`:undefined;
+ useLayoutEffect(()=>{if(preview)previewPicker.current?.focus();},[preview]);
+ function stepPreview(direction:-1|1){
+  if(!preview||busy)return;
+  const nextIndex=previewIndex+direction;
+  const nextPage=preview.affectedPageIds[nextIndex];
+  if(!nextPage)return;
+  setPageId(nextPage);
+  if(nextIndex===(direction<0?0:preview.affectedPageIds.length-1))previewPicker.current?.focus();
+ }
  useEffect(()=>{
   setExpired(false);if(!preview)return;
   const remaining=preview.expiresAt-Date.now();if(remaining<=0){setExpired(true);return;}
@@ -97,7 +112,9 @@ export function WorkspaceReplacementDialog(props:Props){
   });
   return()=>{active=false;urls.splice(0).forEach(revoke);};
  },[preview,pageId,rasterKey,props.request]);
- const imagesReady=!!preview&&!expired&&raster.key===rasterKey&&raster.beforeLoaded&&raster.afterLoaded&&!raster.error;
+ const rasterError=raster.key===rasterKey?raster.error:null;
+ const imagesLoaded=raster.key===rasterKey&&raster.beforeLoaded&&raster.afterLoaded&&!rasterError;
+ const imagesReady=!!preview&&!expired&&imagesLoaded;
  async function apply(){
   const value=flow.current;if(!value||!preview||!imagesReady||busy)return;const current=++version.current;setBusy('Applying replacements…');setError(null);
   try{await value.apply(preview,result=>latest.current.onApply(result,{...intent,pageRange}));}
@@ -210,10 +227,25 @@ export function WorkspaceReplacementDialog(props:Props){
   </section>}
   {preview&&<section aria-label="Replacement preview">
    {expired&&<p role="status">This preview expired. Preview replacements again before applying.</p>}
-   <label>Preview page<select value={pageId} onChange={event=>setPageId(event.target.value)}>{preview.affectedPageIds.map(id=><option key={id} value={id}>Page {props.request.document.pages.findIndex(p=>p.id===id)+1}</option>)}</select></label>
+   <div className="replacement-options">
+    {preview.affectedPageIds.length>1&&<button type="button" disabled={!!busy||previewIndex<=0} onClick={()=>stepPreview(-1)}>Previous changed page</button>}
+    <label>Preview page<select ref={previewPicker} disabled={!!busy} value={pageId} onChange={event=>setPageId(event.target.value)}>
+     {preview.affectedPageIds.map(id=><option key={id} value={id}>Page {pageNumbers.get(id)}</option>)}
+    </select></label>
+    {preview.affectedPageIds.length>1&&<>
+     <button type="button" disabled={!!busy||previewIndex>=preview.affectedPageIds.length-1} onClick={()=>stepPreview(1)}>Next changed page</button>
+     <span role="status">{previewIndex+1} of {preview.affectedPageIds.length}</span>
+    </>}
+   </div>
    <p>{preview.affectedPageIds.length} page{preview.affectedPageIds.length===1?'':'s'} will change.</p>
-   {raster.error&&<p role="alert" className="replacement-error">{raster.error}</p>}
-   <div className="replacement-preview-pair">{(['before','after'] as const).map(side=><figure key={side}><figcaption>{side==='before'?'Before':'After'}</figcaption>{raster.key===rasterKey&&raster[side]&&<img key={rasterKey+side} src={raster[side]} alt={side==='before'?'Page before replacement':'Page after replacement'} onLoad={()=>setRaster(value=>value.key===rasterKey?{...value,[side==='before'?'beforeLoaded':'afterLoaded']:true}:value)} onError={()=>setRaster(value=>value.key===rasterKey?{...value,error:'The page preview could not be displayed. Try previewing again.'}:value)}/>}</figure>)}</div>
+   {rasterError&&<p role="alert" className="replacement-error">{rasterError}</p>}
+   <div className="replacement-preview-pair">{(['before','after'] as const).map(side=><figure key={side}>
+    <figcaption>{side==='before'?'Before':'After'}</figcaption>
+    <div className="replacement-preview-frame" style={{aspectRatio:previewAspect}}>
+     {side==='before'&&!imagesLoaded&&!rasterError&&<span role="status" className="replacement-preview-loading">Loading page preview…</span>}
+     {raster.key===rasterKey&&raster[side]&&<img key={rasterKey+side} src={raster[side]} alt={side==='before'?'Page before replacement':'Page after replacement'} onLoad={()=>setRaster(value=>value.key===rasterKey?{...value,[side==='before'?'beforeLoaded':'afterLoaded']:true}:value)} onError={()=>setRaster(value=>value.key===rasterKey?{...value,error:'The page preview could not be displayed. Try previewing again.'}:value)}/>}
+    </div>
+   </figure>)}</div>
   </section>}
   <div className="dialog-actions"><button onClick={cancel}>Cancel</button><button onClick={()=>void showPreview()} disabled={!ready||!!busy||!plan?.canApply}>Preview replacements</button><button className="primary" onClick={()=>void apply()} disabled={!ready||!!busy||!imagesReady}>Apply replacements</button></div>
  </Modal>;

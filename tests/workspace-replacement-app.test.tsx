@@ -52,6 +52,41 @@ it('cancels a displayed preview without dirtying the document and releases nativ
  await waitFor(()=>expect(screen.queryByRole('dialog',{name:'Replace text'})).not.toBeInTheDocument());expect(currentPages()).toEqual(before);expect(screen.queryByLabelText('Unsaved changes')).not.toBeInTheDocument();
  await waitFor(()=>expect(api.releaseWorkspaceReplacement).toHaveBeenCalledWith('replacement-session'));expect(api.applyWorkspaceReplacement).not.toHaveBeenCalled();
 });
+it('navigates changed pages and waits for the newly displayed comparison before enabling Apply',async()=>{
+ await open();
+ const dialog=within(await preview());
+ const picker=dialog.getByRole('combobox',{name:'Preview page'});
+ const previous=dialog.getByRole('button',{name:'Previous changed page'});
+ const next=dialog.getByRole('button',{name:'Next changed page'});
+ const apply=dialog.getByRole('button',{name:'Apply replacements'});
+ expect(picker).toHaveFocus();
+ expect(picker).toHaveValue(pages[0].id);
+ expect(previous).toBeDisabled();
+ expect(dialog.getByText('1 of 2')).toBeVisible();
+
+ let finish!:(value:string)=>void;
+ const raster=new Promise<string>(resolve=>{finish=resolve;});
+ vi.mocked(nativeAdapter.renderPagePlan!).mockImplementation(()=>raster);
+ next.focus();
+ fireEvent.click(next);
+ expect(picker).toHaveFocus();
+ expect(picker).toHaveValue(pages[1].id);
+ expect(next).toBeDisabled();
+ expect(dialog.getByText('2 of 2')).toBeVisible();
+ expect(dialog.getByText('Loading page preview…')).toBeVisible();
+ expect(dialog.queryByAltText('Page before replacement')).not.toBeInTheDocument();
+ expect(apply).toBeDisabled();
+
+ finish('data:image/png;base64,AQ');
+ fireEvent.load(await dialog.findByAltText('Page before replacement'));
+ expect(apply).toBeDisabled();
+ fireEvent.load(await dialog.findByAltText('Page after replacement'));
+ await waitFor(()=>expect(apply).toBeEnabled());
+ expect(dialog.queryByText('Loading page preview…')).not.toBeInTheDocument();
+ fireEvent.click(previous);
+ expect(picker).toHaveValue(pages[0].id);
+ expect(apply).toBeDisabled();
+});
 it('keeps an unfinished replacement draft with its own tab',async()=>{
  await open();
  fireEvent.keyDown(window,{key:'h',ctrlKey:true});
