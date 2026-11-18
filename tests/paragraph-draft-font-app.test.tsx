@@ -53,6 +53,8 @@ it("retains a chosen font across handoff, local history and Cancel",async()=>{
  const previous=nativeAdapter.mapParagraphDraft;nativeAdapter.mapParagraphDraft=vi.fn().mockResolvedValue(mapping);
  try{
   await open();fireEvent.change(screen.getByRole("textbox",{name:"Replacement text"}),{target:{value:"one this"}});await choose();
+  const sourceInput=screen.getByRole<HTMLInputElement>("textbox",{name:"Replacement text"});
+  sourceInput.setSelectionRange(4,7,"backward");
   fireEvent.click(screen.getByRole("button",{name:"Edit paragraph…"}));expect(await screen.findByRole("textbox",{name:"Paragraph text"})).toHaveTextContent("one this two");
   await act(async()=>{await Promise.resolve();await flushFontReleases();});expect(fontApi.release).not.toHaveBeenCalledWith(info.id);
   fireEvent.click(screen.getByRole("button",{name:"Preview paragraph"}));await waitFor(()=>expect(nativeAdapter.previewStyledParagraphOccurrence).toHaveBeenCalled());
@@ -61,6 +63,13 @@ it("retains a chosen font across handoff, local history and Cancel",async()=>{
   fireEvent.click(screen.getAllByRole("button",{name:"Undo"}).find(b=>!b.hasAttribute("disabled"))!);expect(screen.getByRole("textbox",{name:"Paragraph text"})).toHaveTextContent("one two");
   await act(async()=>{await flushFontReleases();});expect(fontApi.release).not.toHaveBeenCalledWith(info.id);
   fireEvent.click(screen.getAllByRole("button",{name:"Redo"}).find(b=>!b.hasAttribute("disabled"))!);expect(screen.getByRole("textbox",{name:"Paragraph text"})).toHaveTextContent("one this two");
+  fireEvent.click(screen.getByRole("button",{name:"Cancel"}));
+  const restored=await screen.findByRole<HTMLInputElement>("textbox",{name:"Replacement text"});
+  expect(restored).toHaveFocus();
+  expect(restored).toHaveValue("one this");
+  expect([restored.selectionStart,restored.selectionEnd,restored.selectionDirection]).toEqual([4,7,"backward"]);
+  expect(screen.getByText(info.name)).toBeInTheDocument();
+  await act(async()=>{await flushFontReleases();});expect(fontApi.release).not.toHaveBeenCalledWith(info.id);
   fireEvent.click(screen.getByRole("button",{name:"Cancel"}));await waitFor(()=>expect(fontApi.release).toHaveBeenCalledWith(info.id));
  }finally{nativeAdapter.mapParagraphDraft=previous;}
 });

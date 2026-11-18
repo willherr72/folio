@@ -142,7 +142,12 @@ export function ExistingTextDialog({ run, busy, error, onApply, onPreview, onCan
     if(copied){Object.freeze(copied.coverage);if(copied.shapedCoverage)Object.freeze(copied.shapedCoverage);Object.freeze(copied);}
     return Object.freeze({originalText,replacement:paste?.replacement??replacement,selection:paste?.selection??replacementSelection(),font:copied});
   };
-  const editParagraph=(paste?:ParagraphPaste)=>{if(!busy&&!suspended){invalidatePreview();onEditParagraph?.(snapshotDraft(paste));}};
+  const editParagraph=(paste?:ParagraphPaste)=>{
+    if(busy||suspended)return;
+    returnSelection.current=replacementSelection();
+    invalidatePreview();
+    onEditParagraph?.(snapshotDraft(paste));
+  };
   const editTogether=()=>{
     if(busy||suspended||font||paragraphPaste)return;
     const draft=snapshotDraft();invalidatePreview();returnSelection.current=draft.selection;onEditTogether?.(draft);
