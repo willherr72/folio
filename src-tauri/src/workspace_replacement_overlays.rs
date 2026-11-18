@@ -45,7 +45,7 @@ impl WorkerRuntime{
             for range in SearchMatches::new(characters.iter().map(|c|c.text.as_str()),&intent.query,intent.options){
                 let rects=super::super::page_search::merge_rects(&characters[range.clone()],matches!(text.rotation,90|270));if !visible(&rects,page.crop.as_ref()){continue;}
                 let index=rows.len();let selected=chosen(&page.id,index);if selected{edits.push((offsets[range.start],offsets[range.end]));}
-                rows.push(WorkspaceReplacementMatch{match_index:index,overlay_id:Some(text.id.clone()),rects,selected,blocker:(!annotate).then(||"This PDF does not permit changes to added text annotations.".into())});
+                rows.push(WorkspaceReplacementMatch{match_index:index,overlay_id:Some(text.id.clone()),rects,selected,blocker:(!annotate).then(||"This PDF does not permit changes to added text annotations.".into()),paragraph_spans:vec![]});
                 if rows.len()>1000{return Err(invalid());}
             }
             if edits.is_empty()||!annotate{continue;}

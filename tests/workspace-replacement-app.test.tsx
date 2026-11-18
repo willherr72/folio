@@ -4,6 +4,7 @@ import {App} from '../src/App';
 import {nativeAdapter} from '../src/editor/adapter';
 import {clearSearchTextCache} from '../src/editor/search';
 import type {PagePlan} from '../src/editor/types';
+import {styledEditorFixture} from './fixtures/styled-editor-data';
 
 vi.mock('../src/editor/useWorkspaceRecovery',()=>({useWorkspaceRecovery:()=>({ready:true,checkpoint:vi.fn().mockResolvedValue(undefined)})}));
 vi.mock('@tauri-apps/api/window',()=>({getCurrentWindow:()=>({onCloseRequested:vi.fn().mockResolvedValue(()=>{})})}));
@@ -73,6 +74,45 @@ it('locates a blocked match without editing and restores the Replace draft when 
  expect(within(reopened).getByLabelText('Find text')).toHaveValue('Alpha');
  expect(within(reopened).getByLabelText('Replace with')).toHaveValue('New words');
  expect(within(reopened).getByRole('button',{name:'Preview replacements'})).toBeDisabled();
+});
+it.each([false,true])('opens only a verified cross-object match as an uncommitted paragraph replacement (bad mapping=%s)',async badMapping=>{
+ const text='Alpha Beta Alpha Beta';
+ const style=styledEditorFixture().styles[0];
+ const selection={...styledEditorFixture(),text,objectIndices:[0,1],runs:[{text,styleId:0}],styles:[{...style,objectIndices:[0,1]}]};
+ const runs=[{objectIndex:0,text:'Alpha ',fontName:'Helvetica',fontSize:12,bounds:{x:30,y:40,width:30,height:12},supported:true},
+  {objectIndex:1,text:'Beta Alpha Beta',fontName:'Helvetica',fontSize:12,bounds:{x:60,y:40,width:90,height:12},supported:true}];
+ vi.spyOn(nativeAdapter as Required<typeof nativeAdapter>,'listOccurrenceTextRuns').mockResolvedValue({runs});
+ vi.spyOn(nativeAdapter as Required<typeof nativeAdapter>,'suggestOccurrenceStyledParagraph').mockResolvedValue(selection);
+ vi.spyOn(nativeAdapter as Required<typeof nativeAdapter>,'mapParagraphDraft').mockImplementation(async(sourceId,pageIndex,objectIndices,paragraphText,anchorIndex,sourceText)=>({
+  sourceId,pageIndex,objectIndices,paragraphText,anchorIndex,sourceText,sourceStart:0,sourceEnd:sourceText.length,
+  paragraphStart:anchorIndex===0?0:badMapping?0:6,paragraphEnd:anchorIndex===0?6:badMapping?15:21,
+ }));
+ api.planWorkspaceReplacement.mockImplementationOnce(async(_session:string,intent:any)=>({
+  planId:'blocked-plan',query:intent.query,replacement:intent.replacement,options:intent.options,
+  pages:[{pageId:pages[1].id,matches:[{matchIndex:0,overlayId:null,rects:[{x:30,y:40,width:63,height:12}],selected:true,blocker:'This match spans separate PDF text objects.',paragraphSpans:[{objectIndex:0,start:0,end:6},{objectIndex:1,start:0,end:4}]}]}],
+  selectedCount:1,blockedCount:1,affectedPageIds:[],batchBlocker:null,canApply:false,
+ }));
+ await open();const before=currentPages(),dialog=await enter();
+ fireEvent.change(within(dialog).getByLabelText('Find text'),{target:{value:'Alpha Beta'}});
+ fireEvent.change(within(dialog).getByLabelText('Replace with'),{target:{value:'New text'}});
+ fireEvent.click(within(dialog).getByRole('button',{name:'Check matches'}));
+ fireEvent.click(await within(dialog).findByRole('button',{name:'Edit match 1 on page 2 in paragraph'}));
+ if(badMapping){
+  expect(await within(dialog).findByRole('alert')).toHaveTextContent('could not be matched');
+  expect(within(dialog).getByLabelText('Replace with')).toHaveValue('New text');
+  expect(screen.queryByRole('textbox',{name:'Paragraph text'})).not.toBeInTheDocument();
+  expect(currentPages()).toEqual(before);
+  expect(api.applyWorkspaceReplacement).not.toHaveBeenCalled();
+  return;
+ }
+ expect(await screen.findByRole('textbox',{name:'Paragraph text'})).toHaveTextContent('New text Alpha Beta');
+ expect(screen.queryByRole('dialog',{name:'Replace text'})).not.toBeInTheDocument();
+ expect(currentPages()).toEqual(before);
+ expect(api.applyWorkspaceReplacement).not.toHaveBeenCalled();
+ fireEvent.click(screen.getByRole('button',{name:'Cancel'}));
+ fireEvent.keyDown(window,{key:'h',ctrlKey:true});
+ const reopened=await screen.findByRole('dialog',{name:'Replace text'});
+ expect(within(reopened).getByLabelText('Replace with')).toHaveValue('New text');
 });
 it('opens from Ctrl+H and invalidates a checked preview when the replacement changes',async()=>{
  await open();fireEvent.keyDown(window,{key:'h',ctrlKey:true});const dialog=await screen.findByRole('dialog',{name:'Replace text'});expect(within(dialog).getByLabelText('Find text')).toHaveFocus();

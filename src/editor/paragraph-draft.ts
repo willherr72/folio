@@ -1,9 +1,11 @@
 /** Source-bound transfer into an uncommitted paragraph editor. */
 import type {FontInfo} from "./custom-fonts";
 import {fitTransferredParagraphDraft,ownParagraphFitContext,type ParagraphDraftFitContext,type ParagraphDraftFitFeedback} from "./paragraph-draft-fit";
-import type {EditableTextRun,StyledParagraphSelection,TextGroupPreview} from "./types";
+import type {EditableTextRun,PagePlan,StyledParagraphSelection,TextGroupPreview} from "./types";
 import type {FolioAdapter} from "./adapter";
-import {paragraphEditorKind} from "./paragraph-transaction";
+import {paragraphEditorKind,supportsOccurrenceParagraph} from "./paragraph-transaction";
+import {normalizeSearchQuery} from "./search-matching";
+import type {ReplacementParagraphSpan,WorkspaceReplacementIntent} from "./workspace-replacement-transport";
 import {createStyledEditor,editStyledEditor,type StyledEditorRange,type StyledEditorState} from "./styled-paragraph-editor";
 import {snapStyledCaret,styledRangeStyle,type StyledRun} from "./styled-paragraph";
 export interface ExistingTextDraft {
@@ -152,4 +154,41 @@ export async function prepareParagraphDraft(adapter:FolioAdapter,sourceId:string
  const editor=transferStyledDraft(selection,map,draft);
  const fitted=ownedFitContext?await fitTransferredParagraphDraft(adapter,sourceId,pageIndex,editor,ownedFitContext):{editor};
  return Object.freeze({kind,...fitted,font:draft.font});
+}
+
+export async function prepareReplacementParagraph(adapter:FolioAdapter,page:PagePlan,spans:readonly ReplacementParagraphSpan[],intent:Pick<WorkspaceReplacementIntent,"query"|"replacement"|"options">,isCurrent:()=>boolean):Promise<{anchor:EditableTextRun;draft:PreparedParagraphDraft}>{
+ const reject=():never=>{throw new Error("This match could not be mapped to one paragraph. Your replacement is still available.");};
+ const {sourceId,pageIndex}=page;
+ if(!supportsOccurrenceParagraph(adapter,"styled")||!adapter.mapParagraphDraft||!spans.length||!isCurrent())return reject();
+ const {runs}=await adapter.listOccurrenceTextRuns!(sourceId,pageIndex);
+ if(!isCurrent())return reject();
+ const pieces=spans.map(span=>{
+  const matching=runs.filter(run=>!run.objectPath&&run.objectIndex===span.objectIndex);
+  if(matching.length!==1)return reject();
+  const run=structuredClone(matching[0]),text=run.sourceText??run.text;
+  if(span.start<0||span.end>text.length||span.start>=span.end||!edges(text).has(span.start)||!edges(text).has(span.end))return reject();
+  return {span,run,text};
+ });
+ const anchor=pieces[0].run;
+ const selection=structuredClone(await adapter.suggestOccurrenceStyledParagraph!(sourceId,pageIndex,anchor.objectIndex,anchor.text));
+ if(!isCurrent())return reject();
+ const original=createStyledEditor(selection);
+ let start:number|undefined,end=0;
+ for(const {span,text} of pieces){
+  if(!selection.objectIndices.includes(span.objectIndex))return reject();
+  const owner={sourceId,pageIndex,objectIndices:selection.objectIndices,anchorIndex:span.objectIndex,paragraphText:selection.text,sourceText:text};
+  const map=validateParagraphMapping(await adapter.mapParagraphDraft(sourceId,pageIndex,[...owner.objectIndices],owner.paragraphText,owner.anchorIndex,text,"styled"),owner);
+  if(!isCurrent())return reject();
+  const from=Math.max(span.start,map.sourceStart),to=Math.min(span.end,map.sourceEnd);
+  if(from>=to||(span.start<from&&text.slice(span.start,from).trim())||(span.end>to&&text.slice(to,span.end).trim()))return reject();
+  const position=map.paragraphStart+from-map.sourceStart;
+  if(start===undefined)start=position;
+  else if(position<end||selection.text.slice(end,position).trim())return reject();
+  end=map.paragraphStart+to-map.sourceStart;
+ }
+ if(start===undefined||normalizeSearchQuery(selection.text.slice(start,end),intent.options)!==normalizeSearchQuery(intent.query,intent.options))return reject();
+ const editor=editStyledEditor(original,{type:"replace",start,end,text:intent.replacement});
+ const fitted=await fitTransferredParagraphDraft(adapter,sourceId,pageIndex,editor,{width:page.width,height:page.height,crop:page.crop,isCurrent});
+ if(!isCurrent())return reject();
+ return {anchor,draft:{kind:"styled",...fitted,font:null}};
 }

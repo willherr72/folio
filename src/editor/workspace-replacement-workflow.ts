@@ -67,6 +67,10 @@ export class WorkspaceReplacementWorkflow {
      requireValue(match.matchIndex===index&&typeof match.selected==='boolean'&&(match.overlayId===null||typeof match.overlayId==='string')&&(match.blocker===null||typeof match.blocker==='string')&&Array.isArray(match.rects)&&match.rects.length<=10_000);
      requireValue(match.selected===(chosen===null||chosen.has(JSON.stringify([page.pageId,index]))));
      for(const rect of match.rects)requireValue(rect&&[rect.x,rect.y,rect.width,rect.height].every(Number.isFinite)&&rect.width>=0&&rect.height>=0);
+     const spans=match.paragraphSpans;
+     if(spans!==undefined)requireValue(match.overlayId===null&&match.blocker!==null&&Array.isArray(spans)&&spans.length>0&&spans.length<=32
+      &&spans.every((span,i)=>span&&[span.objectIndex,span.start,span.end].every(n=>Number.isSafeInteger(n)&&n>=0)
+       &&span.start<span.end&&span.end<=16384&&(i===0||span.objectIndex>spans[i-1].objectIndex)));
      if(match.selected){selected++;if(match.blocker!==null)blocked++;}total++;requireValue(total<=10_000);
     }
    }

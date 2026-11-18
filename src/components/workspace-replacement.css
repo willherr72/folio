@@ -7,6 +7,7 @@
 .replacement-match-list { max-height: 210px; overflow: auto; border: 1px solid var(--line); border-radius: 6px; }
 .replacement-match-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; padding: 8px; border-bottom: 1px solid var(--line); }
 .replacement-match-row > label { display: flex; align-items: flex-start; gap: 8px; }
+.replacement-match-actions { display: flex; flex-wrap: wrap; gap: 8px; }
 .replacement-match-list .replacement-error { display: block; margin-top: 4px; }
 .replacement-error { color: var(--error); overflow-wrap: anywhere; }
 .replacement-preview-pair { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 12px; }

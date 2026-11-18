@@ -23,6 +23,8 @@ pub struct WorkspaceReplacementIntent {
 #[serde(rename_all="camelCase")]
 pub struct WorkspaceReplacementMatch {
     pub match_index:usize,pub overlay_id:Option<String>,pub rects:Vec<AnnotationRect>,pub selected:bool,pub blocker:Option<String>,
+    #[serde(skip_serializing_if="Vec::is_empty")]
+    pub(super) paragraph_spans:Vec<super::replacement_plan::ReplacementParagraphSpan>,
 }
 #[derive(Debug,Clone,Serialize)]
 #[serde(rename_all="camelCase")]
@@ -58,6 +60,18 @@ pub(super) enum Request {
 fn invalid()->EngineError{EngineError::InvalidRequest("Workspace replacement is invalid, stale or exceeds its limits; no partial result was returned.".into())}
 fn bounded(value:&impl Serialize,max:usize)->EngineResult<Vec<u8>>{
     let mut writer=crate::pdf_output::BoundedWriter::new(max);serde_json::to_writer(&mut writer,value).map_err(|_|invalid())?;writer.finish().map_err(|_|invalid())
+}
+fn bound_workspace_plan(plan:&mut WorkspaceReplacementPlan,include_paragraph_spans:&mut bool)->EngineResult<()> {
+    const LIMIT:usize=4*1024*1024;
+    match bounded(plan,LIMIT){
+        Err(_) if *include_paragraph_spans=>{
+            // Optional handoff data must not prevent an otherwise valid Replace plan.
+            *include_paragraph_spans=false;
+            for page in &mut plan.pages { for row in &mut page.matches { row.paragraph_spans.clear(); } }
+            bounded(plan,LIMIT).map(|_|())
+        }
+        result=>result.map(|_|()),
+    }
 }
 fn validate_intent(pages:&[PagePlan],intent:&WorkspaceReplacementIntent)->EngineResult<()> {
     if pages.is_empty()||pages.len()>10000||intent.selected.as_ref().is_some_and(|s|s.len()>10000){return Err(invalid());}
@@ -141,14 +155,14 @@ impl WorkerRuntime {
         if editable{return self.plan_text_replacement_page_raw(&page.source_id,page.page_index,&intent.query,&intent.replacement,intent.options,Some(&[]));}
         let found=self.search_page(&page.source_id,page.page_index,&intent.query,intent.options)?;if found.truncated{return Err(invalid());}
         Ok(TextReplacementPagePlan{source_id:page.source_id.clone(),source_fingerprint:binding.into(),page_index:page.page_index,width:page.width,height:page.height,query:intent.query.clone(),replacement:intent.replacement.clone(),options:intent.options,
-            matches:found.matches.into_iter().enumerate().map(|(i,rects)|TextReplacementMatch{match_index:i,character_start:0,character_end:0,rects,source_range:None,selected:false,blocker:Some(TextReplacementBlocker::Ineligible),source_reason:None}).collect(),edits:vec![],selected_count:0,blocked_count:0,batch_blocker:None,can_apply:false})
+            matches:found.matches.into_iter().enumerate().map(|(i,rects)|TextReplacementMatch{match_index:i,character_start:0,character_end:0,rects,source_range:None,selected:false,blocker:Some(TextReplacementBlocker::Ineligible),source_reason:None,paragraph_spans:vec![]}).collect(),edits:vec![],selected_count:0,blocked_count:0,batch_blocker:None,can_apply:false})
     }
     pub(super) fn plan_workspace_replacement(&mut self,pages:&[PagePlan],intent:&WorkspaceReplacementIntent,control:&crate::ReplacementPlanningControl)->EngineResult<WorkspaceReplacementPlan>{
         validate_intent(pages,intent)?;control.check()?;let binding=self.workspace_binding(pages,control)?;let raw=self.raw_workspace(pages,control)?;
         let selected=intent.selected.as_ref().map(|s|s.iter().map(|s|(s.page_id.as_str(),s.match_index)).collect::<HashSet<_>>());
         let chosen=|id:&str,index:usize|selected.as_ref().is_none_or(|s|s.contains(&(id,index)));
         let mut result=WorkspaceReplacementPlan{plan_id:Uuid::new_v4().to_string(),query:intent.query.clone(),replacement:intent.replacement.clone(),options:intent.options,pages:vec![],selected_count:0,blocked_count:0,affected_page_ids:vec![],batch_blocker:None,can_apply:false,binding,native_edits:vec![],overlay_edits:vec![]};
-        let mut total=0;let mut bytes=0usize;control.checkpoint(0,pages.len())?;
+        let mut total=0;let mut bytes=0usize;let mut include_paragraph_spans=true;control.checkpoint(0,pages.len())?;
         for (index,(page,raw_page))in pages.iter().zip(&raw).enumerate(){
             control.check()?;let editable=self.editing_document(&page.source_id).is_ok();let unit=self.source_page_unit(&page.source_id,page.page_index)?;
             let mut discovery=self.workspace_native_discovery(raw_page,intent,editable,&result.binding)?;discovery.scale(unit)?;
@@ -159,7 +173,7 @@ impl WorkerRuntime {
             if native.batch_blocker.is_some(){result.batch_blocker=Some("The selected native text exceeds a page batch limit.".into());}
             let mut rows=Vec::new();
             for native_index in visible_indices{
-                let found=&native.matches[native_index];let ordinal=rows.len();rows.push(WorkspaceReplacementMatch{match_index:ordinal,overlay_id:None,rects:found.rects.clone(),selected:chosen(&page.id,ordinal),blocker:found.blocker.map(blocker)});
+                let found=&native.matches[native_index];let ordinal=rows.len();rows.push(WorkspaceReplacementMatch{match_index:ordinal,overlay_id:None,rects:found.rects.clone(),selected:chosen(&page.id,ordinal),blocker:found.blocker.map(blocker),paragraph_spans:if include_paragraph_spans{found.paragraph_spans.clone()}else{vec![]}});
             }
             let native_changed=!native.edits.is_empty();
             result.native_edits.extend(native.edits.into_iter().map(|edit|WorkspaceTextBatchEdit{page_id:page.id.clone(),edit}));
@@ -169,7 +183,7 @@ impl WorkerRuntime {
             if rows.len()>1000{return Err(invalid());}total+=rows.len();if total>10000{return Err(invalid());}
             result.selected_count+=rows.iter().filter(|m|m.selected).count();result.blocked_count+=rows.iter().filter(|m|m.selected&&m.blocker.is_some()).count();
             if !rows.is_empty(){result.pages.push(WorkspaceReplacementPage{page_id:page.id.clone(),matches:rows});}
-            bounded(&result,4*1024*1024)?;control.checkpoint(index+1,pages.len())?;
+            bound_workspace_plan(&mut result,&mut include_paragraph_spans)?;control.checkpoint(index+1,pages.len())?;
         }
         for edit in &result.native_edits{bytes=bytes.checked_add(edit.edit.expected_text.len()+edit.edit.replacement.len()).ok_or_else(invalid)?;}
         for edit in &result.overlay_edits{bytes=bytes.checked_add(edit.expected_text.len()+edit.text.as_ref().map_or(0,String::len)).ok_or_else(invalid)?;}
@@ -177,7 +191,7 @@ impl WorkerRuntime {
         if result.blocked_count>0{result.batch_blocker=Some("Some selected matches cannot be replaced. Review their reasons or choose an explicit subset.".into());}
         if result.native_edits.len()+result.overlay_edits.len()>64||result.affected_page_ids.len()>32||bytes>512*1024{result.batch_blocker=Some("Replace is limited to 64 changed text objects, 32 changed pages and 512 KiB of batch text.".into());}
         if result.batch_blocker.is_some(){result.native_edits.clear();result.overlay_edits.clear();result.affected_page_ids.clear();}
-        result.can_apply=!result.native_edits.is_empty()||!result.overlay_edits.is_empty();bounded(&result,4*1024*1024)?;control.check()?;Ok(result)
+        result.can_apply=!result.native_edits.is_empty()||!result.overlay_edits.is_empty();bound_workspace_plan(&mut result,&mut include_paragraph_spans)?;control.check()?;Ok(result)
     }
     pub(super) fn preview_workspace_replacement(&mut self,pages:&[PagePlan],plan:&WorkspaceReplacementPlan,control:&crate::ReplacementPlanningControl)->EngineResult<WorkspaceReplacementResult>{
         control.check()?;if !plan.can_apply||plan.batch_blocker.is_some()||self.workspace_binding(pages,control)?!=plan.binding{return Err(invalid());}

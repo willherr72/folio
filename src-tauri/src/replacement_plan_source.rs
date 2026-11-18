@@ -121,8 +121,14 @@ impl WorkerRuntime {
         let matches=planned.matches.into_iter().enumerate().map(|(index,found)|{
             let rects=crate::engine::page_search::merge_rects(&canonical.characters[found.characters.clone()],matches!(canonical.intrinsic_rotation,90|270));
             let source_reason=if found.blocker==Some(Blocker::Ineligible){found.source.as_ref().and_then(|range|bindings[range.run_index].reason.clone())}else{None};
+            let ranges=if found.blocker==Some(Blocker::NeedsParagraphLayout){found.source.as_slice()}else{&found.paragraph_ranges};
+            let paragraph_spans=ranges.iter().map(|range|{
+                let run=&runs[range.run_index];
+                if run.object_path.len()!=1{return None;}
+                Some(ReplacementParagraphSpan{object_index:run.object_path[0],start:run.text.get(..range.start)?.encode_utf16().count(),end:run.text.get(..range.end)?.encode_utf16().count()})
+            }).collect::<Option<Vec<_>>>().unwrap_or_default();
             TextReplacementMatch{match_index:index,character_start:found.characters.start,character_end:found.characters.end,rects,
-                source_range:found.source.map(|range|TextReplacementSourceRange{object_path:bindings[range.run_index].run.object_path.clone(),start:range.start,end:range.end}),selected:found.selected,blocker:found.blocker,source_reason}
+                source_range:found.source.map(|range|TextReplacementSourceRange{object_path:bindings[range.run_index].run.object_path.clone(),start:range.start,end:range.end}),selected:found.selected,blocker:found.blocker,source_reason,paragraph_spans}
         }).collect();
         let edits=planned.edits.into_iter().map(|edit|TextBatchEdit{page_index,object_path:edit.object_path,expected_text:bindings[edit.run_index].expected.clone(),replacement:edit.replacement,font_id:None}).collect();
         let mut result=TextReplacementPagePlan{source_id:source.into(),source_fingerprint:fingerprint,page_index,width:size.width,height:size.height,query:query.into(),replacement:replacement.into(),options,

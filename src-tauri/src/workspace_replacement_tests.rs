@@ -34,6 +34,21 @@ fn workspace_replacement_blocks_all_selected_failures_and_allows_explicit_subset
     chosen.selected=Some(vec![WorkspaceReplacementSelection{page_id:"foreign".into(),match_index:0}]);assert!(plan(&mut rt,&pages,&chosen).is_err());
 }
 #[test]
+fn workspace_replacement_keeps_the_plan_when_optional_handoff_data_exceeds_its_limit(){
+    let mut rt=runtime();let info=source(&mut rt,1.);
+    let mut p=plan(&mut rt,&[page(&info.id,"one",1.)],&intent("Alpha","New")).unwrap();
+    let original_size=serde_json::to_vec(&p).unwrap().len();
+    let row=&mut p.pages[0].matches[0];
+    row.blocker=Some("x".repeat(4*1024*1024-original_size-12));
+    assert!(bounded(&p,4*1024*1024).is_ok());
+    p.pages[0].matches[0].paragraph_spans.push(super::super::replacement_plan::ReplacementParagraphSpan{object_index:0,start:0,end:5});
+    assert!(bounded(&p,4*1024*1024).is_err());
+    let mut include=true;
+    bound_workspace_plan(&mut p,&mut include).unwrap();
+    assert!(!include&&p.pages[0].matches[0].paragraph_spans.is_empty());
+    assert!(p.pages[0].matches[0].blocker.is_some());
+}
+#[test]
 fn workspace_replacement_overlay_unicode_literal_multiline_and_page_qualified_ids(){
     let mut rt=runtime();let info=source(&mut rt,1.);let mut pages=vec![page(&info.id,"one",1.),page(&info.id,"two",1.)];
     for p in &mut pages{p.overlays.push(added("Before CAFÉ\nAfter"));}

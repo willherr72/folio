@@ -3,6 +3,7 @@ import {TextRemovalDialog} from './components/TextRemovalDialog';
 import {WorkspaceReplacementDialog} from './components/WorkspaceReplacementDialog';
 import {captureWorkspaceReplacement,commitWorkspaceReplacement,type WorkspaceReplacementRequest} from './editor/workspace-replacement';
 import {supportsWorkspaceReplacement} from './editor/workspace-replacement-workflow';
+import type {WorkspaceReplacementIntent} from './editor/workspace-replacement-transport';
 import type {PageSearchOptions} from './editor/types';
 import {captureTextRemoval,commitTextRemoval,supportsTextRemoval,supportsContentRemoval,type RemovalRequest} from './editor/text-removal-workflow';
 import type {CanvasParagraphView} from "./editor/paragraph-canvas";
@@ -11,7 +12,7 @@ import {ImageReplacementDialog} from "./components/ImageReplacementDialog";
 import type {ExistingImage} from "./editor/types";
 import {paragraphEditorKind,supportsOccurrenceParagraph,type ParagraphOccurrence} from "./editor/paragraph-transaction";
 import {prepareFormParagraph,supportsFormParagraph} from "./editor/form-paragraph";
-import {prepareParagraphDraft,type ExistingTextDraft,type GroupedParagraphSource,type PreparedParagraphDraft} from "./editor/paragraph-draft";
+import {prepareParagraphDraft,prepareReplacementParagraph,type ExistingTextDraft,type GroupedParagraphSource,type PreparedParagraphDraft} from "./editor/paragraph-draft";
 import {NativeCommentDialog} from "./components/NativeCommentDialog";
 import {useNativeComments,commitNativeCommentReplacement} from "./editor/native-comments";
 import type {NativeComment,NativeCommentChanges} from "./editor/types";
@@ -400,6 +401,10 @@ export function App({ initialDemo = new URLSearchParams(location.search).get("de
   const replacementIsCurrent=(request:WorkspaceReplacementRequest)=>{
     const value=workspaceCurrent.current,tab=value.tabs.find(tab=>tab.id===request.tabId);
     return mounted.current&&value.activeId===request.tabId&&tab?.adapter===request.adapter&&tab.history===request.history;
+  };
+  const rememberReplacement=(tabId:string,draft:Pick<WorkspaceReplacementIntent,'query'|'replacement'|'options'>)=>{
+    replacementResume.current={tabId,...draft};
+    updateSearch({open:false,query:draft.query,index:0,...draft.options});
   };
   const moveSearch=useCallback((direction:number)=>{if(search.matches.length&&(!search.searching||searchState.index<search.matches.length))updateSearch({index:(Math.min(searchState.index,search.matches.length-1)+direction+search.matches.length)%search.matches.length});},[search.matches.length,search.searching,searchState.index,updateSearch]);
   const openPrint=useCallback(()=>{
@@ -1316,12 +1321,22 @@ export function App({ initialDemo = new URLSearchParams(location.search).get("de
     borrowedIds={()=>workspaceCurrent.current.tabs.flatMap(tab=>tab.sourceIds)} onCancel={()=>setReplacementRequest(null)} onLocate={(pageId,rect,draft)=>{
       const {request}=replacementRequest;
       if(operation.current||!replacementIsCurrent(request)||!request.document.pages.some(page=>page.id===pageId))return false;
-      replacementResume.current={tabId:request.tabId,...draft};
-      updateSearch({open:false,query:draft.query,index:0,...draft.options});
+      rememberReplacement(request.tabId,draft);
       navigateReading(pageId,rect);
       setReplacementRequest(null);
       return true;
-    }} onApply={result=>{
+    }} onEditParagraph={supportsOccurrenceParagraph(replacementRequest.request.adapter,"styled")&&replacementRequest.request.adapter.mapParagraphDraft?async(pageId,spans,draft,isCurrent)=>{
+      const {request}=replacementRequest,document=request.history.present;
+      const page=document.pages.find(value=>value.id===pageId);
+      if(!page||!pageAllows(page,"editContent")||operation.current||!isCurrent())return false;
+      const {anchor,draft:initialDraft}=await prepareReplacementParagraph(request.adapter,page,spans,draft,isCurrent);
+      if(!isCurrent()||operation.current)return false;
+      rememberReplacement(request.tabId,draft);
+      navigateReading(pageId,anchor.bounds);
+      setTextParagraph({tabId:request.tabId,document,page,run:anchor,adapter:request.adapter,initialDraft});
+      setReplacementRequest(null);
+      return true;
+    }:undefined} onApply={result=>{
       const value=workspaceCurrent.current,request=replacementRequest.request,session=value.tabs.find(tab=>tab.id===request.tabId);
       if(!mounted.current||operation.current||value.activeId!==request.tabId||!session)return false;
       const next=commitWorkspaceReplacement(session,request,result,value.tabs.flatMap(tab=>tab.sourceIds));

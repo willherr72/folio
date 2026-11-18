@@ -17,7 +17,7 @@ pub(super) struct OwnedCharacter {pub text:String,pub source:Option<SourceRange>
 pub enum TextReplacementBlocker {Unmapped,CrossObject,Ineligible,InvalidMapping,OverlappingSource,NeedsRemoval,NeedsParagraphLayout,ReplacementTooLong,TooManyEdits,BatchBytes}
 use TextReplacementBlocker as Blocker;
 #[derive(Debug,PartialEq,Eq)]
-pub(super) struct PlanMatch {pub characters:Range<usize>,pub source:Option<SourceRange>,pub selected:bool,pub blocker:Option<Blocker>}
+pub(super) struct PlanMatch {pub characters:Range<usize>,pub source:Option<SourceRange>,pub paragraph_ranges:Vec<SourceRange>,pub selected:bool,pub blocker:Option<Blocker>}
 #[derive(Debug,PartialEq,Eq)]
 pub(super) struct PlannedRunEdit {pub run_index:usize,pub object_path:Vec<usize>,pub source_text:String,pub replacement:String}
 #[derive(Debug,PartialEq,Eq)]
@@ -31,6 +31,12 @@ pub struct TextReplacementSourceRange {pub object_path:Vec<usize>,pub start:usiz
 pub struct TextReplacementMatch {
     pub match_index:usize,pub character_start:usize,pub character_end:usize,pub rects:Vec<AnnotationRect>,
     pub source_range:Option<TextReplacementSourceRange>,pub selected:bool,pub blocker:Option<TextReplacementBlocker>,pub source_reason:Option<String>,
+    #[serde(skip)]pub(super) paragraph_spans:Vec<ReplacementParagraphSpan>,
+}
+#[derive(Debug,Clone,Serialize)]
+#[serde(rename_all="camelCase")]
+pub(super) struct ReplacementParagraphSpan {
+    pub object_index:usize,pub start:usize,pub end:usize,
 }
 #[derive(Debug,Serialize,Deserialize)]
 #[serde(rename_all="camelCase",deny_unknown_fields)]
@@ -125,12 +131,40 @@ fn ownership_overlap(characters:&[OwnedCharacter],runs:&[PlanningRun])->Vec<bool
     overlaps
 }
 
+fn paragraph_ranges(entries:&[OwnedCharacter],runs:&[PlanningRun])->Option<Vec<SourceRange>> {
+    if entries.first()?.source.is_none()||entries.last()?.source.is_none(){return None;}
+    let mut parts:Vec<SourceRange>=Vec::new();let mut separator=false;
+    for entry in entries {
+        let Some(source)=&entry.source else{
+            if entry.text.is_empty()||!entry.text.chars().all(whitespace){return None;}
+            separator=true;continue;
+        };
+        let run=runs.get(source.run_index)?;
+        if run.object_path.len()!=1{return None;}
+        if let Some(prior)=parts.last_mut(){
+            if prior.run_index==source.run_index{
+                if separator||prior.end!=source.start{return None;}
+                prior.end=source.end;continue;
+            }
+            if runs[prior.run_index].object_path>=run.object_path{return None;}
+        }
+        if parts.len()==32{return None;}
+        parts.push(source.clone());separator=false;
+    }
+    Some(parts)
+}
+
 fn map_match(range:Range<usize>,characters:&[OwnedCharacter],runs:&[PlanningRun],overlaps:&[bool],selected:bool)->PlanMatch {
-    let entries=&characters[range.clone()];let mut source=None;let mut blocker=None;
+    let entries=&characters[range.clone()];let mut source=None;let mut blocker=None;let mut paragraph_ranges_for_match=Vec::new();
     if entries.iter().any(|entry|entry.source.is_some()&&!valid_source(entry,runs)){blocker=Some(Blocker::InvalidMapping);}
     else {
         let owners=entries.iter().filter_map(|entry|entry.source.as_ref().map(|s|s.run_index)).collect::<HashSet<_>>();
-        if owners.len()>1 {blocker=Some(Blocker::CrossObject);}
+        if owners.len()>1 {
+            blocker=Some(Blocker::CrossObject);
+            if !overlaps[range.clone()].iter().any(|v|*v){
+                paragraph_ranges_for_match=paragraph_ranges(entries,runs).unwrap_or_default();
+            }
+        }
         else if owners.is_empty()||entries.iter().any(|entry|entry.source.is_none()){blocker=Some(Blocker::Unmapped);}
         else if overlaps[range.clone()].iter().any(|v|*v){blocker=Some(Blocker::OverlappingSource);}
         else {
@@ -142,7 +176,7 @@ fn map_match(range:Range<usize>,characters:&[OwnedCharacter],runs:&[PlanningRun]
             }
         }
     }
-    PlanMatch{characters:range,source,selected,blocker}
+    PlanMatch{characters:range,source,paragraph_ranges:paragraph_ranges_for_match,selected,blocker}
 }
 
 pub(super) fn plan_page(characters:&[OwnedCharacter],runs:&[PlanningRun],query:&str,replacement:&str,options:PageSearchOptions,selected:Option<&[usize]>)->EngineResult<PagePlan>{
@@ -213,6 +247,26 @@ mod tests {
         assert_eq!(found.matches.len(),1);assert_eq!(found.edits[0].run_index,1);assert_eq!(found.edits[0].replacement,"s dog");
         let cross=plan(&["red ","fox"],"red fox","animal");
         assert_eq!(cross.matches.len(),1);assert_eq!(cross.matches[0].blocker,Some(Blocker::CrossObject));assert!(!cross.can_apply);assert!(cross.edits.is_empty());
+        assert_eq!(cross.matches[0].paragraph_ranges,vec![SourceRange{run_index:0,start:0,end:4},SourceRange{run_index:1,start:0,end:3}]);
+    }
+    #[test]
+    fn paragraph_handoff_requires_ordered_root_glyph_ownership() {
+        let (mut text,mut runs)=data(&["red","fox"]);
+        text.insert(3,OwnedCharacter{text:" ".into(),source:None});
+        let check=|characters:&[OwnedCharacter],runs:&[PlanningRun],query:&str|plan_page(characters,runs,query,"animal",PageSearchOptions::default(),None).unwrap();
+        let verified=check(&text,&runs,"red fox");
+        assert_eq!(verified.matches[0].paragraph_ranges.len(),2);
+        text[3].text="-".into();
+        assert!(check(&text,&runs,"red-fox").matches[0].paragraph_ranges.is_empty());
+        text[3].text=" ".into();
+        runs[1].object_path=vec![1,0];
+        assert!(check(&text,&runs,"red fox").matches[0].paragraph_ranges.is_empty());
+        runs[1].object_path=vec![1];
+        runs.swap(0,1);
+        for glyph in &mut text {if let Some(source)=&mut glyph.source{source.run_index=1-source.run_index;}}
+        assert_eq!(check(&text,&runs,"red fox").matches[0].paragraph_ranges.len(),2);
+        runs[0].object_path=vec![0];runs[1].object_path=vec![1];
+        assert!(check(&text,&runs,"red fox").matches[0].paragraph_ranges.is_empty());
     }
     #[test]
     fn page_replacement_planning_retains_utf8_and_complete_casefold_expansions(){
@@ -286,7 +340,7 @@ mod tests {
         let model=plan_page(&c,&r,"Σ","xx",PageSearchOptions::default(),None).unwrap();assert_eq!(model.edits.len(),64);assert!(model.batch_blocker.is_none());
         for extra in [false,true]{
             let mut plan=TextReplacementPagePlan{source_id:"source".into(),source_fingerprint:"0".repeat(64),page_index:0,width:400.,height:500.,query:"Σ".into(),replacement:"xx".into(),options:Default::default(),
-                matches:model.matches.iter().enumerate().map(|(i,m)|TextReplacementMatch{match_index:i,character_start:m.characters.start,character_end:m.characters.end,rects:vec![],source_range:None,selected:true,blocker:None,source_reason:None}).collect(),
+                matches:model.matches.iter().enumerate().map(|(i,m)|TextReplacementMatch{match_index:i,character_start:m.characters.start,character_end:m.characters.end,rects:vec![],source_range:None,selected:true,blocker:None,source_reason:None,paragraph_spans:vec![]}).collect(),
                 edits:model.edits.iter().map(|edit|TextBatchEdit{page_index:0,object_path:edit.object_path.clone(),expected_text:format!("{}{}",edit.source_text,if extra{" "}else{""}),replacement:edit.replacement.clone(),font_id:None}).collect(),selected_count:64,blocked_count:0,batch_blocker:None,can_apply:true};
             plan.enforce_batch_budget();assert_eq!(plan.matches.len(),64);
             if extra{assert_eq!(plan.batch_blocker,Some(Blocker::BatchBytes));assert!(plan.edits.is_empty());assert!(!plan.can_apply);}
