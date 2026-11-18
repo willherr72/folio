@@ -18,14 +18,20 @@ export function PrintDialog({pages,currentPageId,active=true,onClose,onPrint}:{p
  const [scale,setScale]=useState<PrintOptions["scale"]>("fit"),[orientation,setOrientation]=useState<PrintOptions["orientation"]>("portrait");
  let selected:PagePlan[]=[];let error:string|null=null;
  try{selected=selectPrintPages(pages,mode,currentPageId,range,{subset,reverse});}catch(value){error=String(value instanceof Error?value.message:value);}
- const selectedPages=new Set(selected);
+ const pageNumbers=new Map(selected.map(page=>[page,0]));
  const denied:number[]=[],limited:number[]=[];
  pages.forEach((page,index)=>{
-  if(!selectedPages.has(page))return;
+  if(!pageNumbers.has(page))return;
+  pageNumbers.set(page,index+1);
   if(!pageAllows(page,"print"))denied.push(index+1);
   else if(!pageAllows(page,"printHighQuality"))limited.push(index+1);
  });
  if(!error&&denied.length)error=`${describePages(denied)} ${denied.length===1?"does":"do"} not allow printing. Choose permitted pages or unlock the document with its owner password.`;
+ let order="";
+ if(!error&&(mode==="range"||subset!=="all"||reverse)){
+  const numbers=(items:PagePlan[])=>items.map(page=>pageNumbers.get(page)).join(", ");
+  order=selected.length<=8?numbers(selected):`${numbers(selected.slice(0,6))}, …, ${numbers(selected.slice(-2))}`;
+ }
  return <Modal active={active} className="release-dialog" title="Print document" description="Print your current edits. Choose a printer and paper in the Windows dialog next." onClose={onClose}>
  <div className="release-form">
  <label>Pages<select value={mode} onChange={event=>setMode(event.target.value as typeof mode)}><option value="all">All pages ({pages.length})</option><option value="current">Current page</option><option value="range">Page range</option></select></label>
@@ -37,7 +43,7 @@ export function PrintDialog({pages,currentPageId,active=true,onClose,onPrint}:{p
  {scale==="actual"&&<p>Folio will ask before printing if a selected page extends outside the printer’s printable area.</p>}
  {error&&<p className="error-note" role="alert">{error}</p>}
  {!error&&limited.length>0&&<p>{describePages(limited)} will print at up to 150 DPI.</p>}
- <p>{selected.length} page{selected.length===1?"":"s"} selected. Printer properties can override orientation.</p>
+ <p><span role="status">{selected.length} page{selected.length===1?"":"s"} selected.{order&&` Print order: ${order}.`}</span> Printer properties can override orientation.</p>
  </div>
  <div className="dialog-actions"><button className="button" onClick={onClose}>Cancel</button><button className="button primary" disabled={!!error} onClick={()=>onPrint(selected,{scale,orientation})}>Choose printer…</button></div>
  </Modal>;
