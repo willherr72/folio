@@ -8,7 +8,7 @@ import {PAGE_RANGE_EXAMPLE,selectPages} from '../editor/page-selection';
 import {searchNavigationRect,type SearchRect} from '../editor/search';
 import './workspace-replacement.css';
 
-interface Props {request:WorkspaceReplacementRequest;query:string;initialReplacement?:string;initialSelection?:WorkspaceReplacementIntent['selected'];currentPageId?:string;initialScopePageId?:string;initialPageRange?:string;recheckOnOpen?:boolean;options:WorkspaceReplacementIntent['options'];isCurrent():boolean;borrowedIds():Iterable<string>;onApply(result:WorkspaceReplacementResult):boolean;onCancel():void;onLocate?(pageId:string,rect:SearchRect,draft:WorkspaceReplacementDraft):boolean;onEditParagraph?(pageId:string,matches:readonly (readonly ReplacementParagraphSpan[])[],draft:WorkspaceReplacementDraft,isCurrent:()=>boolean):Promise<boolean>}
+interface Props {request:WorkspaceReplacementRequest;query:string;initialReplacement?:string;initialSelection?:WorkspaceReplacementIntent['selected'];currentPageId?:string;initialScopePageId?:string;initialPageRange?:string;recheckOnOpen?:boolean;options:WorkspaceReplacementIntent['options'];isCurrent():boolean;borrowedIds():Iterable<string>;onApply(result:WorkspaceReplacementResult,draft:WorkspaceReplacementDraft):boolean;onCancel(draft?:WorkspaceReplacementDraft):void;onLocate?(pageId:string,rect:SearchRect,draft:WorkspaceReplacementDraft):boolean;onEditParagraph?(pageId:string,matches:readonly (readonly ReplacementParagraphSpan[])[],draft:WorkspaceReplacementDraft,isCurrent:()=>boolean):Promise<boolean>}
 const message=(error:unknown)=>error instanceof Error?error.message:String(error);
 const revoke=(url:string)=>{if(url.startsWith('blob:'))URL.revokeObjectURL(url);};
 export function WorkspaceReplacementDialog(props:Props){
@@ -47,7 +47,7 @@ export function WorkspaceReplacementDialog(props:Props){
   return()=>{flow.current=null;version.current++;value.dispose();};
  },[props.request]);
  useEffect(()=>{if(!props.isCurrent()){flow.current?.dispose();props.onCancel();}},[props.isCurrent,props.onCancel]);
- const cancel=()=>{version.current++;flow.current?.dispose();props.onCancel();};
+ const cancel=()=>{version.current++;flow.current?.dispose();props.onCancel({...intent,pageRange});};
  const stopCheck=()=>{
   version.current++;
   flow.current?.invalidate();
@@ -100,7 +100,7 @@ export function WorkspaceReplacementDialog(props:Props){
  const imagesReady=!!preview&&!expired&&raster.key===rasterKey&&raster.beforeLoaded&&raster.afterLoaded&&!raster.error;
  async function apply(){
   const value=flow.current;if(!value||!preview||!imagesReady||busy)return;const current=++version.current;setBusy('Applying replacements…');setError(null);
-  try{await value.apply(preview,result=>latest.current.onApply(result));}
+  try{await value.apply(preview,result=>latest.current.onApply(result,{...intent,pageRange}));}
   catch(cause){if(flow.current===value&&version.current===current){setError(message(cause));setReady(!value.disposed);setPreview(null);}}
   finally{if(flow.current===value)setBusy(null);}
  }

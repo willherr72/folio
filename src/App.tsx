@@ -232,7 +232,7 @@ export function App({ initialDemo = new URLSearchParams(location.search).get("de
   const [pageReplacement,setPageReplacement]=useState<(NonNullable<typeof formFill>&{sourceIds:string[]})|null>(null);
   const [textRemoval,setTextRemoval]=useState<RemovalRequest|null>(null);
   const [replacementRequest,setReplacementRequest]=useState<{request:WorkspaceReplacementRequest;query:string;initialReplacement?:string;initialSelection?:WorkspaceReplacementIntent['selected'];currentPageId?:string;initialScopePageId?:string;initialPageRange?:string;options:PageSearchOptions;recheckOnOpen?:boolean}|null>(null);
-  const replacementResume=useRef<(WorkspaceReplacementDraft&{tabId:string;pages:readonly PagePlan[]})|null>(null);
+  const replacementDrafts=useRef(new Map<string,WorkspaceReplacementDraft&{pages:readonly PagePlan[]}>());
   const [imageReplacement,setImageReplacement]=useState<(NonNullable<typeof pageReplacement>&{image:ExistingImage})|null>(null);
   const [textExport,setTextExport]=useState<{pages:PagePlan[];currentPageId:string|null}|null>(null);
   const [pdfSave,setPdfSave]=useState<PdfSaveView|null>(null);
@@ -390,15 +390,15 @@ export function App({ initialDemo = new URLSearchParams(location.search).get("de
   const showWorkspaceReplacement=useCallback((tab:DocumentSession,query:string,options:PageSearchOptions,currentPageId?:string,recheckOnOpen=false)=>{
     try{
       const request=captureWorkspaceReplacement(tab,workspaceCurrent.current.tabs.flatMap(tab=>tab.sourceIds));
-      const previous=replacementResume.current;
-      const resume=previous?.tabId===tab.id&&previous.query===query&&previous.options.matchCase===options.matchCase&&previous.options.wholeWords===options.wholeWords?previous:null;
+      const previous=replacementDrafts.current.get(tab.id);
+      const resume=previous?.query===query&&previous.options.matchCase===options.matchCase&&previous.options.wholeWords===options.wholeWords?previous:null;
       // Reading navigation changes the current page but keeps the page plans.
       const initialScopePageId=resume?.scopePageId===currentPageId?resume?.scopePageId:undefined;
       const samePages=resume?.pages===tab.history.present.pages;
       const initialPageRange=samePages?resume?.pageRange:undefined;
       const sameScope=resume?.scopePageId===initialScopePageId&&resume?.pageRange===initialPageRange;
       const initialSelection=samePages&&sameScope?resume?.selected:undefined;
-      if(previous?.tabId===tab.id)replacementResume.current=null;
+      replacementDrafts.current.delete(tab.id);
       setReplacementRequest({request,query,initialReplacement:resume?.replacement,initialSelection,options,currentPageId,initialScopePageId,initialPageRange,recheckOnOpen:recheckOnOpen&&sameScope});setTool('select');setPendingSignature(null);
     }catch(error){setNotice(error instanceof Error?error.message:String(error));}
   },[]);
@@ -412,15 +412,18 @@ export function App({ initialDemo = new URLSearchParams(location.search).get("de
     const value=workspaceCurrent.current,tab=value.tabs.find(tab=>tab.id===request.tabId);
     return mounted.current&&value.activeId===request.tabId&&tab?.adapter===request.adapter&&tab.history===request.history;
   };
-  const rememberReplacement=(request:WorkspaceReplacementRequest,draft:WorkspaceReplacementDraft)=>{
-    replacementResume.current={tabId:request.tabId,pages:request.history.present.pages,...draft};
-    updateSearch({open:false,query:draft.query,index:0,...draft.options});
+  const rememberReplacement=(tabId:string,pages:readonly PagePlan[],draft:WorkspaceReplacementDraft,closeFind:boolean)=>{
+    replacementDrafts.current.set(tabId,{...draft,pages});
+    if(closeFind||draft.query!==searchState.query||draft.options.matchCase!==searchState.matchCase||draft.options.wholeWords!==searchState.wholeWords){
+      updateSearch({...(closeFind?{open:false}:{}),query:draft.query,index:0,...draft.options});
+    }
   };
   const backToReplacement=()=>{
-    const value=workspaceCurrent.current,resume=replacementResume.current;
+    const value=workspaceCurrent.current;
     const tab=value.tabs.find(tab=>tab.id===value.activeId);
+    const resume=tab&&replacementDrafts.current.get(tab.id);
     setTextParagraph(null);
-    if(tab&&resume?.tabId===tab.id&&textParagraph?.tabId===tab.id){
+    if(tab&&resume&&textParagraph?.tabId===tab.id){
       showWorkspaceReplacement(tab,resume.query,resume.options,tab.history.present.selectedPageId??undefined,resume.pages===tab.history.present.pages);
     }
   };
@@ -442,7 +445,7 @@ export function App({ initialDemo = new URLSearchParams(location.search).get("de
     finally{operation.current=false;setBusy(null);}
   };
   const releaseSession = useCallback(async (tab: DocumentSession) => {
-    if(replacementResume.current?.tabId===tab.id)replacementResume.current=null;
+    replacementDrafts.current.delete(tab.id);
     await drainImageAcquisitions();
     clearRenderCache(tab.sourceIds);
     await Promise.allSettled(tab.sourceIds.map(sourceId => tab.adapter.closeDocument(sourceId)));
@@ -1336,10 +1339,14 @@ export function App({ initialDemo = new URLSearchParams(location.search).get("de
       workspaceCurrent.current=updated;setWorkspace(updated);setTextRemoval(null);setTool('select');setNotice(`${textRemoval.mode==='content'?'Content':'Text'} removed. Use Undo to restore it, or save a copy.`);return true;
     }}/>} 
     {replacementRequest&&<WorkspaceReplacementDialog {...replacementRequest} isCurrent={()=>replacementIsCurrent(replacementRequest.request)}
-    borrowedIds={()=>workspaceCurrent.current.tabs.flatMap(tab=>tab.sourceIds)} onCancel={()=>setReplacementRequest(null)} onLocate={(pageId,rect,draft)=>{
+    borrowedIds={()=>workspaceCurrent.current.tabs.flatMap(tab=>tab.sourceIds)} onCancel={draft=>{
+      const {request}=replacementRequest;
+      if(draft&&replacementIsCurrent(request))rememberReplacement(request.tabId,request.history.present.pages,draft,false);
+      setReplacementRequest(null);
+    }} onLocate={(pageId,rect,draft)=>{
       const {request}=replacementRequest;
       if(operation.current||!replacementIsCurrent(request)||!request.document.pages.some(page=>page.id===pageId))return false;
-      rememberReplacement(request,draft);
+      rememberReplacement(request.tabId,request.history.present.pages,draft,true);
       navigateReading(pageId,rect);
       setReplacementRequest(null);
       return true;
@@ -1349,15 +1356,16 @@ export function App({ initialDemo = new URLSearchParams(location.search).get("de
       if(!page||!pageAllows(page,"editContent")||operation.current||!isCurrent())return false;
       const {anchor,draft:initialDraft}=await prepareReplacementParagraph(request.adapter,page,matches,draft,isCurrent);
       if(!isCurrent()||operation.current)return false;
-      rememberReplacement(request,draft);
+      rememberReplacement(request.tabId,document.pages,draft,true);
       navigateReading(pageId,anchor.bounds);
       setTextParagraph({tabId:request.tabId,document,page,run:anchor,adapter:request.adapter,initialDraft,fromReplacement:true});
       setReplacementRequest(null);
       return true;
-    }:undefined} onApply={result=>{
+    }:undefined} onApply={(result,draft)=>{
       const value=workspaceCurrent.current,request=replacementRequest.request,session=value.tabs.find(tab=>tab.id===request.tabId);
       if(!mounted.current||operation.current||value.activeId!==request.tabId||!session)return false;
       const next=commitWorkspaceReplacement(session,request,result,value.tabs.flatMap(tab=>tab.sourceIds));
+      rememberReplacement(request.tabId,next.history.present.pages,{...draft,selected:null},false);
       const updated=updateSession(value,request.tabId,()=>next);workspaceCurrent.current=updated;setWorkspace(updated);setReplacementRequest(null);setTool('select');setNotice('Replacements applied. Use Undo to restore the previous text.');return true;
     }}/>}
     {pdfSave&&<PdfSaveProgressDialog view={pdfSave} onCancel={()=>void cancelPdfSave()}/>}
