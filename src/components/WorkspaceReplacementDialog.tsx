@@ -12,10 +12,14 @@ import './workspace-replacement.css';
 interface Props {request:WorkspaceReplacementRequest;query:string;initialReplacement?:string;initialSelection?:WorkspaceReplacementIntent['selected'];currentPageId?:string;initialScopePageId?:string;initialPageRange?:string;recheckOnOpen?:boolean;options:WorkspaceReplacementIntent['options'];isCurrent():boolean;borrowedIds():Iterable<string>;onApply(result:WorkspaceReplacementResult,draft:WorkspaceReplacementDraft):boolean;onCancel(draft?:WorkspaceReplacementDraft):void;onLocate?(pageId:string,rect:SearchRect,draft:WorkspaceReplacementDraft):boolean;onEditParagraph?(pageId:string,matches:readonly (readonly ReplacementParagraphSpan[])[],draft:WorkspaceReplacementDraft,isCurrent:()=>boolean,scope?:'anchor-paragraph'):Promise<boolean>}
 const message=(error:unknown)=>error instanceof Error?error.message:String(error);
 const revoke=(url:string)=>{if(url.startsWith('blob:'))URL.revokeObjectURL(url);};
+const MATCHES_PER_PAGE=100;
+type MatchFilter='all'|'checked'|'blocked';
 export function WorkspaceReplacementDialog(props:Props){
  const latest=useRef(props);latest.current=props;const input=useRef<HTMLInputElement>(null);
  const checkButton=useRef<HTMLButtonElement>(null);
  const matchResults=useRef<HTMLElement>(null);
+ const matchList=useRef<HTMLDivElement>(null);
+ const matchFilterPicker=useRef<HTMLSelectElement>(null);
  const previewPicker=useRef<HTMLSelectElement>(null);
  const flow=useRef<WorkspaceReplacementWorkflow|null>(null),version=useRef(0);
  const [intent,setIntent]=useState<WorkspaceReplacementIntent>({query:props.query,replacement:props.initialReplacement??'',options:{...props.options},selected:props.initialSelection??null,scopePageId:props.initialScopePageId});
@@ -29,6 +33,7 @@ export function WorkspaceReplacementDialog(props:Props){
  const [markMatches,setMarkMatches]=useState(true);
  const [expired,setExpired]=useState(false);
  const [matchPage,setMatchPage]=useState(0),[recheckReason,setRecheckReason]=useState<'selection'|'replacement'|'preview-stopped'|null>(null);
+ const [matchFilter,setMatchFilter]=useState<MatchFilter>('all');
  const pageNumbers=useMemo(()=>new Map(props.request.document.pages.map((page,index)=>[page.id,index+1])),[props.request]);
  const currentPageNumber=props.currentPageId? pageNumbers.get(props.currentPageId):undefined;
  const range=useMemo(()=>{
@@ -75,9 +80,12 @@ export function WorkspaceReplacementDialog(props:Props){
  };
  const edit=(change:Partial<WorkspaceReplacementIntent>,resetSelection=true)=>{
   version.current++;flow.current?.invalidate();setPreview(null);setError(null);setProgress(null);setPreviewFailed(false);
-  if(!resetSelection&&plan)setRecheckReason('replacement');
+  if(!resetSelection&&plan){
+   setRecheckReason('replacement');
+   if(matchFilter==='blocked'){setMatchFilter('all');setMatchPage(0);}
+  }
   else{
-   setPlan(null);setMatchPage(0);setPageId('');setRecheckReason(null);
+   setPlan(null);setMatchPage(0);setMatchFilter('all');setPageId('');setRecheckReason(null);
   }
   setIntent(value=>({...value,...change,...(resetSelection?{selected:null}:{})}));
  };
@@ -186,6 +194,14 @@ export function WorkspaceReplacementDialog(props:Props){
  const total=plan?.pages.reduce((n,p)=>n+p.matches.length,0)??0;
  const listed=plan?.pages.flatMap(page=>page.matches.map(match=>({pageId:page.pageId,match})))??[];
  const checked=listed.filter(row=>row.match.selected);
+ const filtered=matchFilter==='all'?listed:matchFilter==='checked'?checked:checked.filter(row=>row.match.blocker!==null);
+ const lastMatchPage=Math.max(0,Math.ceil(filtered.length/MATCHES_PER_PAGE)-1);
+ const visibleMatchPage=Math.min(matchPage,lastMatchPage);
+ const firstMatch=visibleMatchPage*MATCHES_PER_PAGE;
+ useLayoutEffect(()=>{
+  if(matchList.current)matchList.current.scrollTop=0;
+  if(matchPage!==visibleMatchPage)setMatchPage(visibleMatchPage);
+ },[matchFilter,matchPage,visibleMatchPage]);
  const checkedSpansByPage=new Map<string,ReplacementParagraphSpan[][]>();
  if(props.onEditParagraph&&!recheckReason){
   for(const {pageId,match} of checked){
@@ -218,6 +234,7 @@ export function WorkspaceReplacementDialog(props:Props){
  }
  function selectMatch(pageId:string,index:number,checked:boolean){
   if(!plan)return;const chosen=plan.pages.flatMap(p=>p.matches.filter(m=>m.selected).map(m=>({pageId:p.pageId,matchIndex:m.matchIndex}))).filter(m=>m.pageId!==pageId||m.matchIndex!==index);
+  if(!checked&&matchFilter!=='all')matchFilterPicker.current?.focus();
   if(checked)chosen.push({pageId,matchIndex:index});chooseMatches(chosen);
  }
  const locate=(pageId:string,rect:SearchRect)=>{
@@ -262,6 +279,14 @@ export function WorkspaceReplacementDialog(props:Props){
   {plan&&<section ref={matchResults} tabIndex={-1} aria-label="Replacement matches">
    <p role="status">{total} match{total===1?'':'es'} · {plan.selectedCount} selected{!replacementChanged&&` · ${plan.blockedCount} blocked`}</p>
    <div className="replacement-options">
+    <label>Show matches<select ref={matchFilterPicker} value={matchFilter} onChange={event=>{
+     setMatchFilter(event.target.value as MatchFilter);
+     setMatchPage(0);
+    }}>
+     <option value="all">All matches</option>
+     <option value="checked">Checked matches</option>
+     <option value="blocked" disabled={replacementChanged}>Checked with blockers</option>
+    </select></label>
     <button disabled={!!busy} onClick={()=>chooseMatches(null)}>Select all matches</button>
     <button disabled={!!busy} onClick={()=>chooseMatches([])}>Clear selection</button>
     {!recheckReason&&plan.blockedCount>0&&plan.selectedCount>plan.blockedCount&&
@@ -278,7 +303,7 @@ export function WorkspaceReplacementDialog(props:Props){
    {canEditChecked&&<button type="button" disabled={!!busy} onClick={()=>void editParagraph(checkedPage,checked.map(row=>row.match.paragraphSpans!))}>Edit selected in paragraph…</button>}
    {needsRecheck&&<p role="status">{!canPreview?'Select a match to preview replacements.':replacementChanged?'Replacement text changed. Preview will check the new text.':'Selection changed. Preview will check the updated selection.'}</p>}
    {recheckReason==='preview-stopped'&&<p role="status">Preview stopped. Check matches again before previewing.</p>}
-   <div className="replacement-match-list">{listed.slice(matchPage*100,(matchPage+1)*100).map(({pageId,match})=>{
+   {filtered.length>0?<div ref={matchList} className="replacement-match-list">{filtered.slice(firstMatch,firstMatch+MATCHES_PER_PAGE).map(({pageId,match})=>{
     const number=pageNumbers.get(pageId)!;
     const page=props.request.document.pages[number-1];
     const rect=searchNavigationRect({crop:page.crop??{x:0,y:0,width:page.width,height:page.height}},match);
@@ -307,8 +332,8 @@ export function WorkspaceReplacementDialog(props:Props){
        onClick={()=>void editParagraph(pageId,[spans,...checkedSpans.filter(item=>item!==spans)],'anchor-paragraph')}>Edit checked in this paragraph…</button>}
     </div>
    </div>;
-   })}</div>
-   {listed.length>100&&<div className="replacement-options"><button disabled={matchPage===0} onClick={()=>setMatchPage(value=>value-1)}>Previous matches</button><span>Matches {matchPage*100+1}–{Math.min((matchPage+1)*100,listed.length)} of {listed.length}</span><button disabled={(matchPage+1)*100>=listed.length} onClick={()=>setMatchPage(value=>value+1)}>Next matches</button></div>}
+   })}</div>:matchFilter!=='all'&&<p role="status">{matchFilter==='blocked'?'No checked matches with blockers.':'No checked matches.'}</p>}
+   {lastMatchPage>0&&<div className="replacement-options"><button disabled={visibleMatchPage===0} onClick={()=>setMatchPage(visibleMatchPage-1)}>Previous matches</button><span>Matches {firstMatch+1}–{Math.min(firstMatch+MATCHES_PER_PAGE,filtered.length)} of {filtered.length}</span><button disabled={visibleMatchPage===lastMatchPage} onClick={()=>setMatchPage(visibleMatchPage+1)}>Next matches</button></div>}
    {!replacementChanged&&plan.batchBlocker&&<p className="replacement-error">{plan.batchBlocker}</p>}
   </section>}
   {preview&&<section aria-label="Replacement preview">

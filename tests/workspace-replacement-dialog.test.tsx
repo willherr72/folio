@@ -63,6 +63,31 @@ it('bounds rendered matches and retains selection when navigating to another res
  expect(screen.getAllByRole('checkbox',{name:/Page 1, match/})).toHaveLength(1);expect(screen.getByRole('checkbox',{name:/Page 1, match 101/})).toBeChecked();
  fireEvent.click(screen.getByRole('button',{name:'Previous matches'}));expect(screen.getAllByRole('checkbox',{name:/Page 1, match/})).toHaveLength(100);
 });
+it('filters checked blockers across result pages without changing the batch',async()=>{
+ const {planWorkspaceReplacement,pageId}=await setup(102,[100,101]);
+ const show=screen.getByRole('combobox',{name:'Show matches'});
+ fireEvent.change(show,{target:{value:'blocked'}});
+ const first=screen.getByRole('checkbox',{name:/Page 1, match 101\b/});
+ const second=screen.getByRole('checkbox',{name:/Page 1, match 102\b/});
+ expect(screen.getAllByRole('checkbox',{name:/Page 1, match/})).toEqual([first,second]);
+ expect(screen.getByText('102 matches · 102 selected · 2 blocked')).toBeVisible();
+ first.focus();
+ fireEvent.click(first);
+ expect(show).toHaveFocus();
+ expect(first).not.toBeInTheDocument();
+ expect(second).toBeChecked();
+ fireEvent.change(show,{target:{value:'all'}});
+ fireEvent.click(screen.getByRole('button',{name:'Next matches'}));
+ expect(screen.getByRole('checkbox',{name:/Page 1, match 101\b/})).not.toBeChecked();
+ expect(screen.getByRole('checkbox',{name:/Page 1, match 102\b/})).toBeChecked();
+ fireEvent.change(show,{target:{value:'checked'}});
+ expect(screen.getByText('Matches 1–100 of 101')).toBeVisible();
+ fireEvent.click(screen.getByRole('button',{name:'Check matches'}));
+ await waitFor(()=>expect(planWorkspaceReplacement).toHaveBeenCalledTimes(2));
+ expect(planWorkspaceReplacement.mock.lastCall?.[1].selected).toEqual(
+  Array.from({length:102},(_,matchIndex)=>({pageId,matchIndex})).filter(match=>match.matchIndex!==100),
+ );
+});
 it('narrows a large batch to the first 64 checked matches without reselecting a skipped row',async()=>{
  const {planWorkspaceReplacement,pageId}=await setup(66,[],64);
  const first=screen.getByRole('checkbox',{name:/Page 1, match 1\b/});
