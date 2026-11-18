@@ -401,9 +401,13 @@ export function App({ initialDemo = new URLSearchParams(location.search).get("de
   },[blocked,current,adapter.kind,isDesktop,canPrint]);
   const startPrint=async(pages:PagePlan[],options:PrintOptions)=>{
     if(operation.current)return;
-    operation.current=true;setPrintOpen(false);setBusy("Preparing print job…");setFailure(null);
-    try{const printed=await printPdf(pages,options);setNotice(printed?"Document sent to printer":"Printing cancelled");}
-    catch(error){setFailure("Couldn’t print: "+errorMessage(error));}
+    operation.current=true;setBusy("Preparing print job…");setFailure(null);
+    try{
+      const printed=await printPdf(pages,options);
+      if(printed)setPrintOpen(false);
+      setNotice(printed?"Document sent to printer":"Printing cancelled");
+    }
+    catch(error){setPrintOpen(false);setFailure("Couldn’t print: "+errorMessage(error));}
     finally{operation.current=false;setBusy(null);}
   };
   const releaseSession = useCallback(async (tab: DocumentSession) => {
@@ -1376,7 +1380,7 @@ export function App({ initialDemo = new URLSearchParams(location.search).get("de
     }}/>} 
     {nativeComment&&<NativeCommentDialog comment={nativeComment.comment} page={nativeComment.page} pageNumber={nativeComment.document.pages.findIndex(page=>page.id===nativeComment.page.id)+1} reason={!pageAllows(nativeComment.page,"annotate")?"This PDF does not permit changing annotations.":!nativeComment.adapter.editNativeComment?"Comment editing is unavailable in this build.":nativeComment.comment.reason} onApply={async changes=>{await mutateNativeComment(changes);}} onDelete={nativeComment.adapter.deleteNativeComment?async()=>{await mutateNativeComment(null);}:undefined} onClose={()=>{if(!operation.current)setNativeComment(null);}}/>}
     {formFill&&formOverview&&<FormFillDialog page={formFill.page} pageNumber={formFill.document.pages.findIndex(page=>page.id===formFill.page.id)+1} adapter={formFill.adapter} selectedAnnotationIndex={activeFormField?.annotationIndex??formTarget.annotationIndex} onDraftChange={updateFormDirty} onSelectionChange={updateFormSelection} onPosition={formFill.adapter.positionFormField&&pageAllows(formFill.page,"editContent")&&pageAllows(formFill.page,"annotate")?beginFormPosition:undefined} onChoices={formFill.adapter.setFormChoices&&formFill.adapter.inspectFormChoices&&pageAllows(formFill.page,'editContent')&&pageAllows(formFill.page,'annotate')?beginFormChoices:undefined} onRemove={formFill.adapter.removeFormField&&formFill.adapter.inspectFormRemoval&&pageAllows(formFill.page,'editContent')&&pageAllows(formFill.page,'annotate')?beginFormRemoval:undefined} onProperties={formFill.adapter.setFormProperties&&formFill.adapter.inspectFormProperties&&pageAllows(formFill.page,'editContent')&&pageAllows(formFill.page,'annotate')?beginFormProperties:undefined} onTextAppearance={formFill.adapter.setFormTextAppearance&&formFill.adapter.inspectFormTextAppearance&&pageAllows(formFill.page,"editContent")&&pageAllows(formFill.page,"annotate")?beginFormTextAppearance:undefined} onFrameAppearance={formFill.adapter.setFormFrame&&formFill.adapter.inspectFormFrame&&pageAllows(formFill.page,"editContent")&&pageAllows(formFill.page,"annotate")?beginFormFrame:undefined} onApply={applyFormField} onClose={()=>{if(!operation.current){setFormOverview(false);updateFormDirty(false);}}}/>}
-    {printOpen&&current&&<PrintDialog pages={current.pages} currentPageId={selectedPage?.id??null} onClose={()=>setPrintOpen(false)} onPrint={(pages,options)=>void startPrint(pages,options)}/>}
+    {printOpen&&current&&<PrintDialog pages={current.pages} currentPageId={selectedPage?.id??null} active={!busy} onClose={()=>setPrintOpen(false)} onPrint={(pages,options)=>void startPrint(pages,options)}/>}
     {signatureOpen && <SignaturePad onCancel={() => { setSignatureOpen(false); setTool("select"); }} onAccept={(paths) => { setSignatureOpen(false); setPendingSignature(paths); setNotice("Click a page to place your signature"); }}/>}
     {settingsOpen && <SettingsDialog preferences={preferences} onChange={setPreferences} onReset={resetPreferences} onClose={() => setSettingsOpen(false)}/>}
     {confirmation && <ConfirmDialog {...confirmation} onConfirm={() => settleDecision(true)} onCancel={() => settleDecision(false)}/>}

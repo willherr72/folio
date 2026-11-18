@@ -41,6 +41,13 @@ struct PagePlacement {
     height: i32,
 }
 
+fn placement_clips(placement: &PagePlacement, printer: PrinterMetrics) -> bool {
+    placement.x < 0
+        || placement.y < 0
+        || i64::from(placement.x) + i64::from(placement.width) > i64::from(printer.printable_width)
+        || i64::from(placement.y) + i64::from(placement.height) > i64::from(printer.printable_height)
+}
+
 // Coordinates are device pixels relative to the printable origin, not the paper edge.
 fn page_placement(
     width: f32,
@@ -224,6 +231,28 @@ mod tests {
         let square = page_placement(144.0, 144.0, device, PrintScale::Actual).unwrap();
         assert_eq!(render_width(144.0, 144.0, &square, device).unwrap(), 1200);
     }
+
+    #[test]
+    fn clipping_uses_the_printable_rectangle_and_all_four_edges() {
+        let device = printer();
+        let full = PagePlacement {
+            x: 0, y: 0, width: device.printable_width, height: device.printable_height,
+        };
+        for (placement, expected) in [
+            (PagePlacement { ..full }, false),
+            (PagePlacement { x: -1, ..full }, true),
+            (PagePlacement { y: -1, ..full }, true),
+            (PagePlacement { x: 1, ..full }, true),
+            (PagePlacement { y: 1, ..full }, true),
+            (PagePlacement { x: i32::MAX, ..full }, true),
+        ] {
+            assert_eq!(placement_clips(&placement, device), expected);
+        }
+        let exact = page_placement(612.0, 792.0, device, PrintScale::Actual).unwrap();
+        assert!(placement_clips(&exact, device));
+        let fit = page_placement(612.0, 792.0, device, PrintScale::Fit).unwrap();
+        assert!(!placement_clips(&fit, device));
+    }
 }
 
 struct PreparedPrint {
@@ -310,6 +339,10 @@ mod windows {
     };
     use windows_sys::Win32::System::Memory::{GlobalLock, GlobalUnlock};
     use windows_sys::Win32::UI::Controls::Dialogs::*;
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        MessageBoxW, IDCANCEL, IDOK, MB_DEFBUTTON2, MB_ICONWARNING, MB_OKCANCEL,
+        MB_SETFOREGROUND, MB_TASKMODAL,
+    };
 
     // The dialog can replace all three handles, including when it is cancelled.
     struct PrinterDialog(PRINTDLGW);
@@ -378,7 +411,28 @@ mod windows {
         if dialog.0.hDC.is_null() {
             return Err("The selected printer did not provide a print device.".into());
         }
-        spool_document(prepared, dialog.0.hDC, options.scale, None)
+        spool_document(prepared, dialog.0.hDC, options.scale, None, confirm_clipped_print)
+    }
+
+    fn confirm_clipped_print(clipped: usize, total: usize) -> Result<bool, String> {
+        let noun = if total == 1 { "page" } else { "pages" };
+        let message: Vec<u16> = format!(
+            "{clipped} of {total} selected {noun} will be clipped by this printer at actual size.\n\n+             Select OK to print at 100%, or Cancel to choose Fit to printable area or different paper.\0"
+        ).encode_utf16().collect();
+        let title: Vec<u16> = "Folio — Printable area\0".encode_utf16().collect();
+        let choice = unsafe {
+            MessageBoxW(
+                null_mut(),
+                message.as_ptr(),
+                title.as_ptr(),
+                MB_OKCANCEL | MB_DEFBUTTON2 | MB_ICONWARNING | MB_TASKMODAL | MB_SETFOREGROUND,
+            )
+        };
+        match choice {
+            IDOK => Ok(true),
+            IDCANCEL => Ok(false),
+            _ => Err(printer_error("confirm the printable area")),
+        }
     }
 
     struct PrintJob {
@@ -407,6 +461,7 @@ mod windows {
         dc: HDC,
         scale: PrintScale,
         output: Option<&[u16]>,
+        confirm_clipping: impl FnOnce(usize, usize) -> Result<bool, String>,
     ) -> Result<bool, String> {
         // This function borrows the DC. The dialog (or virtual-printer test) owns it.
         let printer = unsafe {
@@ -432,6 +487,15 @@ mod windows {
                 Ok((placement, width))
             })
             .collect::<Result<Vec<_>, String>>()?;
+        if matches!(scale, PrintScale::Actual) {
+            let clipped = pages
+                .iter()
+                .filter(|(placement, _)| placement_clips(placement, printer))
+                .count();
+            if clipped > 0 && !confirm_clipping(clipped, pages.len())? {
+                return Ok(false);
+            }
+        }
         let title: Vec<u16> = "Folio document\0".encode_utf16().collect();
         let info = DOCINFOW {
             cbSize: size_of::<DOCINFOW>() as i32,

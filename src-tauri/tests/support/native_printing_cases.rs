@@ -260,6 +260,11 @@ fn virtual_printer_spools_edited_pages_to_pdf_without_a_physical_printer() {
     let source_path = temp.path().join("source.pdf");
     let output_path = temp.path().join("printed.pdf");
     fixture(&source_path);
+    let mut pdf = lopdf::Document::load(&source_path).unwrap();
+    let large_page = pdf.get_pages()[&2];
+    pdf.get_object_mut(large_page).unwrap().as_dict_mut().unwrap()
+        .set("MediaBox", vec![0.into(), 0.into(), 1400.into(), 1400.into()]);
+    pdf.save(&source_path).unwrap();
     let engine = engine();
     let source = engine.open_document(&source_path).unwrap();
     let request = serde_json::from_value(serde_json::json!({"pages": [
@@ -284,11 +289,29 @@ fn virtual_printer_spools_edited_pages_to_pdf_without_a_physical_printer() {
         .encode_utf16()
         .chain([0])
         .collect();
-    let result = windows::spool_document(&prepared, dc, PrintScale::Fit, Some(&output));
+    let result = windows::spool_document(&prepared, dc, PrintScale::Fit, Some(&output), |_, _| {
+        panic!("Fit should not require clipping confirmation")
+    });
+    let would_clip = serde_json::from_value(serde_json::json!({"pages": [
+        {"id": "fits", "sourceId": source.id, "pageIndex": 0, "width": 200, "height": 300, "rotation": 0, "overlays": []},
+        {"id": "oversized", "sourceId": source.id, "pageIndex": 1, "width": 1400, "height": 1400, "rotation": 0, "overlays": []}
+    ]})).unwrap();
+    let would_clip = PreparedPrint::new(engine.clone(), would_clip).unwrap();
+    let cancelled_path = temp.path().join("cancelled.pdf");
+    let cancelled_output: Vec<u16> = cancelled_path.to_string_lossy().encode_utf16().chain([0]).collect();
+    let mut asked = false;
+    let cancelled = windows::spool_document(&would_clip, dc, PrintScale::Actual, Some(&cancelled_output),
+        |clipped, total| {
+            assert_eq!((clipped, total), (1, 2));
+            asked = true;
+            Ok(false)
+        });
     unsafe {
         DeleteDC(dc);
     }
     assert!(result.unwrap());
+    assert!(asked && !cancelled.unwrap());
+    assert!(!cancelled_path.exists(), "declining clipping must not create a print job output");
     let printed = engine.open_document(&output_path).unwrap();
     assert_eq!(printed.pages.len(), 1);
     let (_, _, pixels) = png_to_bgra(&engine.render_page(&printed.id, 0, 600).unwrap()).unwrap();
