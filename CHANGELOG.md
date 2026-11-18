@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.63.0-dev.1 — Windows development candidate (2026-11-18)
+
+- Preview an **Edit together** replacement directly on the PDF page before applying.
+- Move a checked grouped draft into paragraph editing to wrap longer text. Paste
+  multiline or over-limit text into a checked group with **Paste as paragraph**.
+- Keep checked previews and drafts after rejected pastes, and keep the current
+  font preview if a font import is canceled or fails validation.
+
 ## 0.62.0-dev.1 — Windows development candidate (2026-11-18)
 
 - Preview the current edited pages before opening the Windows printer dialog.
