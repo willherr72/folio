@@ -66,6 +66,11 @@ export function WorkspaceReplacementDialog(props:Props){
   setBusy('Stopping preview…');
   input.current?.focus();
  };
+ const stopParagraphSetup=()=>{
+  version.current++;
+  setBusy('Stopping paragraph setup…');
+  input.current?.focus();
+ };
  const edit=(change:Partial<WorkspaceReplacementIntent>,resetSelection=true)=>{
   version.current++;flow.current?.invalidate();setPlan(null);setPreview(null);setError(null);setProgress(null);
   setMatchPage(0);setRecheckReason(null);setPreviewFailed(false);
@@ -195,7 +200,7 @@ export function WorkspaceReplacementDialog(props:Props){
   setBusy('Preparing paragraph…');setError(null);
   try{if(await edit(pageId,matches,{...intent,pageRange},current,scope))value.dispose();}
   catch(cause){if(current())setError(message(cause));}
-  finally{if(current())setBusy(null);}
+  finally{if(flow.current===value)setBusy(null);}
  };
  const previewing=busy==='Creating preview…';
  return <Modal title="Replace text" onClose={cancel} initialFocusRef={input} className="workspace-replacement-dialog" description="Check matches, preview changes, then apply them as one Undo action.">
@@ -297,6 +302,7 @@ export function WorkspaceReplacementDialog(props:Props){
   <div className="dialog-actions">
    <button onClick={cancel}>Cancel</button>
    {previewing&&<button type="button" onClick={stopPreview}>Stop preview</button>}
+   {busy==='Preparing paragraph…'&&<button type="button" onClick={stopParagraphSetup}>Stop paragraph setup</button>}
    <button onClick={()=>void showPreview()} disabled={!ready||!!busy||!plan?.canApply||!!recheckReason}>Preview replacements</button>
    <button className="primary" onClick={()=>void apply()} disabled={!ready||!!busy||!imagesReady}>Apply replacements</button>
   </div>

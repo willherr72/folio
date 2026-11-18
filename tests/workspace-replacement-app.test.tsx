@@ -330,7 +330,7 @@ it('locates a blocked match without editing and restores the Replace draft when 
  expect(within(reopened).getByLabelText('Replace with')).toHaveValue('New words');
  expect(within(reopened).getByRole('button',{name:'Preview replacements'})).toBeDisabled();
 });
-it.each(['single','bad mapping','selected matches','selected matches then duplicate','different paragraphs','preview refused','batch preview refused','back to replace','within checked paragraph'])('opens only verified occurrences in one paragraph (%s)',async mode=>{
+it.each(['single','bad mapping','selected matches','selected matches then duplicate','different paragraphs','preview refused','batch preview refused','back to replace','within checked paragraph','edit during setup','stop setup'])('opens only verified occurrences in one paragraph (%s)',async mode=>{
  const duplicate=mode==='selected matches then duplicate';
  const back=mode==='back to replace';
  const scoped=mode==='within checked paragraph';
@@ -343,7 +343,7 @@ it.each(['single','bad mapping','selected matches','selected matches then duplic
  const runs=[{objectIndex:0,text:'Alpha ',fontName:'Helvetica',fontSize:12,bounds:{x:30,y:40,width:30,height:12},supported:true},
   {objectIndex:1,text:'Beta Alpha Beta Alpha Beta',fontName:'Helvetica',fontSize:12,bounds:{x:60,y:40,width:140,height:12},supported:true},
   {objectIndex:2,text:'Alpha Beta',fontName:'Helvetica',fontSize:12,bounds:{x:30,y:140,width:70,height:12},supported:true}];
- vi.spyOn(nativeAdapter as Required<typeof nativeAdapter>,'listOccurrenceTextRuns').mockResolvedValue({runs});
+ const listRuns=vi.spyOn(nativeAdapter as Required<typeof nativeAdapter>,'listOccurrenceTextRuns').mockResolvedValue({runs});
  vi.spyOn(nativeAdapter as Required<typeof nativeAdapter>,'suggestOccurrenceStyledParagraph').mockResolvedValue(selection);
  vi.spyOn(nativeAdapter as Required<typeof nativeAdapter>,'mapParagraphDraft').mockImplementation(async(sourceId,pageIndex,objectIndices,paragraphText,anchorIndex,sourceText)=>({
   sourceId,pageIndex,objectIndices,paragraphText,anchorIndex,sourceText,sourceStart:0,sourceEnd:sourceText.length,
@@ -355,14 +355,15 @@ it.each(['single','bad mapping','selected matches','selected matches then duplic
  const matches=batch?[match,{...match,matchIndex:1,blocker:scoped?blocker:null,paragraphSpans:[mode==='different paragraphs'?{objectIndex:2,start:0,end:10}:{objectIndex:1,start:5,end:15}]},
   {...match,matchIndex:2,selected:false,blocker:null,paragraphSpans:[{objectIndex:1,start:16,end:26}]}]:[match];
  const scopedMatches=[...matches,{...match,matchIndex:3,blocker:null,paragraphSpans:[{objectIndex:2,start:0,end:10}]}];
- api.planWorkspaceReplacement.mockImplementationOnce(async(_session:string,intent:any)=>({
+ const planResponse=async(_session:string,intent:any)=>({
   planId:'blocked-plan',query:intent.query,replacement:intent.replacement,options:intent.options,
   pages:[
    ...(scoped?[{pageId:pages[0].id,matches:[{...match,blocker:null}]}]:[]),
    {pageId:pages[1].id,matches:(scoped?scopedMatches:matches).map(row=>({...row,selected:intent.selected==null||intent.selected.some((id:any)=>id.pageId===pages[1].id&&id.matchIndex===row.matchIndex)}))},
   ],
   selectedCount:intent.selected?.length??(scoped?5:matches.length),blockedCount:previewRefused?0:1,affectedPageIds:previewRefused?[pages[1].id]:[],batchBlocker:null,canApply:previewRefused,
- }));
+ });
+ api.planWorkspaceReplacement.mockImplementationOnce(planResponse);
  await open();const before=currentPages(),dialog=await enter();
  fireEvent.change(within(dialog).getByLabelText('Find text'),{target:{value:'Alpha Beta'}});
  fireEvent.change(within(dialog).getByLabelText('Replace with'),{target:{value:'New text'}});
@@ -386,6 +387,33 @@ it.each(['single','bad mapping','selected matches','selected matches then duplic
   fireEvent.click(previewButton);
   expect(await within(dialog).findByRole('alert')).toHaveTextContent('could not preserve');
   expect(within(dialog).getByRole('button',{name:'Apply replacements'})).toBeDisabled();
+ }
+ if(mode==='edit during setup'||mode==='stop setup'){
+  const controls=within(dialog);
+  const check=controls.getByRole('button',{name:'Check matches'});
+  let finish!:()=>void;
+  listRuns.mockImplementationOnce(()=>new Promise(resolve=>{finish=()=>resolve({runs});}));
+  fireEvent.click(await controls.findByRole('button',{name:handoff}));
+  await waitFor(()=>expect(finish).toBeDefined());
+  if(mode==='edit during setup'){
+   fireEvent.change(controls.getByLabelText('Replace with'),{target:{value:'Revised text'}});
+  }else{
+   fireEvent.click(controls.getByRole('button',{name:'Stop paragraph setup'}));
+   expect(controls.getByLabelText('Find text')).toHaveFocus();
+  }
+  expect(check).toBeDisabled();
+  finish();
+  await waitFor(()=>expect(check).toBeEnabled());
+  expect(screen.queryByRole('textbox',{name:'Paragraph text'})).not.toBeInTheDocument();
+  expect(controls.queryByRole('alert')).not.toBeInTheDocument();
+  if(mode==='edit during setup'){
+   api.planWorkspaceReplacement.mockImplementationOnce(planResponse);
+   fireEvent.click(check);
+  }
+  fireEvent.click(await controls.findByRole('button',{name:handoff}));
+  const paragraph=await screen.findByRole('textbox',{name:'Paragraph text'});
+  expect(paragraph).toHaveTextContent(mode==='edit during setup'?'Revised text Alpha Beta Alpha Beta':'New text Alpha Beta Alpha Beta');
+  return;
  }
  fireEvent.click(await within(dialog).findByRole('button',{name:handoff}));
  if(badMapping||mode==='different paragraphs'){
