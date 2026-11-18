@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.62.0-dev.1 — Windows development candidate (2026-11-18)
+
+- Preview the current edited pages before opening the Windows printer dialog.
+- Select open-ended ranges, odd or even pages, and reverse order. See the
+  resulting page order before printing.
+- Render sharper output where the printer and PDF permissions allow it.
+- Warn before printing at Actual size if the printer will clip a page.
+
 ## 0.61.0-dev.1 — Windows development candidate (2026-11-17)
 
 - Keep edited text available while stale previews finish.

@@ -248,9 +248,12 @@ not separate applications needed for individual features.
   view, default zoom, pen color and pen width. Preferences are remembered.
 - **Search:** Ctrl+F finds words or phrases in embedded PDF text and your added text.
   Enter/Shift+Enter move through highlighted results; Escape closes search. Each tab remembers its search.
-- **Print:** Ctrl+P prints the current edits. Choose all pages, the current page, or
-  a range, then fit/actual size and orientation. The Windows dialog selects the printer,
-  paper and copies. Printing does not mark your edits saved.
+- **Print:** Ctrl+P opens printing for the current edits. Choose all pages, the
+  current page, or a range such as `2-`. Filter to odd or even pages, reverse the
+  order, and use **Preview pages** to inspect the selection. Choose Fit or Actual
+  size and an orientation, then select printer, paper and copies in the Windows
+  dialog. Folio asks before printing at Actual size if a page will be clipped.
+  Printing does not mark your edits saved.
 - **Recovery:** local checkpoints preserve native tabs, edits, page arrangement,
   zoom and scroll after an unexpected exit. On restart, restore or discard the workspace.
   Source, font and image snapshots allow recovery even if the original files moved. Undo history starts fresh.
