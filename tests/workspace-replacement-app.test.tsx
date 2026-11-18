@@ -75,10 +75,11 @@ it('locates a blocked match without editing and restores the Replace draft when 
  expect(within(reopened).getByLabelText('Replace with')).toHaveValue('New words');
  expect(within(reopened).getByRole('button',{name:'Preview replacements'})).toBeDisabled();
 });
-it.each(['single','bad mapping','selected matches','selected matches then duplicate','different paragraphs','preview refused','batch preview refused'])('opens only verified occurrences in one paragraph (%s)',async mode=>{
+it.each(['single','bad mapping','selected matches','selected matches then duplicate','different paragraphs','preview refused','batch preview refused','back to replace'])('opens only verified occurrences in one paragraph (%s)',async mode=>{
  const duplicate=mode==='selected matches then duplicate';
+ const back=mode==='back to replace';
  const previewRefused=mode.endsWith('preview refused');
- const batch=mode==='selected matches'||duplicate||mode==='different paragraphs'||mode==='batch preview refused';
+ const batch=mode==='selected matches'||duplicate||mode==='different paragraphs'||mode==='batch preview refused'||back;
  const badMapping=mode==='bad mapping';
  const text='Alpha Beta Alpha Beta Alpha Beta';
  const style=styledEditorFixture().styles[0];
@@ -140,6 +141,22 @@ it.each(['single','bad mapping','selected matches','selected matches then duplic
  expect(currentPages()).toEqual(before);
  expect(api.applyWorkspaceReplacement).not.toHaveBeenCalled();
  if(previewRefused)return;
+ if(back){
+  const pageId=before[1].id;
+  api.planWorkspaceReplacement.mockImplementationOnce(async(_session:string,intent:any)=>({
+   planId:'back-rechecked',query:intent.query,replacement:intent.replacement,options:intent.options,
+   pages:[{pageId,matches}],selectedCount:2,blockedCount:1,affectedPageIds:[],batchBlocker:null,canApply:false,
+  }));
+  fireEvent.click(screen.getByRole('button',{name:'Back to Replace'}));
+  const returned=await screen.findByRole('dialog',{name:'Replace text'});
+  expect(await within(returned).findByRole('button',{name:'Edit selected in paragraph…'})).toBeEnabled();
+  expect(within(returned).getByRole('checkbox',{name:/Page 2, match 3/})).not.toBeChecked();
+  expect(within(returned).getByLabelText('Replace with')).toHaveValue('New text');
+  expect(api.planWorkspaceReplacement.mock.lastCall?.[1]).toMatchObject({selected:[{pageId,matchIndex:0},{pageId,matchIndex:1}]});
+  expect(api.beginWorkspaceReplacement).toHaveBeenCalledTimes(2);
+  expect(currentPages()).toEqual(before);
+  return;
+ }
  fireEvent.click(screen.getByRole('button',{name:'Cancel'}));
  if(duplicate)fireEvent.click(screen.getByRole('button',{name:'Duplicate'}));
  fireEvent.keyDown(window,{key:'h',ctrlKey:true});

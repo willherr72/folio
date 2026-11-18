@@ -24,7 +24,7 @@ interface Props {
  adapter:FolioAdapter;sourceId:string;pageIndex:number;pageWidth:number;pageHeight:number;
  overlays?:Overlay[];crop?:AnnotationRect;anchor:EditableTextRun;
  /** True transfers ownership of the preview document to the workspace. */
- onApply(document:DocumentInfo,replacement?:PageContentReplacement):boolean;onCancel():void;
+ onApply(document:DocumentInfo,replacement?:PageContentReplacement):boolean;onCancel():void;onBackToReplacement?():void;
 }
 type Candidate=ParagraphPreview&{url:string};
 const message=(error:unknown)=>error instanceof Error?error.message:String(error);
@@ -45,7 +45,7 @@ function NumberField({label,value,min,max,onChange,onValidity,resetKey,resetSign
  }}/></label>;
 }
 
-export function StyledParagraphDialog({adapter:baseAdapter,occurrence,canvas,sourceId,pageIndex,pageWidth,pageHeight,crop,overlays=NO_PARAGRAPH_OVERLAYS,anchor,initialDraft,onApply,onCancel}:Props) {
+export function StyledParagraphDialog({adapter:baseAdapter,occurrence,canvas,sourceId,pageIndex,pageWidth,pageHeight,crop,overlays=NO_PARAGRAPH_OVERLAYS,anchor,initialDraft,onApply,onCancel,onBackToReplacement}:Props) {
  const flight=useRef(false),[nativeBusy,setNativeBusy]=useState(false);
  const adapter=useMemo(()=>paragraphReadAdapter(baseAdapter,occurrence,"styled"),[baseAdapter,occurrence]);
  const fitHelpId=useId();
@@ -195,7 +195,8 @@ export function StyledParagraphDialog({adapter:baseAdapter,occurrence,canvas,sou
   try{if((owned.replacement?onApply(owned.document,owned.replacement):onApply(owned.document))){revoke(owned.url);setPreview(null);return;}if(alive.current){candidate.current=owned;setError("The page changed. Close this dialog and select the paragraph again.");}else release(owned);}
   catch(error){if(alive.current){candidate.current=owned;setError(message(error));}else release(owned);}
  };
- const cancel=()=>{invalidate();syncFonts(null);alive.current=false;onCancel();};
+ const leave=(next:()=>void)=>{invalidate();syncFonts(null);alive.current=false;next();};
+ const cancel=()=>leave(onCancel);
  const reset=()=>{if(editor)install(editor.original);};
  const patchBounds=(patch:Partial<AnnotationRect>)=>{if(snapshot)transact({type:"area",bounds:{...snapshot.bounds,...patch}});};
  const format=(patch:Parameters<typeof editStyledEditor>[1]&{type:"format"})=>transact(patch);
@@ -244,7 +245,10 @@ export function StyledParagraphDialog({adapter:baseAdapter,occurrence,canvas,sou
      if(enabled&&needsAutomaticFit.current)invalidate();
     }}/>Automatically fit edited text</label>}
     {canOfferFit&&<button className="button" aria-describedby={fitHelpId} disabled={!canPreview||working||dragging} onClick={()=>void fitArea()}>Fit area to text</button>}
-    <div className="paragraph-commit-actions"><button className="button" onClick={cancel}>Cancel</button><button className="button" disabled={!canPreview||working||dragging} onClick={()=>void makePreview()}>Preview paragraph</button><button className="button primary" disabled={!canPreview||!preview||working||dragging||!rasterReady} onClick={apply}>Apply paragraph</button></div>
+    <div className="paragraph-commit-actions">
+     {onBackToReplacement&&<button className="button" onClick={()=>leave(onBackToReplacement)}>Back to Replace</button>}
+     <button className="button" onClick={cancel}>Cancel</button><button className="button" disabled={!canPreview||working||dragging} onClick={()=>void makePreview()}>Preview paragraph</button><button className="button primary" disabled={!canPreview||!preview||working||dragging||!rasterReady} onClick={apply}>Apply paragraph</button>
+    </div>
    </div>
   </footer>
  </>;

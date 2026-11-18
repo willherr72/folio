@@ -7,7 +7,7 @@ import {normalizeSearchQuery} from '../editor/search-matching';
 import {searchNavigationRect,type SearchRect} from '../editor/search';
 import './workspace-replacement.css';
 
-interface Props {request:WorkspaceReplacementRequest;query:string;initialReplacement?:string;initialSelection?:WorkspaceReplacementIntent['selected'];options:WorkspaceReplacementIntent['options'];isCurrent():boolean;borrowedIds():Iterable<string>;onApply(result:WorkspaceReplacementResult):boolean;onCancel():void;onLocate?(pageId:string,rect:SearchRect,draft:WorkspaceReplacementIntent):boolean;onEditParagraph?(pageId:string,matches:readonly (readonly ReplacementParagraphSpan[])[],draft:WorkspaceReplacementIntent,isCurrent:()=>boolean):Promise<boolean>}
+interface Props {request:WorkspaceReplacementRequest;query:string;initialReplacement?:string;initialSelection?:WorkspaceReplacementIntent['selected'];recheckOnOpen?:boolean;options:WorkspaceReplacementIntent['options'];isCurrent():boolean;borrowedIds():Iterable<string>;onApply(result:WorkspaceReplacementResult):boolean;onCancel():void;onLocate?(pageId:string,rect:SearchRect,draft:WorkspaceReplacementIntent):boolean;onEditParagraph?(pageId:string,matches:readonly (readonly ReplacementParagraphSpan[])[],draft:WorkspaceReplacementIntent,isCurrent:()=>boolean):Promise<boolean>}
 const message=(error:unknown)=>error instanceof Error?error.message:String(error);
 const revoke=(url:string)=>{if(url.startsWith('blob:'))URL.revokeObjectURL(url);};
 export function WorkspaceReplacementDialog(props:Props){
@@ -27,7 +27,13 @@ export function WorkspaceReplacementDialog(props:Props){
   try{value=new WorkspaceReplacementWorkflow(props.request,{isCurrent:()=>latest.current.isCurrent(),borrowedIds:()=>latest.current.borrowedIds()});}
   catch(cause){setError(message(cause));setBusy(null);return;}
   flow.current=value;
-  void value.begin().then(()=>{if(flow.current===value){setReady(true);setBusy(null);}}).catch(cause=>{if(flow.current===value){setError(message(cause));setBusy(null);}});
+  const openingVersion=version.current;
+  void value.begin().then(()=>{
+   if(flow.current!==value)return;
+   setReady(true);
+   if(props.recheckOnOpen&&version.current===openingVersion)void check();
+   else setBusy(null);
+  }).catch(cause=>{if(flow.current===value){setError(message(cause));setBusy(null);}});
   return()=>{flow.current=null;version.current++;value.dispose();};
  },[props.request]);
  useEffect(()=>{if(!props.isCurrent()){flow.current?.dispose();props.onCancel();}},[props.isCurrent,props.onCancel]);
@@ -80,7 +86,8 @@ export function WorkspaceReplacementDialog(props:Props){
  const listed=plan?.pages.flatMap(page=>page.matches.map(match=>({pageId:page.pageId,match})))??[];
  const checked=listed.filter(row=>row.match.selected);
  const checkedPage=checked[0]?.pageId;
- const canEditChecked=props.onEditParagraph&&!selectionChanged&&checked.length>1&&(previewFailed||checked.some(row=>row.match.blocker))
+ const offerParagraphForChecked=!selectionChanged&&(previewFailed||props.recheckOnOpen);
+ const canEditChecked=props.onEditParagraph&&!selectionChanged&&checked.length>1&&(offerParagraphForChecked||checked.some(row=>row.match.blocker))
   &&checked.every(row=>row.pageId===checkedPage&&row.match.paragraphSpans);
  function chooseMatches(selected:WorkspaceReplacementIntent['selected']){
   version.current++;flow.current?.invalidate();setPreview(null);setError(null);setIntent(value=>({...value,selected}));setSelectionChanged(true);setPreviewFailed(false);
@@ -136,7 +143,7 @@ export function WorkspaceReplacementDialog(props:Props){
    </label>
     <div className="replacement-match-actions">
      {props.onLocate&&rect&&<button type="button" disabled={!!busy} aria-label={`Go to match ${match.matchIndex+1} on page ${number}`} onClick={()=>locate(pageId,rect)}>Go to match</button>}
-     {props.onEditParagraph&&(match.blocker||(previewFailed&&match.selected))&&match.paragraphSpans&&<button type="button" disabled={!!busy} aria-label={`Edit match ${match.matchIndex+1} on page ${number} in paragraph`} onClick={()=>void editParagraph(pageId,[match.paragraphSpans!])}>Edit in paragraph…</button>}
+     {props.onEditParagraph&&(match.blocker||(offerParagraphForChecked&&match.selected))&&match.paragraphSpans&&<button type="button" disabled={!!busy} aria-label={`Edit match ${match.matchIndex+1} on page ${number} in paragraph`} onClick={()=>void editParagraph(pageId,[match.paragraphSpans!])}>Edit in paragraph…</button>}
     </div>
    </div>;
    })}</div>
