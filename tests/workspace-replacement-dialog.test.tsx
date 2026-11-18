@@ -156,3 +156,19 @@ it('shows freshly checked blockers without requesting a preview',async()=>{
  expect(planWorkspaceReplacement.mock.lastCall?.[1].selected).toEqual([{pageId,matchIndex:1}]);
  expect(previewWorkspaceReplacement).not.toHaveBeenCalled();
 });
+it('hides blockers for old wording while retaining its match selection',async()=>{
+ const {planWorkspaceReplacement,pageId}=await setup(2,[1]);
+ const blocker='This match spans separate PDF text objects.';
+ expect(screen.getByText(blocker)).toBeVisible();
+ fireEvent.change(screen.getByLabelText('Replace with'),{target:{value:'Revised'}});
+ expect(screen.queryByText(blocker)).not.toBeInTheDocument();
+ fireEvent.click(screen.getByRole('checkbox',{name:/Page 1, match 1\b/}));
+ expect(screen.queryByText(blocker)).not.toBeInTheDocument();
+ expect(screen.getByText('2 matches · 1 selected')).toBeVisible();
+ fireEvent.click(screen.getByRole('button',{name:'Preview replacements'}));
+ expect(await screen.findByText(blocker)).toBeVisible();
+ expect(planWorkspaceReplacement.mock.lastCall?.[1]).toMatchObject({replacement:'Revised',selected:[{pageId,matchIndex:1}]});
+ fireEvent.change(screen.getByLabelText('Find text'),{target:{value:'Beta'}});
+ expect(screen.queryByRole('region',{name:'Replacement matches'})).not.toBeInTheDocument();
+ expect(screen.getByRole('button',{name:'Preview replacements'})).toBeDisabled();
+});

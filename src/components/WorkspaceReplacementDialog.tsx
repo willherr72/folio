@@ -28,7 +28,7 @@ export function WorkspaceReplacementDialog(props:Props){
  const [detailIndex,setDetailIndex]=useState<number|null>(null);
  const [markMatches,setMarkMatches]=useState(true);
  const [expired,setExpired]=useState(false);
- const [matchPage,setMatchPage]=useState(0),[recheckReason,setRecheckReason]=useState<'selection'|'preview-stopped'|null>(null);
+ const [matchPage,setMatchPage]=useState(0),[recheckReason,setRecheckReason]=useState<'selection'|'replacement'|'preview-stopped'|null>(null);
  const pageNumbers=useMemo(()=>new Map(props.request.document.pages.map((page,index)=>[page.id,index+1])),[props.request]);
  const currentPageNumber=props.currentPageId? pageNumbers.get(props.currentPageId):undefined;
  const range=useMemo(()=>{
@@ -64,7 +64,7 @@ export function WorkspaceReplacementDialog(props:Props){
   version.current++;
   flow.current?.invalidate();
   setProgress(null);
-  setRecheckReason('preview-stopped');
+  setRecheckReason(value=>value==='replacement'?value:'preview-stopped');
   setBusy('Stopping preview…');
   input.current?.focus();
  };
@@ -74,12 +74,16 @@ export function WorkspaceReplacementDialog(props:Props){
   input.current?.focus();
  };
  const edit=(change:Partial<WorkspaceReplacementIntent>,resetSelection=true)=>{
-  version.current++;flow.current?.invalidate();setPlan(null);setPreview(null);setError(null);setProgress(null);
-  setMatchPage(0);setRecheckReason(null);setPreviewFailed(false);
+  version.current++;flow.current?.invalidate();setPreview(null);setError(null);setProgress(null);setPreviewFailed(false);
+  if(!resetSelection&&plan)setRecheckReason('replacement');
+  else{
+   setPlan(null);setMatchPage(0);setPageId('');setRecheckReason(null);
+  }
   setIntent(value=>({...value,...change,...(resetSelection?{selected:null}:{})}));
  };
- const selectionChanged=recheckReason==='selection';
- const canPreview=selectionChanged?(plan?.selectedCount??0)>0:!recheckReason&&!!plan?.canApply;
+ const replacementChanged=recheckReason==='replacement';
+ const needsRecheck=recheckReason==='selection'||replacementChanged;
+ const canPreview=needsRecheck?(plan?.selectedCount??0)>0:!recheckReason&&!!plan?.canApply;
  async function prepare(wantPreview=false){
   const value=flow.current;
   if(!value||range.error||(wantPreview&&!canPreview))return;
@@ -91,9 +95,9 @@ export function WorkspaceReplacementDialog(props:Props){
   setProgress(null);
   try{
    let checkedPlan=plan;
-   if(!wantPreview||selectionChanged){
+   if(!wantPreview||needsRecheck){
     setBusy('Checking matches…');
-    if(!selectionChanged){setPlan(null);setRecheckReason(null);}
+    if(!needsRecheck){setPlan(null);setRecheckReason(null);}
     checkedPlan=await value.check({...intent,scopePageIds:range.ids},report);
     if(!isCurrent())return;
     setPlan(checkedPlan);
@@ -104,7 +108,10 @@ export function WorkspaceReplacementDialog(props:Props){
    creating=true;
    setBusy('Creating preview…');setProgress(null);setDetailIndex(null);
    const result=await value.preview(checkedPlan,report);
-   if(isCurrent()){setPreview(result);setPageId(result.affectedPageIds.includes(props.request.document.selectedPageId??'')?props.request.document.selectedPageId!:result.affectedPageIds[0]);}
+   if(isCurrent()){
+    const preferred=[pageId,props.request.document.selectedPageId].find(id=>id&&result.affectedPageIds.includes(id));
+    setPreview(result);setPageId(preferred??result.affectedPageIds[0]);
+   }
   }
   catch(cause){if(isCurrent()){setError(message(cause));if(value.disposed)setReady(false);else if(creating)setPreviewFailed(true);}}
   finally{if(flow.current===value){setBusy(null);setProgress(null);}}
@@ -201,7 +208,8 @@ export function WorkspaceReplacementDialog(props:Props){
  const canEditChecked=props.onEditParagraph&&!recheckReason&&checked.length>1&&(offerParagraphForChecked||checked.some(row=>row.match.blocker))
   &&checked.every(row=>row.pageId===checkedPage&&row.match.paragraphSpans);
  function chooseMatches(selected:WorkspaceReplacementIntent['selected']){
-  version.current++;flow.current?.invalidate();setPreview(null);setError(null);setIntent(value=>({...value,selected}));setRecheckReason('selection');setPreviewFailed(false);
+  version.current++;flow.current?.invalidate();setPreview(null);setError(null);setIntent(value=>({...value,selected}));
+  setRecheckReason(value=>value==='replacement'?value:'selection');setPreviewFailed(false);
   setPlan(value=>{
    if(!value)return value;const chosen=selected==null?null:new Set(selected.map(s=>JSON.stringify([s.pageId,s.matchIndex])));
    const pages=value.pages.map(page=>({...page,matches:page.matches.map(match=>({...match,selected:chosen===null||chosen.has(JSON.stringify([page.pageId,match.matchIndex]))}))}));
@@ -252,7 +260,7 @@ export function WorkspaceReplacementDialog(props:Props){
   {queryError&&<p role="alert" className="replacement-error">{queryError}</p>}
   {range.error&&<p role={pageRange?.trim()?'alert':undefined} className="replacement-error">{range.error}</p>}
   {plan&&<section ref={matchResults} tabIndex={-1} aria-label="Replacement matches">
-   <p role="status">{total} match{total===1?'':'es'} · {plan.selectedCount} selected · {plan.blockedCount} blocked</p>
+   <p role="status">{total} match{total===1?'':'es'} · {plan.selectedCount} selected{!replacementChanged&&` · ${plan.blockedCount} blocked`}</p>
    <div className="replacement-options">
     <button disabled={!!busy} onClick={()=>chooseMatches(null)}>Select all matches</button>
     <button disabled={!!busy} onClick={()=>chooseMatches([])}>Clear selection</button>
@@ -268,7 +276,7 @@ export function WorkspaceReplacementDialog(props:Props){
     }}>Keep first {smallerBatchSize} checked {smallerBatchSize===1?'match':'matches'}</button>}
    </div>
    {canEditChecked&&<button type="button" disabled={!!busy} onClick={()=>void editParagraph(checkedPage,checked.map(row=>row.match.paragraphSpans!))}>Edit selected in paragraph…</button>}
-   {selectionChanged&&<p role="status">{canPreview?'Selection changed. Preview will check the updated selection.':'Select a match to preview replacements.'}</p>}
+   {needsRecheck&&<p role="status">{!canPreview?'Select a match to preview replacements.':replacementChanged?'Replacement text changed. Preview will check the new text.':'Selection changed. Preview will check the updated selection.'}</p>}
    {recheckReason==='preview-stopped'&&<p role="status">Preview stopped. Check matches again before previewing.</p>}
    <div className="replacement-match-list">{listed.slice(matchPage*100,(matchPage+1)*100).map(({pageId,match})=>{
     const number=pageNumbers.get(pageId)!;
@@ -276,13 +284,14 @@ export function WorkspaceReplacementDialog(props:Props){
     const rect=searchNavigationRect({crop:page.crop??{x:0,y:0,width:page.width,height:page.height}},match);
     const spans=match.paragraphSpans;
     const checkedSpans=checkedSpansByPage.get(pageId);
-    const canEditParagraph=props.onEditParagraph&&spans&&(match.blocker||(offerParagraphForChecked&&match.selected));
+    const blocker=replacementChanged?null:match.blocker;
+    const canEditParagraph=props.onEditParagraph&&spans&&(blocker||(offerParagraphForChecked&&match.selected));
     const canReview=match.selected&&rect&&preview?.affectedPageIds.includes(pageId);
     return <div className="replacement-match-row" key={JSON.stringify([pageId,match.matchIndex])}><label>
     <input type="checkbox" checked={match.selected} disabled={!!busy} onChange={event=>selectMatch(pageId,match.matchIndex,event.target.checked)}/>
     <span>Page {number}, match {match.matchIndex+1} · {match.overlayId?'added text':'PDF text'}
      {match.snippet&&<bdi className="replacement-match-snippet">{match.snippet.before}<mark>{match.snippet.matched}</mark>{match.snippet.after}</bdi>}
-     {match.blocker&&<span className="replacement-error">{match.blocker}</span>}
+     {blocker&&<span className="replacement-error">{blocker}</span>}
     </span>
    </label>
     <div className="replacement-match-actions">
@@ -300,7 +309,7 @@ export function WorkspaceReplacementDialog(props:Props){
    </div>;
    })}</div>
    {listed.length>100&&<div className="replacement-options"><button disabled={matchPage===0} onClick={()=>setMatchPage(value=>value-1)}>Previous matches</button><span>Matches {matchPage*100+1}–{Math.min((matchPage+1)*100,listed.length)} of {listed.length}</span><button disabled={(matchPage+1)*100>=listed.length} onClick={()=>setMatchPage(value=>value+1)}>Next matches</button></div>}
-   {plan.batchBlocker&&<p className="replacement-error">{plan.batchBlocker}</p>}
+   {!replacementChanged&&plan.batchBlocker&&<p className="replacement-error">{plan.batchBlocker}</p>}
   </section>}
   {preview&&<section aria-label="Replacement preview">
    {expired&&<p role="status">This preview expired. Preview replacements again before applying.</p>}

@@ -558,10 +558,33 @@ it.each(['single','bad mapping','selected matches','selected matches then duplic
   }
  }
 });
-it('opens from Ctrl+H and invalidates a checked preview when the replacement changes',async()=>{
+it('keeps checked matches and the reviewed page when replacement text is revised',async()=>{
  await open();fireEvent.keyDown(window,{key:'h',ctrlKey:true});const dialog=await screen.findByRole('dialog',{name:'Replace text'});expect(within(dialog).getByLabelText('Find text')).toHaveFocus();
- fireEvent.click(within(dialog).getByRole('button',{name:'Cancel'}));const next=await preview();fireEvent.change(within(next).getByLabelText('Replace with'),{target:{value:'Another'}});
- expect(within(next).getByRole('button',{name:'Apply replacements'})).toBeDisabled();expect(api.applyWorkspaceReplacement).not.toHaveBeenCalled();
+ fireEvent.click(within(dialog).getByRole('button',{name:'Cancel'}));
+ const next=within(await preview());
+ fireEvent.click(next.getByRole('button',{name:'Review change for match 1 on page 2'}));
+ fireEvent.change(next.getByLabelText('Replace with'),{target:{value:'Another'}});
+ expect(next.getByRole('checkbox',{name:/Page 2, match 1/})).toBeChecked();
+ const apply=next.getByRole('button',{name:'Apply replacements'});
+ expect(apply).toBeDisabled();
+ expect(next.queryByAltText('Page after replacement')).not.toBeInTheDocument();
+ const planResponse=api.planWorkspaceReplacement.getMockImplementation()!;
+ api.planWorkspaceReplacement.mockImplementationOnce(async(...args:any[])=>({...await planResponse(...args),planId:'revised-text'}));
+ const previewResponse=api.previewWorkspaceReplacement.getMockImplementation()!;
+ api.previewWorkspaceReplacement.mockImplementationOnce(async()=>{
+  const candidate=await previewResponse();
+  candidate.result.sources[0].document.id='revised-candidate';
+  return {...candidate,previewId:'revised-preview'};
+ });
+ fireEvent.click(next.getByRole('button',{name:'Preview replacements'}));
+ fireEvent.load(await next.findByAltText('Page before replacement'));
+ fireEvent.load(await next.findByAltText('Page after replacement'));
+ expect(api.planWorkspaceReplacement.mock.lastCall?.[1]).toMatchObject({replacement:'Another',selected:null});
+ expect(api.previewWorkspaceReplacement).toHaveBeenLastCalledWith('replacement-session','revised-text',expect.any(Function));
+ expect(next.getByRole('combobox',{name:'Preview page'})).toHaveValue(pages[1].id);
+ expect(next.getByRole('checkbox',{name:/Page 1, match 1/})).toBeChecked();
+ expect(apply).toBeEnabled();
+ expect(api.applyWorkspaceReplacement).not.toHaveBeenCalled();
 });
 it('rejects a candidate alias without closing the current document',async()=>{
  const original=api.previewWorkspaceReplacement.getMockImplementation()!;
