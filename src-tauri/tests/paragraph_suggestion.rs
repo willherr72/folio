@@ -288,6 +288,27 @@ fn styled_reflow_retains_inline_offsets_after_save_and_reopen() {
 }
 
 #[test]
+fn centered_heading_with_inline_text_keeps_source_rows_in_the_editable_draft() {
+    use folio_engine::ParagraphAlignment;
+
+    let engine = engine();
+    let temp = tempfile::tempdir().unwrap();
+    let path = temp.path().join("centered-inline.pdf");
+    fixture(&path,
+        "BT /F1 12 Tf 1 0 0 1 66.7 418 Tm (Short) Tj 1 0 0 1 60 400 Tm (x) Tj /F1 8 Tf 1 0 0 1 66 404 Tm (z) Tj /F1 12 Tf 1 0 0 1 71 400 Tm ( value) Tj ET", 0);
+    let source = engine.open_document(&path).unwrap();
+    let runs = engine.list_occurrence_text_runs(&source.id, 0).unwrap().runs;
+    let ids = runs.iter().map(|run| run.object_index).collect::<Vec<_>>();
+    let selected = engine.inspect_occurrence_styled_paragraph(&source.id, 0, &ids).unwrap();
+    assert_eq!(selected.alignment, Some(ParagraphAlignment::Center));
+    assert_eq!(selected.text, "Short\nxz value");
+    assert_eq!(selected.runs.iter().map(|run| run.text.as_str()).collect::<String>(), selected.text);
+    let map = engine.map_paragraph_draft(&source.id, 0, &ids, &selected.text, ids[2], "z", true).unwrap();
+    assert_eq!((map.paragraph_start, map.paragraph_end), (7, 8));
+    engine.close_document(&source.id).unwrap();
+}
+
+#[test]
 fn styled_inspection_refuses_ambiguous_inline_attachment() {
     let engine = engine();
     let temp = tempfile::tempdir().unwrap();

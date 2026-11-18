@@ -69,6 +69,8 @@ Styled editing can preserve a small raised or lowered fragment between two
 verified pieces on the same baseline, such as an ordinal suffix. Include the
 text on both sides when adjusting the selection. Keep some unshifted text on the
 first visible line so Folio can restore the paragraph's baseline when reopened.
+When these fragments occur in a verified centered selection, Folio starts the
+draft with the original row breaks. You can edit or remove those breaks.
 Column gaps, list boundaries and ambiguous layouts can still require adjustment.
 A complete paragraph previously saved by this editor can be restored
 from any of its verified pieces, including its entered line breaks and formatting.

@@ -11,6 +11,30 @@ pub(super) struct SourceRange {
     pub logical_start:usize,
 }
 pub(super) struct Assembly {pub runs:Vec<StyledParagraphRun>,pub sources:Vec<SourceRange>}
+
+/// Upgrade only measured row separators, leaving source spaces and style IDs
+/// intact. Replacing one byte with one byte also preserves all source ranges.
+pub(super) fn retain_source_rows(runs: &mut [StyledParagraphRun], separators: &[usize]) -> EngineResult<()> {
+    let mut start = 0;
+    let mut separators = separators.iter().copied().peekable();
+    for run in runs {
+        let end = start + run.text.len();
+        while let Some(offset) = separators.next_if(|&offset| offset < end) {
+            let local = offset.checked_sub(start)
+                .ok_or_else(|| invalid("Paragraph row separators are out of order."))?;
+            if run.text.as_bytes().get(local) != Some(&b' ') {
+                return Err(invalid("A paragraph row separator could not be mapped to its text."));
+            }
+            run.text.replace_range(local..local + 1, "\n");
+        }
+        start = end;
+    }
+    if separators.next().is_some() {
+        return Err(invalid("A paragraph row separator is outside its text."));
+    }
+    Ok(())
+}
+
 impl Builder {
     pub fn push(&mut self,text:&str,style_id:usize){
         if text.is_empty(){return;}

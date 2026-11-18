@@ -119,6 +119,7 @@ struct Prepared {
     glyphs: HashMap<usize, Vec<Glyph>>,
     source_text: HashMap<usize,String>,
     source_ranges: Vec<paragraph_spans::SourceRange>,
+    source_row_separators: Vec<usize>,
     draft_ranges: Option<Vec<paragraph_spans::SourceRange>>,
     consecutive: bool,
     remembered: bool,
@@ -563,6 +564,7 @@ fn prepare_page(
     }
     let mut previous: Option<&RunSnapshot> = None;
     let mut consecutive = true;
+    let mut source_row_separators = Vec::new();
     for (member_index,(run, text,style_id)) in members.iter().enumerate() {
         if let Some(prev) = previous {
             let dy = baseline(prev) - baseline(run);
@@ -588,6 +590,9 @@ fn prepare_page(
                     logical.pop();
                 }
                 attributed.trim_end_spaces();
+                if !inline.is_empty() {
+                    source_row_separators.push(logical.len());
+                }
                 logical.push(' ');
                 attributed.push(" ",previous_style);
             }
@@ -597,7 +602,11 @@ fn prepare_page(
         previous_style=*style_id;
         previous = Some(run);
     }
+    let leading = logical.len() - logical.trim_start().len();
     logical = logical.trim().to_string();
+    let source_row_separators = source_row_separators.into_iter()
+        .filter_map(|offset| offset.checked_sub(leading))
+        .filter(|&offset| offset < logical.len()).collect();
     let paragraph_spans::Assembly{runs,sources:source_ranges}=attributed.finish();
     if runs.iter().map(|r|r.text.as_str()).collect::<String>()!=logical {return Err(invalid("Paragraph formatting could not be mapped to its text."));}
     if logical.is_empty() || logical.len() > 4096 {
@@ -666,6 +675,7 @@ fn prepare_page(
         glyphs: HashMap::new(),
         source_text,
         source_ranges,
+        source_row_separators,
         draft_ranges: None,
         consecutive,
         remembered: false,
@@ -918,6 +928,12 @@ impl WorkerRuntime {
             return Err(invalid("Select consecutive lines from one paragraph."));
         } else if prepared.deferred_whitespace {
             return Err(invalid("Whitespace-only text pieces require a verified complete paragraph."));
+        }
+        if mixed && !prepared.remembered && prepared.selection.alignment == Some(ParagraphAlignment::Center) {
+            paragraph_spans::retain_source_rows(&mut prepared.runs, &prepared.source_row_separators)?;
+            // Each separator is one ASCII byte before and after conversion,
+            // so the independently checked source draft ranges remain valid.
+            prepared.selection.text = prepared.runs.iter().map(|run| run.text.as_str()).collect();
         }
         // Enrich only completely proven fresh selections. Unsupported graphics
         // retain the existing inspection palette and publication refusal. This
