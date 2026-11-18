@@ -9,6 +9,8 @@ struct Binding {run:PlanningRun,expected:String,bounds:AnnotationRect,reason:Opt
 thread_local!{pub(super) static LAST_DIRECT:std::cell::Cell<bool>=const{std::cell::Cell::new(true)};}
 #[cfg(test)]
 thread_local!{pub(in crate::engine) static PAGE_READS:std::cell::Cell<usize>=const{std::cell::Cell::new(0)};}
+#[cfg(test)]
+thread_local!{pub(super) static ROOT_PROOFS:std::cell::Cell<usize>=const{std::cell::Cell::new(0)};}
 
 fn collect<'a>(object:PdfPageObject<'a>,path:Vec<usize>,lookup:&HashMap<Vec<usize>,usize>,ordered:&[&[usize]],objects:&mut Vec<PdfPageTextObject<'a>>,indices:&mut Vec<usize>,visits:&mut usize)->EngineResult<()> {
     *visits+=1;if *visits>100_000||path.len()>13{return Err(invalid());}
@@ -42,21 +44,12 @@ impl WorkerRuntime {
     }
     pub(in crate::engine) fn plan_text_replacement_page_with_selection(&mut self,source:&str,page_index:usize,query:&str,replacement:&str,options:PageSearchOptions,viewport:Option<(&AnnotationRect,f32)>,select:impl FnOnce(&[Vec<AnnotationRect>])->EngineResult<Option<Vec<usize>>>)->EngineResult<TextReplacementPagePlan>{
         self.copying_document(source)?;self.editing_document(source)?;
-        if query.len()>1024||query.chars().all(whitespace)||replacement.len()>4096||replacement.contains('\0'){return Err(invalid());}
+        validate_request(query,replacement)?;
         let _reuse=crate::request_parse::Scope::enter();
         #[cfg(test)]PAGE_READS.with(|reads|reads.set(reads.get()+1));
-        let roots=self.list_transaction_text_runs(source,page_index,true)?;
+        // Form discovery can register a private projection, so finish it
+        // before borrowing the original PDFium page and its character ordinals.
         let nested=self.list_complete_form_text_runs(source,page_index)?;
-        let mut bindings=Vec::with_capacity(roots.runs.len()+nested.runs.len());
-        for run in roots.runs {
-            let expected=run.text;let text=run.source_text.unwrap_or_else(||expected.clone());
-            bindings.push(Binding{run:PlanningRun{object_path:vec![run.object_index],text,supported:run.supported},expected,bounds:run.bounds,reason:run.reason});
-        }
-        for run in nested.runs {
-            bindings.push(Binding{run:PlanningRun{object_path:run.object_path,text:run.text.clone(),supported:run.supported},expected:run.text,bounds:run.bounds,reason:run.reason});
-        }
-        let runs=bindings.iter().map(|binding|binding.run.clone()).collect::<Vec<_>>();
-        validate(&[],&runs,query,replacement)?;
         const CHARACTER_LIMIT:usize=250_000;
         #[cfg(feature="shaped-text")]
         let ocr=self.read_ocr_page_text(source,page_index,Some(CHARACTER_LIMIT))?;
@@ -83,6 +76,31 @@ impl WorkerRuntime {
             // with the original page. It cannot borrow the original ordinals.
             None=>self.read_document_page_text(pdf,page_index,Some(CHARACTER_LIMIT))?,
         };
+        let characters=canonical.characters.iter().map(|character|character.text.as_str());
+        validate_characters(characters.clone())?;
+        let ranges=find_page_ranges(characters,query,options)?;
+        let base=TextReplacementPagePlan{
+            source_id:source.into(),source_fingerprint:fingerprint,page_index,width:size.width,height:size.height,
+            query:query.into(),replacement:replacement.into(),options,matches:vec![],edits:vec![],
+            selected_count:0,blocked_count:0,batch_blocker:None,can_apply:false,
+        };
+        if ranges.is_empty() {
+            if select(&[])?.is_some_and(|indices|!indices.is_empty()){return Err(invalid());}
+            base.check_size()?;
+            return Ok(base);
+        }
+        #[cfg(test)]ROOT_PROOFS.with(|proofs|proofs.set(proofs.get()+1));
+        let roots=self.list_transaction_text_runs(source,page_index,true)?;
+        let mut bindings=Vec::with_capacity(roots.runs.len()+nested.runs.len());
+        for run in roots.runs {
+            let expected=run.text;let text=run.source_text.unwrap_or_else(||expected.clone());
+            bindings.push(Binding{run:PlanningRun{object_path:vec![run.object_index],text,supported:run.supported},expected,bounds:run.bounds,reason:run.reason});
+        }
+        for run in nested.runs {
+            bindings.push(Binding{run:PlanningRun{object_path:run.object_path,text:run.text.clone(),supported:run.supported},expected:run.text,bounds:run.bounds,reason:run.reason});
+        }
+        let runs=bindings.iter().map(|binding|binding.run.clone()).collect::<Vec<_>>();
+        validate_runs(&runs)?;
         let lookup=bindings.iter().enumerate().map(|(i,b)|(b.run.object_path.clone(),i)).collect::<HashMap<_,_>>();
         let mut ordered=bindings.iter().map(|b|b.run.object_path.as_slice()).collect::<Vec<_>>();ordered.sort_unstable();
         let page_objects=page.objects();let mut objects=Vec::new();let mut object_bindings=Vec::new();let mut visits=0;
@@ -132,8 +150,6 @@ impl WorkerRuntime {
                 OwnedCharacter{text:character.text.clone(),source}
             }).collect::<Vec<_>>()
         };
-        validate(&owned,&runs,query,replacement)?;
-        let ranges=find_page_ranges(&owned,query,options)?;
         let rotated=matches!(canonical.intrinsic_rotation,90|270);
         let rects=ranges.iter().map(|range|crate::engine::page_search::merge_rects(&canonical.characters[range.clone()],rotated)).collect::<Vec<_>>();
         let selected=select(&rects)?;
@@ -151,8 +167,10 @@ impl WorkerRuntime {
                 snippet:viewport.and_then(|(visible,unit)|replacement_snippet(&canonical.characters,found.characters,visible,unit))}
         }).collect();
         let edits=planned.edits.into_iter().map(|edit|TextBatchEdit{page_index,object_path:edit.object_path,expected_text:bindings[edit.run_index].expected.clone(),replacement:edit.replacement,font_id:None}).collect();
-        let mut result=TextReplacementPagePlan{source_id:source.into(),source_fingerprint:fingerprint,page_index,width:size.width,height:size.height,query:query.into(),replacement:replacement.into(),options,
-            matches,edits,selected_count:planned.selected_count,blocked_count:planned.blocked_count,batch_blocker:planned.batch_blocker,can_apply:planned.can_apply};
+        let mut result=TextReplacementPagePlan{
+            matches,edits,selected_count:planned.selected_count,blocked_count:planned.blocked_count,
+            batch_blocker:planned.batch_blocker,can_apply:planned.can_apply,..base
+        };
         result.enforce_batch_budget();
         result.check_size()?;Ok(result)
     }

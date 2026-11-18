@@ -90,7 +90,8 @@ impl PdfEngine {
     /// executable edit list still requires the final font/layout/preservation
     /// checks in replace_text_batch(); this method publishes no candidate.
     pub fn plan_text_replacement_page(&self,source_id:&str,page_index:usize,query:&str,replacement:&str,options:PageSearchOptions,selected:Option<&[usize]>)->EngineResult<TextReplacementPagePlan>{
-        if query.len()>1024||query.chars().all(whitespace)||replacement.len()>4096||replacement.contains('\0')||selected.is_some_and(|s|s.len()>1000){return Err(invalid());}
+        validate_request(query,replacement)?;
+        if selected.is_some_and(|s|s.len()>1000){return Err(invalid());}
         let(reply,receive)=mpsc::channel();
         self.send(WorkerRequest::ReplacementPlan(Request{source:source_id.into(),page:page_index,query:query.into(),replacement:replacement.into(),options,selected:selected.map(<[usize]>::to_vec),reply}))?;
         let plan=self.in_points(source_id,page_index,receive.recv().map_err(|_|EngineError::WorkerStopped)?)?;
@@ -137,8 +138,13 @@ impl super::OpenDocument {
     }
 }
 
-fn validate(characters:&[OwnedCharacter],runs:&[PlanningRun],query:&str,replacement:&str)->EngineResult<()> {
-    if query.len()>1024||query.chars().all(whitespace)||replacement.len()>4096||replacement.contains('\0')||characters.len()>250_000||runs.len()>100_000{return Err(invalid());}
+fn validate_request(query:&str,replacement:&str)->EngineResult<()> {
+    if query.len()>1024||query.chars().all(whitespace)||replacement.len()>4096||replacement.contains('\0'){return Err(invalid());}
+    Ok(())
+}
+
+fn validate_runs(runs:&[PlanningRun])->EngineResult<()> {
+    if runs.len()>100_000{return Err(invalid());}
     let mut bytes=0usize;let mut paths=Vec::with_capacity(runs.len());
     for run in runs {
         if run.text.len()>16*1024||run.object_path.is_empty()||run.object_path.len()>13{return Err(invalid());}
@@ -147,8 +153,13 @@ fn validate(characters:&[OwnedCharacter],runs:&[PlanningRun],query:&str,replacem
     }
     paths.sort_unstable();
     if paths.windows(2).any(|pair|pair[1].starts_with(pair[0])){return Err(invalid());}
+    Ok(())
+}
+
+fn validate_characters<'a>(characters:impl ExactSizeIterator<Item=&'a str>)->EngineResult<()> {
+    if characters.len()>250_000{return Err(invalid());}
     let mut bytes=0usize;
-    for character in characters {bytes=bytes.checked_add(character.text.len()).filter(|n|*n<=16*1024*1024).ok_or_else(invalid)?;}
+    for text in characters {bytes=bytes.checked_add(text.len()).filter(|n|*n<=16*1024*1024).ok_or_else(invalid)?;}
     Ok(())
 }
 
@@ -226,11 +237,14 @@ fn map_match(range:Range<usize>,characters:&[OwnedCharacter],runs:&[PlanningRun]
 
 #[cfg(test)]
 fn plan_page(characters:&[OwnedCharacter],runs:&[PlanningRun],query:&str,replacement:&str,options:PageSearchOptions,selected:Option<&[usize]>)->EngineResult<PagePlan>{
-    validate(characters,runs,query,replacement)?;
-    plan_page_matches(characters,runs,find_page_ranges(characters,query,options)?,replacement,selected)
+    let text=characters.iter().map(|character|character.text.as_str());
+    validate_request(query,replacement)?;
+    validate_runs(runs)?;
+    validate_characters(text.clone())?;
+    plan_page_matches(characters,runs,find_page_ranges(text,query,options)?,replacement,selected)
 }
-fn find_page_ranges(characters:&[OwnedCharacter],query:&str,options:PageSearchOptions)->EngineResult<Vec<Range<usize>>>{
-    let matches=SearchMatches::new(characters.iter().map(|c|c.text.as_str()),query,options).take(1001).collect::<Vec<_>>();
+fn find_page_ranges<'a>(characters:impl IntoIterator<Item=&'a str>,query:&str,options:PageSearchOptions)->EngineResult<Vec<Range<usize>>>{
+    let matches=SearchMatches::new(characters,query,options).take(1001).collect::<Vec<_>>();
     if matches.len()>1000{return Err(invalid());}
     Ok(matches)
 }

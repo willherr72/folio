@@ -67,6 +67,22 @@ fn native_replacement_planning_reconciles_owned_ocr_instead_of_borrowing_ordinal
     assert!(plan.edits.is_empty());
 }
 #[test]
+fn native_replacement_planning_skips_root_proofs_without_matches() {
+    let mut rt=runtime();
+    let info=rt.register_generated_document(fixture(0,1.),"Shared.pdf").unwrap();
+    source::ROOT_PROOFS.with(|count|count.set(0));
+    let plan=rt.plan_text_replacement_page_raw(&info.id,0,"Absent","New",Default::default(),None).unwrap();
+    assert!(plan.matches.is_empty());
+    assert!(plan.edits.is_empty());
+    assert!(!plan.can_apply);
+    assert_eq!(plan.source_id,info.id);
+    assert_eq!(source::ROOT_PROOFS.with(std::cell::Cell::get),0);
+    assert!(rt.plan_text_replacement_page_raw(&info.id,0,"Absent","New",Default::default(),Some(&[0])).is_err());
+    let plan=rt.plan_text_replacement_page_raw(&info.id,0,"Alpha","New",Default::default(),Some(&[0])).unwrap();
+    assert!(plan.can_apply);
+    assert_eq!(source::ROOT_PROOFS.with(std::cell::Cell::get),1);
+}
+#[test]
 fn native_replacement_planning_shared_occurrences_have_distinct_paths_and_selective_edits(){
     let mut rt=runtime();let info=rt.register_generated_document(fixture(0,1.),"Shared.pdf").unwrap();let count=rt.documents.len();
     let plan=rt.plan_text_replacement_page_raw(&info.id,0,"Shared","New",PageSearchOptions::default(),None).unwrap();assert_eq!(plan.matches.len(),2);assert_eq!(plan.edits.len(),2);assert!(plan.edits.iter().all(|e|e.object_path.len()==2));assert_ne!(plan.edits[0].object_path,plan.edits[1].object_path);
