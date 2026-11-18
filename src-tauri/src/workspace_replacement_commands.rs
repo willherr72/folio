@@ -17,8 +17,10 @@ pub(crate) async fn plan_workspace_replacement(window:WebviewWindow,host:State<'
     })).await
 }
 #[tauri::command]
-pub(crate) async fn preview_workspace_replacement(window:WebviewWindow,host:State<'_,WorkspaceReplacementHost>,session_id:String,plan_id:String)->Result<WorkspaceReplacementPreview,String>{
-    background(host.capture(window.label())?,move|owned|owned.preview(&session_id,&plan_id)).await
+pub(crate) async fn preview_workspace_replacement(window:WebviewWindow,host:State<'_,WorkspaceReplacementHost>,session_id:String,plan_id:String,progress:Channel<ReplacementPlanningProgress>)->Result<WorkspaceReplacementPreview,String>{
+    background(host.capture(window.label())?,move|owned|owned.preview_with_progress(&session_id,&plan_id,move|value|{
+        let _=progress.send(value);
+    })).await
 }
 #[tauri::command]
 pub(crate) async fn apply_workspace_replacement(window:WebviewWindow,host:State<'_,WorkspaceReplacementHost>,session_id:String,preview_id:String)->Result<WorkspaceReplacementResult,String>{

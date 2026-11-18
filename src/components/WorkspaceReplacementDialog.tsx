@@ -61,6 +61,7 @@ export function WorkspaceReplacementDialog(props:Props){
  const stopPreview=()=>{
   version.current++;
   flow.current?.invalidate();
+  setProgress(null);
   setRecheckReason('preview-stopped');
   setBusy('Stopping preview…');
   input.current?.focus();
@@ -84,9 +85,15 @@ export function WorkspaceReplacementDialog(props:Props){
  }
  async function showPreview(){
   const value=flow.current;if(!value||!plan||recheckReason)return;const current=++version.current;setBusy('Creating preview…');setError(null);setPreview(null);setPreviewFailed(false);
-  try{const result=await value.preview(plan);if(flow.current===value&&version.current===current){setPreview(result);setPageId(result.affectedPageIds.includes(props.request.document.selectedPageId??'')?props.request.document.selectedPageId!:result.affectedPageIds[0]);}}
+  setProgress(null);
+  try{
+   const result=await value.preview(plan,event=>{
+    if(flow.current===value&&version.current===current)setProgress(event);
+   });
+   if(flow.current===value&&version.current===current){setPreview(result);setPageId(result.affectedPageIds.includes(props.request.document.selectedPageId??'')?props.request.document.selectedPageId!:result.affectedPageIds[0]);}
+  }
   catch(cause){if(flow.current===value&&version.current===current){setError(message(cause));if(value.disposed)setReady(false);else setPreviewFailed(true);}}
-  finally{if(flow.current===value)setBusy(null);}
+  finally{if(flow.current===value){setBusy(null);setProgress(null);}}
  }
  const rasterKey=preview?JSON.stringify([preview.previewId,pageId]):'';
  const previewIndex=preview?.affectedPageIds.indexOf(pageId)??-1;
@@ -181,6 +188,7 @@ export function WorkspaceReplacementDialog(props:Props){
   catch(cause){if(current())setError(message(cause));}
   finally{if(current())setBusy(null);}
  };
+ const previewing=busy==='Creating preview…';
  return <Modal title="Replace text" onClose={cancel} initialFocusRef={input} className="workspace-replacement-dialog" description="Check matches, preview changes, then apply them as one Undo action.">
   <div className="replacement-fields">
    <label>Find text<input ref={input} value={intent.query} onChange={event=>edit({query:event.target.value})}/></label>
@@ -198,10 +206,10 @@ export function WorkspaceReplacementDialog(props:Props){
    </select></label>}
    {pageRange!==undefined&&<label>Page range<input value={pageRange} placeholder={PAGE_RANGE_EXAMPLE} aria-invalid={!!range.error} onChange={event=>{setPageRange(event.target.value);edit({});}}/></label>}
    <button ref={checkButton} onClick={()=>void check()} disabled={!ready||!!busy||!validQuery||!!range.error}>Check matches</button>
-   {busy&&progress&&<button type="button" onClick={stopCheck}>Stop checking</button>}
+   {busy==='Checking matches…'&&progress&&<button type="button" onClick={stopCheck}>Stop checking</button>}
   </div>
-  {busy&&<p role="status">{progress?`Checked ${progress.completed} of ${progress.total} pages`:busy}</p>}
-  {busy&&progress&&<progress aria-label="Pages checked" max={progress.total} value={progress.completed}/>}
+  {busy&&<p role="status">{progress?(previewing?`Prepared ${progress.completed} of ${progress.total} PDF text edit${progress.total===1?'':'s'}`:`Checked ${progress.completed} of ${progress.total} pages`):busy}</p>}
+  {busy&&progress&&<progress aria-label={previewing?'PDF text edits prepared':'Pages checked'} max={progress.total} value={progress.completed}/>}
   {error&&<p role="alert" className="replacement-error">{error}</p>}
   {queryError&&<p role="alert" className="replacement-error">{queryError}</p>}
   {range.error&&<p role={pageRange?.trim()?'alert':undefined} className="replacement-error">{range.error}</p>}
@@ -273,7 +281,7 @@ export function WorkspaceReplacementDialog(props:Props){
   </section>}
   <div className="dialog-actions">
    <button onClick={cancel}>Cancel</button>
-   {busy==='Creating preview…'&&<button type="button" onClick={stopPreview}>Stop preview</button>}
+   {previewing&&<button type="button" onClick={stopPreview}>Stop preview</button>}
    <button onClick={()=>void showPreview()} disabled={!ready||!!busy||!plan?.canApply||!!recheckReason}>Preview replacements</button>
    <button className="primary" onClick={()=>void apply()} disabled={!ready||!!busy||!imagesReady}>Apply replacements</button>
   </div>

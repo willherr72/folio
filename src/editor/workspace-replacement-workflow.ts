@@ -95,11 +95,23 @@ export class WorkspaceReplacementWorkflow {
    this.planValue=frozen(plan);return this.planValue;
   });
  }
- async preview(plan:WorkspaceReplacementPlan):Promise<CheckedWorkspaceReplacementPreview>{
+ async preview(plan:WorkspaceReplacementPlan,onProgress?:(value:WorkspaceReplacementProgress)=>void):Promise<CheckedWorkspaceReplacementPreview>{
   return this.run(async()=>{
    requireValue(this.session&&plan===this.planValue&&plan.canApply,'Check these replacements before previewing.');const generation=this.generation;
    this.previewValue=null;this.deadline=0;
-   const value=copy(await this.adapter.previewWorkspaceReplacement(this.session,plan.planId));this.current(generation);
+   let reportedTotal=0,last=-1,reporting=true;
+   const report=onProgress?(event:WorkspaceReplacementProgress)=>{
+    if(!reporting||this.closed||generation!==this.generation||!this.guards.isCurrent()
+     ||!Number.isInteger(event?.total)||event.total<1||event.total>Math.min(64,plan.selectedCount)
+     ||(reportedTotal!==0&&event.total!==reportedTotal)
+     ||!Number.isInteger(event.completed)||event.completed<=last||event.completed>event.total)return;
+    reportedTotal=event.total;
+    last=event.completed;onProgress({completed:last,total:reportedTotal});
+   }:undefined;
+   let value:NativeWorkspaceReplacementPreview;
+   try{value=copy(await this.adapter.previewWorkspaceReplacement(this.session,plan.planId,report));}
+   finally{reporting=false;}
+   this.current(generation);
    try{
     requireValue(id(value.previewId)&&Number.isInteger(value.expiresInSeconds)&&value.expiresInSeconds>0&&value.expiresInSeconds<=900);
     requireValue(JSON.stringify(value.affectedPageIds)===JSON.stringify(plan.affectedPageIds));

@@ -92,11 +92,15 @@ impl ReplacementWindow{
             state.touched=Instant::now();state.plan=Some(plan.clone());Ok(plan)
         })
     }
-    pub(crate) fn preview(&self,session:&str,plan_id:&str)->Result<WorkspaceReplacementPreview>{
+    #[cfg(test)]
+    fn preview(&self,session:&str,plan_id:&str)->Result<WorkspaceReplacementPreview>{
+        self.preview_with_progress(session,plan_id,|_|{})
+    }
+    pub(crate) fn preview_with_progress(&self,session:&str,plan_id:&str,progress:impl Fn(ReplacementPlanningProgress)+Send+Sync+'static)->Result<WorkspaceReplacementPreview>{
         self.run(Some(session),|data|{
             let state=data.sessions.get_mut(session).ok_or_else(unavailable)?;let plan=state.plan.as_ref().filter(|p|p.plan_id==plan_id&&p.can_apply).ok_or_else(unavailable)?;
             let control=self.control(session)?;control.check().map_err(|e|e.to_string())?;state.preview=None;
-            let result=self.host.engine.preview_workspace_replacement(&state.snapshot.pages,plan,control.clone()).map_err(|e|e.to_string())?;
+            let result=self.host.engine.preview_workspace_replacement(&state.snapshot.pages,plan,control.clone().reporting_to(progress)).map_err(|e|e.to_string())?;
             let reservation=reserve(&self.host.bytes,result.retained_bytes,MAX_PENDING_BYTES);
             let bytes=match reservation{Ok(bytes)=>bytes,Err(error)=>{for source in result.sources{let _=self.host.engine.close_document(&source.document.id);}return Err(error);}};
             let pending=Pending{engine:self.host.engine.clone(),id:uuid::Uuid::new_v4().to_string(),result:Some(result),affected:plan.affected_page_ids.clone(),created:Instant::now(),_bytes:bytes};

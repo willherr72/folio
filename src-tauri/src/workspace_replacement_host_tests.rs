@@ -82,6 +82,18 @@ fn workspace_replacement_host_reports_the_scope_and_can_cancel_from_progress(){
     let plan=window.plan_with_progress(&session,&scoped,move|event|tx.send((event.completed,event.total)).unwrap()).unwrap();
     assert_eq!(rx.try_iter().collect::<Vec<_>>(),[(0,2),(1,2),(2,2)]);
     assert_eq!(plan.affected_page_ids,["two","three"]);
+    let(tx,rx)=std::sync::mpsc::channel();let cancel_window=window.clone();let cancel_id=session.clone();
+    let result=window.preview_with_progress(&session,&plan.plan_id,move|event|{
+        tx.send((event.completed,event.total)).unwrap();
+        if event.completed==1{cancel_window.cancel(&cancel_id).unwrap();}
+    });
+    assert!(result.unwrap_err().contains("cancelled"));
+    assert_eq!(rx.try_iter().collect::<Vec<_>>(),[(0,2),(1,2)]);
+    let plan=window.plan(&session,&scoped).unwrap();
+    let(tx,rx)=std::sync::mpsc::channel();
+    let preview=window.preview_with_progress(&session,&plan.plan_id,move|event|tx.send((event.completed,event.total)).unwrap()).unwrap();
+    assert_eq!(rx.try_iter().collect::<Vec<_>>(),[(0,2),(1,2),(2,2)]);
+    assert_eq!(preview.affected_page_ids,["two","three"]);
     window.release(&session).unwrap();
 }
 #[test]

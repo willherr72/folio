@@ -3,6 +3,7 @@ import {afterEach,beforeEach,expect,it,vi} from 'vitest';
 import {App} from '../src/App';
 import {nativeAdapter} from '../src/editor/adapter';
 import {clearSearchTextCache} from '../src/editor/search';
+import type {WorkspaceReplacementProgress} from '../src/editor/workspace-replacement-transport';
 import type {PagePlan} from '../src/editor/types';
 import {styledEditorFixture} from './fixtures/styled-editor-data';
 
@@ -74,20 +75,34 @@ it('stops a pending preview, ignores its late result, and rechecks the same sele
  await waitFor(()=>expect(preview).toBeEnabled());
  const originalPreview=api.previewWorkspaceReplacement.getMockImplementation()!;
  let finish!:()=>void;
+ let report!:(progress:WorkspaceReplacementProgress)=>void;
  api.previewWorkspaceReplacement.mockImplementation(async()=>{
   const response=await originalPreview();
   return {...response,affectedPageIds:[pages[1].id]};
  });
  const previewSelection=api.previewWorkspaceReplacement.getMockImplementation()!;
- api.previewWorkspaceReplacement.mockImplementationOnce(async()=>{
+ api.previewWorkspaceReplacement.mockImplementationOnce(async(_session:string,_plan:string,progress:(event:WorkspaceReplacementProgress)=>void)=>{
   const response=await previewSelection();
+  report=progress;
   await new Promise<void>(resolve=>{finish=resolve;});
   return response;
  });
  fireEvent.click(preview);
  await waitFor(()=>expect(finish).toBeDefined());
+ expect(report).toBeTypeOf('function');
+ report({completed:0,total:1});
+ expect(await dialog.findByText('Prepared 0 of 1 PDF text edit')).toBeVisible();
+ expect(dialog.getByRole('progressbar',{name:'PDF text edits prepared'})).toHaveValue(0);
+ report({completed:1,total:5});
+ report({completed:3,total:1});
+ report({completed:1,total:1});
+ report({completed:0,total:1});
+ expect(await dialog.findByText('Prepared 1 of 1 PDF text edit')).toBeVisible();
+ expect(dialog.getByRole('progressbar',{name:'PDF text edits prepared'})).toHaveValue(1);
+ expect(dialog.queryByRole('button',{name:'Stop checking'})).not.toBeInTheDocument();
  const cancellations=api.cancelWorkspaceReplacement.mock.calls.length;
  fireEvent.click(dialog.getByRole('button',{name:'Stop preview'}));
+ report({completed:1,total:1});
  expect(dialog.getByLabelText('Find text')).toHaveFocus();
  expect(dialog.getByLabelText('Replace with')).toHaveValue('New');
  expect(skipped).not.toBeChecked();
@@ -97,6 +112,7 @@ it('stops a pending preview, ignores its late result, and rechecks the same sele
  await waitFor(()=>expect(check).toBeEnabled());
  expect(dialog.getByText('Preview stopped. Check matches again before previewing.')).toBeVisible();
  expect(dialog.queryByAltText('Page after replacement')).not.toBeInTheDocument();
+ expect(dialog.queryByRole('progressbar')).not.toBeInTheDocument();
  expect(dialog.queryByRole('alert')).not.toBeInTheDocument();
  expect(preview).toBeDisabled();
  expect(apply).toBeDisabled();

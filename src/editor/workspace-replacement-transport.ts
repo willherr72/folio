@@ -16,7 +16,7 @@ export interface WorkspaceReplacementProgress {completed:number;total:number}
 export interface WorkspaceReplacementAdapter {
  beginWorkspaceReplacement(pages:PagePlan[]):Promise<string>;
  planWorkspaceReplacement(sessionId:string,intent:WorkspaceReplacementIntent,onProgress?:(value:WorkspaceReplacementProgress)=>void):Promise<WorkspaceReplacementPlan>;
- previewWorkspaceReplacement(sessionId:string,planId:string):Promise<NativeWorkspaceReplacementPreview>;
+ previewWorkspaceReplacement(sessionId:string,planId:string,onProgress?:(value:WorkspaceReplacementProgress)=>void):Promise<NativeWorkspaceReplacementPreview>;
  applyWorkspaceReplacement(sessionId:string,previewId:string):Promise<WorkspaceReplacementResult>;
  cancelWorkspaceReplacement(sessionId:string):Promise<void>;
  releaseWorkspaceReplacement(sessionId:string):Promise<void>;
@@ -24,7 +24,7 @@ export interface WorkspaceReplacementAdapter {
 export const nativeWorkspaceReplacementAdapter:WorkspaceReplacementAdapter={
  beginWorkspaceReplacement:pages=>invoke('begin_workspace_replacement',{pages}),
  planWorkspaceReplacement:(sessionId,intent,onProgress)=>invoke('plan_workspace_replacement',{sessionId,intent,progress:new Channel<WorkspaceReplacementProgress>(onProgress)}),
- previewWorkspaceReplacement:(sessionId,planId)=>invoke('preview_workspace_replacement',{sessionId,planId}),
+ previewWorkspaceReplacement:(sessionId,planId,onProgress)=>invoke('preview_workspace_replacement',{sessionId,planId,progress:new Channel<WorkspaceReplacementProgress>(onProgress)}),
  applyWorkspaceReplacement:(sessionId,previewId)=>invoke('apply_workspace_replacement',{sessionId,previewId}),
  cancelWorkspaceReplacement:sessionId=>invoke('cancel_workspace_replacement',{sessionId}),
  releaseWorkspaceReplacement:sessionId=>invoke('release_workspace_replacement',{sessionId}),
