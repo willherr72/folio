@@ -129,6 +129,14 @@ mod native_tests;
 
 fn invalid()->EngineError {EngineError::InvalidRequest("Replacement planning input is invalid or exceeds its bounds; no text was truncated.".into())}
 
+impl super::OpenDocument {
+    pub(super) fn replacement_fingerprint(&self)->EngineResult<String>{
+        // A cold lease still checks retained backing integrity before reuse.
+        drop(self.bytes()?);
+        Ok(self.source_bytes.identity().sha256().iter().map(|byte|format!("{byte:02x}")).collect())
+    }
+}
+
 fn validate(characters:&[OwnedCharacter],runs:&[PlanningRun],query:&str,replacement:&str)->EngineResult<()> {
     if query.len()>1024||query.chars().all(whitespace)||replacement.len()>4096||replacement.contains('\0')||characters.len()>250_000||runs.len()>100_000{return Err(invalid());}
     let mut bytes=0usize;let mut paths=Vec::with_capacity(runs.len());

@@ -83,7 +83,6 @@ impl WorkerRuntime {
     }
     pub(super) fn plan_text_replacement_document_raw(&mut self,source:&str,query:&str,replacement:&str,options:PageSearchOptions,selected:Option<&[TextReplacementSelection]>,page_indices:Option<&[usize]>,control:&ReplacementPlanningControl)->EngineResult<TextReplacementDocumentPlan>{
         use super::physical_units::Scale;
-        use sha2::{Digest,Sha256};
         self.copying_document(source)?;
         let total=self.editing_document(source)?.document.page_count()as usize;
         validate(query,replacement,selected)?;
@@ -96,7 +95,8 @@ impl WorkerRuntime {
         if indices.windows(2).any(|pair|pair[0]==pair[1])||selected.is_some_and(|rows|rows.iter().any(|row|indices.binary_search(&row.page_index).is_err())){return Err(invalid());}
         let scoped_count=indices.len();
         control.checkpoint(0,scoped_count)?;
-        let fingerprint=Sha256::digest(self.document(source)?.bytes()?.as_ref()).iter().map(|b|format!("{b:02x}")).collect::<String>();
+        let _reuse=crate::request_parse::Scope::enter();
+        let fingerprint=self.document(source)?.replacement_fingerprint()?;
         let mut by_page=std::collections::BTreeMap::<usize,Vec<usize>>::new();
         if let Some(selected)=selected{for selection in selected{by_page.entry(selection.page_index).or_default().push(selection.match_index);}}
         let mut result=Accumulator::new(source,&fingerprint,total,&indices,query,replacement,options);

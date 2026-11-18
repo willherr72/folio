@@ -2,7 +2,6 @@
 use super::*;
 use crate::engine::{page_geometry,reading_characters,PageText,PdfTextCharacter};
 use pdfium_render::prelude::*;
-use sha2::{Digest,Sha256};
 use std::collections::HashMap;
 
 struct Binding {run:PlanningRun,expected:String,bounds:AnnotationRect,reason:Option<String>}
@@ -44,6 +43,7 @@ impl WorkerRuntime {
     pub(in crate::engine) fn plan_text_replacement_page_with_selection(&mut self,source:&str,page_index:usize,query:&str,replacement:&str,options:PageSearchOptions,viewport:Option<(&AnnotationRect,f32)>,select:impl FnOnce(&[Vec<AnnotationRect>])->EngineResult<Option<Vec<usize>>>)->EngineResult<TextReplacementPagePlan>{
         self.copying_document(source)?;self.editing_document(source)?;
         if query.len()>1024||query.chars().all(whitespace)||replacement.len()>4096||replacement.contains('\0'){return Err(invalid());}
+        let _reuse=crate::request_parse::Scope::enter();
         #[cfg(test)]PAGE_READS.with(|reads|reads.set(reads.get()+1));
         let roots=self.list_transaction_text_runs(source,page_index,true)?;
         let nested=self.list_complete_form_text_runs(source,page_index)?;
@@ -66,7 +66,7 @@ impl WorkerRuntime {
         let ocr_override=ocr.is_some();
         let canonical=match ocr{Some(text)=>text,None=>self.read_document_page_text(self.document(source)?.pdf()?,page_index,Some(250_000))?};
         let document=self.document(source)?;
-        let fingerprint=Sha256::digest(document.bytes()?.as_ref()).iter().map(|b|format!("{b:02x}")).collect();
+        let fingerprint=document.replacement_fingerprint()?;
         let page=document.pdf()?.pages().get(crate::engine::page_index_i32(page_index)?)?;
         let geometry=page_geometry(&page)?;let size=geometry.displayed_size();let text=page.text()?;
         let raw=reading_characters::read(&text,geometry,Some(250_000))?;

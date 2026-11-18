@@ -11,7 +11,21 @@ const MAX_VALUES:usize=100_000;
 pub(crate) enum ReadDocument {Owned(Document),Shared(Arc<Document>)}
 impl Deref for ReadDocument {type Target=Document;fn deref(&self)->&Document {match self {Self::Owned(doc)=>doc,Self::Shared(doc)=>doc}}}
 impl ReadDocument {pub(crate) fn into_owned(self)->Document {match self {Self::Owned(doc)=>doc,Self::Shared(doc)=>Arc::try_unwrap(doc).unwrap_or_else(|doc|(*doc).clone())}}}
-pub(crate) fn read(bytes:&[u8],policy:Policy)->lopdf::Result<ReadDocument> {read_with(bytes,policy,|bytes,policy|Document::load_mem_with_options(bytes,policy.options()))}
+pub(crate) fn read(bytes:&[u8],policy:Policy)->lopdf::Result<ReadDocument> {
+    read_with(bytes,policy,|bytes,policy|{
+        #[cfg(test)]
+        TEST_PARSE_COUNT.with(|counter|{
+            if let Some((length,count))=counter.get(){
+                if bytes.len()==length{counter.set(Some((length,count+1)));}
+            }
+        });
+        Document::load_mem_with_options(bytes,policy.options())
+    })
+}
+#[cfg(test)]
+std::thread_local!{
+    pub(crate) static TEST_PARSE_COUNT:Cell<Option<(usize,usize)>>=const{Cell::new(None)};
+}
 
 #[derive(Clone,Copy,Debug,PartialEq,Eq)]
 pub(crate) enum Policy {Strict64,Compatible64,Compatible16}

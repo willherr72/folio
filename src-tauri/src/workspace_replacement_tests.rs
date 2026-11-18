@@ -130,6 +130,26 @@ fn workspace_replacement_visible_ordinals_skip_earlier_cropped_matches(){
     assert_eq!(plan.native_edits[0].edit.replacement,"New hidden");
 }
 #[test]
+fn workspace_replacement_reuses_the_source_parse_only_during_the_check(){
+    let mut rt=runtime();
+    let mut pdf=Document::load_mem(&fixture("Alpha",1.)).unwrap();
+    pdf.add_object(Stream::new(dictionary!{},vec![b' ';80*1024]));
+    let source=crate::pdf_output::save(&mut pdf).unwrap();
+    assert!(source.len()>64*1024);
+    let length=source.len();
+    let info=rt.register_generated_document(source,"Padded.pdf").unwrap();
+    let pages=vec![page(&info.id,"one",1.),page(&info.id,"two",1.),page(&info.id,"three",1.)];
+    let check=|rt:&mut WorkerRuntime|{
+        crate::request_parse::TEST_PARSE_COUNT.with(|counter|counter.set(Some((length,0))));
+        let result=plan(rt,&pages,&intent("Alpha","New"));
+        let parses=crate::request_parse::TEST_PARSE_COUNT.with(|counter|counter.replace(None).unwrap().1);
+        assert_eq!(result.unwrap().selected_count,3);
+        parses
+    };
+    let first=check(&mut rt);let second=check(&mut rt);
+    assert!((1..=3).contains(&first)&&(1..=3).contains(&second),"whole-source parses by check: {first}, {second}");
+}
+#[test]
 fn workspace_replacement_overlay_unicode_literal_multiline_and_page_qualified_ids(){
     let mut rt=runtime();let info=source(&mut rt,1.);let mut pages=vec![page(&info.id,"one",1.),page(&info.id,"two",1.)];
     for p in &mut pages{p.overlays.push(added("Before CAFÉ\nAfter"));}

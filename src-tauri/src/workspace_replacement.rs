@@ -164,7 +164,7 @@ impl WorkerRuntime {
         for page in pages{
             control.check()?;
             self.copying_document(&page.source_id)?;
-            if !sources.contains_key(&page.source_id){let digest=Sha256::digest(self.document(&page.source_id)?.bytes()?.as_ref());sources.insert(page.source_id.clone(),digest.iter().map(|b|format!("{b:02x}")).collect::<String>());}
+            if !sources.contains_key(&page.source_id){sources.insert(page.source_id.clone(),self.document(&page.source_id)?.replacement_fingerprint()?);}
         }
         let bytes=bounded(&(pages,sources),8*1024*1024)?;Ok(Sha256::digest(bytes).iter().map(|b|format!("{b:02x}")).collect())
     }
@@ -182,6 +182,7 @@ impl WorkerRuntime {
             matches:found.matches.into_iter().enumerate().map(|(i,rects)|TextReplacementMatch{match_index:i,character_start:0,character_end:0,rects,source_range:None,selected:false,blocker:Some(TextReplacementBlocker::Ineligible),source_reason:None,paragraph_spans:vec![],snippet:None}).collect(),edits:vec![],selected_count:0,blocked_count:0,batch_blocker:None,can_apply:false})
     }
     pub(super) fn plan_workspace_replacement(&mut self,pages:&[PagePlan],intent:&WorkspaceReplacementIntent,control:&crate::ReplacementPlanningControl)->EngineResult<WorkspaceReplacementPlan>{
+        let _reuse=crate::request_parse::Scope::enter();
         let scope=validate_intent(pages,intent)?;control.check()?;let binding=self.workspace_binding(pages,control)?;let raw=self.raw_workspace(pages,control)?;
         // Bind previews to the whole document but discover matches only in scope.
         let scoped_count=scope.as_ref().map_or(pages.len(),HashSet::len);
