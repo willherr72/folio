@@ -1,7 +1,7 @@
 import {PAGE_RANGE_EXAMPLE} from "../editor/page-selection";
 import {useState} from "react";
 import {Modal} from "./Modal";
-import {selectPrintPages,type PrintOptions} from "../editor/printing";
+import {selectPrintPages,type PrintOptions,type PrintPageSubset} from "../editor/printing";
 import type {PagePlan} from "../editor/types";
 import {pageAllows} from "../editor/protection";
 import "./release-dialogs.css";
@@ -14,9 +14,10 @@ function describePages(numbers: readonly number[]): string {
 
 export function PrintDialog({pages,currentPageId,active=true,onClose,onPrint}:{pages:PagePlan[];currentPageId:string|null;active?:boolean;onClose():void;onPrint(pages:PagePlan[],options:PrintOptions):void}){
  const [mode,setMode]=useState<"all"|"current"|"range">("all"),[range,setRange]=useState("");
+ const [subset,setSubset]=useState<PrintPageSubset>("all"),[reverse,setReverse]=useState(false);
  const [scale,setScale]=useState<PrintOptions["scale"]>("fit"),[orientation,setOrientation]=useState<PrintOptions["orientation"]>("portrait");
  let selected:PagePlan[]=[];let error:string|null=null;
- try{selected=selectPrintPages(pages,mode,currentPageId,range);}catch(value){error=String(value instanceof Error?value.message:value);}
+ try{selected=selectPrintPages(pages,mode,currentPageId,range,{subset,reverse});}catch(value){error=String(value instanceof Error?value.message:value);}
  const selectedPages=new Set(selected);
  const denied:number[]=[],limited:number[]=[];
  pages.forEach((page,index)=>{
@@ -29,6 +30,8 @@ export function PrintDialog({pages,currentPageId,active=true,onClose,onPrint}:{p
  <div className="release-form">
  <label>Pages<select value={mode} onChange={event=>setMode(event.target.value as typeof mode)}><option value="all">All pages ({pages.length})</option><option value="current">Current page</option><option value="range">Page range</option></select></label>
  {mode==="range"&&<label>Page range<input autoFocus value={range} onChange={event=>setRange(event.target.value)} placeholder={PAGE_RANGE_EXAMPLE} aria-invalid={!!error}/></label>}
+ <label>Page subset<select value={subset} onChange={event=>setSubset(event.target.value as PrintPageSubset)}><option value="all">All selected pages</option><option value="odd">Odd-numbered pages</option><option value="even">Even-numbered pages</option></select></label>
+ <label className="print-reverse-order"><input type="checkbox" checked={reverse} onChange={event=>setReverse(event.target.checked)}/>Reverse page order</label>
  <label>Sizing<select value={scale} onChange={event=>setScale(event.target.value as typeof scale)}><option value="fit">Fit to printable area</option><option value="actual">Actual size (100%)</option></select></label>
  <label>Orientation<select value={orientation} onChange={event=>setOrientation(event.target.value as typeof orientation)}><option value="portrait">Portrait</option><option value="landscape">Landscape</option></select></label>
  {scale==="actual"&&<p>Folio will ask before printing if a selected page extends outside the printer’s printable area.</p>}

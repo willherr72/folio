@@ -17,6 +17,15 @@ it("unions open-ended and pasted ranges in document order",()=>{
  expect(selectPrintPages(pages,"range",null,"– 2")).toEqual(pages.slice(0,2));
  expect(selectPrintPages(pages,"range",null," 2 – 3, 5 ")).toEqual([pages[1],pages[2],pages[4]]);
 });
+it("filters by workspace page number and reverses without changing the document",()=>{
+ const original=[...pages];
+ expect(selectPrintPages(pages,"range",null,"2–",{subset:"odd",reverse:true})).toEqual([pages[4],pages[2]]);
+ expect(selectPrintPages(pages,"range",null,"2–",{subset:"even"})).toEqual([pages[1],pages[3]]);
+ expect(selectPrintPages(pages,"all",null,"",{reverse:true})).toEqual([...original].reverse());
+ expect(pages).toEqual(original);
+ expect(selectPrintPages([pages[1],pages[0],pages[3]],"all",null,"",{subset:"odd"})).toEqual([pages[1],pages[3]]);
+ expect(()=>selectPrintPages(pages,"current",pages[0].id,"",{subset:"even"})).toThrow(/even/i);
+});
 it.each(["","0","6","3-1","-","–","-0","6-","-6","1,,2","1.5","1-two","2--3","–-3"])("rejects invalid page ranges %s",range=>{
  expect(()=>selectPrintPages(pages,"range",null,range)).toThrow(/page|range/i);
 });
