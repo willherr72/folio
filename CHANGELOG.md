@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.66.0-dev.1 — Windows development candidate (2026-11-18)
+
+- Review a checked match in a synchronized close-up of the Before and After
+  previews. Filter results to checked matches or checked matches with blockers.
+- Change the selection or replacement text and rebuild the preview in one
+  action. Folio keeps the match list and returns to the reviewed page when it
+  still has a checked change.
+- Reflow checked matches within their paragraph and return to the batch with
+  the other checked pages still selected. Paragraph editing preserves unchanged
+  text when transferring a replacement draft.
+- Check large batches faster by reusing native page reads, measuring the result
+  size incrementally, and skipping top-level edit proofs on pages without hits.
+
 ## 0.65.0-dev.1 — Windows development candidate (2026-11-18)
 
 - Check all pages, the current page, or a page range. Stop a long check or
