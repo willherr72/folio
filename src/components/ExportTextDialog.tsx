@@ -1,5 +1,6 @@
 import {useEffect,useRef,useState} from 'react';
 import {Modal} from './Modal';
+import {PAGE_RANGE_EXAMPLE} from '../editor/page-selection';
 import {textExportSelection,startTextExport,type TextExportProgress,type TextExportResult} from '../editor/text-export';
 import type {PagePlan} from '../editor/types';
 import './release-dialogs.css';
@@ -27,7 +28,7 @@ export function ExportTextDialog({pages,currentPageId,onClose,onComplete,onBusyC
  return <Modal className="release-dialog" title="Export text" description="Extract selectable text from your edited pages into a UTF-8 text file." onClose={()=>void cancel()}>
   <div className="release-form">
    <label>Pages<select disabled={busy} value={mode} onChange={event=>setMode(event.target.value as typeof mode)}><option value="current">Current page</option><option value="all">All pages ({pages.length})</option><option value="range">Page range</option></select></label>
-   {mode==='range'&&<label>Page range<input disabled={busy} value={range} onChange={event=>setRange(event.target.value)} placeholder="1, 3-5" aria-invalid={!!error}/></label>}
+   {mode==='range'&&<label>Page range<input disabled={busy} value={range} onChange={event=>setRange(event.target.value)} placeholder={PAGE_RANGE_EXAMPLE} aria-invalid={!!error}/></label>}
    <label style={{display:'flex',alignItems:'center',gap:8}}><input type="checkbox" disabled={busy} checked={includeFormValues} onChange={event=>setIncludeFormValues(event.target.checked)}/>Include form values</label>
    <p>Form values appear in a labeled section after each page. Hidden fields and password values are omitted.</p>
    {selection&&<p>{selection.pages.length} page{selection.pages.length===1?'':'s'} selected. Pages stay in document order, separated by a page-break character.</p>}

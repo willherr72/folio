@@ -1,6 +1,6 @@
 import {useRef,useState} from "react";
 import {Modal} from "./Modal";
-import {selectPages} from "../editor/page-selection";
+import {PAGE_RANGE_EXAMPLE,selectPages} from "../editor/page-selection";
 import type {PagePlan} from "../editor/types";
 import "./release-dialogs.css";
 
@@ -21,7 +21,7 @@ export function ExtractPagesDialog({pages,currentPageId,onClose,onExport}:{pages
  return <Modal className="release-dialog" title="Extract pages" description="Save selected pages as a separate editable PDF, including your current edits. This document stays unchanged." onClose={close}>
   <div className="release-form">
    <label>Pages<select disabled={busy} value={mode} onChange={event=>{setMode(event.target.value as typeof mode);setFailure(null);}}><option value="current">Current page</option><option value="all">All pages ({pages.length})</option><option value="range">Page range</option></select></label>
-   {mode==="range"&&<label>Page range<input autoFocus disabled={busy} value={range} onChange={event=>{setRange(event.target.value);setFailure(null);}} placeholder="1, 3-5" aria-invalid={!!error}/></label>}
+   {mode==="range"&&<label>Page range<input autoFocus disabled={busy} value={range} onChange={event=>{setRange(event.target.value);setFailure(null);}} placeholder={PAGE_RANGE_EXAMPLE} aria-invalid={!!error}/></label>}
    <p>Page numbers follow the current arrangement. Overlapping ranges include each page once, in document order.</p>
    {(error||failure)&&<p className="error-note" role="alert">{error||failure}</p>}
    <p>{selected.length} page{selected.length===1?"":"s"} selected.</p>

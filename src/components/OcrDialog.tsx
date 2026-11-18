@@ -3,7 +3,7 @@ import {useEffect,useMemo,useState,type MouseEvent} from 'react';
 import {Modal} from './Modal';
 import type {FolioAdapter} from '../editor/adapter';
 import type {EditorDocument,SourceReplacement} from '../editor/types';
-import {selectPages} from '../editor/page-selection';
+import {PAGE_RANGE_EXAMPLE,selectPages} from '../editor/page-selection';
 import {useOcrWorkflow} from '../editor/ocr/useOcrWorkflow';
 import {ocrTargets,ocrWords,editOcrWord,removeOcrWord,type OcrTarget} from '../editor/ocr/workflow';
 import type {OcrLanguage,OcrBounds} from '../editor/ocr/types';
@@ -51,7 +51,7 @@ export function OcrDialog({document,adapter,knownSourceIds,onAdopt,onClose}:{doc
  return <Modal className="ocr-dialog" title="Recognize text" description="Make scans searchable and copyable. Recognition runs locally on your computer." onClose={close}>
   {workflow.stage==='setup'?<div className="ocr-setup">
    <label>Pages<select value={mode} onChange={event=>setMode(event.target.value as typeof mode)}><option value="current">Current page</option><option value="all">All pages</option><option value="range">Page range</option></select></label>
-   {mode==='range'&&<label>Page range<input value={range} onChange={event=>setRange(event.target.value)} placeholder="1, 3-5" aria-invalid={!!selectionError}/></label>}
+   {mode==='range'&&<label>Page range<input value={range} onChange={event=>setRange(event.target.value)} placeholder={PAGE_RANGE_EXAMPLE} aria-invalid={!!selectionError}/></label>}
    <fieldset><legend>Languages on the page</legend>{languages.map(([id,label])=><label className="ocr-check" key={id}><input type="checkbox" checked={chosen.includes(id)} onChange={event=>setChosen(current=>event.target.checked?[...current,id]:current.filter(item=>item!==id))}/>{label}</label>)}</fieldset>
    <p>Choose only the languages present. English is selected by default. Up to 100 distinct source pages can be recognized at once.</p>
    <p>Copies of the same original page update together, including copies outside your selected range. Their page numbers appear in review.</p>

@@ -11,6 +11,12 @@ it("prints selected unique pages in document order preserving unsaved plans",()=
  expect(selectPrintPages(pages,"current",pages[3].id,"")).toEqual([pages[3]]);
  expect(selectPrintPages(pages,"all",null,"")).toEqual(pages);
 });
-it.each(["","0","6","3-1","1-","1,,2","1.5","1-two"])("rejects invalid page ranges %s",range=>{
+it("unions open-ended and pasted ranges in document order",()=>{
+ expect(selectPrintPages(pages,"range",null,"4–, -2, 2–4, 4-")).toEqual(pages);
+ expect(selectPrintPages(pages,"range",null," 4 - ")).toEqual(pages.slice(3));
+ expect(selectPrintPages(pages,"range",null,"– 2")).toEqual(pages.slice(0,2));
+ expect(selectPrintPages(pages,"range",null," 2 – 3, 5 ")).toEqual([pages[1],pages[2],pages[4]]);
+});
+it.each(["","0","6","3-1","-","–","-0","6-","-6","1,,2","1.5","1-two","2--3","–-3"])("rejects invalid page ranges %s",range=>{
  expect(()=>selectPrintPages(pages,"range",null,range)).toThrow(/page|range/i);
 });

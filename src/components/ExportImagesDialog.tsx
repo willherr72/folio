@@ -1,3 +1,4 @@
+import {PAGE_RANGE_EXAMPLE} from "../editor/page-selection";
 import {useEffect,useRef,useState} from "react";
 import {Modal} from "./Modal";
 import {imageExportSelection,startPageImageExport,type PageImageOptions,type PageImageProgress,type PageImageResult} from "../editor/page-image-export";
@@ -25,7 +26,7 @@ export function ExportImagesDialog({pages,currentPageId,onClose,onComplete,onBus
  return <Modal className="release-dialog" title="Export pages as images" description="Save the visible pages with your current edits, rotation and crop. Images contain no editable text or interactive form fields." onClose={()=>void cancel()}>
   <div className="release-form">
    <label>Pages<select disabled={busy} value={mode} onChange={event=>setMode(event.target.value as typeof mode)}><option value="current">Current page</option><option value="all">All pages ({pages.length})</option><option value="range">Page range</option></select></label>
-   {mode==="range"&&<label>Page range<input disabled={busy} value={range} onChange={event=>setRange(event.target.value)} placeholder="1, 3-5" aria-invalid={!!error}/></label>}
+   {mode==="range"&&<label>Page range<input disabled={busy} value={range} onChange={event=>setRange(event.target.value)} placeholder={PAGE_RANGE_EXAMPLE} aria-invalid={!!error}/></label>}
    <label>Format<select disabled={busy} value={format} onChange={event=>setFormat(event.target.value as typeof format)}><option value="png">PNG — lossless</option><option value="jpeg">JPEG — smaller files</option></select></label>
    <label>Resolution<select disabled={busy} value={dpi} onChange={event=>setDpi(Number(event.target.value) as typeof dpi)}>{[72,150,300,600].map(value=><option key={value} value={value}>{value} dpi</option>)}</select></label>
    {format==="jpeg"&&<label>JPEG quality<input disabled={busy} type="number" min="1" max="100" step="1" value={quality} onChange={event=>setQuality(event.target.value)}/></label>}

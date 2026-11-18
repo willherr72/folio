@@ -19,7 +19,7 @@ export function splitPdfSelection(pages:PagePlan[],mode:SplitMode,input:string,b
   for(let i=size;i<pages.length;i+=size)boundaries.add(i);
  }else if(mode==="after"){
   if(pages.length===1)throw Error("A one-page document has no internal split boundaries.");
-  const selected=selectPages(pages.slice(0,-1),"range",null,input);
+  const selected=selectPages(pages.slice(0,-1),"range",null,input,{openEnds:false});
   const indexes=new Map(pages.map((p,i)=>[p.id,i+1]));
   for(const p of selected)boundaries.add(indexes.get(p.id)!);
  }else{

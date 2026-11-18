@@ -34,7 +34,7 @@ it("keeps the print range and orientation available when Windows cancels the job
   fireEvent.keyDown(window, { key: "p", ctrlKey: true });
   const button = () => screen.getByRole("button", { name: "Choose printer…" });
   fireEvent.change(screen.getByLabelText("Pages"), { target: { value: "range" } });
-  fireEvent.change(screen.getByLabelText("Page range"), { target: { value: "2" } });
+  fireEvent.change(screen.getByLabelText("Page range"), { target: { value: "2-" } });
   fireEvent.change(screen.getByLabelText("Sizing"), { target: { value: "actual" } });
   fireEvent.change(screen.getByLabelText("Orientation"), { target: { value: "landscape" } });
   fireEvent.click(button());
@@ -42,7 +42,7 @@ it("keeps the print range and orientation available when Windows cancels the job
 
   await act(async () => cancel(false));
   expect(await screen.findByRole("dialog", { name: "Print document" })).toBeVisible();
-  expect(screen.getByLabelText("Page range")).toHaveValue("2");
+  expect(screen.getByLabelText("Page range")).toHaveValue("2-");
   expect(screen.getByLabelText("Orientation")).toHaveValue("landscape");
   expect(screen.getByLabelText("Sizing")).toHaveValue("actual");
 
