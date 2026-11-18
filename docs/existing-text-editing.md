@@ -67,8 +67,10 @@ and verified source highlights. Review the selected text and piece count. Use
 **Adjust selection** and **Check selection** when the suggestion needs correction.
 Styled editing can preserve a small raised or lowered fragment between two
 verified pieces on the same baseline, such as an ordinal suffix. Include the
-text on both sides when adjusting the selection. Keep some unshifted text on the
-first visible line so Folio can restore the paragraph's baseline when reopened.
+text on both sides when adjusting the selection. Folio can also preserve a
+closely attached footnote marker or subscript at the end of a line. Include
+the text immediately before the marker. Keep some unshifted text on the first
+visible line so Folio can restore the paragraph's baseline when reopened.
 When these fragments occur in a verified centered selection, Folio starts the
 draft with the original row breaks. You can edit or remove those breaks.
 Column gaps, list boundaries and ambiguous layouts can still require adjustment.

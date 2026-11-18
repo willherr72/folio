@@ -288,6 +288,86 @@ fn styled_reflow_retains_inline_offsets_after_save_and_reopen() {
 }
 
 #[test]
+fn styled_reflow_keeps_line_ending_super_and_subscripts_after_save() {
+    use folio_engine::{ParagraphAlignment, StyledParagraphLayoutRequest};
+
+    let engine = engine();
+    let temp = tempfile::tempdir().unwrap();
+    for offset in [4.0_f32, -3.0] {
+        let path = temp.path().join(format!("terminal-{offset}.pdf"));
+        fixture(&path, &format!(
+            "BT /F1 12 Tf 1 0 0 1 60 400 Tm (x) Tj /F1 8 Tf 1 0 0 1 66 {} Tm (2) Tj /F1 12 Tf 1 0 0 1 60 340 Tm (Unchanged line) Tj ET",
+            400. + offset), 0);
+        let source = engine.open_document(&path).unwrap();
+        let runs = engine.list_occurrence_text_runs(&source.id, 0).unwrap().runs;
+        let indices = runs[..2].iter().map(|run| run.object_index).collect::<Vec<_>>();
+        let selection = engine.inspect_occurrence_styled_paragraph(&source.id, 0, &indices).unwrap();
+        assert_eq!(selection.text, "x2");
+        assert_eq!(selection.styles.len(), 2);
+        for seed in &runs[..2] {
+            let suggested = engine.suggest_occurrence_styled_paragraph(
+                &source.id, 0, seed.object_index, &seed.text).unwrap();
+            assert_eq!(suggested.object_indices, indices);
+        }
+        let mut request = StyledParagraphLayoutRequest {
+            baseline_anchor: selection.baseline_anchor,
+            object_indices: indices,
+            expected_text: selection.text,
+            runs: selection.runs,
+            style_changes: vec![],
+            bounds: selection.bounds,
+            alignment: ParagraphAlignment::Left,
+            line_spacing: 1.2,
+        };
+        request.runs[0].text = "longer x".into();
+        request.bounds = engine.fit_occurrence_styled_paragraph(&source.id, 0, &request).unwrap();
+        let layout = engine.layout_occurrence_styled_paragraph(&source.id, 0, &request).unwrap();
+        assert_eq!(layout.lines.len(), 1);
+        assert_eq!(layout.lines[0].baseline, 400.);
+        assert_eq!(layout.lines[0].runs[1].origin[1], 400. + offset);
+
+        let edited = engine.preview_styled_paragraph_occurrence(&source.id, &[0], 0, &request).unwrap();
+        let saved_path = temp.path().join(format!("terminal-saved-{offset}.pdf"));
+        std::fs::write(&saved_path, engine.source_bytes(&edited.document.id).unwrap().as_ref()).unwrap();
+        let reopened = engine.open_document(&saved_path).unwrap();
+        let saved_runs = engine.list_occurrence_text_runs(&reopened.id, 0).unwrap().runs;
+        let suffix = saved_runs.iter().find(|run| run.text.trim() == "2").unwrap();
+        let selection = engine.suggest_occurrence_styled_paragraph(
+            &reopened.id, 0, suffix.object_index, &suffix.text).unwrap();
+        assert_eq!(selection.text, "longer x2");
+        assert_eq!(selection.runs, request.runs);
+        assert_eq!(selection.baseline_anchor, request.baseline_anchor);
+        assert!(saved_runs.iter().any(|run| run.text.trim() == "Unchanged line" && run.bounds == runs[2].bounds));
+        for id in [&source.id, &edited.document.id, &reopened.id] {
+            engine.close_document(id).unwrap();
+        }
+    }
+}
+
+#[test]
+fn styled_inspection_rejects_detached_line_ending_markers() {
+    let engine = engine();
+    let temp = tempfile::tempdir().unwrap();
+    for (name, prefix, x, suffix) in [
+        ("space-before-marker", "", 69, ""),
+        ("same-line-continues", "", 66, "/F1 12 Tf 1 0 0 1 90 400 Tm (more) Tj"),
+        ("competing-raised-line", "/F1 8 Tf 1 0 0 1 55 404 Tm (note) Tj", 66, ""),
+    ] {
+        let path = temp.path().join(format!("{name}.pdf"));
+        fixture(&path, &format!(
+            "BT {prefix} /F1 12 Tf 1 0 0 1 60 400 Tm (x) Tj /F1 8 Tf 1 0 0 1 {x} 404 Tm (2) Tj {suffix} ET"
+        ), 0);
+        let source = engine.open_document(&path).unwrap();
+        let runs = engine.list_occurrence_text_runs(&source.id, 0).unwrap().runs;
+        let ids = runs.iter().filter(|run| matches!(run.text.trim(), "x" | "2"))
+            .map(|run| run.object_index).collect::<Vec<_>>();
+        assert_eq!(ids.len(), 2);
+        assert!(engine.inspect_occurrence_styled_paragraph(&source.id, 0, &ids).is_err(), "{name}");
+        engine.close_document(&source.id).unwrap();
+    }
+}
+
+#[test]
 fn centered_heading_with_inline_text_keeps_source_rows_in_the_editable_draft() {
     use folio_engine::ParagraphAlignment;
 

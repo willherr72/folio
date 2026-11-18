@@ -39,8 +39,54 @@ fn horizontal(run: &RunSnapshot,unit:f32) -> bool {
         && physical_units::paragraph_size(run.font_size * run.matrix[0],unit)
 }
 
-/// A smaller inline fragment can share the line of two adjacent, unshifted
-/// runs. Require both neighbors in the selection when using this for layout.
+fn line_ending_baseline(
+    left: &RunSnapshot,
+    marker: &RunSnapshot,
+    previous: Option<&RunSnapshot>,
+    next: Option<&RunSnapshot>,
+    unit: f32,
+) -> Option<f32> {
+    if !horizontal(left, unit) || !horizontal(marker, unit)
+        || left.text.trim().is_empty() || bare_marker(&left.text)
+        || left.text.ends_with(char::is_whitespace)
+        || marker.text.is_empty() || marker.text.chars().count() > 4
+        || !marker.text.chars().all(|c| c.is_alphanumeric() || matches!(c, '*' | '†' | '‡'))
+    {
+        return None;
+    }
+    let base = left.matrix[5];
+    let size = left.font_size * left.matrix[0];
+    let marker_size = marker.font_size * marker.matrix[0];
+    let offset = (marker.matrix[5] - base).abs();
+    let gap = marker.bounds[0] - left.bounds[2];
+    if !(size * 0.35..=size * 0.85).contains(&marker_size)
+        || !(size * 0.12..=size * 0.55).contains(&offset)
+        || !(-size * 0.08..=size * 0.15).contains(&gap)
+        || marker.matrix[4] <= left.matrix[4]
+        || marker.bounds[1] >= left.bounds[3] || marker.bounds[3] <= left.bounds[1]
+    {
+        return None;
+    }
+    // The next text must restart on a lower line. Do not use one-sided
+    // attachment as a fallback when a following run is still on this line.
+    if next.is_some_and(|run| !horizontal(run, unit)
+        || base - run.matrix[5] + EPSILON < size * 0.6
+        || run.matrix[4] >= marker.matrix[4])
+    {
+        return None;
+    }
+    if previous.is_some_and(|run| {
+        let gap = (run.bounds[0] - marker.bounds[2]).max(marker.bounds[0] - run.bounds[2]);
+        !run.text.trim().is_empty() && (run.matrix[5] - marker.matrix[5]).abs() <= EPSILON
+            && gap <= size
+    }) {
+        return None;
+    }
+    Some(base)
+}
+
+/// Use two surrounding runs, or a tightly attached fragment at a line end.
+/// The runs that supply the baseline must also belong to an explicit selection.
 pub(super) fn inline_baselines(
     runs: &[RunSnapshot], unit: f32, selected: Option<&[usize]>,
 ) -> HashMap<usize, f32> {
@@ -80,6 +126,18 @@ pub(super) fn inline_baselines(
                 continue;
             }
             result.insert(middle.index, base);
+        }
+    }
+    for (start, pair) in runs.windows(2).enumerate() {
+        let [left, marker] = pair else { continue };
+        if result.contains_key(&left.index) || result.contains_key(&marker.index)
+            || selected.as_ref().is_some_and(|ids| !ids.contains(&left.index) || !ids.contains(&marker.index))
+        {
+            continue;
+        }
+        let previous = start.checked_sub(1).and_then(|index| runs.get(index));
+        if let Some(base) = line_ending_baseline(left, marker, previous, runs.get(start + 2), unit) {
+            result.insert(marker.index, base);
         }
     }
     result
