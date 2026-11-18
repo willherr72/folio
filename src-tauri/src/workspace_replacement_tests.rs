@@ -13,7 +13,7 @@ fn runtime()->WorkerRuntime{WorkerRuntime::new(&PathBuf::from(env!("CARGO_MANIFE
 fn source(rt:&mut WorkerRuntime,unit:f32)->DocumentInfo{rt.register_generated_document(fixture("Alpha",unit),"Authored.pdf").unwrap()}
 fn page(source:&str,id:&str,unit:f32)->PagePlan{PagePlan{id:id.into(),source_id:source.into(),page_index:0,width:400.*unit,height:500.*unit,rotation:90,crop:Some(AnnotationRect{x:10.*unit,y:100.*unit,width:380.*unit,height:150.*unit}),overlays:vec![]}}
 fn added(text:&str)->Overlay{Overlay::Text(TextOverlay{id:"added".into(),x:40.,y:200.,text:text.into(),font_size:12.,font_name:TextFont::Helvetica,font_id:None,shaping:None,area:None,color:"#123456".into(),rotation:0})}
-fn intent(query:&str,replacement:&str)->WorkspaceReplacementIntent{WorkspaceReplacementIntent{query:query.into(),replacement:replacement.into(),options:Default::default(),selected:None,scope_page_id:None}}
+fn intent(query:&str,replacement:&str)->WorkspaceReplacementIntent{WorkspaceReplacementIntent{query:query.into(),replacement:replacement.into(),options:Default::default(),selected:None,scope_page_id:None,scope_page_ids:None}}
 fn plan(rt:&mut WorkerRuntime,pages:&[PagePlan],intent:&WorkspaceReplacementIntent)->EngineResult<WorkspaceReplacementPlan>{rt.plan_workspace_replacement(pages,intent,&Default::default())}
 
 #[test]
@@ -48,6 +48,23 @@ fn workspace_replacement_scope_binds_to_one_occurrence_of_the_same_source_page()
     assert!(plan(&mut rt,&pages,&scoped).is_err());
     scoped.selected=None;scoped.scope_page_id=Some("missing".into());
     assert!(plan(&mut rt,&pages,&scoped).is_err());
+}
+#[test]
+fn workspace_replacement_range_preserves_order_and_rejects_invalid_scope() {
+    let mut rt=runtime();let info=source(&mut rt,1.);
+    let pages=vec![page(&info.id,"first",1.),page(&info.id,"skip",1.),page(&info.id,"last",1.)];
+    let mut scoped=intent("Alpha","New");scoped.scope_page_ids=Some(vec!["last".into(),"first".into()]);
+    let p=plan(&mut rt,&pages,&scoped).unwrap();
+    assert!(p.can_apply);assert_eq!(p.affected_page_ids,["first","last"]);
+    assert_eq!(p.pages.iter().map(|page|page.page_id.as_str()).collect::<Vec<_>>(),["first","last"]);
+    scoped.selected=Some(vec![WorkspaceReplacementSelection{page_id:"skip".into(),match_index:0}]);
+    assert!(plan(&mut rt,&pages,&scoped).is_err());scoped.selected=None;
+    scoped.scope_page_id=Some("first".into());
+    assert!(plan(&mut rt,&pages,&scoped).is_err());scoped.scope_page_id=None;
+    for ids in [vec![],vec!["first","first"],vec!["missing"]]{
+        scoped.scope_page_ids=Some(ids.into_iter().map(String::from).collect());
+        assert!(plan(&mut rt,&pages,&scoped).is_err());
+    }
 }
 #[test]
 fn workspace_replacement_blocks_all_selected_failures_and_allows_explicit_subset(){

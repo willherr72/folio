@@ -3,7 +3,7 @@ import {TextRemovalDialog} from './components/TextRemovalDialog';
 import {WorkspaceReplacementDialog} from './components/WorkspaceReplacementDialog';
 import {captureWorkspaceReplacement,commitWorkspaceReplacement,type WorkspaceReplacementRequest} from './editor/workspace-replacement';
 import {supportsWorkspaceReplacement} from './editor/workspace-replacement-workflow';
-import type {WorkspaceReplacementIntent} from './editor/workspace-replacement-transport';
+import type {WorkspaceReplacementDraft,WorkspaceReplacementIntent} from './editor/workspace-replacement-transport';
 import type {PageSearchOptions} from './editor/types';
 import {captureTextRemoval,commitTextRemoval,supportsTextRemoval,supportsContentRemoval,type RemovalRequest} from './editor/text-removal-workflow';
 import type {CanvasParagraphView} from "./editor/paragraph-canvas";
@@ -231,8 +231,8 @@ export function App({ initialDemo = new URLSearchParams(location.search).get("de
   const [formAuthor,setFormAuthor]=useState<(NonNullable<typeof formFill>&{sourceIds:string[]})|null>(null);
   const [pageReplacement,setPageReplacement]=useState<(NonNullable<typeof formFill>&{sourceIds:string[]})|null>(null);
   const [textRemoval,setTextRemoval]=useState<RemovalRequest|null>(null);
-  const [replacementRequest,setReplacementRequest]=useState<{request:WorkspaceReplacementRequest;query:string;initialReplacement?:string;initialSelection?:WorkspaceReplacementIntent['selected'];currentPageId?:string;initialScopePageId?:string;options:PageSearchOptions;recheckOnOpen?:boolean}|null>(null);
-  const replacementResume=useRef<(WorkspaceReplacementIntent&{tabId:string;pages:readonly PagePlan[]})|null>(null);
+  const [replacementRequest,setReplacementRequest]=useState<{request:WorkspaceReplacementRequest;query:string;initialReplacement?:string;initialSelection?:WorkspaceReplacementIntent['selected'];currentPageId?:string;initialScopePageId?:string;initialPageRange?:string;options:PageSearchOptions;recheckOnOpen?:boolean}|null>(null);
+  const replacementResume=useRef<(WorkspaceReplacementDraft&{tabId:string;pages:readonly PagePlan[]})|null>(null);
   const [imageReplacement,setImageReplacement]=useState<(NonNullable<typeof pageReplacement>&{image:ExistingImage})|null>(null);
   const [textExport,setTextExport]=useState<{pages:PagePlan[];currentPageId:string|null}|null>(null);
   const [pdfSave,setPdfSave]=useState<PdfSaveView|null>(null);
@@ -394,10 +394,12 @@ export function App({ initialDemo = new URLSearchParams(location.search).get("de
       const resume=previous?.tabId===tab.id&&previous.query===query&&previous.options.matchCase===options.matchCase&&previous.options.wholeWords===options.wholeWords?previous:null;
       // Reading navigation changes the current page but keeps the page plans.
       const initialScopePageId=resume?.scopePageId===currentPageId?resume?.scopePageId:undefined;
-      const sameScope=resume?.scopePageId===initialScopePageId;
-      const initialSelection=resume?.pages===tab.history.present.pages&&sameScope?resume.selected:undefined;
+      const samePages=resume?.pages===tab.history.present.pages;
+      const initialPageRange=samePages?resume?.pageRange:undefined;
+      const sameScope=resume?.scopePageId===initialScopePageId&&resume?.pageRange===initialPageRange;
+      const initialSelection=samePages&&sameScope?resume?.selected:undefined;
       if(previous?.tabId===tab.id)replacementResume.current=null;
-      setReplacementRequest({request,query,initialReplacement:resume?.replacement,initialSelection,options,currentPageId,initialScopePageId,recheckOnOpen:recheckOnOpen&&sameScope});setTool('select');setPendingSignature(null);
+      setReplacementRequest({request,query,initialReplacement:resume?.replacement,initialSelection,options,currentPageId,initialScopePageId,initialPageRange,recheckOnOpen:recheckOnOpen&&sameScope});setTool('select');setPendingSignature(null);
     }catch(error){setNotice(error instanceof Error?error.message:String(error));}
   },[]);
   const openWorkspaceReplacement=useCallback(()=>{
@@ -410,7 +412,7 @@ export function App({ initialDemo = new URLSearchParams(location.search).get("de
     const value=workspaceCurrent.current,tab=value.tabs.find(tab=>tab.id===request.tabId);
     return mounted.current&&value.activeId===request.tabId&&tab?.adapter===request.adapter&&tab.history===request.history;
   };
-  const rememberReplacement=(request:WorkspaceReplacementRequest,draft:WorkspaceReplacementIntent)=>{
+  const rememberReplacement=(request:WorkspaceReplacementRequest,draft:WorkspaceReplacementDraft)=>{
     replacementResume.current={tabId:request.tabId,pages:request.history.present.pages,...draft};
     updateSearch({open:false,query:draft.query,index:0,...draft.options});
   };

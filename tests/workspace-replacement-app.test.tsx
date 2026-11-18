@@ -69,12 +69,38 @@ it('limits a new check to the current page occurrence and clears the old checks'
   pages:[{pageId:activePage,matches:[{matchIndex:0,overlayId:null,rects:[],selected:true,blocker:null}]}],
   selectedCount:1,blockedCount:0,affectedPageIds:[activePage],batchBlocker:null,canApply:true,
  }));
- fireEvent.change(scope,{target:{value:activePage}});
+ fireEvent.change(scope,{target:{value:'current'}});
  expect(within(dialog).getByRole('button',{name:'Preview replacements'})).toBeDisabled();
  fireEvent.click(check);
  expect(await within(dialog).findByRole('checkbox',{name:/Page 2, match 1/})).toBeChecked();
  expect(within(dialog).getAllByRole('checkbox',{name:/match \d/})).toHaveLength(1);
  expect(api.planWorkspaceReplacement.mock.lastCall?.[1]).toMatchObject({scopePageId:activePage,selected:null,replacement:'New'});
+});
+it('validates a disjoint page range and checks only the named occurrences',async()=>{
+ await open();
+ fireEvent.click(screen.getByRole('button',{name:'Duplicate'}));
+ fireEvent.keyDown(window,{key:'h',ctrlKey:true});
+ const dialog=await screen.findByRole('dialog',{name:'Replace text'}),scope=within(dialog).getByRole('combobox',{name:'Search in'});
+ fireEvent.change(within(dialog).getByLabelText('Find text'),{target:{value:'Alpha'}});
+ fireEvent.change(within(dialog).getByLabelText('Replace with'),{target:{value:'New'}});
+ fireEvent.change(scope,{target:{value:'range'}});
+ const range=within(dialog).getByRole('textbox',{name:'Page range'});
+ const check=within(dialog).getByRole('button',{name:'Check matches'});
+ fireEvent.change(range,{target:{value:'1,4'}});
+ expect(check).toBeDisabled();
+ expect(await within(dialog).findByRole('alert')).toHaveTextContent('between 1 and 3');
+ expect(api.planWorkspaceReplacement).not.toHaveBeenCalled();
+ const selected=[pages[0].id,pages[2].id];
+ api.planWorkspaceReplacement.mockImplementationOnce(async(_session:string,intent:any)=>({
+  planId:'range-plan',query:intent.query,replacement:intent.replacement,options:intent.options,
+  pages:selected.map(pageId=>({pageId,matches:[{matchIndex:0,overlayId:null,rects:[],selected:true,blocker:null}]})),
+  selectedCount:2,blockedCount:0,affectedPageIds:selected,batchBlocker:null,canApply:true,
+ }));
+ fireEvent.change(range,{target:{value:'1,3-'}});
+ await waitFor(()=>expect(check).toBeEnabled());fireEvent.click(check);
+ expect(await within(dialog).findByRole('checkbox',{name:/Page 3, match 1/})).toBeChecked();
+ expect(within(dialog).queryByRole('checkbox',{name:/Page 2, match/})).not.toBeInTheDocument();
+ expect(api.planWorkspaceReplacement.mock.lastCall?.[1]).toMatchObject({scopePageIds:selected,selected:null,replacement:'New'});
 });
 it('locates a blocked match without editing and restores the Replace draft when reopened',async()=>{
  api.planWorkspaceReplacement.mockImplementationOnce(async(_session:string,intent:any)=>({

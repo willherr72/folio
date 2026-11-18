@@ -19,6 +19,7 @@ pub struct WorkspaceReplacementIntent {
     #[serde(default)]pub options:PageSearchOptions,
     #[serde(default)]pub selected:Option<Vec<WorkspaceReplacementSelection>>,
     #[serde(default)]pub scope_page_id:Option<String>,
+    #[serde(default)]pub scope_page_ids:Option<Vec<String>>,
 }
 #[derive(Debug,Clone,Serialize)]
 #[serde(rename_all="camelCase")]
@@ -82,13 +83,26 @@ fn bound_workspace_plan(plan:&mut WorkspaceReplacementPlan,include_paragraph_spa
         result=>result.map(|_|()),
     }
 }
-fn validate_intent(pages:&[PagePlan],intent:&WorkspaceReplacementIntent)->EngineResult<()> {
+fn validate_intent<'a>(pages:&[PagePlan],intent:&'a WorkspaceReplacementIntent)->EngineResult<Option<HashSet<&'a str>>> {
     if pages.is_empty()||pages.len()>10000||intent.selected.as_ref().is_some_and(|s|s.len()>10000){return Err(invalid());}
     super::document_replacement_plan::validate(&intent.query,&intent.replacement,None)?;
-    let scope=intent.scope_page_id.as_deref();
-    if scope.is_some_and(|id|id.is_empty()||id.len()>256||!pages.iter().any(|page|page.id==id)){return Err(invalid());}
-    if let Some(selected)=&intent.selected{let mut seen=HashSet::new();if selected.iter().any(|s|s.page_id.is_empty()||s.page_id.len()>256||s.match_index>=1000||scope.is_some_and(|id|s.page_id!=id)||!seen.insert(s)){return Err(invalid());}}
-    Ok(())
+    let ids=match (&intent.scope_page_id,&intent.scope_page_ids){
+        (None,None)=>None,
+        (Some(id),None)=>Some(std::slice::from_ref(id)),
+        (None,Some(ids))=>Some(ids.as_slice()),
+        (Some(_),Some(_))=>return Err(invalid()),
+    };
+    let scope=if let Some(ids)=ids{
+        if ids.is_empty()||ids.len()>pages.len(){return Err(invalid());}
+        let known=pages.iter().map(|page|page.id.as_str()).collect::<HashSet<_>>();
+        let mut scope=HashSet::with_capacity(ids.len());
+        for id in ids{
+            if id.is_empty()||id.len()>256||!known.contains(id.as_str())||!scope.insert(id.as_str()){return Err(invalid());}
+        }
+        Some(scope)
+    }else{None};
+    if let Some(selected)=&intent.selected{let mut seen=HashSet::new();if selected.iter().any(|s|s.page_id.is_empty()||s.page_id.len()>256||s.match_index>=1000||scope.as_ref().is_some_and(|ids|!ids.contains(s.page_id.as_str()))||!seen.insert(s)){return Err(invalid());}}
+    Ok(scope)
 }
 fn visible(rects:&[AnnotationRect],crop:Option<&AnnotationRect>)->bool {
     crop.is_none_or(|crop|rects.iter().any(|r|r.x<crop.x+crop.width&&r.x+r.width>crop.x&&r.y<crop.y+crop.height&&r.y+r.height>crop.y))
@@ -169,17 +183,15 @@ impl WorkerRuntime {
             matches:found.matches.into_iter().enumerate().map(|(i,rects)|TextReplacementMatch{match_index:i,character_start:0,character_end:0,rects,source_range:None,selected:false,blocker:Some(TextReplacementBlocker::Ineligible),source_reason:None,paragraph_spans:vec![],snippet:None}).collect(),edits:vec![],selected_count:0,blocked_count:0,batch_blocker:None,can_apply:false})
     }
     pub(super) fn plan_workspace_replacement(&mut self,pages:&[PagePlan],intent:&WorkspaceReplacementIntent,control:&crate::ReplacementPlanningControl)->EngineResult<WorkspaceReplacementPlan>{
-        validate_intent(pages,intent)?;control.check()?;let binding=self.workspace_binding(pages,control)?;let raw=self.raw_workspace(pages,control)?;
+        let scope=validate_intent(pages,intent)?;control.check()?;let binding=self.workspace_binding(pages,control)?;let raw=self.raw_workspace(pages,control)?;
         // Bind previews to the whole document but discover matches only in scope.
-        let (pages,raw)=if let Some(scope)=intent.scope_page_id.as_deref(){
-            let index=pages.iter().position(|page|page.id==scope).ok_or_else(invalid)?;
-            (&pages[index..=index],&raw[index..=index])
-        }else{(pages,raw.as_slice())};
+        let scoped_count=scope.as_ref().map_or(pages.len(),HashSet::len);
+        let scoped_pages=pages.iter().zip(&raw).filter(|(page,_)|scope.as_ref().is_none_or(|ids|ids.contains(page.id.as_str())));
         let selected=intent.selected.as_ref().map(|s|s.iter().map(|s|(s.page_id.as_str(),s.match_index)).collect::<HashSet<_>>());
         let chosen=|id:&str,index:usize|selected.as_ref().is_none_or(|s|s.contains(&(id,index)));
         let mut result=WorkspaceReplacementPlan{plan_id:Uuid::new_v4().to_string(),query:intent.query.clone(),replacement:intent.replacement.clone(),options:intent.options,pages:vec![],selected_count:0,blocked_count:0,affected_page_ids:vec![],batch_blocker:None,can_apply:false,binding,native_edits:vec![],overlay_edits:vec![]};
-        let mut total=0;let mut bytes=0usize;let mut include_paragraph_spans=true;let mut include_snippets=true;control.checkpoint(0,pages.len())?;
-        for (index,(page,raw_page))in pages.iter().zip(raw).enumerate(){
+        let mut total=0;let mut bytes=0usize;let mut include_paragraph_spans=true;let mut include_snippets=true;control.checkpoint(0,scoped_count)?;
+        for (index,(page,raw_page))in scoped_pages.enumerate(){
             control.check()?;let editable=self.editing_document(&page.source_id).is_ok();let unit=self.source_page_unit(&page.source_id,page.page_index)?;
             let mut discovery=self.workspace_native_discovery(raw_page,intent,editable,&result.binding)?;discovery.scale(unit)?;
             let visible_indices=discovery.matches.iter().filter(|m|visible(&m.rects,page.crop.as_ref())).map(|m|m.match_index).collect::<Vec<_>>();
@@ -201,7 +213,7 @@ impl WorkerRuntime {
             if rows.len()>1000{return Err(invalid());}total+=rows.len();if total>10000{return Err(invalid());}
             result.selected_count+=rows.iter().filter(|m|m.selected).count();result.blocked_count+=rows.iter().filter(|m|m.selected&&m.blocker.is_some()).count();
             if !rows.is_empty(){result.pages.push(WorkspaceReplacementPage{page_id:page.id.clone(),matches:rows});}
-            bound_workspace_plan(&mut result,&mut include_paragraph_spans,&mut include_snippets)?;control.checkpoint(index+1,pages.len())?;
+            bound_workspace_plan(&mut result,&mut include_paragraph_spans,&mut include_snippets)?;control.checkpoint(index+1,scoped_count)?;
         }
         for edit in &result.native_edits{bytes=bytes.checked_add(edit.edit.expected_text.len()+edit.edit.replacement.len()).ok_or_else(invalid)?;}
         for edit in &result.overlay_edits{bytes=bytes.checked_add(edit.expected_text.len()+edit.text.as_ref().map_or(0,String::len)).ok_or_else(invalid)?;}

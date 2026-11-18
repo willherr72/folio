@@ -59,7 +59,9 @@ export class WorkspaceReplacementWorkflow {
    const plan=copy(await this.adapter.planWorkspaceReplacement(this.session,requested));this.current(generation);
    requireValue(id(plan.planId)&&plan.query===requested.query&&plan.replacement===requested.replacement&&plan.options?.matchCase===requested.options.matchCase&&plan.options?.wholeWords===requested.options.wholeWords);
    requireValue(Array.isArray(plan.pages)&&plan.pages.length<=10_000&&typeof plan.canApply==='boolean'&&(plan.batchBlocker===null||typeof plan.batchBlocker==='string'));
-   const known=new Set(this.request.document.pages.filter(p=>requested.scopePageId===undefined||p.id===requested.scopePageId).map(p=>p.id)),pages=new Set<string>();let selected=0,blocked=0,total=0;
+   const scope=requested.scopePageId===undefined?requested.scopePageIds:[requested.scopePageId];
+   const scoped=scope===undefined?null:new Set(scope);
+   const known=new Set(this.request.document.pages.filter(p=>scoped===null||scoped.has(p.id)).map(p=>p.id)),pages=new Set<string>();let selected=0,blocked=0,total=0;
    requireValue(known.size>0);
    const chosen=requested.selected==null?null:new Set(requested.selected.map(s=>JSON.stringify([s.pageId,s.matchIndex])));
    for(const page of plan.pages){

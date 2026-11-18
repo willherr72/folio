@@ -2,7 +2,8 @@ import {invoke} from '@tauri-apps/api/core';
 import type {AnnotationRect,PagePlan,PageSearchOptions} from './types';
 import type {WorkspaceReplacementResult} from './workspace-replacement';
 
-export interface WorkspaceReplacementIntent {query:string;replacement:string;options:PageSearchOptions;selected?:Array<{pageId:string;matchIndex:number}>|null;scopePageId?:string}
+export interface WorkspaceReplacementIntent {query:string;replacement:string;options:PageSearchOptions;selected?:Array<{pageId:string;matchIndex:number}>|null;scopePageId?:string;scopePageIds?:string[]}
+export type WorkspaceReplacementDraft=WorkspaceReplacementIntent&{pageRange?:string};
 export interface ReplacementParagraphSpan {objectIndex:number;start:number;end:number}
 export interface WorkspaceReplacementMatch {matchIndex:number;overlayId:string|null;rects:AnnotationRect[];selected:boolean;blocker:string|null;paragraphSpans?:ReplacementParagraphSpan[];snippet?:{before:string;matched:string;after:string}}
 export interface WorkspaceReplacementPlan {
