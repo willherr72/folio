@@ -29,6 +29,44 @@ fn native_replacement_planning_root_binds_exact_source_without_registering_a_can
     let result=apply(&mut rt,&info.id,&plan.edits);assert!(rt.extract_text(&result.document.id,0).unwrap().contains("First"));assert!(rt.extract_text(&info.id,0).unwrap().contains("Alpha"));rt.discard_unpublished_source(&result.document.id);
 }
 #[test]
+fn native_replacement_planning_reads_ordinary_glyphs_once() {
+    let mut rt=runtime();
+    let info=rt.register_generated_document(fixture(0,1.),"Shared.pdf").unwrap();
+    let reading=rt.search_page(&info.id,0,"Shared",Default::default()).unwrap();
+    reading_characters::READS.with(|count|count.set(0));
+    let plan=rt.plan_text_replacement_page_raw(&info.id,0,"Shared","New",Default::default(),Some(&[1])).unwrap();
+    assert_eq!(reading_characters::READS.with(std::cell::Cell::get),1);
+    assert!(source::LAST_DIRECT.with(std::cell::Cell::get));
+    assert_eq!(plan.matches.iter().map(|found|&found.rects).collect::<Vec<_>>(),reading.matches.iter().collect::<Vec<_>>());
+    assert_eq!(plan.edits.len(),1);
+    assert_eq!(plan.matches[1].source_range.as_ref().unwrap().object_path,plan.edits[0].object_path);
+}
+#[cfg(feature="shaped-text")]
+#[test]
+fn native_replacement_planning_reconciles_owned_ocr_instead_of_borrowing_ordinals() {
+    let mut rt=runtime();
+    let info=rt.register_generated_document(fixture(0,1.),"Original.pdf").unwrap();
+    let raster=rt.prepare_ocr_page(&info.id,0,0).unwrap();
+    let page=serde_json::from_value(serde_json::json!({
+        "width":raster.width, "height":raster.height, "blocks":[{"paragraphs":[{"lines":[{"words":[{
+            "text":"Recognized words", "confidence":99,
+            "bounds":{"x":raster.width as f32*0.5,"y":raster.height as f32*0.8,
+                "width":raster.width as f32*0.3,"height":raster.height as f32*0.05}
+        }]}]}]}]
+    })).unwrap();
+    let ocr=rt.apply_ocr(&info.id,vec![crate::OcrUpdate{
+        page_index:0,rotation:0,preserve_owned_orientation:false,page,
+    }]).unwrap();
+    assert!(rt.read_ocr_page_text(&ocr.id,0,None).unwrap().is_some());
+    let reading=rt.search_page(&ocr.id,0,"Recognized",Default::default()).unwrap();
+    let plan=rt.plan_text_replacement_page_raw(&ocr.id,0,"Recognized","Edited",Default::default(),None).unwrap();
+    assert!(!source::LAST_DIRECT.with(std::cell::Cell::get));
+    assert_eq!(plan.matches.len(),1);
+    assert_eq!(plan.matches[0].rects,reading.matches[0]);
+    assert!(!plan.can_apply);
+    assert!(plan.edits.is_empty());
+}
+#[test]
 fn native_replacement_planning_shared_occurrences_have_distinct_paths_and_selective_edits(){
     let mut rt=runtime();let info=rt.register_generated_document(fixture(0,1.),"Shared.pdf").unwrap();let count=rt.documents.len();
     let plan=rt.plan_text_replacement_page_raw(&info.id,0,"Shared","New",PageSearchOptions::default(),None).unwrap();assert_eq!(plan.matches.len(),2);assert_eq!(plan.edits.len(),2);assert!(plan.edits.iter().all(|e|e.object_path.len()==2));assert_ne!(plan.edits[0].object_path,plan.edits[1].object_path);

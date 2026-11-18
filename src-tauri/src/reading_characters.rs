@@ -1,7 +1,11 @@
 //! Shared canonical character extraction with native ownership indices retained.
 use super::*;
+#[cfg(test)]
+thread_local! { pub(super) static READS:std::cell::Cell<usize>=const{std::cell::Cell::new(0)}; }
 pub(super) struct NativeReadingEntry {pub character:PdfTextCharacter,pub indices:std::ops::Range<usize>,pub generated:bool}
 pub(super) fn read(text:&PdfPageText<'_>,geometry:PageGeometry,character_limit:Option<usize>)->EngineResult<Vec<NativeReadingEntry>>{
+    #[cfg(test)]
+    READS.with(|count|count.set(count.get()+1));
     if text.len()<0{return Err(EngineError::InvalidRequest("The page character count is invalid.".into()));}
     if character_limit.is_some_and(|limit|text.len() as usize>limit) {
         return Err(EngineError::InvalidRequest("This page exceeds the 250,000-character search limit.".into()));

@@ -57,19 +57,32 @@ impl WorkerRuntime {
         }
         let runs=bindings.iter().map(|binding|binding.run.clone()).collect::<Vec<_>>();
         validate(&[],&runs,query,replacement)?;
-        // Canonical reading may use a rotation-normalized private page copy.
-        // Reconcile its glyphs with actual source-owned characters below.
+        const CHARACTER_LIMIT:usize=250_000;
         #[cfg(feature="shaped-text")]
-        let ocr=self.read_ocr_page_text(source,page_index,Some(250_000))?;
+        let ocr=self.read_ocr_page_text(source,page_index,Some(CHARACTER_LIMIT))?;
         #[cfg(not(feature="shaped-text"))]
         let ocr:Option<PageText>=None;
-        let ocr_override=ocr.is_some();
-        let canonical=match ocr{Some(text)=>text,None=>self.read_document_page_text(self.document(source)?.pdf()?,page_index,Some(250_000))?};
         let document=self.document(source)?;
         let fingerprint=document.replacement_fingerprint()?;
-        let page=document.pdf()?.pages().get(crate::engine::page_index_i32(page_index)?)?;
+        let pdf=document.pdf()?;
+        let page=pdf.pages().get(crate::engine::page_index_i32(page_index)?)?;
         let geometry=page_geometry(&page)?;let size=geometry.displayed_size();let text=page.text()?;
-        let raw=reading_characters::read(&text,geometry,Some(250_000))?;
+        if ocr.is_none()&&text.len().max(0) as usize>CHARACTER_LIMIT {
+            return Err(EngineError::InvalidRequest("This page exceeds the 250,000-character reading limit.".into()));
+        }
+        let direct=ocr.is_none()&&(geometry.rotation==0||!crate::engine::simple_forward_text(&page,&text));
+        let raw=reading_characters::read(&text,geometry,Some(CHARACTER_LIMIT))?;
+        let canonical=match ocr {
+            Some(text)=>text,
+            // Use the same characters and ordinals for reading and ownership.
+            None if direct=>PageText {
+                intrinsic_rotation:geometry.rotation,
+                characters:raw.iter().map(|entry|entry.character.clone()).collect(),
+            },
+            // The rotation-normalized reader still needs exact reconciliation
+            // with the original page. It cannot borrow the original ordinals.
+            None=>self.read_document_page_text(pdf,page_index,Some(CHARACTER_LIMIT))?,
+        };
         let lookup=bindings.iter().enumerate().map(|(i,b)|(b.run.object_path.clone(),i)).collect::<HashMap<_,_>>();
         let mut ordered=bindings.iter().map(|b|b.run.object_path.as_slice()).collect::<Vec<_>>();ordered.sort_unstable();
         let page_objects=page.objects();let mut objects=Vec::new();let mut object_bindings=Vec::new();let mut visits=0;
@@ -106,11 +119,6 @@ impl WorkerRuntime {
             }
             if !valid||at!=original.len(){for &index in indices{sources[index]=None;}}
         }
-        // If the canonical reader used this very text page, native character
-        // ordinals are authoritative even for repeated boxes inside a ligature.
-        // An OCR override or rotation-normalized copy cannot use this shortcut.
-        let direct=!ocr_override&&(geometry.rotation==0||!crate::engine::simple_forward_text(&page,&text))
-            &&canonical.characters.len()==raw.len()&&canonical.characters.iter().zip(&raw).all(|(a,b)|a==&b.character);
         #[cfg(test)]LAST_DIRECT.with(|value|value.set(direct));
         let owned=if direct {
             canonical.characters.iter().zip(&sources).map(|(character,source)|OwnedCharacter{text:character.text.clone(),source:source.clone()}).collect::<Vec<_>>()
