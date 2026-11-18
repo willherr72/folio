@@ -13,6 +13,7 @@ const message=(error:unknown)=>error instanceof Error?error.message:String(error
 const revoke=(url:string)=>{if(url.startsWith('blob:'))URL.revokeObjectURL(url);};
 export function WorkspaceReplacementDialog(props:Props){
  const latest=useRef(props);latest.current=props;const input=useRef<HTMLInputElement>(null);
+ const checkButton=useRef<HTMLButtonElement>(null);
  const flow=useRef<WorkspaceReplacementWorkflow|null>(null),version=useRef(0);
  const [intent,setIntent]=useState<WorkspaceReplacementIntent>({query:props.query,replacement:props.initialReplacement??'',options:{...props.options},selected:props.initialSelection??null,scopePageId:props.initialScopePageId});
  const [pageRange,setPageRange]=useState(props.initialPageRange);
@@ -153,7 +154,7 @@ export function WorkspaceReplacementDialog(props:Props){
     <option value="range">Page range</option>
    </select></label>}
    {pageRange!==undefined&&<label>Page range<input value={pageRange} placeholder={PAGE_RANGE_EXAMPLE} aria-invalid={!!range.error} onChange={event=>{setPageRange(event.target.value);edit({});}}/></label>}
-   <button onClick={()=>void check()} disabled={!ready||!!busy||!validQuery||!!range.error}>Check matches</button>
+   <button ref={checkButton} onClick={()=>void check()} disabled={!ready||!!busy||!validQuery||!!range.error}>Check matches</button>
    {busy&&progress&&<button type="button" onClick={stopCheck}>Stop checking</button>}
   </div>
   {busy&&<p role="status">{progress?`Checked ${progress.completed} of ${progress.total} pages`:busy}</p>}
@@ -163,7 +164,16 @@ export function WorkspaceReplacementDialog(props:Props){
   {range.error&&<p role={pageRange?.trim()?'alert':undefined} className="replacement-error">{range.error}</p>}
   {plan&&<section aria-label="Replacement matches">
    <p role="status">{total} match{total===1?'':'es'} · {plan.selectedCount} selected · {plan.blockedCount} blocked</p>
-   <div className="replacement-options"><button disabled={!!busy} onClick={()=>chooseMatches(null)}>Select all matches</button><button disabled={!!busy} onClick={()=>chooseMatches([])}>Clear selection</button></div>
+   <div className="replacement-options">
+    <button disabled={!!busy} onClick={()=>chooseMatches(null)}>Select all matches</button>
+    <button disabled={!!busy} onClick={()=>chooseMatches([])}>Clear selection</button>
+    {!selectionChanged&&plan.blockedCount>0&&plan.selectedCount>plan.blockedCount&&
+     <button disabled={!!busy} onClick={()=>{
+      chooseMatches(checked.filter(({match})=>match.blocker===null)
+       .map(({pageId,match})=>({pageId,matchIndex:match.matchIndex})));
+      checkButton.current?.focus();
+     }}>Uncheck blocked matches</button>}
+   </div>
    {canEditChecked&&<button type="button" disabled={!!busy} onClick={()=>void editParagraph(checkedPage,checked.map(row=>row.match.paragraphSpans!))}>Edit selected in paragraph…</button>}
    {selectionChanged&&<p>Selection changed. Check matches again before previewing.</p>}
    <div className="replacement-match-list">{listed.slice(matchPage*100,(matchPage+1)*100).map(({pageId,match})=>{
