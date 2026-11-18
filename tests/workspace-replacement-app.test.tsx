@@ -52,6 +52,63 @@ it('cancels a displayed preview without dirtying the document and releases nativ
  await waitFor(()=>expect(screen.queryByRole('dialog',{name:'Replace text'})).not.toBeInTheDocument());expect(currentPages()).toEqual(before);expect(screen.queryByLabelText('Unsaved changes')).not.toBeInTheDocument();
  await waitFor(()=>expect(api.releaseWorkspaceReplacement).toHaveBeenCalledWith('replacement-session'));expect(api.applyWorkspaceReplacement).not.toHaveBeenCalled();
 });
+it('stops a pending preview, ignores its late result, and rechecks the same selection',async()=>{
+ await open();
+ const dialog=within(await enter());
+ fireEvent.change(dialog.getByLabelText('Replace with'),{target:{value:'New'}});
+ const check=dialog.getByRole('button',{name:'Check matches'});
+ const preview=dialog.getByRole('button',{name:'Preview replacements'});
+ const apply=dialog.getByRole('button',{name:'Apply replacements'});
+ const originalPlan=api.planWorkspaceReplacement.getMockImplementation()!;
+ api.planWorkspaceReplacement.mockImplementation(async(...args:any[])=>{
+  const response=await originalPlan(...args);
+  const intent=args[1];
+  if(intent.selected===null)return response;
+  response.pages[0].matches[0].selected=false;
+  return {...response,selectedCount:1,affectedPageIds:[pages[1].id]};
+ });
+ fireEvent.click(check);
+ const skipped=await dialog.findByRole('checkbox',{name:/Page 1, match 1/});
+ fireEvent.click(skipped);
+ fireEvent.click(check);
+ await waitFor(()=>expect(preview).toBeEnabled());
+ const originalPreview=api.previewWorkspaceReplacement.getMockImplementation()!;
+ let finish!:()=>void;
+ api.previewWorkspaceReplacement.mockImplementation(async()=>{
+  const response=await originalPreview();
+  return {...response,affectedPageIds:[pages[1].id]};
+ });
+ const previewSelection=api.previewWorkspaceReplacement.getMockImplementation()!;
+ api.previewWorkspaceReplacement.mockImplementationOnce(async()=>{
+  const response=await previewSelection();
+  await new Promise<void>(resolve=>{finish=resolve;});
+  return response;
+ });
+ fireEvent.click(preview);
+ await waitFor(()=>expect(finish).toBeDefined());
+ const cancellations=api.cancelWorkspaceReplacement.mock.calls.length;
+ fireEvent.click(dialog.getByRole('button',{name:'Stop preview'}));
+ expect(dialog.getByLabelText('Find text')).toHaveFocus();
+ expect(dialog.getByLabelText('Replace with')).toHaveValue('New');
+ expect(skipped).not.toBeChecked();
+ expect(check).toBeDisabled();
+ await waitFor(()=>expect(api.cancelWorkspaceReplacement).toHaveBeenCalledTimes(cancellations+1));
+ finish();
+ await waitFor(()=>expect(check).toBeEnabled());
+ expect(dialog.getByText('Preview stopped. Check matches again before previewing.')).toBeVisible();
+ expect(dialog.queryByAltText('Page after replacement')).not.toBeInTheDocument();
+ expect(dialog.queryByRole('alert')).not.toBeInTheDocument();
+ expect(preview).toBeDisabled();
+ expect(apply).toBeDisabled();
+ expect(api.releaseWorkspaceReplacement).not.toHaveBeenCalled();
+ fireEvent.click(check);
+ await waitFor(()=>expect(preview).toBeEnabled());
+ expect(api.planWorkspaceReplacement.mock.lastCall?.[1].selected).toEqual([{pageId:pages[1].id,matchIndex:0}]);
+ fireEvent.click(preview);
+ fireEvent.load(await dialog.findByAltText('Page before replacement'));
+ fireEvent.load(await dialog.findByAltText('Page after replacement'));
+ await waitFor(()=>expect(apply).toBeEnabled());
+});
 it('navigates changed pages and waits for the newly displayed comparison before enabling Apply',async()=>{
  await open();
  const dialog=within(await preview());
