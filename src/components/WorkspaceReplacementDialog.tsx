@@ -16,6 +16,7 @@ export function WorkspaceReplacementDialog(props:Props){
  const [intent,setIntent]=useState<WorkspaceReplacementIntent>({query:props.query,replacement:props.initialReplacement??'',options:{...props.options},selected:props.initialSelection??null});
  const [ready,setReady]=useState(false),[busy,setBusy]=useState<string|null>('Preparing document…'),[error,setError]=useState<string|null>(null);
  const [plan,setPlan]=useState<WorkspaceReplacementPlan|null>(null),[preview,setPreview]=useState<CheckedWorkspaceReplacementPreview|null>(null);
+ const [previewFailed,setPreviewFailed]=useState(false);
  const [pageId,setPageId]=useState('');
  const [expired,setExpired]=useState(false);
  const [matchPage,setMatchPage]=useState(0),[selectionChanged,setSelectionChanged]=useState(false);
@@ -33,19 +34,19 @@ export function WorkspaceReplacementDialog(props:Props){
  const cancel=()=>{version.current++;flow.current?.dispose();props.onCancel();};
  const edit=(change:Partial<WorkspaceReplacementIntent>,resetSelection=true)=>{
   version.current++;flow.current?.invalidate();setPlan(null);setPreview(null);setError(null);
-  setMatchPage(0);setSelectionChanged(false);
+  setMatchPage(0);setSelectionChanged(false);setPreviewFailed(false);
   setIntent(value=>({...value,...change,...(resetSelection?{selected:null}:{})}));
  };
  async function check(){
-  const value=flow.current;if(!value)return;const current=++version.current;setBusy('Checking matches…');setError(null);setPlan(null);setPreview(null);setSelectionChanged(false);
+  const value=flow.current;if(!value)return;const current=++version.current;setBusy('Checking matches…');setError(null);setPlan(null);setPreview(null);setSelectionChanged(false);setPreviewFailed(false);
   try{const result=await value.check(intent);if(flow.current===value&&version.current===current)setPlan(result);}
   catch(cause){if(flow.current===value&&version.current===current){setError(message(cause));if(value.disposed)setReady(false);}}
   finally{if(flow.current===value)setBusy(null);}
  }
  async function showPreview(){
-  const value=flow.current;if(!value||!plan)return;const current=++version.current;setBusy('Creating preview…');setError(null);setPreview(null);
+  const value=flow.current;if(!value||!plan)return;const current=++version.current;setBusy('Creating preview…');setError(null);setPreview(null);setPreviewFailed(false);
   try{const result=await value.preview(plan);if(flow.current===value&&version.current===current){setPreview(result);setPageId(result.affectedPageIds.includes(props.request.document.selectedPageId??'')?props.request.document.selectedPageId!:result.affectedPageIds[0]);}}
-  catch(cause){if(flow.current===value&&version.current===current){setError(message(cause));if(value.disposed)setReady(false);}}
+  catch(cause){if(flow.current===value&&version.current===current){setError(message(cause));if(value.disposed)setReady(false);else setPreviewFailed(true);}}
   finally{if(flow.current===value)setBusy(null);}
  }
  const rasterKey=preview?JSON.stringify([preview.previewId,pageId]):'';
@@ -79,10 +80,10 @@ export function WorkspaceReplacementDialog(props:Props){
  const listed=plan?.pages.flatMap(page=>page.matches.map(match=>({pageId:page.pageId,match})))??[];
  const checked=listed.filter(row=>row.match.selected);
  const checkedPage=checked[0]?.pageId;
- const canEditChecked=props.onEditParagraph&&!selectionChanged&&checked.length>1&&checked.some(row=>row.match.blocker)
+ const canEditChecked=props.onEditParagraph&&!selectionChanged&&checked.length>1&&(previewFailed||checked.some(row=>row.match.blocker))
   &&checked.every(row=>row.pageId===checkedPage&&row.match.paragraphSpans);
  function chooseMatches(selected:WorkspaceReplacementIntent['selected']){
-  version.current++;flow.current?.invalidate();setPreview(null);setError(null);setIntent(value=>({...value,selected}));setSelectionChanged(true);
+  version.current++;flow.current?.invalidate();setPreview(null);setError(null);setIntent(value=>({...value,selected}));setSelectionChanged(true);setPreviewFailed(false);
   setPlan(value=>{
    if(!value)return value;const chosen=selected==null?null:new Set(selected.map(s=>JSON.stringify([s.pageId,s.matchIndex])));
    const pages=value.pages.map(page=>({...page,matches:page.matches.map(match=>({...match,selected:chosen===null||chosen.has(JSON.stringify([page.pageId,match.matchIndex]))}))}));
@@ -135,7 +136,7 @@ export function WorkspaceReplacementDialog(props:Props){
    </label>
     <div className="replacement-match-actions">
      {props.onLocate&&rect&&<button type="button" disabled={!!busy} aria-label={`Go to match ${match.matchIndex+1} on page ${number}`} onClick={()=>locate(pageId,rect)}>Go to match</button>}
-     {props.onEditParagraph&&match.blocker&&match.paragraphSpans&&<button type="button" disabled={!!busy} aria-label={`Edit match ${match.matchIndex+1} on page ${number} in paragraph`} onClick={()=>void editParagraph(pageId,[match.paragraphSpans!])}>Edit in paragraph…</button>}
+     {props.onEditParagraph&&(match.blocker||(previewFailed&&match.selected))&&match.paragraphSpans&&<button type="button" disabled={!!busy} aria-label={`Edit match ${match.matchIndex+1} on page ${number} in paragraph`} onClick={()=>void editParagraph(pageId,[match.paragraphSpans!])}>Edit in paragraph…</button>}
     </div>
    </div>;
    })}</div>
