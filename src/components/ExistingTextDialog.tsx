@@ -71,6 +71,7 @@ export function ExistingTextDialog({ run, busy, error, onApply, onPreview, onCan
   };
   const submit = () => {
     if (!canApply || applying.current) return;
+    setPasteError(null);
     const cached=checkedPreview.current;
     const prepared=cached?.text===replacement&&cached.fontId===font?.id?cached.candidate:null;
     const result = prepared?prepared.apply():font ? onApply(replacement, font.id) : onApply(replacement);
@@ -120,6 +121,7 @@ export function ExistingTextDialog({ run, busy, error, onApply, onPreview, onCan
   };
   const requestPreview=async()=>{
     if(!canPreview||!onPreview||applying.current)return;
+    setPasteError(null);
     invalidatePreview();const token=previewGeneration.current;setPreviewing(true);setPendingPreviews(count=>count+1);onDraftChange?.();
     const releaseFont=font?holdCustomFont(font.id):null;let received:ExistingTextDialogPreview|undefined;
     try{
@@ -159,6 +161,7 @@ export function ExistingTextDialog({ run, busy, error, onApply, onPreview, onCan
   };
   const editParagraph=(paste?:ParagraphPaste)=>{
     if(busy||suspended||paragraphSetupAtCapacity)return;
+    setPasteError(null);
     returnSelection.current=replacementSelection();
     invalidatePreview();
     onEditParagraph?.(snapshotDraft(paste));
@@ -185,15 +188,20 @@ export function ExistingTextDialog({ run, busy, error, onApply, onPreview, onCan
             onChange={event => { if (!busy&&!suspended) { invalidatePreview();setReplacement(event.target.value); setPasteError(null); setPendingPaste(null); onDraftChange?.(); } }}
             onPaste={event => {
               if(busy||suspended){event.preventDefault();return;}
-              const text=event.clipboardData.getData("text/plain");invalidatePreview();setPendingPaste(null);setPasteError(null);
+              const text=event.clipboardData.getData("text/plain");
               const input=event.currentTarget,tooLong=singleLinePasteExceedsLimit(input,text);
               if(onEditParagraph&&(/[\r\n]/.test(text)||tooLong)){
                 event.preventDefault();
                 const before={start:input.selectionStart??0,end:input.selectionEnd??0,direction:input.selectionDirection??"none"};
-                try{const prepared=prepareParagraphPaste(replacement,before,text);setPendingPaste({owner:run,text:replacement,before,prepared});onDraftChange?.();}
+                try{
+                  const prepared=prepareParagraphPaste(replacement,before,text);
+                  invalidatePreview();setPasteError(null);
+                  setPendingPaste({owner:run,text:replacement,before,prepared});onDraftChange?.();
+                }
                 catch(cause){setPasteError(cause instanceof Error?cause.message:String(cause));}
               }else if(/[\u0000-\u001f\u007f-\u009f]/.test(text)){event.preventDefault();setPasteError("Use a single line without control characters.");}
               else if(tooLong){event.preventDefault();setPasteError(SINGLE_LINE_LENGTH_ERROR);}
+              else if(text){invalidatePreview();setPendingPaste(null);setPasteError(null);}
             }} />
           </label>
           <p id={hintId}>Longer text can extend into available space at the same size and position. Folio checks page edges and nearby source text and graphics; the page does not reflow.</p>

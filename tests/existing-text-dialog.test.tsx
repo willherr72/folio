@@ -232,6 +232,38 @@ describe("existing text dialog", () => {
 });
 
 function pasteLines(input:HTMLInputElement,value="first\r\nsecond"){return fireEvent.paste(input,{clipboardData:{getData:()=>value}});}
+it("keeps a checked preview when a paste is rejected",async()=>{
+ const props=options();
+ const candidate={url:"data:image/png;base64,AA",apply:vi.fn(),release:vi.fn().mockResolvedValue(undefined)};
+ render(<ExistingTextDialog {...props} onPreview={vi.fn().mockResolvedValue(candidate)}/>);
+ const input=screen.getByRole<HTMLInputElement>("textbox",{name:"Replacement text"});
+ fireEvent.change(input,{target:{value:"Checked replacement"}});
+ fireEvent.click(screen.getByRole("button",{name:"Preview on page"}));
+ await screen.findByRole("img",{name:"Rendered PDF page with replacement text"});
+ expect(pasteLines(input,"invalid\ttext")).toBe(false);
+ expect(screen.getByRole("alert")).toHaveTextContent("Use a single line");
+ expect(input).toHaveValue("Checked replacement");
+ expect(screen.getByRole("img",{name:"Rendered PDF page with replacement text"})).toBeInTheDocument();
+ expect(candidate.release).not.toHaveBeenCalled();
+ fireEvent.click(screen.getByRole("button",{name:"Apply changes"}));
+ expect(candidate.apply).toHaveBeenCalledOnce();
+ expect(props.onApply).not.toHaveBeenCalled();
+ expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+});
+
+it("keeps a staged paragraph paste when its replacement is rejected",()=>{
+ const onEditParagraph=vi.fn();
+ render(<ExistingTextDialog {...options()} onEditParagraph={onEditParagraph}/>);
+ const input=screen.getByRole<HTMLInputElement>("textbox",{name:"Replacement text"});
+ input.select();
+ expect(pasteLines(input,"First\nParagraph")).toBe(false);
+ expect(pasteLines(input,"x".repeat(4097))).toBe(false);
+ expect(screen.getByRole("alert")).toHaveTextContent("The pasted paragraph is too long");
+ expect(input).toHaveValue("Original text");
+ fireEvent.click(screen.getByRole("button",{name:"Paste as paragraph"}));
+ expect(onEditParagraph).toHaveBeenCalledWith(expect.objectContaining({replacement:"First\nParagraph"}));
+ expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+});
 it("offers paragraph editing for a single-line paste that exceeds the remaining space",()=>{
  const props=options(),onEditParagraph=vi.fn();
  render(<ExistingTextDialog {...props} onEditParagraph={onEditParagraph}/>);
