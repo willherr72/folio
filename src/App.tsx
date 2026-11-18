@@ -231,7 +231,7 @@ export function App({ initialDemo = new URLSearchParams(location.search).get("de
   const [formAuthor,setFormAuthor]=useState<(NonNullable<typeof formFill>&{sourceIds:string[]})|null>(null);
   const [pageReplacement,setPageReplacement]=useState<(NonNullable<typeof formFill>&{sourceIds:string[]})|null>(null);
   const [textRemoval,setTextRemoval]=useState<RemovalRequest|null>(null);
-  const [replacementRequest,setReplacementRequest]=useState<{request:WorkspaceReplacementRequest;query:string;initialReplacement?:string;initialSelection?:WorkspaceReplacementIntent['selected'];options:PageSearchOptions;recheckOnOpen?:boolean}|null>(null);
+  const [replacementRequest,setReplacementRequest]=useState<{request:WorkspaceReplacementRequest;query:string;initialReplacement?:string;initialSelection?:WorkspaceReplacementIntent['selected'];currentPageId?:string;initialScopePageId?:string;options:PageSearchOptions;recheckOnOpen?:boolean}|null>(null);
   const replacementResume=useRef<(WorkspaceReplacementIntent&{tabId:string;pages:readonly PagePlan[]})|null>(null);
   const [imageReplacement,setImageReplacement]=useState<(NonNullable<typeof pageReplacement>&{image:ExistingImage})|null>(null);
   const [textExport,setTextExport]=useState<{pages:PagePlan[];currentPageId:string|null}|null>(null);
@@ -387,23 +387,25 @@ export function App({ initialDemo = new URLSearchParams(location.search).get("de
     if(blocked||!current)return;
     updateSearch({open:true});setSearchFocusRequest(value=>value+1);setTool("select");setPendingSignature(null);
   },[blocked,current,updateSearch]);
-  const showWorkspaceReplacement=useCallback((tab:DocumentSession,query:string,options:PageSearchOptions,recheckOnOpen=false)=>{
+  const showWorkspaceReplacement=useCallback((tab:DocumentSession,query:string,options:PageSearchOptions,currentPageId?:string,recheckOnOpen=false)=>{
     try{
       const request=captureWorkspaceReplacement(tab,workspaceCurrent.current.tabs.flatMap(tab=>tab.sourceIds));
       const previous=replacementResume.current;
       const resume=previous?.tabId===tab.id&&previous.query===query&&previous.options.matchCase===options.matchCase&&previous.options.wholeWords===options.wholeWords?previous:null;
       // Reading navigation changes the current page but keeps the page plans.
-      const initialSelection=resume?.pages===tab.history.present.pages?resume.selected:undefined;
+      const initialScopePageId=resume?.scopePageId===currentPageId?resume?.scopePageId:undefined;
+      const sameScope=resume?.scopePageId===initialScopePageId;
+      const initialSelection=resume?.pages===tab.history.present.pages&&sameScope?resume.selected:undefined;
       if(previous?.tabId===tab.id)replacementResume.current=null;
-      setReplacementRequest({request,query,initialReplacement:resume?.replacement,initialSelection,options,recheckOnOpen});setTool('select');setPendingSignature(null);
+      setReplacementRequest({request,query,initialReplacement:resume?.replacement,initialSelection,options,currentPageId,initialScopePageId,recheckOnOpen:recheckOnOpen&&sameScope});setTool('select');setPendingSignature(null);
     }catch(error){setNotice(error instanceof Error?error.message:String(error));}
   },[]);
   const openWorkspaceReplacement=useCallback(()=>{
     if(blocked||operation.current||!current||!supportsWorkspaceReplacement(adapter))return;
     const value=workspaceCurrent.current,tab=value.tabs.find(tab=>tab.id===value.activeId);if(!tab)return;
     const {query,matchCase,wholeWords}=searchState;
-    showWorkspaceReplacement(tab,query,{matchCase,wholeWords});
-  },[blocked,current,adapter,searchState.query,searchState.matchCase,searchState.wholeWords,showWorkspaceReplacement]);
+    showWorkspaceReplacement(tab,query,{matchCase,wholeWords},captureReadingLocation()?.pageId??tab.history.present.selectedPageId??undefined);
+  },[blocked,current,adapter,searchState.query,searchState.matchCase,searchState.wholeWords,showWorkspaceReplacement,captureReadingLocation]);
   const replacementIsCurrent=(request:WorkspaceReplacementRequest)=>{
     const value=workspaceCurrent.current,tab=value.tabs.find(tab=>tab.id===request.tabId);
     return mounted.current&&value.activeId===request.tabId&&tab?.adapter===request.adapter&&tab.history===request.history;
@@ -417,7 +419,7 @@ export function App({ initialDemo = new URLSearchParams(location.search).get("de
     const tab=value.tabs.find(tab=>tab.id===value.activeId);
     setTextParagraph(null);
     if(tab&&resume?.tabId===tab.id&&textParagraph?.tabId===tab.id){
-      showWorkspaceReplacement(tab,resume.query,resume.options,resume.pages===tab.history.present.pages);
+      showWorkspaceReplacement(tab,resume.query,resume.options,tab.history.present.selectedPageId??undefined,resume.pages===tab.history.present.pages);
     }
   };
   const moveSearch=useCallback((direction:number)=>{if(search.matches.length&&(!search.searching||searchState.index<search.matches.length))updateSearch({index:(Math.min(searchState.index,search.matches.length-1)+direction+search.matches.length)%search.matches.length});},[search.matches.length,search.searching,searchState.index,updateSearch]);

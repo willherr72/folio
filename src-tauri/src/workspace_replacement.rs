@@ -18,6 +18,7 @@ pub struct WorkspaceReplacementIntent {
     pub query:String,pub replacement:String,
     #[serde(default)]pub options:PageSearchOptions,
     #[serde(default)]pub selected:Option<Vec<WorkspaceReplacementSelection>>,
+    #[serde(default)]pub scope_page_id:Option<String>,
 }
 #[derive(Debug,Clone,Serialize)]
 #[serde(rename_all="camelCase")]
@@ -84,7 +85,9 @@ fn bound_workspace_plan(plan:&mut WorkspaceReplacementPlan,include_paragraph_spa
 fn validate_intent(pages:&[PagePlan],intent:&WorkspaceReplacementIntent)->EngineResult<()> {
     if pages.is_empty()||pages.len()>10000||intent.selected.as_ref().is_some_and(|s|s.len()>10000){return Err(invalid());}
     super::document_replacement_plan::validate(&intent.query,&intent.replacement,None)?;
-    if let Some(selected)=&intent.selected{let mut seen=HashSet::new();if selected.iter().any(|s|s.page_id.is_empty()||s.page_id.len()>256||s.match_index>=1000||!seen.insert(s)){return Err(invalid());}}
+    let scope=intent.scope_page_id.as_deref();
+    if scope.is_some_and(|id|id.is_empty()||id.len()>256||!pages.iter().any(|page|page.id==id)){return Err(invalid());}
+    if let Some(selected)=&intent.selected{let mut seen=HashSet::new();if selected.iter().any(|s|s.page_id.is_empty()||s.page_id.len()>256||s.match_index>=1000||scope.is_some_and(|id|s.page_id!=id)||!seen.insert(s)){return Err(invalid());}}
     Ok(())
 }
 fn visible(rects:&[AnnotationRect],crop:Option<&AnnotationRect>)->bool {
@@ -167,11 +170,16 @@ impl WorkerRuntime {
     }
     pub(super) fn plan_workspace_replacement(&mut self,pages:&[PagePlan],intent:&WorkspaceReplacementIntent,control:&crate::ReplacementPlanningControl)->EngineResult<WorkspaceReplacementPlan>{
         validate_intent(pages,intent)?;control.check()?;let binding=self.workspace_binding(pages,control)?;let raw=self.raw_workspace(pages,control)?;
+        // Bind previews to the whole document but discover matches only in scope.
+        let (pages,raw)=if let Some(scope)=intent.scope_page_id.as_deref(){
+            let index=pages.iter().position(|page|page.id==scope).ok_or_else(invalid)?;
+            (&pages[index..=index],&raw[index..=index])
+        }else{(pages,raw.as_slice())};
         let selected=intent.selected.as_ref().map(|s|s.iter().map(|s|(s.page_id.as_str(),s.match_index)).collect::<HashSet<_>>());
         let chosen=|id:&str,index:usize|selected.as_ref().is_none_or(|s|s.contains(&(id,index)));
         let mut result=WorkspaceReplacementPlan{plan_id:Uuid::new_v4().to_string(),query:intent.query.clone(),replacement:intent.replacement.clone(),options:intent.options,pages:vec![],selected_count:0,blocked_count:0,affected_page_ids:vec![],batch_blocker:None,can_apply:false,binding,native_edits:vec![],overlay_edits:vec![]};
         let mut total=0;let mut bytes=0usize;let mut include_paragraph_spans=true;let mut include_snippets=true;control.checkpoint(0,pages.len())?;
-        for (index,(page,raw_page))in pages.iter().zip(&raw).enumerate(){
+        for (index,(page,raw_page))in pages.iter().zip(raw).enumerate(){
             control.check()?;let editable=self.editing_document(&page.source_id).is_ok();let unit=self.source_page_unit(&page.source_id,page.page_index)?;
             let mut discovery=self.workspace_native_discovery(raw_page,intent,editable,&result.binding)?;discovery.scale(unit)?;
             let visible_indices=discovery.matches.iter().filter(|m|visible(&m.rects,page.crop.as_ref())).map(|m|m.match_index).collect::<Vec<_>>();

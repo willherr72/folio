@@ -52,6 +52,30 @@ it('cancels a displayed preview without dirtying the document and releases nativ
  await waitFor(()=>expect(screen.queryByRole('dialog',{name:'Replace text'})).not.toBeInTheDocument());expect(currentPages()).toEqual(before);expect(screen.queryByLabelText('Unsaved changes')).not.toBeInTheDocument();
  await waitFor(()=>expect(api.releaseWorkspaceReplacement).toHaveBeenCalledWith('replacement-session'));expect(api.applyWorkspaceReplacement).not.toHaveBeenCalled();
 });
+it('limits a new check to the current page occurrence and clears the old checks',async()=>{
+ await open();
+ fireEvent.click(screen.getByRole('button',{name:'Duplicate'}));
+ fireEvent.keyDown(window,{key:'h',ctrlKey:true});
+ const dialog=await screen.findByRole('dialog',{name:'Replace text'}),scope=within(dialog).getByRole('combobox',{name:'Search in'});
+ fireEvent.change(within(dialog).getByLabelText('Find text'),{target:{value:'Alpha'}});
+ fireEvent.change(within(dialog).getByLabelText('Replace with'),{target:{value:'New'}});
+ const check=within(dialog).getByRole('button',{name:'Check matches'});
+ await waitFor(()=>expect(check).toBeEnabled());fireEvent.click(check);
+ await within(dialog).findByText('3 matches · 3 selected · 0 blocked');
+ fireEvent.click(within(dialog).getByRole('checkbox',{name:/Page 1, match 1/}));
+ const activePage=pages[1].id;
+ api.planWorkspaceReplacement.mockImplementationOnce(async(_session:string,intent:any)=>({
+  planId:'page-plan',query:intent.query,replacement:intent.replacement,options:intent.options,
+  pages:[{pageId:activePage,matches:[{matchIndex:0,overlayId:null,rects:[],selected:true,blocker:null}]}],
+  selectedCount:1,blockedCount:0,affectedPageIds:[activePage],batchBlocker:null,canApply:true,
+ }));
+ fireEvent.change(scope,{target:{value:activePage}});
+ expect(within(dialog).getByRole('button',{name:'Preview replacements'})).toBeDisabled();
+ fireEvent.click(check);
+ expect(await within(dialog).findByRole('checkbox',{name:/Page 2, match 1/})).toBeChecked();
+ expect(within(dialog).getAllByRole('checkbox',{name:/match \d/})).toHaveLength(1);
+ expect(api.planWorkspaceReplacement.mock.lastCall?.[1]).toMatchObject({scopePageId:activePage,selected:null,replacement:'New'});
+});
 it('locates a blocked match without editing and restores the Replace draft when reopened',async()=>{
  api.planWorkspaceReplacement.mockImplementationOnce(async(_session:string,intent:any)=>({
   planId:'blocked-plan',query:intent.query,replacement:intent.replacement,options:intent.options,

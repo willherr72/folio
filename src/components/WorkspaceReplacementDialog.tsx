@@ -7,13 +7,13 @@ import {normalizeSearchQuery} from '../editor/search-matching';
 import {searchNavigationRect,type SearchRect} from '../editor/search';
 import './workspace-replacement.css';
 
-interface Props {request:WorkspaceReplacementRequest;query:string;initialReplacement?:string;initialSelection?:WorkspaceReplacementIntent['selected'];recheckOnOpen?:boolean;options:WorkspaceReplacementIntent['options'];isCurrent():boolean;borrowedIds():Iterable<string>;onApply(result:WorkspaceReplacementResult):boolean;onCancel():void;onLocate?(pageId:string,rect:SearchRect,draft:WorkspaceReplacementIntent):boolean;onEditParagraph?(pageId:string,matches:readonly (readonly ReplacementParagraphSpan[])[],draft:WorkspaceReplacementIntent,isCurrent:()=>boolean):Promise<boolean>}
+interface Props {request:WorkspaceReplacementRequest;query:string;initialReplacement?:string;initialSelection?:WorkspaceReplacementIntent['selected'];currentPageId?:string;initialScopePageId?:string;recheckOnOpen?:boolean;options:WorkspaceReplacementIntent['options'];isCurrent():boolean;borrowedIds():Iterable<string>;onApply(result:WorkspaceReplacementResult):boolean;onCancel():void;onLocate?(pageId:string,rect:SearchRect,draft:WorkspaceReplacementIntent):boolean;onEditParagraph?(pageId:string,matches:readonly (readonly ReplacementParagraphSpan[])[],draft:WorkspaceReplacementIntent,isCurrent:()=>boolean):Promise<boolean>}
 const message=(error:unknown)=>error instanceof Error?error.message:String(error);
 const revoke=(url:string)=>{if(url.startsWith('blob:'))URL.revokeObjectURL(url);};
 export function WorkspaceReplacementDialog(props:Props){
  const latest=useRef(props);latest.current=props;const input=useRef<HTMLInputElement>(null);
  const flow=useRef<WorkspaceReplacementWorkflow|null>(null),version=useRef(0);
- const [intent,setIntent]=useState<WorkspaceReplacementIntent>({query:props.query,replacement:props.initialReplacement??'',options:{...props.options},selected:props.initialSelection??null});
+ const [intent,setIntent]=useState<WorkspaceReplacementIntent>({query:props.query,replacement:props.initialReplacement??'',options:{...props.options},selected:props.initialSelection??null,scopePageId:props.initialScopePageId});
  const [ready,setReady]=useState(false),[busy,setBusy]=useState<string|null>('Preparing document…'),[error,setError]=useState<string|null>(null);
  const [plan,setPlan]=useState<WorkspaceReplacementPlan|null>(null),[preview,setPreview]=useState<CheckedWorkspaceReplacementPreview|null>(null);
  const [previewFailed,setPreviewFailed]=useState(false);
@@ -21,6 +21,7 @@ export function WorkspaceReplacementDialog(props:Props){
  const [expired,setExpired]=useState(false);
  const [matchPage,setMatchPage]=useState(0),[selectionChanged,setSelectionChanged]=useState(false);
  const pageNumbers=useMemo(()=>new Map(props.request.document.pages.map((page,index)=>[page.id,index+1])),[props.request]);
+ const currentPageNumber=props.currentPageId? pageNumbers.get(props.currentPageId):undefined;
  const [raster,setRaster]=useState<{key:string;before:string;after:string;beforeLoaded:boolean;afterLoaded:boolean;error:string|null}>({key:'',before:'',after:'',beforeLoaded:false,afterLoaded:false,error:null});
  useEffect(()=>{
   let value:WorkspaceReplacementWorkflow;
@@ -123,6 +124,9 @@ export function WorkspaceReplacementDialog(props:Props){
   <div className="replacement-options">
    <label><input type="checkbox" checked={intent.options.matchCase} onChange={event=>edit({options:{...intent.options,matchCase:event.target.checked}})}/>Match case</label>
    <label><input type="checkbox" checked={intent.options.wholeWords} onChange={event=>edit({options:{...intent.options,wholeWords:event.target.checked}})}/>Whole words</label>
+   {currentPageNumber!==undefined&&pageNumbers.size>1&&<label>Search in<select value={intent.scopePageId??''} onChange={event=>edit({scopePageId:event.target.value||undefined})}>
+    <option value="">Entire document</option><option value={props.currentPageId}>Current page ({currentPageNumber})</option>
+   </select></label>}
    <button onClick={()=>void check()} disabled={!ready||!!busy||!validQuery}>Check matches</button>
   </div>
   {busy&&<p role="status">{busy}</p>}
