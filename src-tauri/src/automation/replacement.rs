@@ -13,6 +13,8 @@ pub(crate) struct ReplacementRequest{
     pub version:u32,pub query:String,pub replacement:String,
     #[serde(default)]pub options:crate::PageSearchOptions,
     #[serde(default,skip_serializing_if="Option::is_none",deserialize_with="super::paragraph_preview::non_null")]
+    pub pages:Option<Vec<u32>>,
+    #[serde(default,skip_serializing_if="Option::is_none",deserialize_with="super::paragraph_preview::non_null")]
     pub selected:Option<Vec<ReplacementSelection>>,
     #[serde(default,skip_serializing_if="Option::is_none",deserialize_with="super::paragraph_preview::non_null")]
     pub expected_plan_id:Option<String>,
@@ -25,10 +27,17 @@ impl ReplacementRequest{
             (false,None)=>(),(true,Some(id))if id.strip_prefix("replacement-plan-v1-").is_some_and(super::text_preview::valid_hash)=>(),
             _=>return Err(invalid("Preview requires the planId returned by planning; planning omits expectedPlanId.")),
         }
+        let mut scoped=std::collections::BTreeSet::new();
+        if let Some(pages)=&self.pages{
+            if pages.is_empty()||pages.len()>10000||pages.iter().any(|page|!(1..=10000).contains(page)||!scoped.insert(*page)){
+                return Err(invalid("Choose unique one-based replacement pages, or omit pages to check the whole PDF."));
+            }
+        }
         if let Some(selected)=&self.selected{
             if selected.len()>10000{return Err(invalid("Choose at most 10000 original Find matches."));}
             let mut unique=std::collections::BTreeSet::new();
             if selected.iter().any(|s|s.page==0||s.page>10000||s.match_index>=1000||!unique.insert((s.page,s.match_index))){return Err(invalid("Replacement selections must be unique original page/match pairs."));}
+            if self.pages.is_some()&&selected.iter().any(|s|!scoped.contains(&s.page)){return Err(invalid("Selected matches must belong to the replacement page scope."));}
         }
         super::inspection::bounded_json(self,512*1024)?;Ok(())
     }
@@ -43,12 +52,17 @@ pub(crate) fn check_response(value:&Value)->EngineResult<()>{
 }
 fn native_plan(engine:&PdfEngine,info:&DocumentInfo,request:&ReplacementRequest)->EngineResult<TextReplacementDocumentPlan>{
     let selected=request.selected.as_ref().map(|rows|rows.iter().map(|s|TextReplacementSelection{page_index:s.page as usize-1,match_index:s.match_index}).collect::<Vec<_>>());
-    engine.plan_text_replacement_document(&info.id,&request.query,&request.replacement,request.options,selected.as_deref(),Default::default())
+    let pages=request.pages.as_ref().map(|pages|pages.iter().map(|&page|page as usize-1).collect::<Vec<_>>());
+    engine.plan_text_replacement_document_in_pages(&info.id,&request.query,&request.replacement,request.options,selected.as_deref(),pages.as_deref(),Default::default())
 }
-fn describe(plan:&TextReplacementDocumentPlan)->EngineResult<Value>{
+fn describe(plan:&TextReplacementDocumentPlan,scope:Option<&[u32]>)->EngineResult<Value>{
     let mut value=serde_json::to_value(plan).map_err(|_|invalid("Cannot encode replacement plan."))?;
     value.as_object_mut().unwrap().remove("sourceId");
     for page in value["pages"].as_array_mut().unwrap(){page.as_object_mut().unwrap().remove("sourceId");}
+    if let Some(scope)=scope{
+        let mut pages=scope.to_vec();pages.sort_unstable();
+        value["scopePages"]=json!(pages);
+    }
     // Complete semantics include native edit identities; process-local IDs do not.
     let bytes=super::inspection::bounded_json(&value,4*1024*1024)?;
     let mut hash=Sha256::new();hash.update(b"folio-replacement-plan-v1\0");hash.update(bytes);
@@ -62,7 +76,7 @@ fn describe(plan:&TextReplacementDocumentPlan)->EngineResult<Value>{
     check_response(&value)?;Ok(value)
 }
 pub(super) fn plan(engine:&PdfEngine,info:&DocumentInfo,request:ReplacementRequest)->EngineResult<Value>{
-    request.validate(false)?;describe(&native_plan(engine,info,&request)?)
+    request.validate(false)?;describe(&native_plan(engine,info,&request)?,request.pages.as_deref())
 }
 fn batch_request(engine:&PdfEngine,info:&DocumentInfo,plan:&TextReplacementDocumentPlan)->EngineResult<super::text_batch_preview::BatchEdit>{
     let hash=Sha256::digest(engine.source_bytes(&info.id)?.as_ref());
@@ -91,7 +105,7 @@ fn batch_request(engine:&PdfEngine,info:&DocumentInfo,plan:&TextReplacementDocum
     let result=super::text_batch_preview::BatchEdit{version:1,edits};result.validate()?;Ok(result)
 }
 pub(super) fn preview(engine:&PdfEngine,info:&DocumentInfo,request:ReplacementRequest,parent:&Path,password:Option<&str>,original:&super::original_snapshot::OriginalSnapshot,fonts:&super::font_inputs::FontInputs)->EngineResult<Value>{
-    request.validate(true)?;let plan=native_plan(engine,info,&request)?;let report=describe(&plan)?;
+    request.validate(true)?;let plan=native_plan(engine,info,&request)?;let report=describe(&plan,request.pages.as_deref())?;
     if report["planId"].as_str()!=request.expected_plan_id.as_deref(){return Err(invalid("Replacement plan is stale; plan the current source and intent again."));}
     if !plan.can_apply||plan.edits.is_empty(){return Err(invalid("Replacement plan has no applicable changes; inspect its blockers or select an eligible subset."));}
     super::text_batch_preview::preview(engine,info,batch_request(engine,info,&plan)?,parent,password,original,fonts)

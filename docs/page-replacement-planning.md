@@ -27,8 +27,14 @@ Start with a literal intent file:
 Run `folio-cli plan-replacement INPUT.pdf --request intent.json`. The report
 includes `planId`, complete counts, bounded matches/blockers and `canApply`.
 Automation pages are one-based; each page's `matchIndex` is zero-based. Optional
+`pages:[2,5]` scans only those PDF pages, in document order. Omit `pages` to scan
+the whole PDF. A page list must be nonempty, unique, and within the document.
+The report includes the normalized `scopePages`, and `scannedPages` counts only
+the pages scanned. Keep the same page scope when requesting a preview.
+
 `selected:[{"page":2,"matchIndex":0}]` chooses original Find results. Omit it for
-all matches, or use `[]` for none. Duplicate/nonexistent pairs are rejected.
+all matches in scope, or use `[]` for none. Duplicate, nonexistent, and
+out-of-scope pairs are rejected.
 Query and replacement are literal, with no regex or replacement expansion.
 
 Add `expectedPlanId` with the exact returned `planId`, retaining the same intent,
@@ -52,8 +58,9 @@ the returned document ID; a previous version's plan is stale. Existing expiry,
 capacity, credential handling and worker cancellation/deadline apply. Tools
 accept no passwords.
 
-A document scan is complete or returns an error. `pages` contains details only
-for pages with matches; `scannedPages` counts every source page. Limits include
+A scan covers its declared scope or returns an error. The report's `pages`
+contains details only for pages with matches, and `totalPages` counts all pages
+in the source. Limits include
 10,000 source pages, 1,000 matches per page, 10,000 matches/selections per document,
 64 changed objects, 32 changed pages and 512 KiB actual native batch strings.
 No-op selections consume no changed object/page capacity. Any selected blocker
@@ -116,6 +123,7 @@ an exactly mapped supplementary character can still be ineligible for editing.
 optional `TextReplacementSelection {page_index,match_index}` pairs, and a
 `ReplacementPlanningControl`. Native page indices are zero-based. It returns
 physical-point page plans and complete counts without registering a candidate.
+`plan_text_replacement_document_in_pages` accepts an optional page index list.
 Native document JSON is bounded at 4 MiB, with each page retaining its 2 MiB
 bound. Progress reports `(completed,total)` at start and after each page;
 `cancel()` is checked before and after pages, without interrupting an individual

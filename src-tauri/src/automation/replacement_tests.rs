@@ -7,6 +7,11 @@ fn request(value:Value)->ReplacementRequest{serde_json::from_value(value).unwrap
 fn replacement_automation_intent_is_strict_bounded_and_distinguishes_preview(){
     request(intent()).validate(false).unwrap();
     let mut selected=intent();selected["selected"]=json!([]);request(selected).validate(false).unwrap();
+    for pages in [json!([]),json!([0]),json!([10001]),json!([2,2])]{
+        let mut scoped=intent();scoped["pages"]=pages;assert!(request(scoped).validate(false).is_err());
+    }
+    let mut scoped=intent();scoped["pages"]=Value::Null;assert!(serde_json::from_value::<ReplacementRequest>(scoped).is_err());
+    let mut scoped=intent();scoped["pages"]=json!([2]);scoped["selected"]=json!([{"page":1,"matchIndex":0}]);assert!(request(scoped).validate(false).is_err());
     let mut preview=intent();preview["expectedPlanId"]=json!(format!("replacement-plan-v1-{}","a".repeat(64)));request(preview.clone()).validate(true).unwrap();assert!(request(preview).validate(false).is_err());assert!(request(intent()).validate(true).is_err());
     for(field,value)in [("version",json!(0)),("query",json!(" ")),("query",json!("a".repeat(1025))),("query",json!("a\u{0}")),("replacement",json!("a".repeat(4097))),("replacement",json!("x\u{0}")),("selected",json!([{"page":0,"matchIndex":0}])),("selected",json!([{"page":1,"matchIndex":1000}])),("selected",json!([{"page":1,"matchIndex":0},{"page":1,"matchIndex":0}]))]{let mut value2=intent();value2[field]=value;assert!(request(value2).validate(false).is_err(),"{field}");}
     for(field,value)in [("selected",Value::Null),("expectedPlanId",Value::Null),("path",json!([0])),("options",json!({"wholeWords":true,"unknown":true}))]{let mut value2=intent();value2[field]=value;assert!(serde_json::from_value::<ReplacementRequest>(value2).is_err());}
@@ -37,6 +42,35 @@ fn replacement_automation_reopen_identity_preview_save_and_original_are_stable()
     let parent=dir.path().join("Previews");std::fs::create_dir(&parent).unwrap();let mut value=intent();value["expectedPlanId"]=a["planId"].clone();store(&file,&value);let p=previewed(&e,&input_file,&file,&parent).unwrap();assert_eq!(p["editCount"],2);
     let saved=dir.path().join("Saved.pdf");super::super::execute(&e,Request::SaveTextPreview{input:PathBuf::from(p["folder"].as_str().unwrap()),manifest_hash:p["manifestSha256"].as_str().unwrap().into(),output:saved.clone()},None).unwrap();
     let document=e.open_document(&saved).unwrap();for page in 0..2{let text=e.extract_text(&document.id,page).unwrap();assert!(text.contains("First tail")&&text.contains("Keep footer"));assert_eq!(text.matches("Shared").count(),2);}e.close_document(&document.id).unwrap();assert_eq!(std::fs::read(&input_file).unwrap(),original);
+}
+#[test]
+fn replacement_automation_scoped_pages_bind_identity_and_preserve_excluded_text(){
+    let dir=tempfile::tempdir().unwrap();let source=dir.path().join("Original.pdf");input(&source,false);
+    let file=dir.path().join("intent.json");let parent=dir.path().join("Previews");std::fs::create_dir(&parent).unwrap();
+    let e=engine();
+    let mut value=intent();value["pages"]=json!([2]);store(&file,&value);
+    let report=planned(&e,&source,&file);
+    assert_eq!(report["scopePages"],json!([2]));assert_eq!(report["scannedPages"],1);assert_eq!(report["totalPages"],2);
+    assert_eq!(report["selectedCount"],1);assert_eq!(report["pages"][0]["page"],2);
+    value["pages"]=json!([1]);value["expectedPlanId"]=report["planId"].clone();store(&file,&value);
+    assert!(previewed(&e,&source,&file,&parent).is_err());assert_eq!(std::fs::read_dir(&parent).unwrap().count(),0);
+    value["pages"]=json!([2]);store(&file,&value);
+    let preview=previewed(&e,&source,&file,&parent).unwrap();
+    let doc=e.open_document(Path::new(preview["candidate"].as_str().unwrap())).unwrap();
+    assert!(e.extract_text(&doc.id,0).unwrap().contains("Alpha tail"));
+    assert!(e.extract_text(&doc.id,1).unwrap().contains("First tail"));
+    e.close_document(&doc.id).unwrap();
+
+    // The scope is still part of identity when it contains no matches.
+    let mut value=json!({"version":1,"query":"Missing","replacement":"New","pages":[1]});
+    store(&file,&value);let a=planned(&e,&source,&file);
+    value["pages"]=json!([2]);store(&file,&value);let b=planned(&e,&source,&file);
+    assert_eq!(a["matchCount"],0);assert_eq!(b["matchCount"],0);assert_ne!(a["planId"],b["planId"]);
+    value["pages"]=json!([2,1]);store(&file,&value);let reversed=planned(&e,&source,&file);
+    value["pages"]=json!([1,2]);store(&file,&value);let sorted=planned(&e,&source,&file);
+    assert_eq!(reversed["scopePages"],json!([1,2]));assert_eq!(reversed["planId"],sorted["planId"]);
+    value["pages"]=json!([3]);store(&file,&value);
+    assert!(super::super::execute(&e,Request::PlanReplacement{input:source,request_file:file},None).is_err());
 }
 #[test]
 fn replacement_automation_nested_subset_and_generated_native_identity_reach_existing_batch(){

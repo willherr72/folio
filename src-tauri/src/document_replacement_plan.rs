@@ -41,6 +41,7 @@ pub struct TextReplacementDocumentPlan {
 pub(super) struct Request {
     pub source:String,pub query:String,pub replacement:String,pub options:PageSearchOptions,
     pub selected:Option<Vec<TextReplacementSelection>>,pub control:ReplacementPlanningControl,
+    pub page_indices:Option<Vec<usize>>,
     pub reply:mpsc::Sender<EngineResult<TextReplacementDocumentPlan>>,
 }
 fn invalid()->EngineError{EngineError::InvalidRequest("Document replacement planning is invalid or exceeds its limits; no partial plan was returned.".into())}
@@ -59,30 +60,41 @@ fn serialized_size(value:&impl Serialize)->EngineResult<usize>{
 }
 impl PdfEngine {
     pub fn plan_text_replacement_document(&self,source_id:&str,query:&str,replacement:&str,options:PageSearchOptions,selected:Option<&[TextReplacementSelection]>,control:ReplacementPlanningControl)->EngineResult<TextReplacementDocumentPlan>{
+        self.plan_text_replacement_document_in_pages(source_id,query,replacement,options,selected,None,control)
+    }
+    pub fn plan_text_replacement_document_in_pages(&self,source_id:&str,query:&str,replacement:&str,options:PageSearchOptions,selected:Option<&[TextReplacementSelection]>,page_indices:Option<&[usize]>,control:ReplacementPlanningControl)->EngineResult<TextReplacementDocumentPlan>{
         validate(query,replacement,selected)?;control.check()?;
+        if page_indices.is_some_and(|indices|indices.is_empty()||indices.len()>10000){return Err(invalid());}
         let(reply,receive)=mpsc::channel();
-        self.send(WorkerRequest::DocumentReplacementPlan(Request{source:source_id.into(),query:query.into(),replacement:replacement.into(),options,selected:selected.map(<[TextReplacementSelection]>::to_vec),control,reply}))?;
+        self.send(WorkerRequest::DocumentReplacementPlan(Request{source:source_id.into(),query:query.into(),replacement:replacement.into(),options,selected:selected.map(<[TextReplacementSelection]>::to_vec),page_indices:page_indices.map(<[usize]>::to_vec),control,reply}))?;
         receive.recv().map_err(|_|EngineError::WorkerStopped)?
     }
 }
 impl WorkerRuntime {
     pub(super) fn handle_document_replacement_plan(&mut self,request:Request){
-        let result=self.plan_text_replacement_document_raw(&request.source,&request.query,&request.replacement,request.options,request.selected.as_deref(),&request.control);
+        let result=self.plan_text_replacement_document_raw(&request.source,&request.query,&request.replacement,request.options,request.selected.as_deref(),request.page_indices.as_deref(),&request.control);
         let _=request.reply.send(result);
     }
-    pub(super) fn plan_text_replacement_document_raw(&mut self,source:&str,query:&str,replacement:&str,options:PageSearchOptions,selected:Option<&[TextReplacementSelection]>,control:&ReplacementPlanningControl)->EngineResult<TextReplacementDocumentPlan>{
+    pub(super) fn plan_text_replacement_document_raw(&mut self,source:&str,query:&str,replacement:&str,options:PageSearchOptions,selected:Option<&[TextReplacementSelection]>,page_indices:Option<&[usize]>,control:&ReplacementPlanningControl)->EngineResult<TextReplacementDocumentPlan>{
         use super::physical_units::Scale;
         use sha2::{Digest,Sha256};
         self.copying_document(source)?;
         let total=self.editing_document(source)?.document.page_count()as usize;
         validate(query,replacement,selected)?;
-        if total==0||total>10000||selected.is_some_and(|s|s.iter().any(|s|s.page_index>=total)){return Err(invalid());}
-        control.checkpoint(0,total)?;
+        if total==0||total>10000{return Err(invalid());}
+        let mut indices=if let Some(indices)=page_indices{
+            if indices.is_empty()||indices.len()>total||indices.iter().any(|index|*index>=total){return Err(invalid());}
+            indices.to_vec()
+        }else{(0..total).collect()};
+        indices.sort_unstable();
+        if indices.windows(2).any(|pair|pair[0]==pair[1])||selected.is_some_and(|rows|rows.iter().any(|row|indices.binary_search(&row.page_index).is_err())){return Err(invalid());}
+        let scoped_count=indices.len();
+        control.checkpoint(0,scoped_count)?;
         let fingerprint=Sha256::digest(self.document(source)?.bytes()?.as_ref()).iter().map(|b|format!("{b:02x}")).collect::<String>();
         let mut by_page=std::collections::BTreeMap::<usize,Vec<usize>>::new();
         if let Some(selected)=selected{for selection in selected{by_page.entry(selection.page_index).or_default().push(selection.match_index);}}
-        let mut result=Accumulator::new(source,&fingerprint,total,query,replacement,options);
-        for index in 0..total{
+        let mut result=Accumulator::new(source,&fingerprint,total,&indices,query,replacement,options);
+        for (offset,&index) in indices.iter().enumerate(){
             control.check()?;
             let chosen=selected.map(|_|by_page.get(&index).map_or(&[][..],Vec::as_slice));
             let mut page=self.plan_text_replacement_page_raw(source,index,query,replacement,options,chosen)?;
@@ -90,18 +102,18 @@ impl WorkerRuntime {
             page.scale(self.source_page_unit(source,index)?)?;
             page.check_size()?;
             result.push(page)?;
-            control.checkpoint(index+1,total)?;
+            control.checkpoint(offset+1,scoped_count)?;
         }
         let result=result.finish()?;control.check()?;Ok(result)
     }
 }
-struct Accumulator {plan:TextReplacementDocumentPlan,page_bytes:usize}
-impl Accumulator {
-    fn new(source:&str,fingerprint:&str,total:usize,query:&str,replacement:&str,options:PageSearchOptions)->Self {
-        Self{plan:TextReplacementDocumentPlan{source_id:source.into(),source_fingerprint:fingerprint.into(),query:query.into(),replacement:replacement.into(),options,total_pages:total,scanned_pages:0,match_count:0,selected_count:0,blocked_count:0,pages:vec![],edits:vec![],batch_blocker:None,can_apply:false},page_bytes:0}
+struct Accumulator<'a> {plan:TextReplacementDocumentPlan,expected_pages:&'a [usize],page_bytes:usize}
+impl<'a> Accumulator<'a> {
+    fn new(source:&str,fingerprint:&str,total:usize,expected_pages:&'a [usize],query:&str,replacement:&str,options:PageSearchOptions)->Self {
+        Self{plan:TextReplacementDocumentPlan{source_id:source.into(),source_fingerprint:fingerprint.into(),query:query.into(),replacement:replacement.into(),options,total_pages:total,scanned_pages:0,match_count:0,selected_count:0,blocked_count:0,pages:vec![],edits:vec![],batch_blocker:None,can_apply:false},expected_pages,page_bytes:0}
     }
     fn push(&mut self,page:TextReplacementPagePlan)->EngineResult<()>{
-        if page.page_index!=self.plan.scanned_pages||self.plan.scanned_pages>=self.plan.total_pages||page.source_id!=self.plan.source_id||page.source_fingerprint!=self.plan.source_fingerprint{return Err(invalid());}
+        if self.expected_pages.get(self.plan.scanned_pages)!=Some(&page.page_index)||page.source_id!=self.plan.source_id||page.source_fingerprint!=self.plan.source_fingerprint{return Err(invalid());}
         let count=self.plan.match_count.checked_add(page.matches.len()).filter(|n|*n<=10000).ok_or_else(invalid)?;
         if !page.matches.is_empty(){
             let bytes=serialized_size(&page)?;
@@ -113,7 +125,7 @@ impl Accumulator {
         Ok(())
     }
     fn finish(mut self)->EngineResult<TextReplacementDocumentPlan>{
-        if self.plan.scanned_pages!=self.plan.total_pages{return Err(invalid());}
+        if self.plan.scanned_pages!=self.expected_pages.len(){return Err(invalid());}
         let edits=self.plan.pages.iter().flat_map(|page|page.edits.iter().cloned()).collect::<Vec<_>>();
         let changed_pages=edits.iter().map(|edit|edit.page_index).collect::<HashSet<_>>().len();
         self.plan.batch_blocker=if self.plan.blocked_count>0{Some(DocumentReplacementBlocker::SelectedMatchesBlocked)}
