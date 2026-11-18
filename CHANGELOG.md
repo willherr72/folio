@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.61.0-dev.1 — Windows development candidate (2026-11-17)
+
+- Keep edited text available while stale previews finish.
+- Cancel paragraph setup or return from paragraph editing without losing the
+  original replacement, font or selection.
+- Prevent silent truncation when pasting into existing text. Offer Paste as
+  paragraph for eligible long pastes.
+- Restore Enter activation on Find buttons and add arrow-key opening for Save
+  options.
+
 ## 0.60.0-dev.1 — Windows development candidate (2026-11-17)
 
 - Preserve raised and lowered text during verified paragraph reflow, including
