@@ -149,10 +149,14 @@ fn merge_source_members(
         ordinals.insert(ordinal);
     }
     let first = *ordinals.first().ok_or_else(|| invalid("The group is empty."))?;
-    let bound = runs[first].proof.as_ref()
-        .ok_or_else(|| invalid("The grouped source font has no exact proof."))?
-        .bind(&joined)?.ok_or_else(|| invalid("The grouped source has no glyph codebook."))?;
-    if bound.encoded().text() != logical {
+    let proof = runs[first].proof.as_ref()
+        .ok_or_else(|| invalid("The grouped source font has no exact proof."))?;
+    let matches = if let Some(bound) = proof.bind(&joined)? {
+        bound.encoded().text() == logical
+    } else {
+        proof.encode(logical)? == joined
+    };
+    if !matches {
         return Err(invalid("The grouped source glyphs do not match its logical text."));
     }
     let mut pdf = Document::load_mem_with_options(bytes,
@@ -233,7 +237,7 @@ impl WorkerRuntime {
         let original = source.pdf()?.pages().get(page_index_i32(page_index)?)?;
         let copy = self.editable_page_copy(source_id, page_index)?;
         let baseline = copy.save_to_bytes()?;
-        let proofs = FontProofs::read(&baseline)?;
+        let proofs = FontProofs::read_with_direct(&baseline)?;
         preflight(&baseline, &proofs, true).map_err(|e| match e {
             EngineError::InvalidRequest(reason) => {
                 invalid(&reason.replace("Font substitution", "Grouped editing"))
@@ -380,7 +384,7 @@ impl WorkerRuntime {
         drop(text_page);
         drop(first_object);
         drop(page);
-        let bytes: Arc<[u8]> = if before.iter().any(|r| indices.contains(&r.index) && r.source_encoding.is_some()) {
+        let bytes: Arc<[u8]> = if before.iter().any(|r| indices.contains(&r.index) && (r.source_encoding.is_some() || r.direct_embedded)) {
             merge_source_members(&baseline, &before, &members, &logical)?.into()
         } else {
             let mut page = copy.pages().get(0)?;

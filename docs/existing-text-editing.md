@@ -22,9 +22,10 @@ and reusable-form text, including saved re-editing. Overridden widths, descripto
 custom mappings, ambiguous byte aliases and unavailable characters remain refused.
 Paragraph editing can reuse a verified standard font stored directly in the page's
 font resources. Folio keeps that dictionary with the saved PDF.
-Single-run and paragraph editing can also reuse a directly stored embedded
-CID TrueType subset when its original program, glyph mapping and widths can
-be verified. Use **Edit paragraph…** when the change needs to reflow nearby text.
+Single-run, grouped and paragraph edits to page text can reuse a directly
+stored embedded TrueType subset with a verified program, glyph mapping and widths.
+Use **Edit together…** for consecutive pieces on one line that share the same
+font and formatting, or **Edit paragraph…** to reflow the text.
 The accepted 0.23 portable package predates this extension; its standard-font path
 still uses printable ASCII. The separate development candidate and its evidence
 are tracked in the [quality record](product-quality-loop.md).

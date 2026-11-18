@@ -506,6 +506,61 @@ fn embedded_group_fixture(cut: usize) -> lopdf::Document {
 }
 
 #[test]
+fn direct_embedded_font_group_keeps_dictionary_and_saved_text() {
+    use lopdf::{Document, Object};
+    use std::fs;
+
+    let temp = tempfile::tempdir().unwrap();
+    let source_path = temp.path().join("direct-group.pdf");
+    let output = temp.path().join("direct-group-saved.pdf");
+    let mut pdf = embedded_group_fixture(4);
+    let page = pdf.get_pages()[&1];
+    let (resources, _) = pdf.get_page_resources(page).unwrap();
+    let mut resources = resources.unwrap().clone();
+    let mut fonts = pdf.dereference(resources.get(b"Font").unwrap()).unwrap().1.as_dict().unwrap().clone();
+    let id = fonts.get(b"F2+0").unwrap().as_reference().unwrap();
+    let direct = pdf.objects.remove(&id).unwrap();
+    fonts.set("F2+0", direct);
+    resources.set("Font", fonts);
+    pdf.get_dictionary_mut(page).unwrap().set("Resources", resources);
+    pdf.save(&source_path).unwrap();
+
+    let original = fs::read(&source_path).unwrap();
+    let engine = engine();
+    let source = engine.open_document(&source_path).unwrap();
+    let before = engine.list_occurrence_text_runs(&source.id, 0).unwrap().runs;
+    let preview = engine.inspect_occurrence_text_group(&source.id, 0, &[0, 1]).unwrap();
+    assert_eq!(preview.text, "Café old");
+    let unchanged = engine.replace_text_group(&source.id, 0, &[0, 1], &preview.text, &preview.text).unwrap();
+    assert_eq!(engine.render_page(&source.id, 0, 900).unwrap(), engine.render_page(&unchanged.id, 0, 900).unwrap());
+    let edited = engine.replace_text_group_occurrence(&source.id, &[0], 0, &[0, 1], &preview.text, "Edit café").unwrap().document;
+    engine.export_pdf(export_plan(&edited), &output).unwrap();
+
+    let saved = Document::load(&output).unwrap();
+    let resources = saved.get_page_resources(saved.get_pages()[&1]).unwrap().0.unwrap();
+    let fonts = saved.dereference(resources.get(b"Font").unwrap()).unwrap().1.as_dict().unwrap();
+    assert!(matches!(fonts.get(b"F2+0").unwrap(), Object::Dictionary(_)));
+    let reopened = engine.open_document(&output).unwrap();
+    let runs = engine.list_text_runs(&reopened.id, 0).unwrap().runs;
+    assert_eq!(runs[0].text, "Edit café");
+    assert!(runs[0].supported && runs[0].is_embedded);
+    assert_eq!(runs[0].font_name, preview.font_name);
+    assert_eq!(runs[1].text, before[2].text);
+    assert_eq!(runs[1].bounds, before[2].bounds);
+    assert!(engine.replace_text_group(&source.id, 0, &[0, 1], &preview.text, "Ω").is_err());
+    assert_eq!(fs::read(&source_path).unwrap(), original);
+    if let Some(dir) = std::env::var_os("FOLIO_BOUNDARY_ARTIFACTS").map(PathBuf::from) {
+        fs::create_dir_all(&dir).unwrap();
+        for path in [&source_path, &output] {
+            fs::copy(path, dir.join(path.file_name().unwrap())).unwrap();
+        }
+    }
+    for id in [&source.id, &unchanged.id, &edited.id, &reopened.id] {
+        engine.close_document(id).unwrap();
+    }
+}
+
+#[test]
 fn verified_embedded_font_group_preserves_original_font_and_rejects_missing_glyphs() {
     let temp = tempfile::tempdir().unwrap();
     let engine = engine();
