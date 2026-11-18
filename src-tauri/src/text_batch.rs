@@ -3,6 +3,8 @@ use super::*;
 use serde::{Deserialize,Serialize};
 #[cfg(test)]
 thread_local!{static COMPLETED_STAGES:std::cell::Cell<usize>=const{std::cell::Cell::new(0)};}
+#[cfg(test)]
+thread_local!{static TARGET_DISCOVERIES:std::cell::Cell<usize>=const{std::cell::Cell::new(0)};}
 
 #[derive(Debug,Clone,Serialize,Deserialize)]
 #[serde(rename_all="camelCase",deny_unknown_fields)]
@@ -52,6 +54,43 @@ pub(super) fn validate_shape(edits:&[TextBatchEdit])->EngineResult<()>{
 #[derive(Clone,PartialEq)]
 pub(super) enum Target{Page(EditableTextRun),Nested(FormTextRun)}
 
+/// Discovery for one immutable source page. Drop it before starting any edits.
+#[derive(Default)]
+pub(super) struct TargetDiscovery<'a>{
+    page:Option<(&'a str,usize)>,
+    root:Option<Vec<EditableTextRun>>,
+    nested:Option<Vec<FormTextRun>>,
+}
+
+impl<'a> TargetDiscovery<'a>{
+    pub(super) fn target(&mut self,runtime:&mut WorkerRuntime,source:&'a str,edit:&TextBatchEdit)->EngineResult<Target>{
+        let page=(source,edit.page_index);
+        if self.page!=Some(page){
+            *self=Self{page:Some(page),..Self::default()};
+        }
+        if edit.object_path.len()==1{
+            if self.root.is_none(){
+                #[cfg(test)]TARGET_DISCOVERIES.with(|count|count.set(count.get()+1));
+                self.root=Some(runtime.list_transaction_text_runs(source,edit.page_index,true)?.runs);
+            }
+            let mut matches=self.root.iter().flatten().filter(|run|run.object_index==edit.object_path[0]);
+            let run=matches.next().ok_or_else(invalid)?;
+            if matches.next().is_some()||run.text!=edit.expected_text||(!run.supported&&!(edit.font_id.is_some()&&run.can_substitute))
+                ||(edit.font_id.is_some()&&!run.can_substitute){return Err(invalid());}
+            Ok(Target::Page(run.clone()))
+        }else{
+            if self.nested.is_none(){
+                #[cfg(test)]TARGET_DISCOVERIES.with(|count|count.set(count.get()+1));
+                self.nested=Some(runtime.list_complete_form_text_runs(source,edit.page_index)?.runs);
+            }
+            let mut matches=self.nested.iter().flatten().filter(|run|run.object_path==edit.object_path);
+            let run=matches.next().ok_or_else(invalid)?;
+            if matches.next().is_some()||run.text!=edit.expected_text||!run.supported||(edit.font_id.is_some()&&!run.can_substitute){return Err(invalid());}
+            Ok(Target::Nested(run.clone()))
+        }
+    }
+}
+
 impl PdfEngine {
     pub fn replace_text_batch(&self,source_id:&str,edits:&[TextBatchEdit])->EngineResult<PageContentReplacement>{
         validate_shape(edits)?;
@@ -68,20 +107,7 @@ impl WorkerRuntime {
         if let Err(mpsc::SendError(Ok(result)))=request.reply.send(result){self.discard_unpublished_source(&result.document.id);}
     }
     pub(super) fn text_batch_target(&mut self,source:&str,edit:&TextBatchEdit)->EngineResult<Target>{
-        if edit.object_path.len()==1{
-            let listed=self.list_transaction_text_runs(source,edit.page_index,true)?;
-            let mut matches=listed.runs.into_iter().filter(|run|run.object_index==edit.object_path[0]);
-            let run=matches.next().ok_or_else(invalid)?;
-            if matches.next().is_some()||run.text!=edit.expected_text||(!run.supported&&!(edit.font_id.is_some()&&run.can_substitute))
-                ||(edit.font_id.is_some()&&!run.can_substitute){return Err(invalid());}
-            Ok(Target::Page(run))
-        }else{
-            let listed=self.list_complete_form_text_runs(source,edit.page_index)?;
-            let mut matches=listed.runs.into_iter().filter(|run|run.object_path==edit.object_path);
-            let run=matches.next().ok_or_else(invalid)?;
-            if matches.next().is_some()||run.text!=edit.expected_text||!run.supported||(edit.font_id.is_some()&&!run.can_substitute){return Err(invalid());}
-            Ok(Target::Nested(run))
-        }
+        TargetDiscovery::default().target(self,source,edit)
     }
     fn replace_text_batch(&mut self,source:&str,edits:&[TextBatchEdit])->EngineResult<PageContentReplacement>{
         #[cfg(test)]COMPLETED_STAGES.with(|steps|steps.set(0));
@@ -89,8 +115,12 @@ impl WorkerRuntime {
         let count=self.editing_document(source)?.document.page_count() as usize;
         if edits.iter().any(|edit|edit.page_index>=count){return Err(invalid());}
         let order=(0..count).collect::<Vec<_>>();
-        let mut prepared=edits.iter().map(|edit|self.text_batch_target(source,edit).map(|target|(edit,target))).collect::<EngineResult<Vec<_>>>()?;
-        prepared.sort_by(|(a,_),(b,_)|a.page_index.cmp(&b.page_index).then_with(||b.object_path.cmp(&a.object_path)));
+        let mut ordered=edits.iter().collect::<Vec<_>>();
+        ordered.sort_by(|a,b|a.page_index.cmp(&b.page_index).then_with(||b.object_path.cmp(&a.object_path)));
+        let prepared={
+            let mut discovery=TargetDiscovery::default();
+            ordered.into_iter().map(|edit|discovery.target(self,source,edit).map(|target|(edit,target))).collect::<EngineResult<Vec<_>>>()?
+        };
         let mut staged:Option<PageContentReplacement>=None;
         let operation=(||{
             for (edit,original) in prepared{
@@ -155,7 +185,9 @@ mod tests {
     fn atomic_text_batch_root_order_and_pages_preserve_original(){
         let mut rt=runtime();let info=source(&mut rt);let original=rt.editing_document(&info.id).unwrap().bytes().unwrap();let count=rt.documents.len();
         let edits=vec![root_edit(&mut rt,&info.id,0,"Alpha","First"),root_edit(&mut rt,&info.id,0,"Beta","Second"),root_edit(&mut rt,&info.id,1,"Gamma","Third")];
+        TARGET_DISCOVERIES.with(|count|count.set(0));
         let result=rt.replace_text_batch(&info.id,&edits).unwrap();
+        let discoveries=TARGET_DISCOVERIES.with(|count|count.get());
         assert_eq!(result.page_indices,vec![0,1]);assert_eq!(result.document.pages.len(),2);assert_eq!(rt.documents.len(),count+1);
         let first=rt.extract_text(&result.document.id,0).unwrap();assert!(first.contains("First")&&first.contains("Second"),"{first}");assert!(!first.contains("Alpha")&&!first.contains("Beta"));
         assert!(rt.extract_text(&result.document.id,1).unwrap().contains("Third"));
@@ -163,6 +195,26 @@ mod tests {
         let bytes=rt.editing_document(&result.document.id).unwrap().bytes().unwrap();let saved=Document::load_mem(bytes.as_ref()).unwrap();
         for page in saved.get_pages().values(){assert_eq!(saved.get_dictionary(*page).unwrap().get(b"Annots").unwrap().as_array().unwrap().len(),1);}
         rt.discard_unpublished_source(&result.document.id);assert_eq!(rt.documents.len(),count);
+        assert_eq!(discoveries,5,"expected two original page reads and three stage reads");
+    }
+    #[test]
+    fn workspace_text_batch_reuses_preflight_discovery_for_multiple_edits_on_a_page(){
+        let mut rt=runtime();let info=source(&mut rt);let count=rt.documents.len();
+        let pages=(0..2).map(|index|PagePlan{id:format!("p{index}"),source_id:info.id.clone(),page_index:index,width:400.,height:500.,rotation:0,crop:None,overlays:vec![]}).collect::<Vec<_>>();
+        let edits=[(0,"Alpha","First"),(1,"Gamma","Third"),(0,"Beta","Second")].map(|(page,text,replacement)|crate::WorkspaceTextBatchEdit{
+            page_id:pages[page].id.clone(),edit:root_edit(&mut rt,&info.id,page,text,replacement),
+        });
+        TARGET_DISCOVERIES.with(|counter|counter.set(0));
+        let result=rt.replace_workspace_text_batch(&pages,&edits,&Default::default()).unwrap();
+        let discoveries=TARGET_DISCOVERIES.with(|counter|counter.get());
+        let id=&result.sources[0].document.id;
+        assert_eq!(result.sources[0].page_indices,[0,1]);
+        let text=rt.extract_text(id,0).unwrap();
+        assert!(text.contains("First")&&text.contains("Second")&&!text.contains("Alpha")&&!text.contains("Beta"));
+        assert!(rt.extract_text(id,1).unwrap().contains("Third"));
+        rt.discard_unpublished_source(id);
+        assert_eq!(rt.documents.len(),count);
+        assert_eq!(discoveries,5,"expected two original page reads and three stage reads");
     }
     #[test]
     fn atomic_text_batch_nested_shared_occurrence_isolated(){

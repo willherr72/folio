@@ -1,5 +1,6 @@
 //! Atomic staging across immutable sources and independently selected page occurrences.
 use super::*;
+use super::text_batch::TargetDiscovery;
 use serde::{Deserialize,Serialize};
 
 #[derive(Debug,Clone,Serialize,Deserialize)]
@@ -59,23 +60,24 @@ impl WorkerRuntime {
         self.validate_replacement_raw_workspace(pages,control)?;
         let locations=pages.iter().enumerate().map(|(i,page)|(page.id.as_str(),i)).collect::<HashMap<_,_>>();
         let mut shape=Vec::with_capacity(edits.len());
-        let mut prepared=Vec::with_capacity(edits.len());
+        let mut ordered=Vec::with_capacity(edits.len());
         for item in edits{
             let index=*locations.get(item.page_id.as_str()).ok_or_else(invalid)?;
             let page=&pages[index];if item.edit.page_index!=page.page_index{return Err(invalid());}
             self.copying_document(&page.source_id)?;self.editing_document(&page.source_id)?;
             let mut edit=item.edit.clone();edit.page_index=index;shape.push(edit);
+            ordered.push((index,&item.edit));
         }
         super::text_batch::validate_shape(&shape)?;
-        {
+        ordered.sort_by(|(a,ae),(b,be)|a.cmp(b).then_with(||be.object_path.cmp(&ae.object_path)));
+        let prepared={
             let _reuse=crate::request_parse::Scope::enter();
-            for item in edits{
+            let mut discovery=TargetDiscovery::default();
+            ordered.into_iter().map(|(index,edit)|{
                 control.check()?;
-                let index=locations[item.page_id.as_str()];
-                prepared.push((index,&item.edit,self.text_batch_target(&pages[index].source_id,&item.edit)?));
-            }
-        }
-        prepared.sort_by(|(a,ae,_),(b,be,_)|a.cmp(b).then_with(||be.object_path.cmp(&ae.object_path)));
+                discovery.target(self,&pages[index].source_id,edit).map(|target|(index,edit,target))
+            }).collect::<EngineResult<Vec<_>>>()?
+        };
         let original_ids=self.documents.keys().cloned().collect::<HashSet<_>>();
         let mut staged=HashMap::<String,PageContentReplacement>::new();
         let operation=(||{
