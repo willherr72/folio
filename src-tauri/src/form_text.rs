@@ -236,6 +236,12 @@ fn font_proof(
     if value.as_reference().is_ok_and(|id| proofs.allows_resource(id)) {
         return Ok(value.clone());
     }
+    if matches!(value, Object::Dictionary(_)) {
+        copies.dictionary(font)?;
+        if proofs.allows_direct_resource(font) {
+            return Ok(value.clone());
+        }
+    }
 
     if font.get(b"Subtype").and_then(Object::as_name).ok() != Some(b"Type1")
         || !font
@@ -261,9 +267,6 @@ fn font_proof(
         }
     }
     standard_font::StandardFont::read(pdf, font)?;
-    if value.as_reference().is_err() {
-        copies.dictionary(font)?;
-    }
     Ok(value.clone())
 }
 fn flatten(
@@ -443,7 +446,7 @@ impl Model {
     }
     fn read_mode(bytes: &[u8],paragraph_projection:bool) -> EngineResult<Self> {
         // Bounds font program allocation before any native font-data accessor.
-        let proofs = FontProofs::read(bytes)?;
+        let proofs = FontProofs::read_form_resources(bytes)?;
         let pdf = Document::load_mem_with_options(
             bytes,
             lopdf::LoadOptions::with_max_decompressed_size(LIMIT),

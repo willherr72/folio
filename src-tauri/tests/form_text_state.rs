@@ -91,6 +91,67 @@ fn page_plan(source: &DocumentInfo, index: usize) -> PagePlan {
 // inputs previously failed the source/flat appearance comparison. Keep edits
 // covered without changing any preservation guard.
 #[test]
+fn direct_embedded_form_fonts_keep_shared_invocations_isolated() {
+    let temp = tempfile::tempdir().unwrap();
+    let engine = engine();
+    for kind in ["simple", "cid"] {
+        let path = temp.path().join(format!("direct-{kind}.pdf"));
+        authored::fixture(&path, kind, "plain", 0, "Café old");
+        let mut pdf = Document::load(&path).unwrap();
+        let page = pdf.get_pages()[&1];
+        let font = pdf.get_dictionary(page).unwrap().get(b"Resources").unwrap().as_dict().unwrap()
+            .get(b"Font").unwrap().as_dict().unwrap().get(b"F1").unwrap().as_reference().unwrap();
+        let direct = pdf.objects.remove(&font).unwrap();
+        for object in pdf.objects.values_mut() {
+            let dict = match object {
+                Object::Dictionary(dict) => dict,
+                Object::Stream(stream) => &mut stream.dict,
+                _ => continue,
+            };
+            if let Ok(fonts) = dict.get_mut(b"Resources").and_then(Object::as_dict_mut)
+                .and_then(|resources| resources.get_mut(b"Font")).and_then(Object::as_dict_mut) {
+                if fonts.get(b"F1").and_then(Object::as_reference).ok() == Some(font) {
+                    fonts.set("F1", direct.clone());
+                }
+            }
+        }
+        pdf.save(&path).unwrap();
+        let original = fs::read(&path).unwrap();
+        let source = engine.open_document(&path).unwrap();
+        let sibling_page = engine.render_page(&source.id, 1, 1000).unwrap();
+        let listed = engine.list_occurrence_form_text_runs(&source.id, 0).unwrap();
+        assert_eq!(listed.runs.len(), 2, "{kind}: {:?}", listed.reason);
+        let before = listed.runs;
+        assert_eq!(before[0].text, "Café old");
+        let edited = engine.replace_form_text_occurrence(
+            &source.id, &[0, 1], 0, &before[0].object_path, &before[0].text, "Café edit", None,
+        ).unwrap().document;
+        let output = temp.path().join(format!("direct-{kind}-saved.pdf"));
+        engine.export_pdf(ExportRequest {
+            pages: vec![page_plan(&edited, 0), page_plan(&edited, 1)],
+            flatten: false,
+        }, &output).unwrap();
+        let reopened = engine.open_document(&output).unwrap();
+        let after = engine.list_occurrence_form_text_runs(&reopened.id, 0).unwrap().runs;
+        assert_eq!(after[0].text, "Café edit");
+        assert_eq!(after[0].font_name, before[0].font_name);
+        assert_eq!(after[1], before[1]);
+        assert_eq!(engine.render_page(&reopened.id, 1, 1000).unwrap(), sibling_page);
+        assert_eq!(fs::read(&path).unwrap(), original);
+        if let Some(root) = std::env::var_os("FOLIO_FORM_STATE_ARTIFACTS") {
+            let root = PathBuf::from(root);
+            fs::create_dir_all(&root).unwrap();
+            for file in [&path, &output] {
+                fs::copy(file, root.join(file.file_name().unwrap())).unwrap();
+            }
+        }
+        for id in [&source.id, &edited.id, &reopened.id] {
+            engine.close_document(id).unwrap();
+        }
+    }
+}
+
+#[test]
 fn inherited_renderer_state_supports_edits_without_source_changes() {
     let temp = tempfile::tempdir().unwrap();
     let e = engine();

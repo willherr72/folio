@@ -230,22 +230,34 @@ pub(super) struct FontProofs {
     programs: HashMap<(String, String), Vec<Result<Arc<VerifiedFont>, String>>>,
     allowed: HashSet<ObjectId>,
     has_direct: bool,
+    allowed_direct: Vec<Dictionary>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum FontResources {
+    Indirect,
+    Direct,
+    Form,
 }
 
 impl FontProofs {
     pub(super) fn read(bytes: &[u8]) -> EngineResult<Self> {
-        Self::read_resources(bytes, false)
+        Self::read_resources(bytes, FontResources::Indirect)
     }
 
     pub(super) fn read_with_direct(bytes: &[u8]) -> EngineResult<Self> {
-        Self::read_resources(bytes, true)
+        Self::read_resources(bytes, FontResources::Direct)
+    }
+
+    pub(super) fn read_form_resources(bytes: &[u8]) -> EngineResult<Self> {
+        Self::read_resources(bytes, FontResources::Form)
     }
 
     pub(super) fn has_direct_resources(&self) -> bool {
         self.has_direct
     }
 
-    fn read_resources(bytes: &[u8], include_direct: bool) -> EngineResult<Self> {
+    fn read_resources(bytes: &[u8], resources: FontResources) -> EngineResult<Self> {
         let pdf = Document::load_mem_with_options(
             bytes,
             lopdf::LoadOptions::with_max_decompressed_size(MAX_FONT),
@@ -284,7 +296,7 @@ impl FontProofs {
             // Indirect references are visited once in pdf.objects. Only descend
             // into direct containers, so aliases cannot expand this traversal.
             stack.extend(descriptor.iter().map(|(_, value)| (value, depth + 1)));
-            if include_direct && depth > 0 {
+            if resources != FontResources::Indirect && depth > 0 {
                 if let Object::Dictionary(font) = object {
                     if verifiable_resource(&pdf, font) {
                         direct_fonts.push(font);
@@ -319,6 +331,7 @@ impl FontProofs {
             }
         }
         let mut resource_count = 0usize;
+        let mut direct_budget = crate::form_graph::CopyBudget::default();
         let indirect = pdf.objects.iter().filter_map(|(&id, object)| {
             let font = object.as_dict().ok()?;
             verifiable_resource(&pdf, font).then_some((Some(id), font))
@@ -361,8 +374,13 @@ impl FontProofs {
                         .ok_or_else(||invalid("The embedded font glyph maps exceed their aggregate memory budget."))?;
                 }
             }
-            if let Some(id) = id.filter(|_| verified.is_ok()) {
-                result.allowed.insert(id);
+            if verified.is_ok() {
+                if let Some(id) = id {
+                    result.allowed.insert(id);
+                } else if resources == FontResources::Form {
+                    direct_budget.dictionary(font)?;
+                    result.allowed_direct.push(font.clone());
+                }
             }
             let name = renderer_name(&pdf, font)?;
             result
@@ -376,6 +394,12 @@ impl FontProofs {
 
     pub(super) fn allows_resource(&self, id: ObjectId) -> bool {
         self.allowed.contains(&id)
+    }
+
+    // The form reader compares against dictionaries from this same object graph.
+    // Reference tokens inside the dictionary still identify the actual mapping.
+    pub(super) fn allows_direct_resource(&self, font: &Dictionary) -> bool {
+        self.allowed_direct.contains(font)
     }
 
     pub(super) fn find(&self, name: &str, hash: &str) -> Result<Arc<VerifiedFont>, String> {
