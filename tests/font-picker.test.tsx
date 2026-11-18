@@ -46,6 +46,34 @@ it("keeps the picker open and releases an imported font that cannot represent th
   expect(choose).not.toHaveBeenCalled();
   expect(fontApi.release).toHaveBeenCalledWith(id);
 });
+it.each(["cancelled","missing glyphs","accepted"])("keeps the current preview until an import is validated (%s)",async outcome=>{
+  const imported=deferred<typeof info|null>();
+  vi.mocked(fontApi.importFont).mockReturnValue(imported.promise);
+  const choose=vi.fn();
+  render(<FontPicker text="Hello" onChoose={choose} onClose={vi.fn()}/>);
+  const face=await screen.findByRole("button",{name:"Local Serif"});
+  fireEvent.click(face);
+  await screen.findByLabelText("Font preview");
+  fireEvent.click(screen.getByRole("button",{name:"Import font…"}));
+  const apply=screen.getByRole("button",{name:"Apply font"});
+  expect(apply).toBeDisabled();
+  await waitFor(()=>expect(fontApi.importFont).toHaveBeenCalledOnce());
+  await act(async()=>imported.resolve(outcome==="cancelled"?null:
+    outcome==="missing glyphs"?{...secondInfo,coverage:[[32,32]]}:secondInfo));
+  await waitFor(()=>expect(apply).toBeEnabled());
+  const retained=outcome==="accepted"?secondInfo:info;
+  expect(screen.getByLabelText("Font preview")).toHaveStyle({fontFamily:fontFamily(retained.id)});
+  expect(face).toHaveAttribute("aria-pressed",String(outcome!=="accepted"));
+  if(outcome==="accepted")await waitFor(()=>expect(fontApi.release).toHaveBeenCalledWith(id));
+  else expect(fontApi.release).not.toHaveBeenCalledWith(id);
+  if(outcome==="missing glyphs"){
+    expect(screen.getByRole("alert")).toHaveTextContent("U+0048");
+    await waitFor(()=>expect(fontApi.release).toHaveBeenCalledWith(secondId));
+  }
+  fireEvent.click(apply);
+  expect(choose).toHaveBeenCalledOnce();
+  expect(choose).toHaveBeenCalledWith(retained);
+});
 it("releases a late import when its dialog unmounts",async()=>{
   let resolve!:(value:typeof info)=>void;vi.mocked(fontApi.importFont).mockImplementation(()=>new Promise(done=>resolve=done));
   const choose=vi.fn(),view=render(<FontPicker text="Hello" onChoose={choose} onClose={vi.fn()}/>);

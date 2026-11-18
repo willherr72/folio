@@ -96,9 +96,12 @@ export function FontPicker({ text, textErrorMessage, shaping, area, fontSize = 2
             if (problem) throw new Error(latestTextError.current??problem);
             await ensureCustomFont(info.id, info);
             if (!isCurrent()) return;
+            const previous = previewFont.current;
             previewFont.current = owned;
             loadingFont.current = null;
+            if (choice.kind === "import") setSelectedInstalledId(null);
             setSelected(info);
+            void dispose(previous);
           } catch (error) {
             if (isCurrent()) setError(error instanceof Error ? error.message : String(error));
           } finally {
@@ -115,10 +118,14 @@ export function FontPicker({ text, textErrorMessage, shaping, area, fontSize = 2
   const choose = (choice: Choice) => {
     if (!active.current || applying.current) return;
     if (choice.kind === "installed" && selectedInstalledId === choice.font.id && previewFont.current) return;
-    discard();
+    // The file dialog can close without a font. Keep the usable preview until
+    // an imported face has passed coverage checks and loaded successfully.
+    if (choice.kind !== "import") {
+      discard();
+      setSelected(null);
+      setSelectedInstalledId(choice.kind === "installed" ? choice.font.id : null);
+    }
     pending.current = { ...choice, version: ++version.current };
-    setSelected(null);
-    setSelectedInstalledId(choice.kind === "installed" ? choice.font.id : null);
     setBusy(true);
     setError(null);
     void processChoices();
