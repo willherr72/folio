@@ -32,6 +32,35 @@ it("shows both ends of a long print order and clears it when the range is invali
   expect(screen.getByRole("button", { name: "Choose printer…" })).toBeDisabled();
 });
 
+it("renders only the requested edited print page and discards an obsolete preview", async () => {
+  const [first, last] = documentToPages({
+    id: "preview-source", name: "Preview.pdf",
+    pages: [{ width: 300, height: 400 }, { width: 300, height: 400 }],
+  });
+  const edited = { ...last, rotation: 90 as const, crop: { x: 10, y: 20, width: 250, height: 300 } };
+  let finish!: (url: string) => void;
+  const renderPrintPage = vi.fn()
+    .mockImplementationOnce(() => new Promise<string>(resolve => { finish = resolve; }))
+    .mockResolvedValueOnce("blob:current");
+  const revoke = vi.fn();
+  vi.stubGlobal("URL", class extends URL { static revokeObjectURL = revoke; });
+  render(<PrintDialog pages={[first, edited]} currentPageId={first.id}
+    adapter={{ ...nativeAdapter, renderPrintPage }} onClose={vi.fn()} onPrint={vi.fn()}/>);
+  expect(renderPrintPage).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByLabelText("Reverse page order"));
+  fireEvent.click(screen.getByRole("button", { name: "Preview pages" }));
+  await act(async () => {});
+  expect(renderPrintPage).toHaveBeenCalledWith(edited, 640);
+  fireEvent.click(screen.getByRole("button", { name: "Next print page" }));
+  expect(renderPrintPage).toHaveBeenCalledTimes(1);
+  await act(async () => finish("blob:obsolete"));
+  expect(await screen.findByRole("img", { name: "Print preview of page 1" })).toHaveAttribute("src", "blob:current");
+  expect(renderPrintPage).toHaveBeenLastCalledWith(first, 640);
+  expect(revoke).toHaveBeenCalledWith("blob:obsolete");
+  fireEvent.click(screen.getByRole("button", { name: "Hide preview" }));
+  expect(revoke).toHaveBeenCalledWith("blob:current");
+});
+
 it("keeps the print range and orientation available when Windows cancels the job", async () => {
   vi.stubGlobal("__TAURI_INTERNALS__", { invoke: vi.fn().mockResolvedValue(0), transformCallback: () => 0 });
   vi.spyOn(nativeAdapter, "openPdf").mockResolvedValue({

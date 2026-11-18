@@ -293,6 +293,12 @@ async fn render_page_plan(engine:State<'_,PdfEngine>,plan:crate::PagePlan,width:
 }
 
 #[tauri::command]
+async fn render_print_page(engine: State<'_, PdfEngine>, plan: crate::PagePlan, width: u32) -> Result<Response, String> {
+    let engine = engine.inner().clone();
+    on_worker(move || crate::printing::render_print_preview(engine, plan, width)).await.map(Response::new)
+}
+
+#[tauri::command]
 async fn render_page(
     engine: State<'_, PdfEngine>,
     source_id: String,
@@ -746,6 +752,7 @@ pub fn run(context: tauri::Context<tauri::Wry>) {
             pick_images,
             create_image_document,
             render_page_plan,
+            render_print_page,
             list_installed_fonts,
             prepare_text_overlay,
             load_installed_font,

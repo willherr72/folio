@@ -275,6 +275,16 @@ impl Drop for PreparedPrint {
     }
 }
 
+pub(crate) fn render_print_preview(
+    engine: crate::PdfEngine,
+    page: crate::PagePlan,
+    width: u32,
+) -> crate::EngineResult<Vec<u8>> {
+    let document = engine.prepare_print(crate::ExportRequest { pages: vec![page], flatten: false })?;
+    let prepared = PreparedPrint { engine, document };
+    prepared.engine.render_page(&prepared.document.id, 0, width.clamp(64, 960))
+}
+
 fn png_to_bgra(png: &[u8]) -> Result<(u32, u32, Vec<u8>), String> {
     let mut reader =
         image::ImageReader::with_format(std::io::Cursor::new(png), image::ImageFormat::Png);

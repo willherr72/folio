@@ -1,7 +1,7 @@
 import {useCallback,useEffect,useMemo,useRef,useState} from "react";
 import type {FolioAdapter} from "./adapter";
 import type {PagePlan} from "./types";
-interface Request {adapter:FolioAdapter;plan:PagePlan;width:number;source:string}
+interface Request {adapter:FolioAdapter;plan:PagePlan;width:number;source:string;mode:"page"|"print"}
 interface State {request?:Request;url?:string;error?:string}
 const dispose=(url?:string)=>{if(url?.startsWith("blob:"))URL.revokeObjectURL(url);};
 
@@ -9,21 +9,22 @@ const dispose=(url?:string)=>{if(url?.startsWith("blob:"))URL.revokeObjectURL(ur
  * Native composition keeps color, transparency and annotation layering identical
  * to save/print; SVG above it supplies interaction without painting edits twice.
  */
-export function useComposedPage(adapter:FolioAdapter,page:PagePlan,width:number,enabled:boolean,renderRotation=false) {
+export function useComposedPage(adapter:FolioAdapter,page:PagePlan,width:number,enabled:boolean,renderRotation=false,mode:"page"|"print"="page") {
   const [revision,setRevision]=useState(0);
   const retry=useCallback(()=>setRevision(value=>value+1),[]);
   const rotation=renderRotation?page.rotation:0;
-  const request=useMemo<Request|null>(()=>enabled?{adapter,plan:{...page,rotation},width,
+  const request=useMemo<Request|null>(()=>enabled?{adapter,plan:{...page,rotation},width,mode,
     source:`${page.sourceId}:${page.pageIndex}:${page.width}:${page.height}:${rotation}:${JSON.stringify(page.crop)}`} : null,
-    [adapter,page.id,page.sourceId,page.pageIndex,page.width,page.height,page.crop,page.overlays,rotation,width,enabled,revision]);
+    [adapter,page.id,page.sourceId,page.pageIndex,page.width,page.height,page.crop,page.overlays,rotation,width,enabled,revision,mode]);
   const latest=useRef<Request|null>(null),alive=useRef(false),running=useRef(false),url=useRef<string>();
   const [state,setState]=useState<State>({});
   const pump=useCallback(function run() {
     const job=latest.current;if(!alive.current||running.current||!job)return;
     running.current=true;
     void Promise.resolve().then(()=>{
-      if(!job.adapter.renderPagePlan)throw new Error("Image previews require the desktop PDF service.");
-      return job.adapter.renderPagePlan(job.plan,job.width);
+      const render=job.mode==="print"?job.adapter.renderPrintPage:job.adapter.renderPagePlan;
+      if(!render)throw new Error("Image previews require the desktop PDF service.");
+      return render.call(job.adapter,job.plan,job.width);
     }).then(result=>{
       if(alive.current&&latest.current===job){dispose(url.current);url.current=result;setState({request:job,url:result});}
       else dispose(result);
@@ -36,6 +37,7 @@ export function useComposedPage(adapter:FolioAdapter,page:PagePlan,width:number,
     latest.current=request;
     if(request)pump();else {dispose(url.current);url.current=undefined;setState({});}
   },[request,pump]);
-  return {url:request&&state.request?.source===request.source?state.url:undefined,
+  const samePage=request&&(request===state.request||(mode==="page"&&state.request?.mode==="page"&&state.request.source===request.source));
+  return {url:samePage?state.url:undefined,
     error:request===state.request?state.error:undefined,loading:!!request&&request!==state.request,retry};
 }

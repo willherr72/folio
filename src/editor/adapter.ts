@@ -55,6 +55,7 @@ export interface FolioAdapter extends Partial<TextRemovalAdapter>,Partial<Conten
   createImageDocument?(paths:string[],options:ImagePageOptions):Promise<DocumentInfo>;
   renderPage(sourceId: string, pageIndex: number, width: number): Promise<string>;
   renderPagePlan?(plan:PagePlan,width:number):Promise<string>;
+  renderPrintPage?(plan:PagePlan,width:number):Promise<string>;
   getPageText?(sourceId: string, pageIndex: number): Promise<PageText>;
   getPageReadingText?(sourceId: string, pageIndex: number): Promise<string>;
   searchPage?(sourceId:string,pageIndex:number,query:string,options?:PageSearchOptions):Promise<PageSearchResult>;
@@ -148,6 +149,9 @@ export const nativeAdapter: FolioAdapter = {
   createImageDocument: (paths,options) => invoke<DocumentInfo>("create_image_document",{paths,options}),
   async renderPagePlan(plan,width) {
     return bytesToUrl(await invoke<ArrayBuffer | Uint8Array | number[]>("render_page_plan",{plan,width:Math.max(64,Math.min(2400,Math.round(width)))}));
+  },
+  async renderPrintPage(plan,width) {
+    return bytesToUrl(await invoke<ArrayBuffer | Uint8Array | number[]>("render_print_page",{plan,width}));
   },
   async renderPage(sourceId, pageIndex, width) {
     const bytes = await invoke<ArrayBuffer | Uint8Array | number[]>("render_page", {

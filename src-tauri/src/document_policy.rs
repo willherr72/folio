@@ -474,6 +474,10 @@ mod tests {
             engine.prepare_print(plan(&blocked)),
             Err(EngineError::PermissionDenied(_))
         ));
+        assert!(matches!(
+            crate::printing::render_print_preview(engine.clone(), plan(&blocked).pages.remove(0), 960),
+            Err(EngineError::PermissionDenied(_))
+        ));
         let limited = engine
             .open_document_with_password(
                 root.join("../tests/fixtures/protection/aes_256.pdf"),
@@ -481,6 +485,8 @@ mod tests {
             )
             .unwrap();
         let printed = engine.prepare_print(plan(&limited)).unwrap();
+        let preview = crate::printing::render_print_preview(engine.clone(), plan(&limited).pages.remove(0), 960).unwrap();
+        assert_eq!(image::load_from_memory(&preview).unwrap().width(),750);
         assert!(matches!(engine.search_page(&printed.id, 0, "Folio"), Err(EngineError::PermissionDenied(_))));
         assert!(matches!(engine.check_source_combination(&[printed.id.clone()]), Err(EngineError::PermissionDenied(_))));
         assert!(matches!(engine.check_source_combination(&[blocked.id.clone()]), Err(EngineError::PermissionDenied(_))));

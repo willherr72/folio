@@ -46,9 +46,11 @@ fn print_preparation_uses_the_cropped_visible_area_and_retains_source() {
         "crop":{"x":20,"y":30,"width":100,"height":150},"overlays":[]
     }]})).unwrap();
     let preview=engine.render_page_plan(request.pages[0].clone(),300).unwrap();
+    let print_preview=render_print_preview(engine.clone(),request.pages[0].clone(),300).unwrap();
     let prepared=PreparedPrint::new(engine.clone(),request).unwrap();
     assert_eq!((prepared.document.pages[0].width,prepared.document.pages[0].height),(150.,100.));
     let raster=engine.render_page(&prepared.document.id,0,300).unwrap();
+    assert_eq!(image::load_from_memory(&print_preview).unwrap().to_rgba8(),image::load_from_memory(&raster).unwrap().to_rgba8());
     assert_eq!(image::load_from_memory(&preview).unwrap().to_rgba8(),image::load_from_memory(&raster).unwrap().to_rgba8());
     assert_eq!(std::fs::read(&path).unwrap(),before);
     drop(prepared);engine.close_document(&source.id).unwrap();
@@ -227,10 +229,9 @@ fn print_raster_honors_print_only_and_screen_only_annotation_flags() {
         source.pages[0].overlays.is_empty(),
         "annotations with unrepresented visibility flags must stay native"
     );
-    let request=serde_json::from_value(serde_json::json!({"pages":[{"id":"page","sourceId":source.id,"pageIndex":0,"width":200,"height":300,"rotation":0,"overlays":[]}]})).unwrap();
-    let prepared = PreparedPrint::new(engine.clone(), request).unwrap();
+    let plan=serde_json::from_value(serde_json::json!({"id":"page","sourceId":source.id,"pageIndex":0,"width":200,"height":300,"rotation":0,"overlays":[]})).unwrap();
     let image =
-        image::load_from_memory(&engine.render_page(&prepared.document.id, 0, 400).unwrap())
+        image::load_from_memory(&render_print_preview(engine.clone(), plan, 400).unwrap())
             .unwrap()
             .into_rgb8();
     let colored = |top: u32| {
