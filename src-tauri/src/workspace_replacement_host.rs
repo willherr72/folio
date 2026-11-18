@@ -1,5 +1,5 @@
 //! Registered-window ownership for pending desktop replacement candidates.
-use crate::{PdfEngine,PagePlan,WorkspaceReplacementIntent,WorkspaceReplacementPlan,WorkspaceReplacementResult,ReplacementPlanningControl};
+use crate::{PdfEngine,PagePlan,WorkspaceReplacementIntent,WorkspaceReplacementPlan,WorkspaceReplacementResult,ReplacementPlanningControl,ReplacementPlanningProgress};
 use crate::engine::workspace_replacement::{WorkspaceReplacementSnapshot,MAX_PENDING_BYTES};
 use serde::Serialize;
 use std::collections::{HashMap,HashSet};
@@ -80,11 +80,15 @@ impl ReplacementWindow{
             }
         })
     }
-    pub(crate) fn plan(&self,session:&str,intent:&WorkspaceReplacementIntent)->Result<WorkspaceReplacementPlan>{
+    #[cfg(test)]
+    fn plan(&self,session:&str,intent:&WorkspaceReplacementIntent)->Result<WorkspaceReplacementPlan>{
+        self.plan_with_progress(session,intent,|_|{})
+    }
+    pub(crate) fn plan_with_progress(&self,session:&str,intent:&WorkspaceReplacementIntent,progress:impl Fn(ReplacementPlanningProgress)+Send+Sync+'static)->Result<WorkspaceReplacementPlan>{
         self.run(Some(session),|data|{
             let state=data.sessions.get_mut(session).ok_or_else(unavailable)?;state.preview=None;state.plan=None;
             let control=ReplacementPlanningControl::default();self.window.controls.lock().map_err(|_|unavailable())?.insert(session.into(),control.clone());
-            let plan=self.host.engine.plan_workspace_replacement(&state.snapshot.pages,intent,control.clone()).map_err(|e|e.to_string())?;control.check().map_err(|e|e.to_string())?;bounded(&plan)?;
+            let plan=self.host.engine.plan_workspace_replacement(&state.snapshot.pages,intent,control.clone().reporting_to(progress)).map_err(|e|e.to_string())?;control.check().map_err(|e|e.to_string())?;bounded(&plan)?;
             state.touched=Instant::now();state.plan=Some(plan.clone());Ok(plan)
         })
     }

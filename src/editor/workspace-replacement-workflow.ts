@@ -2,7 +2,7 @@ import type {FolioAdapter} from './adapter';
 import {normalizeSearchQuery} from './search-matching';
 import {workspaceReplacementPages,type WorkspaceReplacementRequest,type WorkspaceReplacementResult} from './workspace-replacement';
 import type {PagePlan} from './types';
-import type {WorkspaceReplacementAdapter,WorkspaceReplacementIntent,WorkspaceReplacementPlan,NativeWorkspaceReplacementPreview} from './workspace-replacement-transport';
+import type {WorkspaceReplacementAdapter,WorkspaceReplacementIntent,WorkspaceReplacementPlan,WorkspaceReplacementProgress,NativeWorkspaceReplacementPreview} from './workspace-replacement-transport';
 
 const capabilities=['beginWorkspaceReplacement','planWorkspaceReplacement','previewWorkspaceReplacement','applyWorkspaceReplacement','cancelWorkspaceReplacement','releaseWorkspaceReplacement'] as const;
 export function supportsWorkspaceReplacement(adapter:FolioAdapter):adapter is FolioAdapter&WorkspaceReplacementAdapter {
@@ -52,17 +52,26 @@ export class WorkspaceReplacementWorkflow {
    catch(error){this.dispose();throw error;}
   });
  }
- async check(intent:WorkspaceReplacementIntent):Promise<WorkspaceReplacementPlan>{
+ async check(intent:WorkspaceReplacementIntent,onProgress?:(event:WorkspaceReplacementProgress)=>void):Promise<WorkspaceReplacementPlan>{
   return this.run(async()=>{
    requireValue(this.session);requireValue(normalizeSearchQuery(intent.query,intent.options).length>0,'Enter text to find.');requireValue(new TextEncoder().encode(intent.replacement).length<=4096&&!intent.replacement.includes('\0'),'Use replacement text of at most 4 KiB without null characters.');
    const requested=copy(intent);this.invalidate();const generation=this.generation;await this.cancellation;this.current(generation);
-   const plan=copy(await this.adapter.planWorkspaceReplacement(this.session,requested));this.current(generation);
-   requireValue(id(plan.planId)&&plan.query===requested.query&&plan.replacement===requested.replacement&&plan.options?.matchCase===requested.options.matchCase&&plan.options?.wholeWords===requested.options.wholeWords);
-   requireValue(Array.isArray(plan.pages)&&plan.pages.length<=10_000&&typeof plan.canApply==='boolean'&&(plan.batchBlocker===null||typeof plan.batchBlocker==='string'));
    const scope=requested.scopePageId===undefined?requested.scopePageIds:[requested.scopePageId];
    const scoped=scope===undefined?null:new Set(scope);
    const known=new Set(this.request.document.pages.filter(p=>scoped===null||scoped.has(p.id)).map(p=>p.id)),pages=new Set<string>();let selected=0,blocked=0,total=0;
    requireValue(known.size>0);
+   let last=-1,reporting=true;
+   const report=onProgress?(event:WorkspaceReplacementProgress)=>{
+    if(!reporting||this.closed||generation!==this.generation||!this.guards.isCurrent()||event?.total!==known.size
+     ||!Number.isInteger(event.completed)||event.completed<=last||event.completed>event.total)return;
+    last=event.completed;onProgress({completed:last,total:event.total});
+   }:undefined;
+   let plan:WorkspaceReplacementPlan;
+   try{plan=copy(await this.adapter.planWorkspaceReplacement(this.session,requested,report));}
+   finally{reporting=false;}
+   this.current(generation);
+   requireValue(id(plan.planId)&&plan.query===requested.query&&plan.replacement===requested.replacement&&plan.options?.matchCase===requested.options.matchCase&&plan.options?.wholeWords===requested.options.wholeWords);
+   requireValue(Array.isArray(plan.pages)&&plan.pages.length<=10_000&&typeof plan.canApply==='boolean'&&(plan.batchBlocker===null||typeof plan.batchBlocker==='string'));
    const chosen=requested.selected==null?null:new Set(requested.selected.map(s=>JSON.stringify([s.pageId,s.matchIndex])));
    for(const page of plan.pages){
     requireValue(known.has(page.pageId)&&!pages.has(page.pageId)&&Array.isArray(page.matches)&&page.matches.length<=1000);pages.add(page.pageId);

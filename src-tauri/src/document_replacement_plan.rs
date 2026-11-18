@@ -13,17 +13,23 @@ pub struct ReplacementPlanningProgress {pub completed:usize,pub total:usize}
 #[derive(Clone,Default)]
 pub struct ReplacementPlanningControl {
     cancelled:Arc<AtomicBool>,
-    progress:Option<mpsc::Sender<ReplacementPlanningProgress>>,
+    progress:Option<Arc<dyn Fn(ReplacementPlanningProgress)+Send+Sync>>,
 }
 impl ReplacementPlanningControl {
-    pub fn new(progress:Option<mpsc::Sender<ReplacementPlanningProgress>>)->Self{Self{progress,..Default::default()}}
+    pub fn new(progress:Option<mpsc::Sender<ReplacementPlanningProgress>>)->Self{
+        let control=Self::default();
+        match progress{Some(sender)=>control.reporting_to(move|value|{let _=sender.send(value);}),None=>control}
+    }
+    pub(crate) fn reporting_to(mut self,report:impl Fn(ReplacementPlanningProgress)+Send+Sync+'static)->Self{
+        self.progress=Some(Arc::new(report));self
+    }
     pub fn cancel(&self){self.cancelled.store(true,Ordering::Relaxed);}
     pub(crate) fn check(&self)->EngineResult<()>{
         if self.cancelled.load(Ordering::Relaxed){Err(EngineError::InvalidRequest("Document replacement planning was cancelled; no partial plan was returned.".into()))}else{Ok(())}
     }
     pub(super) fn checkpoint(&self,completed:usize,total:usize)->EngineResult<()>{
         self.check()?;
-        if let Some(progress)=&self.progress{let _=progress.send(ReplacementPlanningProgress{completed,total});}
+        if let Some(report)=&self.progress{report(ReplacementPlanningProgress{completed,total});}
         self.check()
     }
 }

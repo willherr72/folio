@@ -1,6 +1,6 @@
-use crate::{PagePlan,WorkspaceReplacementIntent,WorkspaceReplacementPlan,WorkspaceReplacementResult};
+use crate::{PagePlan,ReplacementPlanningProgress,WorkspaceReplacementIntent,WorkspaceReplacementPlan,WorkspaceReplacementResult};
 use crate::workspace_replacement_host::{WorkspaceReplacementHost,ReplacementWindow,WorkspaceReplacementPreview};
-use tauri::{State,WebviewWindow};
+use tauri::{State,WebviewWindow,ipc::Channel};
 
 async fn background<T:Send+'static>(window:ReplacementWindow,work:impl FnOnce(ReplacementWindow)->Result<T,String>+Send+'static)->Result<T,String>{
     tauri::async_runtime::spawn_blocking(move||work(window)).await.map_err(|e|format!("Replacement task failed: {e}"))?
@@ -10,8 +10,11 @@ pub(crate) async fn begin_workspace_replacement(window:WebviewWindow,host:State<
     background(host.capture(window.label())?,move|owned|owned.begin(pages)).await
 }
 #[tauri::command]
-pub(crate) async fn plan_workspace_replacement(window:WebviewWindow,host:State<'_,WorkspaceReplacementHost>,session_id:String,intent:WorkspaceReplacementIntent)->Result<WorkspaceReplacementPlan,String>{
-    background(host.capture(window.label())?,move|owned|owned.plan(&session_id,&intent)).await
+pub(crate) async fn plan_workspace_replacement(window:WebviewWindow,host:State<'_,WorkspaceReplacementHost>,session_id:String,intent:WorkspaceReplacementIntent,progress:Channel<ReplacementPlanningProgress>)->Result<WorkspaceReplacementPlan,String>{
+    background(host.capture(window.label())?,move|owned|owned.plan_with_progress(&session_id,&intent,move|value|{
+        let stride=value.total.div_ceil(100).max(1);
+        if value.completed%stride==0||value.completed==value.total{let _=progress.send(value);}
+    })).await
 }
 #[tauri::command]
 pub(crate) async fn preview_workspace_replacement(window:WebviewWindow,host:State<'_,WorkspaceReplacementHost>,session_id:String,plan_id:String)->Result<WorkspaceReplacementPreview,String>{

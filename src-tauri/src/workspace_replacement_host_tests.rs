@@ -65,6 +65,26 @@ fn workspace_replacement_host_cancel_does_not_wait_for_pdf_operation_lock(){
     assert!(result.unwrap().is_ok());window.release(&session).unwrap();
 }
 #[test]
+fn workspace_replacement_host_reports_the_scope_and_can_cancel_from_progress(){
+    let(_dir,_engine,host,page)=setup();host.register_window("main").unwrap();let window=host.capture("main").unwrap();
+    let mut second=page.clone();second.id="two".into();
+    let mut third=page.clone();third.id="three".into();
+    let session=window.begin(vec![page,second,third]).unwrap();
+    let mut scoped=intent();scoped.scope_page_ids=Some(vec!["two".into(),"three".into()]);
+    let (tx,rx)=std::sync::mpsc::channel();let cancel_window=window.clone();let cancel_id=session.clone();
+    let result=window.plan_with_progress(&session,&scoped,move |event|{
+        tx.send((event.completed,event.total)).unwrap();
+        if event.completed==1{cancel_window.cancel(&cancel_id).unwrap();}
+    });
+    assert!(result.unwrap_err().contains("cancelled"));
+    assert_eq!(rx.try_iter().collect::<Vec<_>>(),[(0,2),(1,2)]);
+    let(tx,rx)=std::sync::mpsc::channel();
+    let plan=window.plan_with_progress(&session,&scoped,move|event|tx.send((event.completed,event.total)).unwrap()).unwrap();
+    assert_eq!(rx.try_iter().collect::<Vec<_>>(),[(0,2),(1,2),(2,2)]);
+    assert_eq!(plan.affected_page_ids,["two","three"]);
+    window.release(&session).unwrap();
+}
+#[test]
 fn workspace_replacement_host_expired_preview_can_be_checked_again_and_queued_cancel_preserves_new_plan(){
     let(_dir,engine,host,page)=setup();host.register_window("main").unwrap();let window=host.capture("main").unwrap();let(session,preview)=pending(&window,&page);let old=preview.result.sources[0].document.id.clone();
     {let mut data=window.window.data.lock().unwrap();let state=data.sessions.get_mut(&session).unwrap();state.touched=Instant::now()-TTL;state.preview.as_mut().unwrap().created=Instant::now()-TTL;}

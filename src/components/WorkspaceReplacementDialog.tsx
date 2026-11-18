@@ -2,7 +2,7 @@ import {useEffect,useMemo,useRef,useState} from 'react';
 import {Modal} from './Modal';
 import type {WorkspaceReplacementRequest,WorkspaceReplacementResult} from '../editor/workspace-replacement';
 import {WorkspaceReplacementWorkflow,type CheckedWorkspaceReplacementPreview} from '../editor/workspace-replacement-workflow';
-import type {ReplacementParagraphSpan,WorkspaceReplacementDraft,WorkspaceReplacementIntent,WorkspaceReplacementPlan} from '../editor/workspace-replacement-transport';
+import type {ReplacementParagraphSpan,WorkspaceReplacementDraft,WorkspaceReplacementIntent,WorkspaceReplacementPlan,WorkspaceReplacementProgress} from '../editor/workspace-replacement-transport';
 import {normalizeSearchQuery} from '../editor/search-matching';
 import {PAGE_RANGE_EXAMPLE,selectPages} from '../editor/page-selection';
 import {searchNavigationRect,type SearchRect} from '../editor/search';
@@ -17,6 +17,7 @@ export function WorkspaceReplacementDialog(props:Props){
  const [intent,setIntent]=useState<WorkspaceReplacementIntent>({query:props.query,replacement:props.initialReplacement??'',options:{...props.options},selected:props.initialSelection??null,scopePageId:props.initialScopePageId});
  const [pageRange,setPageRange]=useState(props.initialPageRange);
  const [ready,setReady]=useState(false),[busy,setBusy]=useState<string|null>('Preparing document…'),[error,setError]=useState<string|null>(null);
+ const [progress,setProgress]=useState<WorkspaceReplacementProgress|null>(null);
  const [plan,setPlan]=useState<WorkspaceReplacementPlan|null>(null),[preview,setPreview]=useState<CheckedWorkspaceReplacementPreview|null>(null);
  const [previewFailed,setPreviewFailed]=useState(false);
  const [pageId,setPageId]=useState('');
@@ -47,15 +48,21 @@ export function WorkspaceReplacementDialog(props:Props){
  useEffect(()=>{if(!props.isCurrent()){flow.current?.dispose();props.onCancel();}},[props.isCurrent,props.onCancel]);
  const cancel=()=>{version.current++;flow.current?.dispose();props.onCancel();};
  const edit=(change:Partial<WorkspaceReplacementIntent>,resetSelection=true)=>{
-  version.current++;flow.current?.invalidate();setPlan(null);setPreview(null);setError(null);
+  version.current++;flow.current?.invalidate();setPlan(null);setPreview(null);setError(null);setProgress(null);
   setMatchPage(0);setSelectionChanged(false);setPreviewFailed(false);
   setIntent(value=>({...value,...change,...(resetSelection?{selected:null}:{})}));
  };
  async function check(){
   const value=flow.current;if(!value||range.error)return;const current=++version.current;setBusy('Checking matches…');setError(null);setPlan(null);setPreview(null);setSelectionChanged(false);setPreviewFailed(false);
-  try{const result=await value.check({...intent,scopePageIds:range.ids});if(flow.current===value&&version.current===current)setPlan(result);}
+  setProgress(null);
+  try{
+   const result=await value.check({...intent,scopePageIds:range.ids},event=>{
+    if(flow.current===value&&version.current===current)setProgress(event);
+   });
+   if(flow.current===value&&version.current===current)setPlan(result);
+  }
   catch(cause){if(flow.current===value&&version.current===current){setError(message(cause));if(value.disposed)setReady(false);}}
-  finally{if(flow.current===value)setBusy(null);}
+  finally{if(flow.current===value){setBusy(null);setProgress(null);}}
  }
  async function showPreview(){
   const value=flow.current;if(!value||!plan)return;const current=++version.current;setBusy('Creating preview…');setError(null);setPreview(null);setPreviewFailed(false);
@@ -141,7 +148,8 @@ export function WorkspaceReplacementDialog(props:Props){
    {pageRange!==undefined&&<label>Page range<input value={pageRange} placeholder={PAGE_RANGE_EXAMPLE} aria-invalid={!!range.error} onChange={event=>{setPageRange(event.target.value);edit({});}}/></label>}
    <button onClick={()=>void check()} disabled={!ready||!!busy||!validQuery||!!range.error}>Check matches</button>
   </div>
-  {busy&&<p role="status">{busy}</p>}
+  {busy&&<p role="status">{progress?`Checked ${progress.completed} of ${progress.total} pages`:busy}</p>}
+  {busy&&progress&&<progress aria-label="Pages checked" max={progress.total} value={progress.completed}/>}
   {error&&<p role="alert" className="replacement-error">{error}</p>}
   {queryError&&<p role="alert" className="replacement-error">{queryError}</p>}
   {range.error&&<p role={pageRange?.trim()?'alert':undefined} className="replacement-error">{range.error}</p>}
