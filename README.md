@@ -18,6 +18,7 @@ are separate from published releases.
 
 | Local build | Status | Included work |
 | --- | --- | --- |
+| **0.60.0-dev.1 development candidate** | Separate Windows portable | Raised and lowered text, centered heading line breaks, and direct font resources in existing-text editing |
 | **0.59.0-dev.1 development candidate** | Separate integration; qualification recorded outside the ZIP | Bookmark title type-ahead plus the existing combined editor/CLI/MCP/offline OCR; [build-time scope](docs/portable-059-status.md) |
 | **0.58.0-dev.1 development portable** | Reviewed separate build; finite acceptance passed | Progressive Find, retained Edit together drafts and native text preview, with desktop/CLI/MCP/offline OCR; [scope and evidence](docs/portable-058-status.md) |
 | **0.57.0-dev.1 portable** | Reviewed separate development package; historical source-capture limitation | Internal links, metadata, image automation and source-opening improvements; [acceptance and limits](artifacts/portable-057-20261117/bounded-acceptance.json) |

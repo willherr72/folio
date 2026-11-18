@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.60.0-dev.1 — Windows development candidate (2026-11-17)
+
+- Preserve raised and lowered text during verified paragraph reflow, including
+  attached line-ending markers and original line breaks in centered headings.
+- Reuse verified fonts defined directly in PDF resources for existing-text
+  editing, including grouped runs and text inside reusable objects.
+- Keep the replacement caret and selection after choosing a substitute font.
+  Report concrete text overlap when the replacement collides with a neighbor.
+
 ## 0.59.0-dev.1 — development integration candidate (2026-11-17)
 
 - Add bookmark title type-ahead with visible-row cycling, complete-input Unicode
