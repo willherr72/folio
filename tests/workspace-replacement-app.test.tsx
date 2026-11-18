@@ -63,6 +63,8 @@ it('navigates changed pages and waits for the newly displayed comparison before 
  expect(picker).toHaveValue(pages[0].id);
  expect(previous).toBeDisabled();
  expect(dialog.getByText('1 of 2')).toBeVisible();
+ const marker=()=>dialog.queryByTestId('replacement-preview-marker');
+ expect(marker()).toBeVisible();
 
  let finish!:(value:string)=>void;
  const raster=new Promise<string>(resolve=>{finish=resolve;});
@@ -75,6 +77,7 @@ it('navigates changed pages and waits for the newly displayed comparison before 
  expect(dialog.getByText('2 of 2')).toBeVisible();
  expect(dialog.getByText('Loading page preview…')).toBeVisible();
  expect(dialog.queryByAltText('Page before replacement')).not.toBeInTheDocument();
+ expect(marker()).not.toBeInTheDocument();
  expect(apply).toBeDisabled();
 
  finish('data:image/png;base64,AQ');
@@ -82,10 +85,39 @@ it('navigates changed pages and waits for the newly displayed comparison before 
  expect(apply).toBeDisabled();
  fireEvent.load(await dialog.findByAltText('Page after replacement'));
  await waitFor(()=>expect(apply).toBeEnabled());
+ expect(marker()).toBeVisible();
  expect(dialog.queryByText('Loading page preview…')).not.toBeInTheDocument();
  fireEvent.click(previous);
  expect(picker).toHaveValue(pages[0].id);
  expect(apply).toBeDisabled();
+});
+it('marks only the visible original location on a cropped and rotated page',async()=>{
+ await open();
+ fireEvent.click(screen.getByRole('button',{name:'Rotate'}));
+ fireEvent.click(screen.getByRole('button',{name:'Crop page…'}));
+ const crop=within(screen.getByRole('dialog',{name:'Crop page'}));
+ fireEvent.change(crop.getByLabelText('Left margin (pt)'),{target:{value:'20'}});
+ fireEvent.change(crop.getByLabelText('Top margin (pt)'),{target:{value:'40'}});
+ fireEvent.click(crop.getByRole('button',{name:'Preview crop'}));
+ const applyCrop=crop.getByRole('button',{name:'Apply crop'});
+ await waitFor(()=>expect(applyCrop).toBeEnabled());
+ fireEvent.click(applyCrop);
+
+ const dialog=within(await preview());
+ const toggle=dialog.getByRole('checkbox',{name:'Show match locations'});
+ expect(toggle).toBeChecked();
+ const before=dialog.getByAltText('Page before replacement');
+ const after=dialog.getByAltText('Page after replacement');
+ const marker=dialog.getByTestId('replacement-preview-marker');
+ expect(before.parentElement).toContainElement(marker);
+ expect(after.parentElement).not.toContainElement(marker);
+ expect(parseFloat(marker.style.left)).toBeCloseTo(100*328/380);
+ expect(parseFloat(marker.style.top)).toBe(0);
+ expect(parseFloat(marker.style.width)).toBeCloseTo(100*12/380);
+ expect(parseFloat(marker.style.height)).toBeCloseTo(100*20/260);
+ fireEvent.click(toggle);
+ expect(dialog.queryByTestId('replacement-preview-marker')).not.toBeInTheDocument();
+ expect(dialog.getByRole('button',{name:'Apply replacements'})).toBeEnabled();
 });
 it('keeps an unfinished replacement draft with its own tab',async()=>{
  await open();
