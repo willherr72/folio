@@ -26,8 +26,9 @@ Single-run, grouped and paragraph edits to page text can reuse a directly
 stored embedded TrueType subset with a verified program, glyph mapping and widths.
 Use **Edit together…** for consecutive pieces on one line that share the same
 font and formatting, or **Edit paragraph…** to reflow the text.
-Single-run editing inside a reusable PDF object also supports a verified direct
-embedded TrueType font. The edit applies to the selected occurrence.
+Single-run and paragraph editing inside a reusable PDF object also support a
+verified direct embedded TrueType font. Choose **Edit paragraph…** to reflow
+the selected occurrence while preserving the other copies.
 The accepted 0.23 portable package predates this extension; its standard-font path
 still uses printable ASCII. The separate development candidate and its evidence
 are tracked in the [quality record](product-quality-loop.md).

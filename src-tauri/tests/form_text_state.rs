@@ -138,14 +138,57 @@ fn direct_embedded_form_fonts_keep_shared_invocations_isolated() {
         assert_eq!(after[1], before[1]);
         assert_eq!(engine.render_page(&reopened.id, 1, 1000).unwrap(), sibling_page);
         assert_eq!(fs::read(&path).unwrap(), original);
+
+        let anchor = &before[0];
+        let paragraph = engine.list_form_paragraph_runs(&source.id, 0, &anchor.object_path, &anchor.text).unwrap();
+        let selected = engine.suggest_form_styled_paragraph(
+            &source.id, 0, &anchor.object_path, paragraph.anchor_index, &anchor.text,
+        ).unwrap();
+        assert_eq!(selected.text, anchor.text);
+        let mut request = folio_engine::StyledParagraphLayoutRequest {
+            baseline_anchor: selected.baseline_anchor,
+            object_indices: selected.object_indices,
+            expected_text: selected.text,
+            runs: selected.runs,
+            style_changes: vec![],
+            bounds: selected.bounds,
+            alignment: selected.alignment.unwrap_or(folio_engine::ParagraphAlignment::Left),
+            line_spacing: selected.line_spacing.unwrap_or(1.2),
+        };
+        request.runs[0].text = "Café\nedit".into();
+        request.bounds = engine.fit_form_styled_paragraph(&source.id, 0, &anchor.object_path, &request).unwrap();
+        let reflowed = engine.preview_form_styled_paragraph_occurrence(
+            &source.id, &[0, 1], 0, &anchor.object_path, &request,
+        ).unwrap().document;
+        let paragraph_output = temp.path().join(format!("direct-{kind}-paragraph.pdf"));
+        engine.export_pdf(ExportRequest {
+            pages: vec![page_plan(&reflowed, 0), page_plan(&reflowed, 1)],
+            flatten: false,
+        }, &paragraph_output).unwrap();
+        let reopened_paragraph = engine.open_document(&paragraph_output).unwrap();
+        let runs = engine.list_occurrence_text_runs(&reopened_paragraph.id, 0).unwrap().runs;
+        let changed = runs.iter().find(|run| run.text.trim() == "Café").unwrap();
+        let following = runs.iter().find(|run| run.text.trim() == "edit").unwrap();
+        assert!(following.bounds.y > changed.bounds.y);
+        assert!(changed.is_embedded);
+        assert_eq!(changed.font_name, anchor.font_name);
+        let replay = engine.suggest_occurrence_styled_paragraph(
+            &reopened_paragraph.id, 0, changed.object_index, &changed.text,
+        ).unwrap();
+        assert_eq!(replay.runs, request.runs);
+        let remaining = engine.list_occurrence_form_text_runs(&reopened_paragraph.id, 0).unwrap().runs;
+        assert_eq!(remaining.len(), 1);
+        assert_eq!(remaining[0].text, before[1].text);
+        assert_eq!(remaining[0].bounds, before[1].bounds);
+        assert_eq!(engine.render_page(&reopened_paragraph.id, 1, 1000).unwrap(), sibling_page);
         if let Some(root) = std::env::var_os("FOLIO_FORM_STATE_ARTIFACTS") {
             let root = PathBuf::from(root);
             fs::create_dir_all(&root).unwrap();
-            for file in [&path, &output] {
+            for file in [&path, &output, &paragraph_output] {
                 fs::copy(file, root.join(file.file_name().unwrap())).unwrap();
             }
         }
-        for id in [&source.id, &edited.id, &reopened.id] {
+        for id in [&source.id, &edited.id, &reopened.id, &reflowed.id, &reopened_paragraph.id] {
             engine.close_document(id).unwrap();
         }
     }
