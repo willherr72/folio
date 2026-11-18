@@ -20,6 +20,7 @@ export function WorkspaceReplacementDialog(props:Props){
  const matchResults=useRef<HTMLElement>(null);
  const matchList=useRef<HTMLDivElement>(null);
  const matchFilterPicker=useRef<HTMLSelectElement>(null);
+ const matchPageInput=useRef<HTMLInputElement>(null);
  const previewPicker=useRef<HTMLSelectElement>(null);
  const flow=useRef<WorkspaceReplacementWorkflow|null>(null),version=useRef(0);
  const [intent,setIntent]=useState<WorkspaceReplacementIntent>({query:props.query,replacement:props.initialReplacement??'',options:{...props.options},selected:props.initialSelection??null,scopePageId:props.initialScopePageId});
@@ -34,6 +35,7 @@ export function WorkspaceReplacementDialog(props:Props){
  const [expired,setExpired]=useState(false);
  const [matchPage,setMatchPage]=useState(0),[recheckReason,setRecheckReason]=useState<'selection'|'replacement'|'preview-stopped'|null>(null);
  const [matchFilter,setMatchFilter]=useState<MatchFilter>('all');
+ const [matchPageNumber,setMatchPageNumber]=useState('');
  const pageNumbers=useMemo(()=>new Map(props.request.document.pages.map((page,index)=>[page.id,index+1])),[props.request]);
  const currentPageNumber=props.currentPageId? pageNumbers.get(props.currentPageId):undefined;
  const range=useMemo(()=>{
@@ -85,7 +87,7 @@ export function WorkspaceReplacementDialog(props:Props){
    if(matchFilter==='blocked'){setMatchFilter('all');setMatchPage(0);}
   }
   else{
-   setPlan(null);setMatchPage(0);setMatchFilter('all');setPageId('');setRecheckReason(null);
+   setPlan(null);setMatchPage(0);setMatchFilter('all');setMatchPageNumber('');setPageId('');setRecheckReason(null);
   }
   setIntent(value=>({...value,...change,...(resetSelection?{selected:null}:{})}));
  };
@@ -194,14 +196,16 @@ export function WorkspaceReplacementDialog(props:Props){
  const total=plan?.pages.reduce((n,p)=>n+p.matches.length,0)??0;
  const listed=plan?.pages.flatMap(page=>page.matches.map(match=>({pageId:page.pageId,match})))??[];
  const checked=listed.filter(row=>row.match.selected);
- const filtered=matchFilter==='all'?listed:matchFilter==='checked'?checked:checked.filter(row=>row.match.blocker!==null);
+ const pageFilterId=props.request.document.pages[Number(matchPageNumber)-1]?.id;
+ const pageMatches=matchPageNumber===''?listed:listed.filter(row=>row.pageId===pageFilterId);
+ const filtered=matchFilter==='all'?pageMatches:pageMatches.filter(({match})=>match.selected&&(matchFilter==='checked'||match.blocker!==null));
  const lastMatchPage=Math.max(0,Math.ceil(filtered.length/MATCHES_PER_PAGE)-1);
  const visibleMatchPage=Math.min(matchPage,lastMatchPage);
  const firstMatch=visibleMatchPage*MATCHES_PER_PAGE;
  useLayoutEffect(()=>{
   if(matchList.current)matchList.current.scrollTop=0;
   if(matchPage!==visibleMatchPage)setMatchPage(visibleMatchPage);
- },[matchFilter,matchPage,visibleMatchPage]);
+ },[matchFilter,matchPage,matchPageNumber,visibleMatchPage]);
  const checkedSpansByPage=new Map<string,ReplacementParagraphSpan[][]>();
  if(props.onEditParagraph&&!recheckReason){
   for(const {pageId,match} of checked){
@@ -236,6 +240,12 @@ export function WorkspaceReplacementDialog(props:Props){
   if(!plan)return;const chosen=plan.pages.flatMap(p=>p.matches.filter(m=>m.selected).map(m=>({pageId:p.pageId,matchIndex:m.matchIndex}))).filter(m=>m.pageId!==pageId||m.matchIndex!==index);
   if(!checked&&matchFilter!=='all')matchFilterPicker.current?.focus();
   if(checked)chosen.push({pageId,matchIndex:index});chooseMatches(chosen);
+ }
+ function selectPageMatches(selected:boolean){
+  if(!pageFilterId)return;
+  chooseMatches(listed.filter(({pageId,match})=>pageId===pageFilterId?selected:match.selected)
+   .map(({pageId,match})=>({pageId,matchIndex:match.matchIndex})));
+  matchPageInput.current?.focus();
  }
  const locate=(pageId:string,rect:SearchRect)=>{
   if(busy||!props.isCurrent())return;
@@ -287,6 +297,12 @@ export function WorkspaceReplacementDialog(props:Props){
      <option value="checked">Checked matches</option>
      <option value="blocked" disabled={replacementChanged}>Checked with blockers</option>
     </select></label>
+    {pageNumbers.size>1&&<label>Match page<input ref={matchPageInput} className="replacement-match-page" type="number"
+     min={1} max={pageNumbers.size} step={1} placeholder="All" value={matchPageNumber}
+     aria-invalid={matchPageNumber!==''&&!pageFilterId} onChange={event=>{
+      setMatchPageNumber(event.target.value);
+      setMatchPage(0);
+     }}/></label>}
     <button disabled={!!busy} onClick={()=>chooseMatches(null)}>Select all matches</button>
     <button disabled={!!busy} onClick={()=>chooseMatches([])}>Clear selection</button>
     {!recheckReason&&plan.blockedCount>0&&plan.selectedCount>plan.blockedCount&&
@@ -300,6 +316,11 @@ export function WorkspaceReplacementDialog(props:Props){
      checkButton.current?.focus();
     }}>Keep first {smallerBatchSize} checked {smallerBatchSize===1?'match':'matches'}</button>}
    </div>
+   {matchPageNumber!==''&&!pageFilterId&&<p role="status">Enter a page number from 1 to {pageNumbers.size}, or clear the field to show all pages.</p>}
+   {pageFilterId&&pageMatches.length>0&&<div className="replacement-options">
+    <button type="button" disabled={!!busy||pageMatches.every(({match})=>match.selected)} onClick={()=>selectPageMatches(true)}>Check all on page {pageNumbers.get(pageFilterId)}</button>
+    <button type="button" disabled={!!busy||pageMatches.every(({match})=>!match.selected)} onClick={()=>selectPageMatches(false)}>Uncheck all on page {pageNumbers.get(pageFilterId)}</button>
+   </div>}
    {canEditChecked&&<button type="button" disabled={!!busy} onClick={()=>void editParagraph(checkedPage,checked.map(row=>row.match.paragraphSpans!))}>Edit selected in paragraph…</button>}
    {needsRecheck&&<p role="status">{!canPreview?'Select a match to preview replacements.':replacementChanged?'Replacement text changed. Preview will check the new text.':'Selection changed. Preview will check the updated selection.'}</p>}
    {recheckReason==='preview-stopped'&&<p role="status">Preview stopped. Check matches again before previewing.</p>}
@@ -332,7 +353,8 @@ export function WorkspaceReplacementDialog(props:Props){
        onClick={()=>void editParagraph(pageId,[spans,...checkedSpans.filter(item=>item!==spans)],'anchor-paragraph')}>Edit checked in this paragraph…</button>}
     </div>
    </div>;
-   })}</div>:matchFilter!=='all'&&<p role="status">{matchFilter==='blocked'?'No checked matches with blockers.':'No checked matches.'}</p>}
+   })}</div>:pageFilterId&&pageMatches.length===0?<p role="status">No results for page {pageNumbers.get(pageFilterId)}.</p>
+    :matchFilter!=='all'&&(matchPageNumber===''||pageFilterId)&&<p role="status">{matchFilter==='blocked'?'No checked matches with blockers.':'No checked matches.'}</p>}
    {lastMatchPage>0&&<div className="replacement-options"><button disabled={visibleMatchPage===0} onClick={()=>setMatchPage(visibleMatchPage-1)}>Previous matches</button><span>Matches {firstMatch+1}–{Math.min(firstMatch+MATCHES_PER_PAGE,filtered.length)} of {filtered.length}</span><button disabled={visibleMatchPage===lastMatchPage} onClick={()=>setMatchPage(visibleMatchPage+1)}>Next matches</button></div>}
    {!replacementChanged&&plan.batchBlocker&&<p className="replacement-error">{plan.batchBlocker}</p>}
   </section>}

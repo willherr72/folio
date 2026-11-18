@@ -63,6 +63,34 @@ it('bounds rendered matches and retains selection when navigating to another res
  expect(screen.getAllByRole('checkbox',{name:/Page 1, match/})).toHaveLength(1);expect(screen.getByRole('checkbox',{name:/Page 1, match 101/})).toBeChecked();
  fireEvent.click(screen.getByRole('button',{name:'Previous matches'}));expect(screen.getAllByRole('checkbox',{name:/Page 1, match/})).toHaveLength(100);
 });
+it('checks and unchecks all matches on one PDF page without changing other pages',async()=>{
+ const {planWorkspaceReplacement,pageIds}=await setup([1,101,1]);
+ fireEvent.click(screen.getByRole('checkbox',{name:/Page 1, match 1\b/}));
+ const page=screen.getByRole('spinbutton',{name:'Match page'});
+ fireEvent.change(page,{target:{value:'2'}});
+ expect(screen.queryByRole('checkbox',{name:/Page 1, match/})).not.toBeInTheDocument();
+ expect(screen.getByText('Matches 1–100 of 101')).toBeVisible();
+ fireEvent.click(screen.getByRole('button',{name:'Uncheck all on page 2'}));
+ expect(page).toHaveFocus();
+ fireEvent.click(screen.getByRole('button',{name:'Next matches'}));
+ expect(screen.getByRole('checkbox',{name:/Page 2, match 101\b/})).not.toBeChecked();
+ expect(screen.getByText('103 matches · 1 selected · 0 blocked')).toBeVisible();
+
+ fireEvent.click(screen.getByRole('button',{name:'Check all on page 2'}));
+ expect(screen.getByRole('checkbox',{name:/Page 2, match 101\b/})).toBeChecked();
+ fireEvent.change(page,{target:{value:'4'}});
+ expect(page).toHaveAttribute('aria-invalid','true');
+ expect(screen.queryByRole('button',{name:/Check all on page/i})).not.toBeInTheDocument();
+ expect(screen.getByText('103 matches · 102 selected · 0 blocked')).toBeVisible();
+ fireEvent.change(page,{target:{value:''}});
+ expect(screen.getByRole('checkbox',{name:/Page 1, match 1\b/})).not.toBeChecked();
+ fireEvent.click(screen.getByRole('button',{name:'Check matches'}));
+ await waitFor(()=>expect(planWorkspaceReplacement).toHaveBeenCalledTimes(2));
+ expect(planWorkspaceReplacement.mock.lastCall?.[1].selected).toEqual([
+  ...Array.from({length:101},(_,matchIndex)=>({pageId:pageIds[1],matchIndex})),
+  {pageId:pageIds[2],matchIndex:0},
+ ]);
+});
 it('filters checked blockers across result pages without changing the batch',async()=>{
  const {planWorkspaceReplacement,pageId}=await setup(102,[100,101]);
  const show=screen.getByRole('combobox',{name:'Show matches'});
