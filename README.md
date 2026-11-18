@@ -295,8 +295,9 @@ Dark mode changes the interface; PDF pages retain their original colors.
   password-protected PDFs are supported within the scope above. Supported existing
   fields expose position, size, appearance and property controls; labeled radio groups
   can be created. Calculations and arbitrary custom field fonts remain unsupported.
-- Printing uses bounded raster images (up to 2400 pixels wide), so it does not preserve
-  selectable/vector text in virtual-printer output. Save a copy preserves source vectors.
+- Printing targets printer resolution up to 600 DPI, subject to PDF permissions. Print
+  rasters are capped at 4,800 pixels wide and 16 million pixels per page. Save a copy
+  preserves source vectors and selectable text.
 - Opened PDFs are held as immutable source bytes, with a 512 MiB per-file limit.
 - Windows x64 is the tested target. Foxit performance parity has not been established.
 

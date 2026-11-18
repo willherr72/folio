@@ -135,6 +135,31 @@ fn print_raster_preserves_channel_order_and_flattens_alpha_onto_white() {
 }
 
 #[test]
+fn print_resolution_exceeds_the_ordinary_render_cap_without_growing_the_raster_budget() {
+    let temp = tempfile::tempdir().unwrap();
+    let path = temp.path().join("source.pdf");
+    fixture(&path);
+    let engine = engine();
+    let source = engine.open_document(&path).unwrap();
+    let request = serde_json::from_value(serde_json::json!({"pages":[{
+        "id":"print", "sourceId":source.id, "pageIndex":0, "width":200, "height":300,
+        "rotation":0,"overlays":[{"type":"text","id":"label","x":20,"y":30,
+         "text":"PRINT DETAIL","fontSize":8,"color":"#ff0000"}]
+    }]})).unwrap();
+    let prepared = PreparedPrint::new(engine.clone(), request).unwrap();
+    let ordinary = engine.render_page(&source.id, 0, 3000).unwrap();
+    assert_eq!(image::load_from_memory(&ordinary).unwrap().width(), 2400);
+    let high = engine.render_page(&prepared.document.id, 0, 3000).unwrap();
+    let (width, height, pixels) = png_to_bgra(&high).unwrap();
+    assert_eq!((width, height), (3000, 4500));
+    assert!(pixels.chunks_exact(4).any(|p| p[2] > 180 && p[0] < 100 && p[1] < 100));
+    let bounded = engine.render_page(&prepared.document.id, 0, u32::MAX).unwrap();
+    let (width, height, _) = png_to_bgra(&bounded).unwrap();
+    assert!(width > 3000);
+    assert!(u64::from(width) * u64::from(height) <= 16_000_000);
+}
+
+#[test]
 fn empty_print_request_is_rejected_before_native_dialog() {
     assert!(PreparedPrint::new(
         engine(),

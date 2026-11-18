@@ -92,8 +92,34 @@ fn page_placement(
     })
 }
 
-const MAX_RASTER_PIXELS: f64 = 16_000_000.0;
-const MAX_RASTER_HEIGHT: f64 = 12_000.0;
+const MAX_RASTER_PIXELS: u64 = 16_000_000;
+pub(crate) const MAX_PRINT_RASTER_WIDTH: u32 = 4800;
+const MAX_RASTER_HEIGHT: u32 = 12_000;
+const MAX_PRINT_DPI: i32 = 600;
+
+/// Bound the final integer raster before allocating pixels in PDFium.
+pub(crate) fn print_raster_dimensions(
+    page_width: f32,
+    page_height: f32,
+    requested_width: u32,
+) -> Option<(u32, u32)> {
+    let ratio = f64::from(page_height) / f64::from(page_width);
+    if !page_width.is_finite() || page_width <= 0.0 || !ratio.is_finite() || ratio <= 0.0 {
+        return None;
+    }
+    let mut width = f64::from(requested_width.min(MAX_PRINT_RASTER_WIDTH))
+        .min((MAX_RASTER_PIXELS as f64 / ratio).sqrt())
+        .min(f64::from(MAX_RASTER_HEIGHT) / ratio)
+        .floor() as u32;
+    while width > 0 {
+        let height = (f64::from(width) * ratio).round().max(1.0) as u32;
+        if height <= MAX_RASTER_HEIGHT && u64::from(width) * u64::from(height) <= MAX_RASTER_PIXELS {
+            return Some((width, height));
+        }
+        width -= 1;
+    }
+    None
+}
 
 fn render_width(
     page_width: f32,
@@ -101,21 +127,15 @@ fn render_width(
     placement: &PagePlacement,
     printer: PrinterMetrics,
 ) -> Result<u32, String> {
-    let ratio = f64::from(page_height) / f64::from(page_width);
-    if !ratio.is_finite() || ratio <= 0.0 || printer.dpi_x <= 0 {
-        return Err("Cannot render a print page with invalid dimensions.".into());
-    }
-    // PdfEngine accepts widths from 64 to 2400. Keep tall custom pages bounded too.
-    let width = (f64::from(placement.width) / f64::from(printer.dpi_x) * 300.0)
-        .max(64.0)
-        .min(2400.0)
-        .min((MAX_RASTER_PIXELS / ratio).sqrt())
-        .min(MAX_RASTER_HEIGHT / ratio)
-        .floor();
-    if width < 64.0 {
-        return Err("This page is too tall or narrow to print safely.".into());
-    }
-    Ok(width as u32)
+    // Keep square pixels at print scale and sample the finer printer axis.
+    let dpi = printer.dpi_x.max(printer.dpi_y).min(MAX_PRINT_DPI);
+    let requested = (f64::from(placement.width) / f64::from(printer.dpi_x) * f64::from(dpi))
+        .floor()
+        .max(64.0) as u32;
+    print_raster_dimensions(page_width, page_height, requested)
+        .filter(|(width, _)| *width >= 64)
+        .map(|(width, _)| width)
+        .ok_or_else(|| "This page is too tall or narrow to print safely.".into())
 }
 #[cfg(test)]
 mod tests {
@@ -181,17 +201,28 @@ mod tests {
     #[test]
     fn raster_resolution_tracks_physical_size_and_limits_large_pages() {
         let small = page_placement(144.0, 144.0, printer(), PrintScale::Actual).unwrap();
-        assert_eq!(render_width(144.0, 144.0, &small, printer()).unwrap(), 600);
+        assert_eq!(render_width(144.0, 144.0, &small, printer()).unwrap(), 1200);
         let letter = page_placement(612.0, 792.0, printer(), PrintScale::Actual).unwrap();
-        assert_eq!(
-            render_width(612.0, 792.0, &letter, printer()).unwrap(),
-            2400
-        );
+        let letter_width = render_width(612.0, 792.0, &letter, printer()).unwrap();
+        assert!(letter_width > 2400);
+        assert!(u64::from(letter_width) * (f64::from(letter_width) * 792.0 / 612.0).round() as u64 <= 16_000_000);
         let tall = page_placement(72.0, 7200.0, printer(), PrintScale::Actual).unwrap();
         let width = render_width(72.0, 7200.0, &tall, printer()).unwrap();
         assert!(u64::from(width) * u64::from(width) * 100 <= 16_000_000);
         assert!(width * 100 <= 12000);
         assert!(render_width(1.0, 1_000_000.0, &letter, printer()).is_err());
+    }
+
+    #[test]
+    fn raster_resolution_uses_the_higher_axis_and_respects_the_quality_ceiling() {
+        let mut device = printer();
+        device.dpi_x = 150;
+        device.dpi_y = 200;
+        let square = page_placement(144.0, 144.0, device, PrintScale::Actual).unwrap();
+        assert_eq!(render_width(144.0, 144.0, &square, device).unwrap(), 400);
+        device.dpi_y = 1200;
+        let square = page_placement(144.0, 144.0, device, PrintScale::Actual).unwrap();
+        assert_eq!(render_width(144.0, 144.0, &square, device).unwrap(), 1200);
     }
 }
 
@@ -219,8 +250,8 @@ fn png_to_bgra(png: &[u8]) -> Result<(u32, u32, Vec<u8>), String> {
     let mut reader =
         image::ImageReader::with_format(std::io::Cursor::new(png), image::ImageFormat::Png);
     let mut limits = image::Limits::default();
-    limits.max_image_width = Some(2400);
-    limits.max_image_height = Some(MAX_RASTER_HEIGHT as u32);
+    limits.max_image_width = Some(MAX_PRINT_RASTER_WIDTH);
+    limits.max_image_height = Some(MAX_RASTER_HEIGHT);
     limits.max_alloc = Some(128 * 1024 * 1024);
     reader.limits(limits);
     let image = reader
@@ -228,7 +259,7 @@ fn png_to_bgra(png: &[u8]) -> Result<(u32, u32, Vec<u8>), String> {
         .map_err(|e| format!("Could not decode the print page: {e}"))?
         .into_rgba8();
     let (width, height) = image.dimensions();
-    if u64::from(width) * u64::from(height) > MAX_RASTER_PIXELS as u64 {
+    if u64::from(width) * u64::from(height) > MAX_RASTER_PIXELS {
         return Err("The print page exceeded the raster memory limit.".into());
     }
     let mut pixels = image.into_raw();

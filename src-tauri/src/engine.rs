@@ -1913,17 +1913,28 @@ impl WorkerRuntime {
     fn render_page(&self, source_id: &str, page_index: usize, width: u32) -> EngineResult<Vec<u8>> {
         let document = self.document(source_id)?;
         let page = document.pdf()?.pages().get(page_index_i32(page_index)?)?;
-        let mut target_width = width.clamp(64, 2400) as i32;
+        let max_width = if document.for_printing {
+            crate::printing::MAX_PRINT_RASTER_WIDTH
+        } else {
+            2400
+        };
+        let mut target_width = width.clamp(64, max_width);
         if let Some(dpi)=document.print_max_dpi {
             let unit=*document.units()?.get(page_index).ok_or_else(||EngineError::InvalidRequest("Print page is outside source.".into()))?;
-            target_width=target_width.min((page.width().value*unit*dpi as f32/72.0).floor().max(1.0) as i32);
+            target_width=target_width.min((page.width().value*unit*dpi as f32/72.0).floor().max(1.0) as u32);
         }
-        let bitmap = page.render_with_config(
-            &PdfRenderConfig::new()
-                .set_target_width(target_width)
-                .use_print_quality(document.for_printing)
-                .render_form_data(true),
-        )?;
+        let config = PdfRenderConfig::new()
+            .use_print_quality(document.for_printing)
+            .render_form_data(true);
+        let config = if document.for_printing {
+            let (width, height) = crate::printing::print_raster_dimensions(
+                page.width().value, page.height().value, target_width,
+            ).ok_or_else(|| EngineError::InvalidRequest("Cannot render this page within the print raster limit.".into()))?;
+            config.set_fixed_size(width as i32, height as i32)
+        } else {
+            config.set_target_width(target_width as i32)
+        };
+        let bitmap = page.render_with_config(&config)?;
         let image = bitmap.as_image()?;
         let mut png = Cursor::new(Vec::new());
         image

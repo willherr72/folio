@@ -486,7 +486,7 @@ mod tests {
         assert!(matches!(engine.check_source_combination(&[blocked.id.clone()]), Err(EngineError::PermissionDenied(_))));
         assert!(!engine.source_original_path(&printed.id).unwrap().exists());
         assert_eq!(
-            image::load_from_memory(&engine.render_page(&printed.id, 0, 2400).unwrap())
+            image::load_from_memory(&engine.render_page(&printed.id, 0, 4800).unwrap())
                 .unwrap()
                 .width(),
             750
@@ -513,11 +513,10 @@ mod tests {
             )
             .unwrap();
         let high = engine.prepare_print(plan(&owner)).unwrap();
-        assert_eq!(
-            image::load_from_memory(&engine.render_page(&high.id, 0, 2400).unwrap())
+        assert!(
+            image::load_from_memory(&engine.render_page(&high.id, 0, 4800).unwrap())
                 .unwrap()
-                .width(),
-            2400
+                .width() > 2400
         );
         // The low-quality cap is DPI per physical inch, including UserUnit.
         let original=std::fs::read(root.join("../tests/fixtures/protection/aes_256.pdf")).unwrap();
