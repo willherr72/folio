@@ -110,6 +110,30 @@ it("keeps the chosen font alive through a delayed automatic fit and ignores its 
   expect(screen.queryByRole("textbox",{name:"Paragraph text"})).toBeNull();expect(nativeAdapter.previewStyledParagraphOccurrence).not.toHaveBeenCalled();
  }finally{nativeAdapter.mapParagraphDraft=previous;}
 });
+
+it("cancels a pending paragraph fit without discarding the run draft or reopening the editor",async()=>{
+ let finish!:(value:typeof selection.bounds)=>void;
+ const previous=nativeAdapter.mapParagraphDraft;
+ nativeAdapter.mapParagraphDraft=vi.fn().mockResolvedValue(mapping);
+ vi.spyOn(nativeAdapter as Required<typeof nativeAdapter>,"fitOccurrenceStyledParagraph").mockImplementationOnce(()=>new Promise(done=>{finish=done;})).mockResolvedValue(selection.bounds);
+ try{
+  await open();await choose();
+  const input=screen.getByRole("textbox",{name:"Replacement text"});
+  fireEvent.change(input,{target:{value:"one first"}});
+  fireEvent.click(screen.getByRole("button",{name:"Edit paragraph…"}));
+  await waitFor(()=>expect(finish).toBeTypeOf("function"));
+  fireEvent.click(screen.getByRole("button",{name:"Cancel paragraph setup"}));
+  expect(input).toHaveValue("one first");
+  expect(input).toHaveFocus();
+  fireEvent.change(input,{target:{value:"one second"}});
+  fireEvent.click(screen.getByRole("button",{name:"Edit paragraph…"}));
+  expect(await screen.findByRole("textbox",{name:"Paragraph text"})).toHaveTextContent("one second two");
+  await act(async()=>finish({...selection.bounds,width:180}));
+  expect(screen.getByRole("textbox",{name:"Paragraph text"})).toHaveTextContent("one second two");
+  expect(screen.getByRole("spinbutton",{name:"Area width (pt)"})).toHaveValue(selection.bounds.width);
+  expect(fontApi.release).not.toHaveBeenCalledWith(info.id);
+ }finally{nativeAdapter.mapParagraphDraft=previous;}
+});
 it("adopts the fitted transferred draft and returns to the source in one local Undo",async()=>{
  const previous=nativeAdapter.mapParagraphDraft;nativeAdapter.mapParagraphDraft=vi.fn().mockResolvedValue(mapping);
  vi.spyOn(nativeAdapter as Required<typeof nativeAdapter>,"fitOccurrenceStyledParagraph").mockResolvedValue({...selection.bounds,width:180});
