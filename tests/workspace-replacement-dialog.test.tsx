@@ -7,7 +7,8 @@ import {captureWorkspaceReplacement} from '../src/editor/workspace-replacement';
 import type {WorkspaceReplacementIntent,WorkspaceReplacementProgress} from '../src/editor/workspace-replacement-transport';
 afterEach(cleanup);
 async function setup(count:number|number[],blockedIndices:readonly number[]=[],batchMatchLimit=Infinity){
- const adapter={...nativeAdapter,beginWorkspaceReplacement:vi.fn().mockResolvedValue('session'),cancelWorkspaceReplacement:vi.fn().mockResolvedValue(undefined),releaseWorkspaceReplacement:vi.fn().mockResolvedValue(undefined)};
+ const previewWorkspaceReplacement=vi.fn();
+ const adapter={...nativeAdapter,beginWorkspaceReplacement:vi.fn().mockResolvedValue('session'),cancelWorkspaceReplacement:vi.fn().mockResolvedValue(undefined),releaseWorkspaceReplacement:vi.fn().mockResolvedValue(undefined),previewWorkspaceReplacement};
  const counts=typeof count==='number'?[count]:count;
  const session=createSession({id:'source',name:'Authored.pdf',pages:counts.map(()=>({width:300,height:400}))},adapter,1);
  const pageIds=session.history.present.pages.map(page=>page.id),pageId=pageIds[0];
@@ -26,14 +27,14 @@ async function setup(count:number|number[],blockedIndices:readonly number[]=[],b
  adapter.planWorkspaceReplacement=planWorkspaceReplacement;
  render(<WorkspaceReplacementDialog request={captureWorkspaceReplacement(session,session.sourceIds)} query="Alpha" options={{matchCase:false,wholeWords:false}} isCurrent={()=>true} borrowedIds={()=>session.sourceIds} onApply={()=>false} onCancel={vi.fn()}/>);
  fireEvent.change(screen.getByLabelText('Replace with'),{target:{value:'New'}});await waitFor(()=>expect(screen.getByRole('button',{name:'Check matches'})).toBeEnabled());fireEvent.click(screen.getByRole('button',{name:'Check matches'}));
- await screen.findByRole('checkbox',{name:/Page 1, match 1\b/});return {planWorkspaceReplacement,pageId,pageIds};
+ await screen.findByRole('checkbox',{name:/Page 1, match 1\b/});return {planWorkspaceReplacement,previewWorkspaceReplacement,pageId,pageIds};
 }
 it('keeps matches visible while selecting an explicit subset and requires checking it again',async()=>{
  const {planWorkspaceReplacement,pageId}=await setup(3);fireEvent.click(screen.getByRole('checkbox',{name:/Page 1, match 1/}));
  expect(screen.getByRole('checkbox',{name:/Page 1, match 1.*First ALPHA item/})).not.toBeChecked();
  expect(screen.getAllByText('ALPHA',{selector:'mark'})).toHaveLength(3);
  expect(screen.getByRole('checkbox',{name:/Page 1, match 2.*Second ALPHA entry/})).toBeChecked();
- expect(screen.getAllByRole('checkbox',{name:/Page 1, match/})).toHaveLength(3);expect(screen.getByRole('button',{name:'Preview replacements'})).toBeDisabled();
+ expect(screen.getAllByRole('checkbox',{name:/Page 1, match/})).toHaveLength(3);expect(screen.getByRole('button',{name:'Apply replacements'})).toBeDisabled();
  fireEvent.click(screen.getByRole('checkbox',{name:/Page 1, match 2/}));fireEvent.click(screen.getByRole('button',{name:'Check matches'}));
  await waitFor(()=>expect(screen.getByRole('button',{name:'Preview replacements'})).toBeEnabled());
  expect(planWorkspaceReplacement).toHaveBeenLastCalledWith('session',expect.objectContaining({selected:[{pageId,matchIndex:2}]}),expect.any(Function));
@@ -51,8 +52,7 @@ it('unchecks blocked matches without reselecting skipped matches and requires a 
  expect(match(2)).toBeChecked();
  expect(match(3)).not.toBeChecked();
  expect(match(4)).not.toBeChecked();
- expect(screen.getByText('Selection changed. Check matches again before previewing.')).toBeVisible();
- expect(screen.getByRole('button',{name:'Preview replacements'})).toBeDisabled();
+ expect(screen.getByText('Selection changed. Preview will check the updated selection.')).toBeVisible();
  fireEvent.click(check);
  await waitFor(()=>expect(screen.getByRole('button',{name:'Preview replacements'})).toBeEnabled());
  expect(planWorkspaceReplacement).toHaveBeenLastCalledWith('session',expect.objectContaining({selected:[{pageId,matchIndex:1}]}),expect.any(Function));
@@ -74,7 +74,7 @@ it('narrows a large batch to the first 64 checked matches without reselecting a 
  expect(first).not.toBeChecked();
  expect(screen.getByRole('checkbox',{name:/Page 1, match 65\b/})).toBeChecked();
  expect(screen.getByRole('checkbox',{name:/Page 1, match 66\b/})).not.toBeChecked();
- expect(screen.getByRole('button',{name:'Preview replacements'})).toBeDisabled();
+ expect(screen.getByRole('button',{name:'Apply replacements'})).toBeDisabled();
  fireEvent.click(check);
  await waitFor(()=>expect(screen.getByRole('button',{name:'Preview replacements'})).toBeEnabled());
  expect(planWorkspaceReplacement.mock.lastCall?.[1].selected).toEqual(Array.from({length:64},(_,i)=>({pageId,matchIndex:i+1})));
@@ -114,8 +114,8 @@ it('reports planning progress and ignores progress from an invalidated check',as
  expect(screen.queryByRole('progressbar',{name:'Pages checked'})).not.toBeInTheDocument();
  expect(screen.getByRole('button',{name:'Check matches'})).toBeEnabled();
 });
-it('stops a pending check and keeps the draft and selection for a retry',async()=>{
- const {planWorkspaceReplacement,pageId}=await setup(3);
+it('stops the check started by Preview and keeps the draft and selection for a retry',async()=>{
+ const {planWorkspaceReplacement,previewWorkspaceReplacement,pageId}=await setup(3);
  fireEvent.click(screen.getByRole('checkbox',{name:/Page 1, match 1/}));
  const original=planWorkspaceReplacement.getMockImplementation()!;
  let finish!:()=>void;
@@ -125,7 +125,8 @@ it('stops a pending check and keeps the draft and selection for a retry',async()
   return original(...args);
  });
  const check=screen.getByRole('button',{name:'Check matches'});
- fireEvent.click(check);
+ const preview=screen.getByRole('button',{name:'Preview replacements'});
+ fireEvent.click(preview);
  await waitFor(()=>expect(finish).toBeDefined());
  fireEvent.click(screen.getByRole('button',{name:'Stop checking'}));
  expect(screen.getByRole('dialog',{name:'Replace text'})).toBeVisible();
@@ -134,11 +135,24 @@ it('stops a pending check and keeps the draft and selection for a retry',async()
  expect(screen.getByLabelText('Replace with')).toHaveValue('New');
  expect(check).toBeDisabled();
  await act(async()=>finish());
- expect(screen.getByRole('button',{name:'Preview replacements'})).toBeDisabled();
+ expect(previewWorkspaceReplacement).not.toHaveBeenCalled();
+ expect(preview).toBeEnabled();
  expect(screen.queryByRole('alert')).not.toBeInTheDocument();
  expect(check).toBeEnabled();
  fireEvent.click(check);
  await waitFor(()=>expect(screen.getByRole('button',{name:'Preview replacements'})).toBeEnabled());
  expect(screen.getByRole('checkbox',{name:/Page 1, match 1/})).not.toBeChecked();
  expect(planWorkspaceReplacement).toHaveBeenLastCalledWith('session',expect.objectContaining({selected:[{pageId,matchIndex:1},{pageId,matchIndex:2}]}),expect.any(Function));
+});
+it('shows freshly checked blockers without requesting a preview',async()=>{
+ const {planWorkspaceReplacement,previewWorkspaceReplacement,pageId}=await setup(2,[1]);
+ fireEvent.click(screen.getByRole('checkbox',{name:/Page 1, match 1\b/}));
+ const preview=screen.getByRole('button',{name:'Preview replacements'});
+ fireEvent.click(preview);
+ await waitFor(()=>expect(screen.getByRole('region',{name:'Replacement matches'})).toHaveFocus());
+ expect(preview).toBeDisabled();
+ expect(screen.getByText('2 matches · 1 selected · 1 blocked')).toBeVisible();
+ expect(screen.getByRole('button',{name:'Apply replacements'})).toBeDisabled();
+ expect(planWorkspaceReplacement.mock.lastCall?.[1].selected).toEqual([{pageId,matchIndex:1}]);
+ expect(previewWorkspaceReplacement).not.toHaveBeenCalled();
 });

@@ -53,6 +53,39 @@ it('cancels a displayed preview without dirtying the document and releases nativ
  await waitFor(()=>expect(screen.queryByRole('dialog',{name:'Replace text'})).not.toBeInTheDocument());expect(currentPages()).toEqual(before);expect(screen.queryByLabelText('Unsaved changes')).not.toBeInTheDocument();
  await waitFor(()=>expect(api.releaseWorkspaceReplacement).toHaveBeenCalledWith('replacement-session'));expect(api.applyWorkspaceReplacement).not.toHaveBeenCalled();
 });
+it('rechecks a changed selection and opens its comparison in one action',async()=>{
+ await open();
+ const dialog=within(await enter());
+ fireEvent.change(dialog.getByLabelText('Replace with'),{target:{value:'New'}});
+ fireEvent.click(dialog.getByRole('button',{name:'Check matches'}));
+ const match=await dialog.findByRole('checkbox',{name:/Page 1, match 1/});
+ fireEvent.click(match);
+ const previewButton=dialog.getByRole('button',{name:'Preview replacements'});
+ const apply=dialog.getByRole('button',{name:'Apply replacements'});
+ const originalPlan=api.planWorkspaceReplacement.getMockImplementation()!;
+ let finish!:()=>void;
+ api.planWorkspaceReplacement.mockImplementationOnce(async(...args:any[])=>{
+  await new Promise<void>(resolve=>{finish=resolve;});
+  const response=await originalPlan(...args);
+  response.pages[0].matches[0].selected=false;
+  return {...response,planId:'checked-subset',selectedCount:1,affectedPageIds:[pages[1].id]};
+ });
+ const originalPreview=api.previewWorkspaceReplacement.getMockImplementation()!;
+ api.previewWorkspaceReplacement.mockImplementationOnce(async()=>({...await originalPreview(),affectedPageIds:[pages[1].id]}));
+ expect(previewButton).toBeEnabled();
+ fireEvent.click(previewButton);
+ await waitFor(()=>expect(finish).toBeDefined());
+ expect(match).not.toBeChecked();
+ expect(apply).toBeDisabled();
+ expect(api.previewWorkspaceReplacement).not.toHaveBeenCalled();
+ finish();
+ fireEvent.load(await dialog.findByAltText('Page before replacement'));
+ fireEvent.load(await dialog.findByAltText('Page after replacement'));
+ expect(api.planWorkspaceReplacement.mock.lastCall?.[1].selected).toEqual([{pageId:pages[1].id,matchIndex:0}]);
+ expect(api.previewWorkspaceReplacement).toHaveBeenCalledWith('replacement-session','checked-subset',expect.any(Function));
+ expect(dialog.getByRole('combobox',{name:'Preview page'})).toHaveValue(pages[1].id);
+ expect(apply).toBeEnabled();
+});
 it('stops a pending preview, ignores its late result, and rechecks the same selection',async()=>{
  await open();
  const dialog=within(await enter());

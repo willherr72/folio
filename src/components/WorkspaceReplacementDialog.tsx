@@ -15,6 +15,7 @@ const revoke=(url:string)=>{if(url.startsWith('blob:'))URL.revokeObjectURL(url);
 export function WorkspaceReplacementDialog(props:Props){
  const latest=useRef(props);latest.current=props;const input=useRef<HTMLInputElement>(null);
  const checkButton=useRef<HTMLButtonElement>(null);
+ const matchResults=useRef<HTMLElement>(null);
  const previewPicker=useRef<HTMLSelectElement>(null);
  const flow=useRef<WorkspaceReplacementWorkflow|null>(null),version=useRef(0);
  const [intent,setIntent]=useState<WorkspaceReplacementIntent>({query:props.query,replacement:props.initialReplacement??'',options:{...props.options},selected:props.initialSelection??null,scopePageId:props.initialScopePageId});
@@ -45,7 +46,7 @@ export function WorkspaceReplacementDialog(props:Props){
   void value.begin().then(()=>{
    if(flow.current!==value)return;
    setReady(true);
-   if(props.recheckOnOpen&&version.current===openingVersion)void check();
+   if(props.recheckOnOpen&&version.current===openingVersion)void prepare();
    else setBusy(null);
   }).catch(cause=>{if(flow.current===value){setError(message(cause));setBusy(null);}});
   return()=>{flow.current=null;version.current++;value.dispose();};
@@ -77,29 +78,35 @@ export function WorkspaceReplacementDialog(props:Props){
   setMatchPage(0);setRecheckReason(null);setPreviewFailed(false);
   setIntent(value=>({...value,...change,...(resetSelection?{selected:null}:{})}));
  };
- async function check(){
-  const value=flow.current;if(!value||range.error)return;const current=++version.current;setBusy('Checking matches…');setError(null);setPlan(null);setPreview(null);setRecheckReason(null);setPreviewFailed(false);
+ const selectionChanged=recheckReason==='selection';
+ const canPreview=selectionChanged?(plan?.selectedCount??0)>0:!recheckReason&&!!plan?.canApply;
+ async function prepare(wantPreview=false){
+  const value=flow.current;
+  if(!value||range.error||(wantPreview&&!canPreview))return;
+  const current=++version.current;
+  const isCurrent=()=>flow.current===value&&version.current===current;
+  const report=(event:WorkspaceReplacementProgress)=>{if(isCurrent())setProgress(event);};
+  let creating=false;
+  setError(null);setPreview(null);setPreviewFailed(false);
   setProgress(null);
   try{
-   const result=await value.check({...intent,scopePageIds:range.ids},event=>{
-    if(flow.current===value&&version.current===current)setProgress(event);
-   });
-   if(flow.current===value&&version.current===current)setPlan(result);
+   let checkedPlan=plan;
+   if(!wantPreview||selectionChanged){
+    setBusy('Checking matches…');
+    if(!selectionChanged){setPlan(null);setRecheckReason(null);}
+    checkedPlan=await value.check({...intent,scopePageIds:range.ids},report);
+    if(!isCurrent())return;
+    setPlan(checkedPlan);
+    setRecheckReason(null);
+   }
+   if(!wantPreview)return;
+   if(!checkedPlan?.canApply){matchResults.current?.focus();return;}
+   creating=true;
+   setBusy('Creating preview…');setProgress(null);setDetailIndex(null);
+   const result=await value.preview(checkedPlan,report);
+   if(isCurrent()){setPreview(result);setPageId(result.affectedPageIds.includes(props.request.document.selectedPageId??'')?props.request.document.selectedPageId!:result.affectedPageIds[0]);}
   }
-  catch(cause){if(flow.current===value&&version.current===current){setError(message(cause));if(value.disposed)setReady(false);}}
-  finally{if(flow.current===value){setBusy(null);setProgress(null);}}
- }
- async function showPreview(){
-  const value=flow.current;if(!value||!plan||recheckReason)return;const current=++version.current;setBusy('Creating preview…');setError(null);setPreview(null);setPreviewFailed(false);
-  setDetailIndex(null);
-  setProgress(null);
-  try{
-   const result=await value.preview(plan,event=>{
-    if(flow.current===value&&version.current===current)setProgress(event);
-   });
-   if(flow.current===value&&version.current===current){setPreview(result);setPageId(result.affectedPageIds.includes(props.request.document.selectedPageId??'')?props.request.document.selectedPageId!:result.affectedPageIds[0]);}
-  }
-  catch(cause){if(flow.current===value&&version.current===current){setError(message(cause));if(value.disposed)setReady(false);else setPreviewFailed(true);}}
+  catch(cause){if(isCurrent()){setError(message(cause));if(value.disposed)setReady(false);else if(creating)setPreviewFailed(true);}}
   finally{if(flow.current===value){setBusy(null);setProgress(null);}}
  }
  const rasterKey=preview?JSON.stringify([preview.previewId,pageId]):'';
@@ -236,7 +243,7 @@ export function WorkspaceReplacementDialog(props:Props){
     <option value="range">Page range</option>
    </select></label>}
    {pageRange!==undefined&&<label>Page range<input value={pageRange} placeholder={PAGE_RANGE_EXAMPLE} aria-invalid={!!range.error} onChange={event=>{setPageRange(event.target.value);edit({});}}/></label>}
-   <button ref={checkButton} onClick={()=>void check()} disabled={!ready||!!busy||!validQuery||!!range.error}>Check matches</button>
+   <button ref={checkButton} onClick={()=>void prepare()} disabled={!ready||!!busy||!validQuery||!!range.error}>Check matches</button>
    {busy==='Checking matches…'&&progress&&<button type="button" onClick={stopCheck}>Stop checking</button>}
   </div>
   {busy&&<p role="status">{progress?(previewing?`Prepared ${progress.completed} of ${progress.total} PDF text edit${progress.total===1?'':'s'}`:`Checked ${progress.completed} of ${progress.total} pages`):busy}</p>}
@@ -244,7 +251,7 @@ export function WorkspaceReplacementDialog(props:Props){
   {error&&<p role="alert" className="replacement-error">{error}</p>}
   {queryError&&<p role="alert" className="replacement-error">{queryError}</p>}
   {range.error&&<p role={pageRange?.trim()?'alert':undefined} className="replacement-error">{range.error}</p>}
-  {plan&&<section aria-label="Replacement matches">
+  {plan&&<section ref={matchResults} tabIndex={-1} aria-label="Replacement matches">
    <p role="status">{total} match{total===1?'':'es'} · {plan.selectedCount} selected · {plan.blockedCount} blocked</p>
    <div className="replacement-options">
     <button disabled={!!busy} onClick={()=>chooseMatches(null)}>Select all matches</button>
@@ -261,7 +268,8 @@ export function WorkspaceReplacementDialog(props:Props){
     }}>Keep first {smallerBatchSize} checked {smallerBatchSize===1?'match':'matches'}</button>}
    </div>
    {canEditChecked&&<button type="button" disabled={!!busy} onClick={()=>void editParagraph(checkedPage,checked.map(row=>row.match.paragraphSpans!))}>Edit selected in paragraph…</button>}
-   {recheckReason&&<p role="status">{recheckReason==='selection'?'Selection changed.':'Preview stopped.'} Check matches again before previewing.</p>}
+   {selectionChanged&&<p role="status">{canPreview?'Selection changed. Preview will check the updated selection.':'Select a match to preview replacements.'}</p>}
+   {recheckReason==='preview-stopped'&&<p role="status">Preview stopped. Check matches again before previewing.</p>}
    <div className="replacement-match-list">{listed.slice(matchPage*100,(matchPage+1)*100).map(({pageId,match})=>{
     const number=pageNumbers.get(pageId)!;
     const page=props.request.document.pages[number-1];
@@ -330,7 +338,7 @@ export function WorkspaceReplacementDialog(props:Props){
    <button onClick={cancel}>Cancel</button>
    {previewing&&<button type="button" onClick={stopPreview}>Stop preview</button>}
    {busy==='Preparing paragraph…'&&<button type="button" onClick={stopParagraphSetup}>Stop paragraph setup</button>}
-   <button onClick={()=>void showPreview()} disabled={!ready||!!busy||!plan?.canApply||!!recheckReason}>Preview replacements</button>
+   <button onClick={()=>void prepare(true)} disabled={!ready||!!busy||!canPreview}>Preview replacements</button>
    <button className="primary" onClick={()=>void apply()} disabled={!ready||!!busy||!imagesReady}>Apply replacements</button>
   </div>
  </Modal>;
