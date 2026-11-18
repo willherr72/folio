@@ -8,6 +8,8 @@ use std::collections::HashMap;
 struct Binding {run:PlanningRun,expected:String,bounds:AnnotationRect,reason:Option<String>}
 #[cfg(test)]
 thread_local!{pub(super) static LAST_DIRECT:std::cell::Cell<bool>=const{std::cell::Cell::new(true)};}
+#[cfg(test)]
+thread_local!{pub(in crate::engine) static PAGE_READS:std::cell::Cell<usize>=const{std::cell::Cell::new(0)};}
 
 fn collect<'a>(object:PdfPageObject<'a>,path:Vec<usize>,lookup:&HashMap<Vec<usize>,usize>,ordered:&[&[usize]],objects:&mut Vec<PdfPageTextObject<'a>>,indices:&mut Vec<usize>,visits:&mut usize)->EngineResult<()> {
     *visits+=1;if *visits>100_000||path.len()>13{return Err(invalid());}
@@ -36,11 +38,13 @@ fn intersects(character:&PdfTextCharacter,bounds:&AnnotationRect)->bool {
 
 impl WorkerRuntime {
     pub(in crate::engine) fn plan_text_replacement_page_raw(&mut self,source:&str,page_index:usize,query:&str,replacement:&str,options:PageSearchOptions,selected:Option<&[usize]>)->EngineResult<TextReplacementPagePlan>{
-        self.plan_text_replacement_page_with_snippets(source,page_index,query,replacement,options,selected,None)
+        if selected.is_some_and(|s|s.len()>1000){return Err(invalid());}
+        self.plan_text_replacement_page_with_selection(source,page_index,query,replacement,options,None,|_|Ok(selected.map(<[usize]>::to_vec)))
     }
-    pub(in crate::engine) fn plan_text_replacement_page_with_snippets(&mut self,source:&str,page_index:usize,query:&str,replacement:&str,options:PageSearchOptions,selected:Option<&[usize]>,viewport:Option<(&AnnotationRect,f32)>)->EngineResult<TextReplacementPagePlan>{
+    pub(in crate::engine) fn plan_text_replacement_page_with_selection(&mut self,source:&str,page_index:usize,query:&str,replacement:&str,options:PageSearchOptions,viewport:Option<(&AnnotationRect,f32)>,select:impl FnOnce(&[Vec<AnnotationRect>])->EngineResult<Option<Vec<usize>>>)->EngineResult<TextReplacementPagePlan>{
         self.copying_document(source)?;self.editing_document(source)?;
-        if query.len()>1024||query.chars().all(whitespace)||replacement.len()>4096||replacement.contains('\0')||selected.is_some_and(|s|s.len()>1000){return Err(invalid());}
+        if query.len()>1024||query.chars().all(whitespace)||replacement.len()>4096||replacement.contains('\0'){return Err(invalid());}
+        #[cfg(test)]PAGE_READS.with(|reads|reads.set(reads.get()+1));
         let roots=self.list_transaction_text_runs(source,page_index,true)?;
         let nested=self.list_complete_form_text_runs(source,page_index)?;
         let mut bindings=Vec::with_capacity(roots.runs.len()+nested.runs.len());
@@ -120,9 +124,13 @@ impl WorkerRuntime {
                 OwnedCharacter{text:character.text.clone(),source}
             }).collect::<Vec<_>>()
         };
-        let planned=plan_page(&owned,&runs,query,replacement,options,selected)?;
-        let matches=planned.matches.into_iter().enumerate().map(|(index,found)|{
-            let rects=crate::engine::page_search::merge_rects(&canonical.characters[found.characters.clone()],matches!(canonical.intrinsic_rotation,90|270));
+        validate(&owned,&runs,query,replacement)?;
+        let ranges=find_page_ranges(&owned,query,options)?;
+        let rotated=matches!(canonical.intrinsic_rotation,90|270);
+        let rects=ranges.iter().map(|range|crate::engine::page_search::merge_rects(&canonical.characters[range.clone()],rotated)).collect::<Vec<_>>();
+        let selected=select(&rects)?;
+        let planned=plan_page_matches(&owned,&runs,ranges,replacement,selected.as_deref())?;
+        let matches=planned.matches.into_iter().zip(rects).enumerate().map(|(index,(found,rects))|{
             let source_reason=if found.blocker==Some(Blocker::Ineligible){found.source.as_ref().and_then(|range|bindings[range.run_index].reason.clone())}else{None};
             let ranges=if matches!(found.blocker,None|Some(Blocker::NeedsParagraphLayout)){found.source.as_slice()}else{&found.paragraph_ranges};
             let paragraph_spans=ranges.iter().map(|range|{

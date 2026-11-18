@@ -122,6 +122,8 @@ impl WorkerRuntime {
 #[path="replacement_plan_source.rs"]
 mod source;
 #[cfg(test)]
+pub(super) use source::PAGE_READS;
+#[cfg(test)]
 #[path="replacement_plan_native_tests.rs"]
 mod native_tests;
 
@@ -214,17 +216,24 @@ fn map_match(range:Range<usize>,characters:&[OwnedCharacter],runs:&[PlanningRun]
     PlanMatch{characters:range,source,paragraph_ranges:paragraph_ranges_for_match,selected,blocker}
 }
 
-pub(super) fn plan_page(characters:&[OwnedCharacter],runs:&[PlanningRun],query:&str,replacement:&str,options:PageSearchOptions,selected:Option<&[usize]>)->EngineResult<PagePlan>{
+#[cfg(test)]
+fn plan_page(characters:&[OwnedCharacter],runs:&[PlanningRun],query:&str,replacement:&str,options:PageSearchOptions,selected:Option<&[usize]>)->EngineResult<PagePlan>{
     validate(characters,runs,query,replacement)?;
+    plan_page_matches(characters,runs,find_page_ranges(characters,query,options)?,replacement,selected)
+}
+fn find_page_ranges(characters:&[OwnedCharacter],query:&str,options:PageSearchOptions)->EngineResult<Vec<Range<usize>>>{
+    let matches=SearchMatches::new(characters.iter().map(|c|c.text.as_str()),query,options).take(1001).collect::<Vec<_>>();
+    if matches.len()>1000{return Err(invalid());}
+    Ok(matches)
+}
+fn plan_page_matches(characters:&[OwnedCharacter],runs:&[PlanningRun],ranges:Vec<Range<usize>>,replacement:&str,selected:Option<&[usize]>)->EngineResult<PagePlan>{
     let selected_set=selected.map(|indices|indices.iter().copied().collect::<HashSet<_>>());
-    if selected.is_some_and(|indices|indices.len()>1000||selected_set.as_ref().unwrap().len()!=indices.len()){return Err(invalid());}
-    let overlaps=ownership_overlap(characters,runs);let mut matches=Vec::new();
-    for range in SearchMatches::new(characters.iter().map(|c|c.text.as_str()),query,options){
-        if matches.len()==1000{return Err(invalid());}
-        let selected=selected_set.as_ref().is_none_or(|set|set.contains(&matches.len()));
+    if selected.is_some_and(|indices|indices.len()>1000||selected_set.as_ref().unwrap().len()!=indices.len()||indices.iter().any(|index|*index>=ranges.len())){return Err(invalid());}
+    let overlaps=ownership_overlap(characters,runs);let mut matches=Vec::with_capacity(ranges.len());
+    for (index,range) in ranges.into_iter().enumerate(){
+        let selected=selected_set.as_ref().is_none_or(|set|set.contains(&index));
         matches.push(map_match(range,characters,runs,&overlaps,selected));
     }
-    if selected_set.as_ref().is_some_and(|set|set.iter().any(|index|*index>=matches.len())){return Err(invalid());}
     let mut grouped:BTreeMap<usize,Vec<usize>>=BTreeMap::new();
     for(index,found)in matches.iter().enumerate(){
         if found.selected&&found.blocker.is_none(){grouped.entry(found.source.as_ref().unwrap().run_index).or_default().push(index);}

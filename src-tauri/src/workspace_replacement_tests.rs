@@ -20,7 +20,9 @@ fn plan(rt:&mut WorkerRuntime,pages:&[PagePlan],intent:&WorkspaceReplacementInte
 fn workspace_replacement_plans_visible_imported_duplicate_and_added_matches_without_mutation(){
     let mut rt=runtime();let a=source(&mut rt,1.);let b=source(&mut rt,1.7);let before=rt.documents.len();
     let mut pages=vec![page(&a.id,"first",1.),page(&b.id,"imported",1.7),page(&a.id,"duplicate",1.)];pages[0].overlays.push(added("Alpha added"));
+    let before_reads=super::super::replacement_plan::PAGE_READS.with(|reads|reads.get());
     let p=plan(&mut rt,&pages,&intent("Alpha","New")).unwrap();assert!(p.can_apply);assert_eq!(p.pages.len(),3);assert_eq!(p.selected_count,4);assert_eq!(p.blocked_count,0);assert_eq!(p.native_edits.len(),3);assert_eq!(p.overlay_edits.len(),1);
+    assert_eq!(super::super::replacement_plan::PAGE_READS.with(|reads|reads.get())-before_reads,3);
     assert_eq!(p.pages[0].matches.len(),2);assert_eq!(p.pages[0].matches[1].overlay_id.as_deref(),Some("added"));assert!((p.pages[1].matches[0].rects[0].x-51.).abs()<1.);
     let source_spans=&p.pages[0].matches[0].paragraph_spans;
     assert_eq!(source_spans.len(),1);
@@ -111,6 +113,21 @@ fn workspace_replacement_snippet_stops_at_the_visible_crop_and_line_break() {
     let cropped=plan(&mut rt,&pages,&intent("alpha","New")).unwrap();
     let snippet=serde_json::to_value(&cropped.pages[0].matches[0].snippet).unwrap();
     assert_eq!(snippet,serde_json::json!({"before":"","matched":"Alpha","after":" stays"}));
+}
+#[test]
+fn workspace_replacement_visible_ordinals_skip_earlier_cropped_matches(){
+    let mut rt=runtime();let info=source(&mut rt,1.7);
+    let mut page=page(&info.id,"one",1.7);
+    let crop=page.crop.as_mut().unwrap();
+    crop.y=600.;crop.height=75.;
+    let mut intent=intent("Alpha","New");
+    intent.selected=Some(vec![WorkspaceReplacementSelection{page_id:"one".into(),match_index:0}]);
+    let plan=plan(&mut rt,&[page],&intent).unwrap();
+    assert!(plan.can_apply);assert_eq!(plan.selected_count,1);
+    assert_eq!(plan.pages[0].matches.len(),1);
+    assert_eq!(plan.pages[0].matches[0].match_index,0);
+    assert_eq!(plan.native_edits[0].edit.expected_text,"Alpha hidden");
+    assert_eq!(plan.native_edits[0].edit.replacement,"New hidden");
 }
 #[test]
 fn workspace_replacement_overlay_unicode_literal_multiline_and_page_qualified_ids(){

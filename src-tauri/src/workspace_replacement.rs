@@ -176,8 +176,7 @@ impl WorkerRuntime {
         let mut raw=pages.to_vec();for page in &mut raw{control.check()?;page.scale(self.source_page_unit(&page.source_id,page.page_index)?.recip())?;}
         self.validate_replacement_raw_workspace(&raw,control)?;Ok(raw)
     }
-    fn workspace_native_discovery(&mut self,page:&PagePlan,intent:&WorkspaceReplacementIntent,editable:bool,binding:&str)->EngineResult<TextReplacementPagePlan>{
-        if editable{return self.plan_text_replacement_page_raw(&page.source_id,page.page_index,&intent.query,&intent.replacement,intent.options,Some(&[]));}
+    fn workspace_locked_discovery(&mut self,page:&PagePlan,intent:&WorkspaceReplacementIntent,binding:&str)->EngineResult<TextReplacementPagePlan>{
         let found=self.search_page(&page.source_id,page.page_index,&intent.query,intent.options)?;if found.truncated{return Err(invalid());}
         Ok(TextReplacementPagePlan{source_id:page.source_id.clone(),source_fingerprint:binding.into(),page_index:page.page_index,width:page.width,height:page.height,query:intent.query.clone(),replacement:intent.replacement.clone(),options:intent.options,
             matches:found.matches.into_iter().enumerate().map(|(i,rects)|TextReplacementMatch{match_index:i,character_start:0,character_end:0,rects,source_range:None,selected:false,blocker:Some(TextReplacementBlocker::Ineligible),source_reason:None,paragraph_spans:vec![],snippet:None}).collect(),edits:vec![],selected_count:0,blocked_count:0,batch_blocker:None,can_apply:false})
@@ -193,17 +192,29 @@ impl WorkerRuntime {
         let mut total=0;let mut bytes=0usize;let mut include_paragraph_spans=true;let mut include_snippets=true;control.checkpoint(0,scoped_count)?;
         for (index,(page,raw_page))in scoped_pages.enumerate(){
             control.check()?;let editable=self.editing_document(&page.source_id).is_ok();let unit=self.source_page_unit(&page.source_id,page.page_index)?;
-            let mut discovery=self.workspace_native_discovery(raw_page,intent,editable,&result.binding)?;discovery.scale(unit)?;
-            let visible_indices=discovery.matches.iter().filter(|m|visible(&m.rects,page.crop.as_ref())).map(|m|m.match_index).collect::<Vec<_>>();
-            let selected_indices=visible_indices.iter().enumerate().filter(|(ordinal,_)|chosen(&page.id,*ordinal)).map(|(_,source)|*source).collect::<Vec<_>>();
             let page_rect=AnnotationRect{x:0.,y:0.,width:page.width,height:page.height};
             let snippet_view=include_snippets.then(||page.crop.as_ref().unwrap_or(&page_rect));
-            let mut native=if editable{self.plan_text_replacement_page_with_snippets(&page.source_id,page.page_index,&intent.query,&intent.replacement,intent.options,Some(&selected_indices),snippet_view.map(|view|(view,unit)))?}else{discovery};
-            if editable{native.scale(unit)?;}
+            let mut native=if editable{
+                self.plan_text_replacement_page_with_selection(&page.source_id,page.page_index,&intent.query,&intent.replacement,intent.options,snippet_view.map(|view|(view,unit)),|matches|{
+                    if selected.is_none()&&page.crop.is_none(){return Ok(None);}
+                    let mut indices=Vec::new();
+                    let mut ordinal=0;
+                    for (index,rects) in matches.iter().enumerate(){
+                        if let Some(crop)=page.crop.as_ref(){
+                            let mut physical=rects.clone();physical.scale(unit)?;
+                            if !visible(&physical,Some(crop)){continue;}
+                        }
+                        if chosen(&page.id,ordinal){indices.push(index);}
+                        ordinal+=1;
+                    }
+                    Ok(Some(indices))
+                })?
+            }else{self.workspace_locked_discovery(raw_page,intent,&result.binding)?};
+            native.scale(unit)?;
             if native.batch_blocker.is_some(){result.batch_blocker=Some("The selected native text exceeds a page batch limit.".into());}
             let mut rows=Vec::new();
-            for native_index in visible_indices{
-                let found=&mut native.matches[native_index];let ordinal=rows.len();rows.push(WorkspaceReplacementMatch{match_index:ordinal,overlay_id:None,rects:found.rects.clone(),selected:chosen(&page.id,ordinal),blocker:found.blocker.map(blocker),paragraph_spans:if include_paragraph_spans{std::mem::take(&mut found.paragraph_spans)}else{vec![]},snippet:found.snippet.take()});
+            for found in native.matches.into_iter().filter(|found|visible(&found.rects,page.crop.as_ref())){
+                let ordinal=rows.len();rows.push(WorkspaceReplacementMatch{match_index:ordinal,overlay_id:None,rects:found.rects,selected:chosen(&page.id,ordinal),blocker:found.blocker.map(blocker),paragraph_spans:if include_paragraph_spans{found.paragraph_spans}else{vec![]},snippet:found.snippet});
             }
             let native_changed=!native.edits.is_empty();
             result.native_edits.extend(native.edits.into_iter().map(|edit|WorkspaceTextBatchEdit{page_id:page.id.clone(),edit}));
