@@ -50,12 +50,26 @@ it("allows printing a permitted subset and explains its quality limit",()=>{
  const pages=documentToPages(source);
  pages[1]={...pages[1],protection:{...source.protection!,permissions:{...source.protection!.permissions,print:true}}};
  const print=vi.fn();render(<PrintDialog pages={pages} currentPageId={pages[1].id} onClose={()=>{}} onPrint={print}/>);
- expect(screen.getByRole("button",{name:"Choose printer…"})).toBeDisabled();expect(screen.getByRole("alert")).toHaveTextContent("do not allow printing");
+ expect(screen.getByRole("button",{name:"Choose printer…"})).toBeDisabled();expect(screen.getByRole("alert")).toHaveTextContent("Page 1 does not allow printing");
  fireEvent.change(screen.getByLabelText("Pages"),{target:{value:"current"}});
- expect(screen.getByRole("button",{name:"Choose printer…"})).toBeEnabled();expect(screen.getByText(/limits printing to 150 dpi/)).toBeInTheDocument();
+ expect(screen.getByRole("button",{name:"Choose printer…"})).toBeEnabled();expect(screen.getByText("Page 2 will print at up to 150 DPI.")).toBeInTheDocument();
  fireEvent.click(screen.getByRole("button",{name:"Choose printer…"}));expect(print).toHaveBeenCalledWith([pages[1]],{scale:"fit",orientation:"portrait"});
  fireEvent.change(screen.getByLabelText("Pages"),{target:{value:"range"}});fireEvent.change(screen.getByLabelText("Page range"),{target:{value:"1-2"}});
  expect(screen.getByRole("button",{name:"Choose printer…"})).toBeDisabled();
+});
+
+it("shows only the selected limited-quality pages in document numbering",()=>{
+ const limited={...source.protection!,permissions:{...source.protection!.permissions,print:true}};
+ const pages=documentToPages({...source,pages:Array.from({length:5},()=>({width:300,height:400}))})
+  .map((page,index)=>({...page,protection:index%2===1?limited:undefined}));
+ const print=vi.fn();
+ render(<PrintDialog pages={pages} currentPageId={pages[0].id} onClose={()=>{}} onPrint={print}/>);
+ expect(screen.getByText("Pages 2, 4 will print at up to 150 DPI.")).toBeInTheDocument();
+ fireEvent.change(screen.getByLabelText("Pages"),{target:{value:"range"}});
+ fireEvent.change(screen.getByLabelText("Page range"),{target:{value:"4, 1, 4, 5"}});
+ expect(screen.getByText("Page 4 will print at up to 150 DPI.")).toBeInTheDocument();
+ fireEvent.click(screen.getByRole("button",{name:"Choose printer…"}));
+ expect(print).toHaveBeenCalledWith([pages[0],pages[3],pages[4]],{scale:"fit",orientation:"portrait"});
 });
 
 it("releases an incoming source when the app closes during combination validation",async()=>{

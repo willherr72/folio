@@ -128,7 +128,7 @@ fn native_residency_reopening_keeps_authenticated_permissions_and_original_ident
     let printed=rt.prepare_print(ExportRequest{flatten:true,pages:vec![PagePlan{crop:None,id:"printed".into(),source_id:info.id.clone(),page_index:0,width:300.0,height:400.0,rotation:0,overlays:vec![]}]}).unwrap();
     let before=render(&mut rt,&printed.id,0).unwrap();evict(&mut rt,&printed.id);
     assert_eq!(render(&mut rt,&printed.id,0).unwrap(),before);
-    let source=rt.document(&printed.id).unwrap();assert!(source.for_printing);assert_eq!(source.print_max_dpi,Some(150));
+    let source=rt.document(&printed.id).unwrap();assert!(source.for_printing);assert_eq!(source.print_max_dpi.as_deref(),Some(&[Some(150)][..]));
     assert!(rt.copying_document(&printed.id).is_err());
 }
 

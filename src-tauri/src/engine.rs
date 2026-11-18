@@ -1042,7 +1042,8 @@ struct OpenDocument {
     document: native_residency::ResidentDocument,
     source_bytes: crate::source_storage::SourceHandle,
     for_printing: bool,
-    print_max_dpi: Option<u32>,
+    /// Source permission in prepared output-page order. Ordinary documents have no print plan.
+    print_max_dpi: Option<Box<[Option<u32>]>>,
     policy: Option<SourcePolicy>,
     text_edit_restriction: OnceLock<Option<String>>,
     // Admission proves immutable source bytes only; current policy is checked
@@ -1886,13 +1887,21 @@ impl WorkerRuntime {
     }
 
     fn prepare_print(&mut self, request: ExportRequest) -> EngineResult<DocumentInfo> {
-        let low_quality=request.pages.iter().any(|p|self.document(&p.source_id).ok()
-            .and_then(|s|s.policy.as_ref()).is_some_and(|p|!p.protection.permissions().print_high_quality));
+        let print_limits = request.pages.iter().map(|page| {
+            let source = self.document(&page.source_id)?;
+            Ok(source.policy.as_ref()
+                .is_some_and(|policy| !policy.protection.permissions().print_high_quality)
+                .then_some(150))
+        }).collect::<EngineResult<Vec<_>>>()?;
         let bytes = self.compose_pdf(request, Some(vec![]), CompositionIntent::Print)?;
         // Identity only. No file is created or reopened at this path.
         let path = std::env::temp_dir().join(format!("Folio-print-{}.pdf", Uuid::new_v4()));
         let info=self.open_bytes(bytes, path.clone(), path, false, false,false,OpenSecurity::Restored(None))?;
-        if low_quality {self.documents.get_mut(&info.id).unwrap().print_max_dpi=Some(150);}
+        if info.pages.len() != print_limits.len() {
+            self.close_document(&info.id)?;
+            return Err(EngineError::InvalidRequest("The prepared print page count changed.".into()));
+        }
+        self.documents.get_mut(&info.id).unwrap().print_max_dpi = Some(print_limits.into_boxed_slice());
         Ok(info)
     }
 
@@ -1919,9 +1928,14 @@ impl WorkerRuntime {
             2400
         };
         let mut target_width = width.clamp(64, max_width);
-        if let Some(dpi)=document.print_max_dpi {
-            let unit=*document.units()?.get(page_index).ok_or_else(||EngineError::InvalidRequest("Print page is outside source.".into()))?;
-            target_width=target_width.min((page.width().value*unit*dpi as f32/72.0).floor().max(1.0) as u32);
+        if let Some(limits) = &document.print_max_dpi {
+            let invalid_page = || EngineError::InvalidRequest("Print page is outside source.".into());
+            let limit = limits.get(page_index).ok_or_else(invalid_page)?;
+            if let Some(dpi) = limit {
+                let unit = *document.units()?.get(page_index).ok_or_else(invalid_page)?;
+                let max_width = (page.width().value * unit * *dpi as f32 / 72.0).floor();
+                target_width = target_width.min(max_width.max(1.0) as u32);
+            }
         }
         let config = PdfRenderConfig::new()
             .use_print_quality(document.for_printing)

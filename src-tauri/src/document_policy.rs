@@ -518,6 +518,21 @@ mod tests {
                 .unwrap()
                 .width() > 2400
         );
+        let mut mixed=plan(&limited);
+        let mut owner_page=plan(&owner).pages.remove(0);
+        owner_page.id="full-quality".into();
+        mixed.pages.insert(0,owner_page);
+        let mut rotated=mixed.pages[1].clone();
+        rotated.id="rotated-low-quality".into();
+        rotated.rotation=90;
+        mixed.pages.push(rotated);
+        let mixed=engine.prepare_print(mixed).unwrap();
+        assert_eq!(mixed.pages.len(),3);
+        let width_at=|page|image::load_from_memory(&engine.render_page(&mixed.id,page,4800).unwrap()).unwrap().width();
+        assert!(width_at(0)>2400,"the owner page retains its available print detail");
+        assert_eq!(width_at(1),750);
+        assert_eq!(width_at(2),(mixed.pages[2].width*150./72.).floor() as u32);
+        engine.close_document(&mixed.id).unwrap();
         // The low-quality cap is DPI per physical inch, including UserUnit.
         let original=std::fs::read(root.join("../tests/fixtures/protection/aes_256.pdf")).unwrap();
         for unit in [0.5_f32,2.] {
