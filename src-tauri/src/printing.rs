@@ -427,7 +427,8 @@ mod windows {
     fn confirm_clipped_print(clipped: usize, total: usize) -> Result<bool, String> {
         let noun = if total == 1 { "page" } else { "pages" };
         let message: Vec<u16> = format!(
-            "{clipped} of {total} selected {noun} will be clipped by this printer at actual size.\n\n+             Select OK to print at 100%, or Cancel to choose Fit to printable area or different paper.\0"
+            "{clipped} of {total} selected {noun} will be clipped by this printer at actual size.\n\n\
+             Select OK to print at 100%, or Cancel to choose Fit to printable area or different paper.\0"
         ).encode_utf16().collect();
         let title: Vec<u16> = "Folio — Printable area\0".encode_utf16().collect();
         let choice = unsafe {
