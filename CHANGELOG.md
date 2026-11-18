@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.65.0-dev.1 — Windows development candidate (2026-11-18)
+
+- Check all pages, the current page, or a page range. Stop a long check or
+  preview and keep the draft and checked matches for another attempt.
+- Uncheck blocked matches together or keep a smaller batch when the selection
+  exceeds the preview limits. Each open tab keeps its own Find and Replace draft.
+- Review changed pages in order, with optional outlines around checked matches
+  in the original image. Preview shows preparation progress for PDF text edits
+  and identifies the workspace page when a native edit cannot be made.
+- Limit automated Find and Replace to selected pages through CLI and MCP.
+
 ## 0.64.0-dev.1 — Windows development candidate (2026-11-18)
 
 - Choose **Current page** or **Entire document** in Find and Replace. Each
