@@ -1,10 +1,20 @@
 # Replacement planning and automation
 
-Development source contains read-only page/document Rust APIs and CLI/MCP
-planning and preview commands. Desktop Replace controls remain unfinished. The
-selected 0.50 and completed 0.52 packages predate these changes; those packages
-and the launcher remain unchanged. Development verification is separate from
-portable or release qualification.
+## Desktop Find and Replace
+
+Press **Ctrl+H**, or choose **Replace text** from Find. Enter the literal text to
+find and its replacement, choose **Entire document** or **Current page**, then
+click **Check matches**. Highlighted excerpts show the match in context where
+Folio can extract it from the page.
+
+Check the matches you want, click **Check matches** again if you changed the
+selection, then preview before applying. One Undo restores the previous
+document. The current-page scope treats a duplicate as its own page.
+
+For source text that needs paragraph layout, **Edit in paragraph…** preserves
+the replacement draft. Use **Edit selected in paragraph…** when the checked
+matches belong to one paragraph. **Back to Replace** rechecks the previous
+selection and discards the unapplied paragraph draft.
 
 ## Document automation
 
@@ -112,9 +122,6 @@ bound. Progress reports `(completed,total)` at start and after each page;
 PDFium operation. CLI adds no progress-stream flag; MCP uses its owned worker
 process cancellation.
 
-This API registers no candidate and changes no source bytes. A later desktop
-consumer must bind the current workspace, including reordered/imported/duplicated
-pages, overlays, crops, fields and bookmarks, and retain preview/Cancel and Undo.
-It must not use a backing source that omits current edits or the metadata-removing
-redaction preparation route. Physical input, broad compatibility, performance,
-packaging and commercial parity are separate qualification work.
+This API registers no candidate and changes no source bytes. Desktop Find and
+Replace uses a separate workspace planner that binds current page occurrences,
+overlays, and crops to the checked preview and applies it in one Undo action.

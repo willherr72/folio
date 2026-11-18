@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.64.0-dev.1 — Windows development candidate (2026-11-18)
+
+- Choose **Current page** or **Entire document** in Find and Replace. Each
+  editable match includes a highlighted excerpt to help identify repeated text.
+- Go directly to a match, or open checked matches from one paragraph in the
+  paragraph editor. If the direct preview fails, use paragraph reflow to fit
+  longer text when the source supports it.
+- **Back to Replace** restores the search, replacement, and checked matches.
+  Changing the replacement text keeps the checkboxes selected.
+- If a longer direct text edit cannot fit, Folio can offer paragraph wrapping.
+  The font picker can still preview available faces when another face fails.
+
 ## 0.63.0-dev.1 — Windows development candidate (2026-11-18)
 
 - Preview an **Edit together** replacement directly on the PDF page before applying.

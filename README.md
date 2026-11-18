@@ -18,6 +18,7 @@ are separate from published releases.
 
 | Local build | Status | Included work |
 | --- | --- | --- |
+| **0.64.0-dev.1 development candidate** | Separate Windows portable | Find and Replace excerpts, current-page scope, and paragraph reflow for checked matches |
 | **0.61.0-dev.1 development candidate** | Separate Windows portable | Existing-text draft recovery, long-paste handling, and keyboard controls for Find and Save options |
 | **0.60.0-dev.1 development candidate** | Separate Windows portable | Raised and lowered text, centered heading line breaks, and direct font resources in existing-text editing |
 | **0.59.0-dev.1 development candidate** | Separate integration; qualification recorded outside the ZIP | Bookmark title type-ahead plus the existing combined editor/CLI/MCP/offline OCR; [build-time scope](docs/portable-059-status.md) |
