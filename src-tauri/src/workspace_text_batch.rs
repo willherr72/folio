@@ -67,9 +67,13 @@ impl WorkerRuntime {
             let mut edit=item.edit.clone();edit.page_index=index;shape.push(edit);
         }
         super::text_batch::validate_shape(&shape)?;
-        for item in edits{
-            let index=locations[item.page_id.as_str()];
-            prepared.push((index,&item.edit,self.text_batch_target(&pages[index].source_id,&item.edit)?));
+        {
+            let _reuse=crate::request_parse::Scope::enter();
+            for item in edits{
+                control.check()?;
+                let index=locations[item.page_id.as_str()];
+                prepared.push((index,&item.edit,self.text_batch_target(&pages[index].source_id,&item.edit)?));
+            }
         }
         prepared.sort_by(|(a,ae,_),(b,be,_)|a.cmp(b).then_with(||be.object_path.cmp(&ae.object_path)));
         let original_ids=self.documents.keys().cloned().collect::<HashSet<_>>();
@@ -78,6 +82,8 @@ impl WorkerRuntime {
             control.checkpoint(0,edits.len())?;
             for (stage,(index,edit,original)) in prepared.into_iter().enumerate(){
                 control.check()?;let page=&pages[index];
+                // Reuse the current source model for rebinding and publication.
+                let _reuse=crate::request_parse::Scope::enter();
                 let group=pages.iter().filter(|p|p.source_id==page.source_id).collect::<Vec<_>>();
                 let selected=group.iter().position(|p|p.id==page.id).ok_or_else(invalid)?;
                 let current=staged.get(&page.source_id);

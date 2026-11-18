@@ -150,6 +150,37 @@ fn workspace_replacement_reuses_the_source_parse_only_during_the_check(){
     assert!((1..=3).contains(&first)&&(1..=3).contains(&second),"whole-source parses by check: {first}, {second}");
 }
 #[test]
+fn workspace_replacement_preview_reuses_original_source_parses_across_edits(){
+    let mut rt=runtime();
+    let mut pdf=Document::load_mem(&fixture("Alpha",1.)).unwrap();
+    pdf.add_object(Stream::new(dictionary!{},vec![b' ';80*1024]));
+    let source=crate::pdf_output::save(&mut pdf).unwrap();
+    let length=source.len();
+    assert!(length>64*1024);
+    let info=rt.register_generated_document(source.clone(),"Padded.pdf").unwrap();
+    let pages=(0..8).map(|index|page(&info.id,&format!("p{index}"),1.)).collect::<Vec<_>>();
+    let before=rt.documents.len();
+    let plan=plan(&mut rt,&pages,&intent("Alpha","New")).unwrap();
+    assert_eq!(plan.native_edits.len(),pages.len());
+
+    for _ in 0..2 {
+        crate::request_parse::TEST_PARSE_COUNT.with(|counter|counter.set(Some((length,0))));
+        let result=rt.preview_workspace_replacement(&pages,&plan,&Default::default());
+        let parses=crate::request_parse::TEST_PARSE_COUNT.with(|counter|counter.replace(None).unwrap().1);
+        let result=result.unwrap();
+        let candidate=&result.sources[0];
+        assert_eq!(candidate.page_indices.len(),pages.len());
+        assert_eq!(candidate.page_indices.iter().copied().collect::<HashSet<_>>().len(),pages.len());
+        for index in &candidate.page_indices {
+            assert!(rt.list_transaction_text_runs(&candidate.document.id,*index,true).unwrap().runs[0].text.starts_with("New"));
+        }
+        assert_eq!(rt.document(&info.id).unwrap().bytes().unwrap().as_ref(),source.as_slice());
+        rt.discard_unpublished_source(&candidate.document.id);
+        assert_eq!(rt.documents.len(),before);
+        assert!((1..=6).contains(&parses),"original-length parses during one preview: {parses}");
+    }
+}
+#[test]
 fn workspace_replacement_overlay_unicode_literal_multiline_and_page_qualified_ids(){
     let mut rt=runtime();let info=source(&mut rt,1.);let mut pages=vec![page(&info.id,"one",1.),page(&info.id,"two",1.)];
     for p in &mut pages{p.overlays.push(added("Before CAFÉ\nAfter"));}
