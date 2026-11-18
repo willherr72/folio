@@ -33,7 +33,14 @@ export function SearchBar({ query, onQueryChange, index, total, searching, error
     if ((event.ctrlKey||event.metaKey)&&!event.altKey&&event.key.toLowerCase()==="f") {event.preventDefault();inputRef.current?.focus();inputRef.current?.select();}
     else if (onReplace&&(event.ctrlKey||event.metaKey)&&!event.altKey&&event.key.toLowerCase()==="h") {event.preventDefault();onReplace();}
     else if (event.key === "Escape") { event.preventDefault(); onClose(); }
-    else if ((event.key === "Enter"||event.key==="F3")&&!event.ctrlKey&&!event.metaKey&&!event.altKey) { event.preventDefault(); if (!navigationPending) { if (event.shiftKey) onPrevious(); else onNext(); } }
+    else if (!event.ctrlKey && !event.metaKey && !event.altKey &&
+      (event.key === "F3" || (event.key === "Enter" && event.target === inputRef.current))) {
+      event.preventDefault();
+      if (!navigationPending) {
+        if (event.shiftKey) onPrevious();
+        else onNext();
+      }
+    }
   }}>
     <div className="search-controls"><Search size={16} aria-hidden="true" />
       <input ref={inputRef} type="search" aria-label="Find in document" placeholder="Find in document" value={query} onChange={(event) => onQueryChange(event.target.value)} />

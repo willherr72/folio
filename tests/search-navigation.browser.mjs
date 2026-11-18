@@ -31,9 +31,19 @@ try {
       await page.getByRole("searchbox").press("Enter");
       await expect(page.getByText("1 of 4", { exact: true })).toBeVisible();
       await checkActive();
-      await page.getByRole("searchbox").press("Escape");
+      await page.getByRole("button", { name: "Previous match" }).press("Enter");
+      await expect(page.getByText("4 of 4", { exact: true })).toBeVisible();
+      await checkActive();
+      await page.getByRole("button", { name: "Next match" }).press("Enter");
+      await expect(page.getByText("1 of 4", { exact: true })).toBeVisible();
+      await checkActive();
+      await page.getByRole("button", { name: "Close search" }).press("Enter");
       await expect(page.getByRole("searchbox")).toHaveCount(0);
       await expect(page.locator(".search-highlight")).toHaveCount(0);
+      await page.keyboard.press("Control+f");
+      await expect(page.getByRole("searchbox")).toBeFocused();
+      await page.getByRole("searchbox").press("Escape");
+      await expect(page.getByRole("searchbox")).toHaveCount(0);
       console.log(`Search rectangle navigation and wrap passed: rotation=${rotation}, zoom=${zoom}%`);
     }
     expect(errors).toEqual([]);
