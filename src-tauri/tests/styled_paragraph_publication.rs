@@ -12,6 +12,80 @@ fn fixture(path:&Path,rotation:i32,extra:&str){
  pdf.objects.insert(pages,dictionary!{"Type"=>"Pages","Kids"=>vec![page.into()],"Count"=>1}.into());let root=pdf.add_object(dictionary!{"Type"=>"Catalog","Pages"=>pages});pdf.trailer.set("Root",root);pdf.save(path).unwrap();
 }
 fn run(text:&str,style_id:usize)->StyledParagraphRun{StyledParagraphRun{text:text.into(),style_id}}
+
+#[test]
+fn direct_standard_fonts_survive_styled_and_uniform_paragraph_edits() {
+    let engine = engine();
+    let temp = tempfile::tempdir().unwrap();
+    let path = temp.path().join("direct-fonts.pdf");
+    fixture(&path, 0, "");
+    let mut pdf = Document::load(&path).unwrap();
+    let page = pdf.get_pages()[&1];
+    let mut resources = pdf.get_dictionary(page).unwrap().get(b"Resources").unwrap().as_dict().unwrap().clone();
+    let mut fonts = resources.get(b"Font").unwrap().as_dict().unwrap().clone();
+    for name in [b"F1", b"F2"] {
+        let font = pdf.dereference(fonts.get(name).unwrap()).unwrap().1.clone();
+        fonts.set(name.to_vec(), font);
+    }
+    resources.set("Font", fonts.clone());
+    pdf.get_dictionary_mut(page).unwrap().set("Resources", resources);
+    pdf.save(&path).unwrap();
+    let original = std::fs::read(&path).unwrap();
+    let source = engine.open_document(&path).unwrap();
+
+    let uniform = engine.inspect_text_paragraph(&source.id, 0, &[0]).unwrap();
+    let rect = AnnotationRect { x: 40., y: 60., width: 40., height: 40. };
+    let uniform_edit = engine.preview_text_paragraph(&source.id, 0, &[0], &uniform.text, "New", &rect).unwrap();
+    let uniform_runs = engine.list_text_runs(&uniform_edit.id, 0).unwrap().runs;
+    assert!(uniform_runs.iter().any(|run| run.text.trim() == "New" && run.font_name == "Courier"));
+
+    let selected = engine.inspect_occurrence_styled_paragraph(&source.id, 0, &[0, 1]).unwrap();
+    assert_eq!(selected.text, "One Two");
+    let mapping = engine.map_paragraph_draft(&source.id, 0, &[0, 1], &selected.text, 1, "Two", true).unwrap();
+    assert_eq!((mapping.paragraph_start, mapping.paragraph_end), (4, 7));
+    let mut draft = request(0);
+    draft.runs = vec![run("New ", 0), run("words", 1)];
+    let edited = engine.preview_styled_paragraph_occurrence(&source.id, &[0], 0, &draft).unwrap();
+    let saved = temp.path().join("saved-direct-fonts.pdf");
+    export(&engine, &edited.document, &saved);
+    let published = Document::load(&saved).unwrap();
+    let page = published.get_pages()[&1];
+    let resources = published.get_page_resources(page).unwrap().0.unwrap();
+    let saved_fonts = published.dereference(resources.get(b"Font").unwrap()).unwrap().1.as_dict().unwrap();
+    for name in [b"F1", b"F2"] {
+        assert_eq!(saved_fonts.get(name).unwrap(), fonts.get(name).unwrap());
+    }
+    let reopened = engine.open_document(&saved).unwrap();
+    let runs = engine.list_occurrence_text_runs(&reopened.id, 0).unwrap().runs;
+    let bold = runs.iter().find(|run| run.text.trim() == "words").unwrap();
+    assert_eq!(bold.font_name, "Helvetica-Bold");
+    let restored = engine.suggest_occurrence_styled_paragraph(&reopened.id, 0, bold.object_index, &bold.text).unwrap();
+    assert_eq!(restored.runs, draft.runs);
+    assert_eq!(restored.bounds, draft.bounds);
+    assert!(runs.iter().any(|run| run.text == "Neighbor" && run.font_name == "Courier"));
+    assert_eq!(std::fs::read(&path).unwrap(), original);
+    for id in [&source.id, &uniform_edit.id, &edited.document.id, &reopened.id] {
+        engine.close_document(id).unwrap();
+    }
+
+    // Remap a byte the source doesn't use. A font name and matching source
+    // pixels alone must not authorize edits with this unproved encoding.
+    let source_page = pdf.get_pages()[&1];
+    let resources = pdf.get_dictionary_mut(source_page).unwrap().get_mut(b"Resources").unwrap().as_dict_mut().unwrap();
+    let fonts = resources.get_mut(b"Font").unwrap().as_dict_mut().unwrap();
+    let font = fonts.get_mut(b"F1").unwrap().as_dict_mut().unwrap();
+    font.set("Encoding", dictionary! {
+        "BaseEncoding"=>"WinAnsiEncoding",
+        "Differences"=>vec![Object::Integer(65),Object::Name(b"Z".to_vec())],
+    });
+    let custom = temp.path().join("custom-direct-encoding.pdf");
+    pdf.save(&custom).unwrap();
+    let opened = engine.open_document(&custom).unwrap();
+    assert!(engine.inspect_occurrence_styled_paragraph(&opened.id, 0, &[0,1]).is_err());
+    assert!(engine.inspect_text_paragraph(&opened.id, 0, &[0]).is_err());
+    engine.close_document(&opened.id).unwrap();
+}
+
 fn request(rotation:i32)->StyledParagraphLayoutRequest{
  let b=match rotation{0=>[40.,60.,180.,200.],90=>[300.,40.,200.,180.],180=>[260.,300.,180.,200.],270=>[60.,260.,200.,180.],_=>unreachable!()};
  StyledParagraphLayoutRequest{baseline_anchor: None,style_changes:vec![],object_indices:vec![0,1],expected_text:"One Two".into(),runs:vec![run("pre",0),run("fix ",1),run("word alpha beta gamma\n",0),run("bold",1)],bounds:AnnotationRect{x:b[0],y:b[1],width:b[2],height:b[3]},alignment:ParagraphAlignment::Justify,line_spacing:1.2}

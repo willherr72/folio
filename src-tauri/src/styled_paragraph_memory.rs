@@ -153,6 +153,7 @@ impl WorkerRuntime {
         // size. Each scratch page uses only its exact source font binding.
         template.remove(b"Resources");
         let pages=pdf.new_object_id();let mut ids=Vec::new();
+        let mut direct_fonts = HashMap::new();
         for s in definitions {
             let ops=vec![
                 Operation::new("q",vec![]),Operation::new("BT",vec![]),Operation::new("Tf",vec![Object::Name(s.resource.clone()),s.size.into()]),
@@ -162,7 +163,7 @@ impl WorkerRuntime {
             ];
             let data=Content{operations:ops}.encode().map_err(|_|invalid("The saved styles could not be measured."))?;
             let content=pdf.add_object(Stream::new(dictionary!{},data));let mut page=template.clone();
-            let font=fonts.get(&s.resource).map_err(|_|invalid("Missing bound style probe font."))?.clone();
+            let font = paragraph_probe_font(&mut pdf, &fonts, &mut direct_fonts, &s.resource)?;
             let mut bound=lopdf::Dictionary::new();bound.set(s.resource.clone(),font);page.set("Resources",dictionary!{"Font"=>bound});
             page.set("Parent",pages);page.set("Contents",content);ids.push(pdf.add_object(page));
         }
@@ -179,7 +180,12 @@ impl WorkerRuntime {
             if before.len()!=1||before[0].index!=0{return Err(invalid("The saved style resources cannot be mapped uniquely."));}
             let checked=prepare_page(pdf.clone(),id,before,&[0],page_geometry(&page)?,true)?;
             if checked.styles.len()!=1{return Err(invalid("Missing saved style resource."));}
-            let mut style=checked.styles[0].clone();style.run=checked.before[0].clone();style.object_indices.clear();style.baseline_offset=definitions[index].baseline_offset.unwrap_or(0.);styles.push(style);
+            let mut style=checked.styles[0].clone();style.run=checked.before[0].clone();style.object_indices.clear();style.baseline_offset=definitions[index].baseline_offset.unwrap_or(0.);
+            if direct_fonts.contains_key(&style.resource_name) {
+                style.resource_id = ParagraphFontIdentity::Direct(style.resource_name.clone());
+                style.resource_id.verify_source(&style.run)?;
+            }
+            styles.push(style);
         }
         Ok((document,styles))
     }
@@ -440,16 +446,17 @@ fn legacy_paragraph_versions_reject_presence_of_new_vertical_policy() {
     #[test]
     fn direct_and_indirect_font_resources_are_not_amplified_by_palette_size() {
         let runtime=WorkerRuntime::new(&PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("resources/pdfium/pdfium.dll"),Arc::new(FontRegistry::new())).unwrap();
-        for indirect in [false,true] {
+        for (indirect, direct_font) in [(false,false), (true,false), (false,true)] {
             let mut pdf=Document::with_version("1.7");let pages=pdf.new_object_id();let font=pdf.add_object(dictionary!{"Type"=>"Font","Subtype"=>"Type1","BaseFont"=>"Helvetica"});
             let mut fonts=lopdf::Dictionary::new();for i in 0..5000{fonts.set(format!("F{i}"),font);}
+            if direct_font { fonts.set("F0", pdf.get_object(font).unwrap().clone()); }
             let resources=dictionary!{"Font"=>fonts};let resources=if indirect{Object::Reference(pdf.add_object(resources))}else{Object::Dictionary(resources)};
             let page=pdf.add_object(dictionary!{"Type"=>"Page","Parent"=>pages,"MediaBox"=>vec![0.into(),0.into(),300.into(),400.into()],"Resources"=>resources});
             pdf.objects.insert(pages,dictionary!{"Type"=>"Pages","Kids"=>vec![Object::Reference(page)],"Count"=>1}.into());let catalog=pdf.add_object(dictionary!{"Type"=>"Catalog","Pages"=>pages});pdf.trailer.set("Root",catalog);
             let mut before=Vec::new();pdf.clone().save_to(&mut before).unwrap();FontProofs::read(&before).unwrap();
             let definitions=(0..64).map(|i|Style{resource:b"F0".to_vec(),sample:b"A".to_vec(),size:36.,color:[i,30,60,255],background_id:None,baseline_offset:None}).collect::<Vec<_>>();
             let(probes,bindings)=runtime.styled_font_probes(&pdf,page,&definitions).unwrap();assert_eq!(probes.pages().len(),64);assert_eq!(bindings.len(),64);
-            for(index,binding)in bindings.iter().enumerate(){assert_eq!(binding.resource_name,b"F0");assert_eq!(binding.run.text,"A");assert_eq!(binding.run.color,[index as u8,30,60,255]);assert!(binding.object_indices.is_empty());}
+            for(index,binding)in bindings.iter().enumerate(){assert_eq!(binding.resource_name,b"F0");assert_eq!(binding.run.text,"A");assert_eq!(binding.run.color,[index as u8,30,60,255]);assert!(binding.object_indices.is_empty());assert_eq!(matches!(&binding.resource_id, ParagraphFontIdentity::Direct(name) if name == b"F0"),direct_font);}
             let mut after=Vec::new();pdf.clone().save_to(&mut after).unwrap();assert!(before==after,"Probe construction changed the source document");
         }
     }

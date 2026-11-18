@@ -58,7 +58,7 @@ pub(super) fn restore_rgb(
     Ok(())
 }
 
-fn resource(p: &Prepared, name: &[u8]) -> EngineResult<lopdf::ObjectId> {
+fn resource(p: &Prepared, name: &[u8]) -> EngineResult<ParagraphFontIdentity> {
     let fonts = p
         .pdf
         .dereference(
@@ -68,14 +68,7 @@ fn resource(p: &Prepared, name: &[u8]) -> EngineResult<lopdf::ObjectId> {
         )
         .and_then(|(_, v)| v.as_dict())
         .map_err(|_| invalid("Malformed paragraph fonts."))?;
-    let value = fonts
-        .get(name)
-        .map_err(|_| invalid("Missing original paragraph font."))?;
-    p.pdf
-        .dereference(value)
-        .map_err(|_| invalid("Malformed original paragraph font."))?
-        .0
-        .ok_or_else(|| invalid("Direct paragraph fonts cannot bind source glyphs."))
+    paragraph_font_binding(&p.pdf, fonts, name).map(|(_, identity)| identity)
 }
 
 pub(super) fn canonical_runs(
@@ -122,7 +115,7 @@ fn sources(
         program: &'a Option<String>,
         bytes: Vec<u8>,
     }
-    let mut streams = HashMap::<lopdf::ObjectId, Stream<'_>>::new();
+    let mut streams = HashMap::<&ParagraphFontIdentity, Stream<'_>>::new();
     let ids = styles
         .iter()
         .map(|s| resource(p, &s.resource_name))
@@ -135,7 +128,7 @@ fn sources(
                 .as_ref()
                 .filter(|p| p.bind(&[]).is_ok_and(|b| b.is_some()))
             {
-                streams.entry(*id).or_insert(Stream {
+                streams.entry(id).or_insert(Stream {
                     proof,
                     program: &style.source.program,
                     bytes: vec![],
@@ -184,12 +177,12 @@ fn sources(
         .collect::<EngineResult<HashMap<_, _>>>()?;
     Ok(styles
         .iter()
-        .zip(ids)
+        .zip(&ids)
         .map(|(s, id)| {
             if s.substitute.is_some() {
                 None
             } else {
-                books.get(&id).cloned()
+                books.get(id).cloned()
             }
         })
         .collect())

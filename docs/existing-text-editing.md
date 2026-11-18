@@ -20,6 +20,8 @@ Development source also recognizes bounded accent clusters when the original PDF
 The standard-font extension covers eligible individual runs, groups, paragraphs
 and reusable-form text, including saved re-editing. Overridden widths, descriptors,
 custom mappings, ambiguous byte aliases and unavailable characters remain refused.
+Paragraph editing can reuse a verified standard font stored directly in the page's
+font resources. Folio keeps that dictionary with the saved PDF.
 The accepted 0.23 portable package predates this extension; its standard-font path
 still uses printable ASCII. The separate development candidate and its evidence
 are tracked in the [quality record](product-quality-loop.md).

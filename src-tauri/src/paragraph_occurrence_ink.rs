@@ -13,6 +13,7 @@ impl WorkerRuntime {
             .and_then(|(_,r)|r.as_dict()).and_then(|r|r.get(b"Font")).and_then(|f|pdf.dereference(f)).and_then(|(_,f)|f.as_dict())
             .map_err(|_|invalid("Invalid occurrence metric fonts."))?.clone();
         let pages=pdf.new_object_id();let mut kids=vec![];let mut probes=vec![];let mut content_bytes=0usize;
+        let mut direct_fonts = HashMap::new();
         for (id,style) in bound.iter().enumerate().filter(|(_,s)|include_unmarked||s.background_id.is_some()) {
             let mut seen=HashSet::new();let selected=atoms.iter().enumerate().filter(|(_,a)|a.style_id==id&&!a.text.chars().all(char::is_whitespace))
                 .filter(|(_,a)|seen.insert(a.encoded.clone())).map(|(i,_)|i).collect::<Vec<_>>();
@@ -24,7 +25,10 @@ impl WorkerRuntime {
             let data=Content{operations:ops}.encode().map_err(|_|invalid("Occurrence metrics could not be encoded."))?;
             content_bytes=content_bytes.checked_add(data.len()).filter(|n|*n<=LIMIT).ok_or_else(||invalid("Occurrence metrics exceed the content budget."))?;
             let content=pdf.add_object(Stream::new(dictionary!{},data));let mut page=template.clone();page.set("Parent",pages);page.set("Contents",content);
-            page.set("Resources",dictionary!{"Font"=>{let mut d=lopdf::Dictionary::new();d.set(style.resource_name.clone(),fonts.get(&style.resource_name).map_err(|_|invalid("Missing occurrence font."))?.clone());d}});
+            let font = paragraph_probe_font(&mut pdf, &fonts, &mut direct_fonts, &style.resource_name)?;
+            let mut bound_fonts = lopdf::Dictionary::new();
+            bound_fonts.set(style.resource_name.clone(), font);
+            page.set("Resources", dictionary!{"Font"=>bound_fonts});
             kids.push(Object::Reference(pdf.add_object(page)));probes.push((id,selected));
         }
         if probes.is_empty(){return Ok(());}

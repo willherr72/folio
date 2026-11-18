@@ -101,7 +101,53 @@ fn whitespace_run(run: &RunSnapshot) -> bool {
 }
 
 #[derive(Clone)]
-struct BoundStyle { resource_id:lopdf::ObjectId, resource_name:Vec<u8>, run:RunSnapshot, object_indices:Vec<usize>, background_id:Option<usize>, original_rgb:Option<[f32;3]>, baseline_offset:f32 }
+struct BoundStyle { resource_id:ParagraphFontIdentity, resource_name:Vec<u8>, run:RunSnapshot, object_indices:Vec<usize>, background_id:Option<usize>, original_rgb:Option<[f32;3]>, baseline_offset:f32 }
+
+#[derive(Clone, PartialEq, Eq, Hash)]
+enum ParagraphFontIdentity {
+    Indirect(lopdf::ObjectId),
+    Direct(Vec<u8>),
+}
+
+impl ParagraphFontIdentity {
+    fn verify_source(&self, run: &RunSnapshot) -> EngineResult<()> {
+        if matches!(self, Self::Direct(_)) && (run.embedded || run.standard.is_none()) {
+            return Err(invalid("Direct paragraph fonts require a verified standard font and encoding."));
+        }
+        Ok(())
+    }
+}
+
+fn paragraph_font_binding<'a>(
+    pdf: &'a Document,
+    fonts: &'a lopdf::Dictionary,
+    name: &[u8],
+) -> EngineResult<(&'a lopdf::Dictionary, ParagraphFontIdentity)> {
+    let value = fonts.get(name).map_err(|_| invalid("Missing paragraph font resource."))?;
+    let (id, value) = pdf.dereference(value).map_err(|_| invalid("Malformed paragraph font resource."))?;
+    let font = value.as_dict().map_err(|_| invalid("Malformed paragraph font resource."))?;
+    // Direct dictionaries belong to their resource key on this page. Equal
+    // dictionaries under separate keys do not share an indirect identity.
+    let identity = id.map_or_else(|| ParagraphFontIdentity::Direct(name.to_vec()), ParagraphFontIdentity::Indirect);
+    Ok((font, identity))
+}
+
+fn paragraph_probe_font(
+    pdf: &mut Document,
+    fonts: &lopdf::Dictionary,
+    direct_fonts: &mut HashMap<Vec<u8>, lopdf::ObjectId>,
+    name: &[u8],
+) -> EngineResult<Object> {
+    let value = fonts.get(name).map_err(|_| invalid("Missing paragraph probe font."))?;
+    if matches!(value, Object::Dictionary(_)) {
+        // Share the dictionary across scratch pages that measure the same
+        // resource at different sizes or colors. Publication uses the source.
+        let id = *direct_fonts.entry(name.to_vec()).or_insert_with(|| pdf.add_object(value.clone()));
+        Ok(Object::Reference(id))
+    } else {
+        Ok(value.clone())
+    }
+}
 #[derive(Clone)]
 struct Prepared {
     occurrence_metrics:bool,
@@ -462,21 +508,12 @@ fn prepare_page(
                 if *raw_size <= 0.0 || (*raw_size - run.font_size).abs() > EPSILON {
                     return Err(invalid("The paragraph font size could not be verified."));
                 }
-                let font_object = fonts
-                    .get(name)
-                    .map_err(|_| invalid("Missing font resource."))?;
-                let (font_id, font) = pdf
-                    .dereference(font_object)
-                    .map_err(|_| invalid("Malformed font resource."))?;
-                let font = font
-                    .as_dict()
-                    .map_err(|_| invalid("Malformed font resource."))?;
-                let identity = font_id
-                    .ok_or_else(|| invalid("Direct paragraph font resources are not supported."))?;
-                if !mixed && resource.as_ref().is_some_and(|(id, _)| *id != identity) {
+                let (font, identity) = paragraph_font_binding(&pdf, fonts, name)?;
+                identity.verify_source(run)?;
+                if !mixed && resource.as_ref().is_some_and(|(id, _)| id != &identity) {
                     return Err(invalid("Select text with the same font, size, and color. Mixed-format paragraphs are unchanged."));
                 }
-                resource = Some((identity, name.clone()));
+                resource = Some((identity.clone(), name.clone()));
                 if !embedded_font::matches_name(&pdf, font, &run.font, run.embedded) {
                     return Err(invalid(
                         "The paragraph font resource could not be verified.",
