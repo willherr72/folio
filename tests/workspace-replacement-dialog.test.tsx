@@ -55,3 +55,31 @@ it('reports planning progress and ignores progress from an invalidated check',as
  expect(screen.queryByRole('progressbar',{name:'Pages checked'})).not.toBeInTheDocument();
  expect(screen.getByRole('button',{name:'Check matches'})).toBeEnabled();
 });
+it('stops a pending check and keeps the draft and selection for a retry',async()=>{
+ const {planWorkspaceReplacement,pageId}=await setup(3);
+ fireEvent.click(screen.getByRole('checkbox',{name:/Page 1, match 1/}));
+ const original=planWorkspaceReplacement.getMockImplementation()!;
+ let finish!:()=>void;
+ planWorkspaceReplacement.mockImplementationOnce(async(...args:Parameters<typeof original>)=>{
+  args[2]?.({completed:0,total:1});
+  await new Promise<void>(resolve=>{finish=resolve;});
+  return original(...args);
+ });
+ const check=screen.getByRole('button',{name:'Check matches'});
+ fireEvent.click(check);
+ await waitFor(()=>expect(finish).toBeDefined());
+ fireEvent.click(screen.getByRole('button',{name:'Stop checking'}));
+ expect(screen.getByRole('dialog',{name:'Replace text'})).toBeVisible();
+ expect(screen.getByLabelText('Find text')).toHaveValue('Alpha');
+ expect(screen.getByLabelText('Find text')).toHaveFocus();
+ expect(screen.getByLabelText('Replace with')).toHaveValue('New');
+ expect(check).toBeDisabled();
+ await act(async()=>finish());
+ expect(screen.getByRole('button',{name:'Preview replacements'})).toBeDisabled();
+ expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+ expect(check).toBeEnabled();
+ fireEvent.click(check);
+ await waitFor(()=>expect(screen.getByRole('button',{name:'Preview replacements'})).toBeEnabled());
+ expect(screen.getByRole('checkbox',{name:/Page 1, match 1/})).not.toBeChecked();
+ expect(planWorkspaceReplacement).toHaveBeenLastCalledWith('session',expect.objectContaining({selected:[{pageId,matchIndex:1},{pageId,matchIndex:2}]}),expect.any(Function));
+});

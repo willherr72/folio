@@ -183,14 +183,16 @@ impl WorkerRuntime {
     }
     pub(super) fn plan_workspace_replacement(&mut self,pages:&[PagePlan],intent:&WorkspaceReplacementIntent,control:&crate::ReplacementPlanningControl)->EngineResult<WorkspaceReplacementPlan>{
         let _reuse=crate::request_parse::Scope::enter();
-        let scope=validate_intent(pages,intent)?;control.check()?;let binding=self.workspace_binding(pages,control)?;let raw=self.raw_workspace(pages,control)?;
-        // Bind previews to the whole document but discover matches only in scope.
+        let scope=validate_intent(pages,intent)?;
         let scoped_count=scope.as_ref().map_or(pages.len(),HashSet::len);
+        control.checkpoint(0,scoped_count)?;
+        let binding=self.workspace_binding(pages,control)?;let raw=self.raw_workspace(pages,control)?;
+        // Bind previews to the whole document but discover matches only in scope.
         let scoped_pages=pages.iter().zip(&raw).filter(|(page,_)|scope.as_ref().is_none_or(|ids|ids.contains(page.id.as_str())));
         let selected=intent.selected.as_ref().map(|s|s.iter().map(|s|(s.page_id.as_str(),s.match_index)).collect::<HashSet<_>>());
         let chosen=|id:&str,index:usize|selected.as_ref().is_none_or(|s|s.contains(&(id,index)));
         let mut result=WorkspaceReplacementPlan{plan_id:Uuid::new_v4().to_string(),query:intent.query.clone(),replacement:intent.replacement.clone(),options:intent.options,pages:vec![],selected_count:0,blocked_count:0,affected_page_ids:vec![],batch_blocker:None,can_apply:false,binding,native_edits:vec![],overlay_edits:vec![]};
-        let mut total=0;let mut bytes=0usize;let mut include_paragraph_spans=true;let mut include_snippets=true;control.checkpoint(0,scoped_count)?;
+        let mut total=0;let mut bytes=0usize;let mut include_paragraph_spans=true;let mut include_snippets=true;
         for (index,(page,raw_page))in scoped_pages.enumerate(){
             control.check()?;let editable=self.editing_document(&page.source_id).is_ok();let unit=self.source_page_unit(&page.source_id,page.page_index)?;
             let page_rect=AnnotationRect{x:0.,y:0.,width:page.width,height:page.height};

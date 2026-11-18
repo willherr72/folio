@@ -47,6 +47,13 @@ export function WorkspaceReplacementDialog(props:Props){
  },[props.request]);
  useEffect(()=>{if(!props.isCurrent()){flow.current?.dispose();props.onCancel();}},[props.isCurrent,props.onCancel]);
  const cancel=()=>{version.current++;flow.current?.dispose();props.onCancel();};
+ const stopCheck=()=>{
+  version.current++;
+  flow.current?.invalidate();
+  setProgress(null);
+  setBusy('Stopping check…');
+  input.current?.focus();
+ };
  const edit=(change:Partial<WorkspaceReplacementIntent>,resetSelection=true)=>{
   version.current++;flow.current?.invalidate();setPlan(null);setPreview(null);setError(null);setProgress(null);
   setMatchPage(0);setSelectionChanged(false);setPreviewFailed(false);
@@ -147,6 +154,7 @@ export function WorkspaceReplacementDialog(props:Props){
    </select></label>}
    {pageRange!==undefined&&<label>Page range<input value={pageRange} placeholder={PAGE_RANGE_EXAMPLE} aria-invalid={!!range.error} onChange={event=>{setPageRange(event.target.value);edit({});}}/></label>}
    <button onClick={()=>void check()} disabled={!ready||!!busy||!validQuery||!!range.error}>Check matches</button>
+   {busy&&progress&&<button type="button" onClick={stopCheck}>Stop checking</button>}
   </div>
   {busy&&<p role="status">{progress?`Checked ${progress.completed} of ${progress.total} pages`:busy}</p>}
   {busy&&progress&&<progress aria-label="Pages checked" max={progress.total} value={progress.completed}/>}
