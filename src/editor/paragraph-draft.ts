@@ -1,7 +1,7 @@
 /** Source-bound transfer into an uncommitted paragraph editor. */
 import type {FontInfo} from "./custom-fonts";
 import {fitTransferredParagraphDraft,ownParagraphFitContext,type ParagraphDraftFitContext,type ParagraphDraftFitFeedback} from "./paragraph-draft-fit";
-import type {EditableTextRun,StyledParagraphSelection} from "./types";
+import type {EditableTextRun,StyledParagraphSelection,TextGroupPreview} from "./types";
 import type {FolioAdapter} from "./adapter";
 import {paragraphEditorKind} from "./paragraph-transaction";
 import {createStyledEditor,editStyledEditor,type StyledEditorRange,type StyledEditorState} from "./styled-paragraph-editor";
@@ -16,6 +16,7 @@ export interface ParagraphDraftMapping {
  sourceStart:number;sourceEnd:number;paragraphStart:number;paragraphEnd:number;
 }
 export interface PreparedParagraphDraft {readonly kind:"styled";readonly editor:StyledEditorState;readonly font:FontInfo|null;readonly fitFeedback?:ParagraphDraftFitFeedback}
+export interface GroupedParagraphSource {readonly group:TextGroupPreview;readonly runs:readonly EditableTextRun[]}
 type MappingOwner=Pick<ParagraphDraftMapping,"sourceId"|"pageIndex"|"objectIndices"|"anchorIndex"|"paragraphText"|"sourceText">;
 function fail():never{throw new Error("The paragraph draft could not be matched to the selected source text. Your replacement is still available.");}
 const utf8=new TextEncoder(),segmenter=new Intl.Segmenter(undefined,{granularity:"grapheme"});
@@ -98,9 +99,35 @@ export function transferStyledDraft(selection:StyledParagraphSelection,mapping:P
  editor=editStyledEditor(editor,{type:"select",start:caret??snapStyledCaret(editor.present.draft,map.paragraphStart+targetOffset(input.start),"backward"),end:caret??snapStyledCaret(editor.present.draft,map.paragraphStart+targetOffset(input.end)),direction:input.direction});
  return Object.freeze({...editor,past:Object.freeze(changes.length||draft.font?[initial.present]:[]),future:Object.freeze([]),historyGroup:null});
 }
-export async function prepareParagraphDraft(adapter:FolioAdapter,sourceId:string,pageIndex:number,anchor:EditableTextRun,draft:ExistingTextDraft,fitContext?:ParagraphDraftFitContext):Promise<PreparedParagraphDraft>{
+async function mapGroupedParagraphDraft(adapter:FolioAdapter,owner:MappingOwner,grouped:GroupedParagraphSource,isCurrent?:()=>boolean):Promise<ParagraphDraftMapping>{
+ const {group,runs}=grouped,indices=group.objectIndices;
+ if(!adapter.mapParagraphDraft||!bounded(group.text)||indices.length<2||indices.length>8||!indices.includes(owner.anchorIndex)
+  ||indices.some((id,index)=>!owner.objectIndices.includes(id)||(index>0&&id!==indices[index-1]+1)))fail();
+ const pieces=indices.map(id=>{
+  const matches=runs.filter(run=>run.objectIndex===id);
+  if(matches.length!==1||matches[0].objectPath)fail();
+  const text=matches[0].sourceText??matches[0].text;
+  if(!bounded(text)||!text.trim())fail();
+  return {id,text};
+ });
+ if(pieces.map(piece=>piece.text).join("")!==group.text||group.text!==owner.sourceText)fail();
+ let offset=0,sourceStart=0,sourceEnd=0,paragraphOffset:number|undefined;
+ for(const {id,text} of pieces){
+  if(isCurrent?.()===false)fail();
+  const value=await adapter.mapParagraphDraft!(owner.sourceId,owner.pageIndex,[...owner.objectIndices],owner.paragraphText,id,text,"styled");
+  const map=validateParagraphMapping(value,{...owner,anchorIndex:id,sourceText:text});
+  const origin=map.paragraphStart-offset-map.sourceStart;
+  if(paragraphOffset===undefined){paragraphOffset=origin;sourceStart=map.sourceStart;}
+  else if(origin!==paragraphOffset)fail();
+  sourceEnd=offset+map.sourceEnd;
+  offset+=text.length;
+ }
+ if(paragraphOffset===undefined)fail();
+ return {...owner,sourceStart,sourceEnd,paragraphStart:paragraphOffset+sourceStart,paragraphEnd:paragraphOffset+sourceEnd};
+}
+export async function prepareParagraphDraft(adapter:FolioAdapter,sourceId:string,pageIndex:number,anchor:EditableTextRun,draft:ExistingTextDraft,fitContext?:ParagraphDraftFitContext,grouped?:GroupedParagraphSource):Promise<PreparedParagraphDraft>{
  const ownedFitContext=fitContext?ownParagraphFitContext(fitContext):undefined;
- if(draft.originalText!==(anchor.sourceText??anchor.text))fail();
+ if(draft.originalText!==(grouped?.group.text??anchor.sourceText??anchor.text))fail();
  const kind=paragraphEditorKind(adapter);
  if(kind!=="styled")throw new Error("Keeping a replacement requires the styled paragraph editor. Your replacement is still available.");
  const suggest=adapter.suggestOccurrenceStyledParagraph??adapter.suggestStyledParagraph;
@@ -111,15 +138,17 @@ export async function prepareParagraphDraft(adapter:FolioAdapter,sourceId:string
  const selection=JSON.parse(JSON.stringify(result)) as StyledParagraphSelection;
  createStyledEditor(selection);
  if(!selection.objectIndices.includes(anchor.objectIndex))fail();
+ const owner={sourceId,pageIndex,objectIndices:selection.objectIndices,anchorIndex:anchor.objectIndex,paragraphText:selection.text,sourceText:draft.originalText};
  let map:ParagraphDraftMapping;
- if(adapter.mapParagraphDraft){map=await adapter.mapParagraphDraft(sourceId,pageIndex,[...selection.objectIndices],selection.text,anchor.objectIndex,draft.originalText,kind);}
+ if(grouped)map=await mapGroupedParagraphDraft(adapter,owner,grouped,ownedFitContext?.isCurrent);
+ else if(adapter.mapParagraphDraft){map=await adapter.mapParagraphDraft(sourceId,pageIndex,[...selection.objectIndices],selection.text,anchor.objectIndex,draft.originalText,kind);}
  else {
   if(selection.objectIndices.length!==1)fail();
   const start=draft.originalText.length-draft.originalText.trimStart().length,end=draft.originalText.trimEnd().length;
   if(draft.originalText.slice(start,end)!==selection.text)fail();
   map={sourceId,pageIndex,objectIndices:[...selection.objectIndices],anchorIndex:anchor.objectIndex,paragraphText:selection.text,sourceText:draft.originalText,sourceStart:start,sourceEnd:end,paragraphStart:0,paragraphEnd:selection.text.length};
  }
- map=validateParagraphMapping(map,{sourceId,pageIndex,objectIndices:selection.objectIndices,anchorIndex:anchor.objectIndex,paragraphText:selection.text,sourceText:draft.originalText});
+ map=validateParagraphMapping(map,owner);
  const editor=transferStyledDraft(selection,map,draft);
  const fitted=ownedFitContext?await fitTransferredParagraphDraft(adapter,sourceId,pageIndex,editor,ownedFitContext):{editor};
  return Object.freeze({kind,...fitted,font:draft.font});

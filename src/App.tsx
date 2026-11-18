@@ -11,7 +11,7 @@ import {ImageReplacementDialog} from "./components/ImageReplacementDialog";
 import type {ExistingImage} from "./editor/types";
 import {paragraphEditorKind,supportsOccurrenceParagraph,type ParagraphOccurrence} from "./editor/paragraph-transaction";
 import {prepareFormParagraph,supportsFormParagraph} from "./editor/form-paragraph";
-import {prepareParagraphDraft,type ExistingTextDraft,type PreparedParagraphDraft} from "./editor/paragraph-draft";
+import {prepareParagraphDraft,type ExistingTextDraft,type GroupedParagraphSource,type PreparedParagraphDraft} from "./editor/paragraph-draft";
 import {NativeCommentDialog} from "./components/NativeCommentDialog";
 import {useNativeComments,commitNativeCommentReplacement} from "./editor/native-comments";
 import type {NativeComment,NativeCommentChanges} from "./editor/types";
@@ -283,7 +283,7 @@ export function App({ initialDemo = new URLSearchParams(location.search).get("de
     if(priorImageSession.current&&!imageReplacement)imageToolButton.current?.focus({preventScroll:true});
     priorImageSession.current=!!imageReplacement;
   },[imageReplacement]);
-  const modalOpen = !!replacementRequest || !!documentProperties || !!textRemoval || !!formFrame || !!formRemoval || !!formChoices || !!formProperties || !!formTextAppearance || !!formPosition || !!formAuthor || !!securityCopy || !!pdfSave || !!organizer || !!pdfSplit || !!textExport || !!pageReplacement || !!imageExport || !!cropRequest || !!nativeComment || !!passwords.prompt || !!ocr || (!!formFill&&formOverview) || !!fontPicker || (!!textEdit&&!textParagraph) || paragraphModal || !!textGroup || signatureOpen || settingsOpen || printOpen || !!extraction || !!blankRequest || !!imageRequest || !!bookmarkDialog || pageJump || !!confirmation || !recovery.ready;
+  const modalOpen = !!replacementRequest || !!documentProperties || !!textRemoval || !!formFrame || !!formRemoval || !!formChoices || !!formProperties || !!formTextAppearance || !!formPosition || !!formAuthor || !!securityCopy || !!pdfSave || !!organizer || !!pdfSplit || !!textExport || !!pageReplacement || !!imageExport || !!cropRequest || !!nativeComment || !!passwords.prompt || !!ocr || (!!formFill&&formOverview) || !!fontPicker || (!!(textEdit||textGroup)&&!textParagraph) || paragraphModal || signatureOpen || settingsOpen || printOpen || !!extraction || !!blankRequest || !!imageRequest || !!bookmarkDialog || pageJump || !!confirmation || !recovery.ready;
   const imagePlacement=useImagePlacement({workspace,setWorkspace,disabled:modalOpen||!!busy,onPlaced:()=>{setTool("select");setNotice("Image placed. Save a copy when finished.");}});
   const nativeReview=useNativeComments(adapter,current?.pages??[]);
   const readingBlocked = modalOpen || !!busy || imagePlacement.importing;
@@ -915,7 +915,7 @@ export function App({ initialDemo = new URLSearchParams(location.search).get("de
       operation.current=false;if(mounted.current)setBusy(null);
     }
   };
-  const beginParagraphRequest = async (request:NonNullable<typeof textEdit>,fromTextDialog=false,draft?:ExistingTextDraft) => {
+  const beginParagraphRequest = async (request:NonNullable<typeof textEdit>,fromTextDialog=false,draft?:ExistingTextDraft,grouped?:GroupedParagraphSource) => {
     if(operation.current||!pageAllows(request.page,"editContent"))return;
     const setup={};
     const sourceIsCurrent=()=>{
@@ -924,10 +924,11 @@ export function App({ initialDemo = new URLSearchParams(location.search).get("de
     };
     if(!sourceIsCurrent())return;
     const ownsRequest=()=>paragraphSetup.current===setup&&sourceIsCurrent();
-    const reportFailure=(message:string)=>{if(fromTextDialog)setTextEditError(message);else setFailure(message);};
+    const reportFailure=(message:string)=>{if(grouped)setTextGroupError(message);else if(fromTextDialog)setTextEditError(message);else setFailure(message);};
     if(!(request.run.objectPath?supportsFormParagraph(request.adapter):paragraphEditorKind(request.adapter)!==null)){reportFailure("Paragraph editing is unavailable for this text. Use Edit text to inspect it.");return;}
     if(request.page.overlays.length&&!request.adapter.renderPagePlan){reportFailure("Annotated paragraph previews are unavailable in this adapter.");return;}
     setFailure(null);setTextEditError(null);
+    if(grouped)setTextGroupError(null);
     const changed=!!draft&&(draft.replacement!==draft.originalText||!!draft.font);
     if(!request.run.objectPath&&!changed){setTextParagraph(request);return;}
     if(paragraphSetupAtCapacity){reportFailure("Earlier paragraph checks are still finishing. Try again in a moment.");return;}
@@ -938,7 +939,7 @@ export function App({ initialDemo = new URLSearchParams(location.search).get("de
     try{
       const prepared=request.run.objectPath?await prepareFormParagraph(request.adapter,request.page.sourceId,request.page.pageIndex,request.run):{adapter:request.adapter,anchor:request.run};
       if(!ownsRequest())return;
-      const initialDraft=changed?await prepareParagraphDraft(prepared.adapter,request.page.sourceId,request.page.pageIndex,prepared.anchor,draft!,{width:request.page.width,height:request.page.height,crop:request.page.crop,isCurrent:ownsRequest}):undefined;
+      const initialDraft=changed?await prepareParagraphDraft(prepared.adapter,request.page.sourceId,request.page.pageIndex,prepared.anchor,draft!,{width:request.page.width,height:request.page.height,crop:request.page.crop,isCurrent:ownsRequest},grouped):undefined;
       if(!ownsRequest())return;
       paragraphDraftLease.current=lease;lease=null;
       setTextParagraph({...request,run:prepared.anchor,adapter:prepared.adapter,initialDraft});
@@ -971,7 +972,7 @@ export function App({ initialDemo = new URLSearchParams(location.search).get("de
     if(replacement&&replacement.document!==result)throw new Error("Paragraph preview changed before Apply.");
     const next=replacement?commitPageReplacement(session,request.document,request.page,replacement):commitTextReplacement(session,request.page,result);
     setWorkspace(value=>updateSession(value,request.tabId,()=>next));
-    setTextParagraph(null); setTextEdit(null); setTool("edit"); setNotice("PDF paragraph updated");
+    setTextParagraph(null); setTextEdit(null); groupGeneration.current++;setTextGroup(null);setTextGroupError(null);setTool("edit"); setNotice("PDF paragraph updated");
     return true;
   };
   const beginTextGroup = async (draft:ExistingTextDraft) => {
@@ -1285,6 +1286,8 @@ export function App({ initialDemo = new URLSearchParams(location.search).get("de
     {textEdit && <ExistingTextDialog onPreview={previewTextEdit} onCancelParagraphSetup={busy&&paragraphSetup.current?cancelParagraphSetup:undefined} paragraphSetupAtCapacity={paragraphSetupAtCapacity} suspended={!!textGroup||!!textParagraph} run={textEdit.run} busy={!!busy} error={textEditError} onApply={applyTextEdit} onDraftChange={()=>setTextEditError(null)} onEditParagraph={(textEdit.run.objectPath?supportsFormParagraph(textEdit.adapter):paragraphEditorKind(textEdit.adapter)!==null) ? draft=>void beginTextParagraph(draft) : undefined} onEditTogether={!textEdit.run.objectPath && supportsTextGroup(textEdit.adapter) ? draft=>void beginTextGroup(draft) : undefined} onCancel={()=>{if(!operation.current){setTextEdit(null);setTextEditError(null);}}}/> }
     {textGroup && <TextGroupDialog initialDraft={textGroup.draft} anchor={textGroup.run} runs={textGroup.runs} loading={textGroup.loading} busy={!!busy} error={textGroupError}
       onInspect={indices=>(supportsOccurrenceGroup(textGroup.adapter)?textGroup.adapter.inspectOccurrenceTextGroup!:textGroup.adapter.inspectTextGroup!)(textGroup.page.sourceId,textGroup.page.pageIndex,indices)} onApply={applyTextGroup} onPreview={previewTextGroup} onDraftChange={()=>setTextGroupError(null)}
+      suspended={!!textParagraph} paragraphSetupAtCapacity={paragraphSetupAtCapacity} onCancelParagraphSetup={busy&&paragraphSetup.current?cancelParagraphSetup:undefined}
+      onEditParagraph={paragraphEditorKind(textGroup.adapter)==="styled"&&textGroup.adapter.mapParagraphDraft ? (group,draft)=>void beginParagraphRequest(textGroup,true,draft,{group,runs:textGroup.runs}) : undefined}
       onBack={()=>{if(!operation.current){groupGeneration.current++;setTextGroup(null);setTextGroupError(null);}}}
       onCancel={()=>{if(!operation.current){groupGeneration.current++;setTextGroup(null);setTextGroupError(null);setTextEdit(null);setTextEditError(null);}}}/>}
     {(recovery.pending||recovery.error)&&<RecoveryDialog count={recovery.pending?.tabs.length??0} error={recovery.error} busy={recovery.working} onRestore={()=>void recovery.restore()} onDiscard={()=>void recovery.discard()} onSkip={recovery.skip}/>}

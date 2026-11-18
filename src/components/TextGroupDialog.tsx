@@ -16,13 +16,17 @@ interface TextGroupDialogProps {
   onInspect(indices: number[]): Promise<TextGroupPreview>;
   onApply(preview: TextGroupPreview, replacement: string): void | Promise<void>;
   onPreview?(group:TextGroupPreview,replacement:string):Promise<ExistingTextDialogPreview>;
+  onEditParagraph?(group:TextGroupPreview,draft:ExistingTextDraft):void;
+  onCancelParagraphSetup?():void;
+  paragraphSetupAtCapacity?:boolean;
+  suspended?:boolean;
   onDraftChange?(): void;
   onCancel(): void;
   onBack?(): void;
   initialDraft?: ExistingTextDraft;
 }
 
-export function TextGroupDialog({anchor,runs,busy,error,loading=false,onInspect,onApply,onPreview,onDraftChange,onCancel,onBack,initialDraft}: TextGroupDialogProps) {
+export function TextGroupDialog({anchor,runs,busy,error,loading=false,onInspect,onApply,onPreview,onEditParagraph,onCancelParagraphSetup,paragraphSetupAtCapacity=false,suspended=false,onDraftChange,onCancel,onBack,initialDraft}: TextGroupDialogProps) {
   const [selected,setSelected]=useState([anchor.objectIndex]);
   const [preview,setPreview]=useState<TextGroupPreview|null>(null);
   const [replacement,setReplacement]=useState("");
@@ -51,12 +55,12 @@ export function TextGroupDialog({anchor,runs,busy,error,loading=false,onInspect,
   const clearPage=()=>{releasePage();setPageUrl(null);};
   useEffect(()=>{alive.current=true;return ()=>{alive.current=false;request.current++;releasePage();};},[]);
   useEffect(()=>{
-    if(!preview)return;
+    if(!preview||suspended)return;
     const range=desiredSelection.current;
     input.current?.focus({preventScroll:true});
     if(range)input.current?.setSelectionRange(range.start,range.end,range.direction);
     else input.current?.select();
-  },[preview]);
+  },[preview,suspended]);
   const remember=()=>{
     if(!preview)return;
     checkedDraft.current={indices:preview.objectIndices,text:preview.text,draft:Object.freeze({replacement,selection:Object.freeze({start:input.current?.selectionStart??0,end:input.current?.selectionEnd??0,direction:input.current?.selectionDirection==="backward"?"backward":"forward"})})};
@@ -65,13 +69,13 @@ export function TextGroupDialog({anchor,runs,busy,error,loading=false,onInspect,
   const anchorPosition=ordered.findIndex(run=>run.objectIndex===anchor.objectIndex);
   const nearby=anchorPosition<0 ? [anchor] : ordered.slice(Math.max(0,anchorPosition-8),anchorPosition+9);
   const consecutive=selected.every((index,position)=>position===0 || index===selected[position-1]+1);
-  const canCheck=!busy && !loading && !checking && selected.length>=2 && consecutive;
+  const canCheck=!busy && !suspended && !loading && !checking && selected.length>=2 && consecutive;
   const invalid=!replacement.trim() ? "Enter replacement text."
     : /[\u0000-\u001f\u007f-\u009f]/.test(replacement) ? "Use a single line without control characters."
     : replacement.length>MAX_SINGLE_LINE_LENGTH ? SINGLE_LINE_LENGTH_ERROR : null;
   const message=pasteError ?? checkError ?? error ?? (preview && replacement!==preview.text ? invalid : null);
   const renderingCurrent=pendingRender===renderGeneration.current;
-  const canApply=!!preview && !busy && !renderingCurrent && !invalid && replacement!==preview.text;
+  const canApply=!!preview && !busy && !suspended && !renderingCurrent && !invalid && replacement!==preview.text;
   const toggle=(index:number)=>{
     if(busy || applying.current || index===anchor.objectIndex)return;
     if(!selected.includes(index) && selected.length>=8)return;
@@ -99,8 +103,21 @@ export function TextGroupDialog({anchor,runs,busy,error,loading=false,onInspect,
       if(alive.current && token===request.current)setCheckError(error instanceof Error ? error.message : String(error));
     } finally {if(alive.current && token===request.current)setChecking(false);}
   };
-  const cancel=()=>{if(busy || applying.current)return;request.current++;setChecking(false);onCancel();};
+  const cancel=()=>{
+    if(suspended||applying.current)return;
+    if(onCancelParagraphSetup){onCancelParagraphSetup();input.current?.focus({preventScroll:true});return;}
+    if(busy)return;
+    request.current++;setChecking(false);onCancel();
+  };
   const back=()=>{if(busy||applying.current)return;request.current++;setChecking(false);onBack?.();};
+  const editParagraph=()=>{
+    if(!canApply||!preview||!onEditParagraph||paragraphSetupAtCapacity||applying.current)return;
+    remember();
+    const draft=checkedDraft.current!.draft;
+    desiredSelection.current=draft.selection;
+    clearPage();setPasteError(null);setCheckError(null);
+    onEditParagraph(preview,{...draft,originalText:preview.text,font:null});
+  };
   const renderPage=async()=>{
     if(!canApply || !preview || !onPreview || rendering.current || applying.current)return;
     clearPage();setPasteError(null);setCheckError(null);onDraftChange?.();
@@ -127,7 +144,7 @@ export function TextGroupDialog({anchor,runs,busy,error,loading=false,onInspect,
     catch(error) {if(alive.current)setCheckError(error instanceof Error ? error.message : String(error));}
     finally {applying.current=false;}
   };
-  return <Modal title="Edit text together" className={`existing-text-dialog${pageUrl?" has-page-preview":""}`} onClose={cancel}>
+  return <Modal active={!suspended} title="Edit text together" className={`existing-text-dialog${pageUrl?" has-page-preview":""}`} onClose={cancel}>
     <form aria-busy={busy || checking || loading || renderingCurrent} onSubmit={event=>{event.preventDefault();void submit();}}>
       <div className="existing-text-preview-body">
       <div className="existing-text-fields">
@@ -161,8 +178,9 @@ export function TextGroupDialog({anchor,runs,busy,error,loading=false,onInspect,
       </div>
       {pageUrl&&<section className="existing-text-page-preview" aria-label="Page preview"><p>Preview only. Apply changes to update your document.</p><div><img src={pageUrl} alt="Rendered PDF page with replacement text"/></div></section>}
       </div>
-      <footer className="dialog-actions">{onBack&&<button type="button" className="button" disabled={busy} onClick={back}>Back to Edit text</button>}<button type="button" className="button" disabled={busy} onClick={cancel}>Cancel</button>
+      <footer className="dialog-actions">{onBack&&<button type="button" className="button" disabled={busy} onClick={back}>Back to Edit text</button>}<button type="button" className="button" disabled={busy&&!onCancelParagraphSetup} onClick={cancel}>{onCancelParagraphSetup?"Cancel paragraph setup":"Cancel"}</button>
         {preview && onPreview && <button type="button" className="button" disabled={!canApply || pendingRender!==null} onClick={()=>void renderPage()}>Preview on page</button>}
+        {preview && onEditParagraph && <button type="button" className="button" disabled={!canApply || paragraphSetupAtCapacity} onClick={editParagraph}>Edit as paragraph…</button>}
         {preview && <button type="submit" className="button primary" disabled={!canApply}>{busy ? "Applying…" : "Apply changes"}</button>}
       </footer>
     </form>

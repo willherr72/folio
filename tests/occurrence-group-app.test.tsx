@@ -3,6 +3,7 @@ import {afterEach,beforeEach,expect,it,vi} from "vitest";
 import {App} from "../src/App";
 import {nativeAdapter} from "../src/editor/adapter";
 import {clearSearchTextCache} from "../src/editor/search";
+import {styledEditorFixture} from "./fixtures/styled-editor-data";
 const size={width:300,height:400};
 const run={objectIndex:0,text:"Old",fontName:"Helvetica",fontSize:18,bounds:{x:40,y:145,width:100,height:20},supported:true};
 vi.mock("../src/editor/useWorkspaceRecovery",()=>({useWorkspaceRecovery:()=>({ready:true,checkpoint:vi.fn().mockResolvedValue(undefined)})}));
@@ -26,6 +27,35 @@ const plans=()=>JSON.parse(screen.getByTestId("plans").textContent!);
 async function open(){render(<App initialDemo={false}/>);fireEvent.click(screen.getByRole("button",{name:"Open a PDF"}));await screen.findByRole("tab",{name:"Shared.pdf"});fireEvent.click(screen.getByRole("button",{name:"Rotate"}));fireEvent.click(screen.getByRole("button",{name:"Duplicate"}));}
 async function enterDraft(){fireEvent.click(screen.getByRole("button",{name:"Choose text"}));fireEvent.click(screen.getByRole("button",{name:"Edit together…"}));fireEvent.click(await screen.findByRole("checkbox",{name:"words"}));fireEvent.click(screen.getByRole("button",{name:"Check selection"}));fireEvent.change(await screen.findByRole("textbox",{name:"Replacement text"}),{target:{value:"New text"}});}
 async function edit(){await enterDraft();fireEvent.click(screen.getByRole("button",{name:"Apply changes"}));}
+
+it.each([false,true])("transfers only a verified group and preserves its draft on return (mismatched=%s)",async mismatched=>{
+ const text=mismatched?"Old words words":"Old words\nNext line.";
+ const style=styledEditorFixture().styles[0];
+ const selection={...styledEditorFixture(),text,objectIndices:[0,1,2],runs:[{text,styleId:0}],styles:[{...style,objectIndices:[0,1,2]}]};
+ vi.spyOn(nativeAdapter as Required<typeof nativeAdapter>,"suggestOccurrenceStyledParagraph").mockResolvedValue(selection);
+ const map=vi.spyOn(nativeAdapter as Required<typeof nativeAdapter>,"mapParagraphDraft").mockImplementation(async(sourceId,pageIndex,objectIndices,paragraphText,anchorIndex,sourceText)=>({
+  sourceId,pageIndex,objectIndices,paragraphText,anchorIndex,sourceText,sourceStart:anchorIndex===0?0:1,sourceEnd:sourceText.length,
+  paragraphStart:anchorIndex===0?0:mismatched?10:4,paragraphEnd:anchorIndex===0?3:mismatched?15:9
+ }));
+ await open();const before=plans();await enterDraft();
+ const field=screen.getByRole<HTMLInputElement>("textbox",{name:"Replacement text"});
+ field.setSelectionRange(2,6,"backward");
+ fireEvent.click(screen.getByRole("button",{name:"Edit as paragraph…"}));
+ if(mismatched){
+  expect(await screen.findByRole("alert")).toHaveTextContent("could not be matched");
+ }else{
+  expect(await screen.findByRole("textbox",{name:"Paragraph text"})).toHaveTextContent(/New text\s+Next line\./);
+  expect(screen.queryByRole("dialog",{name:"Edit text together"})).not.toBeInTheDocument();
+  expect(nativeAdapter.replaceTextGroupOccurrence).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole("button",{name:"Cancel"}));
+ }
+ expect(map.mock.calls.map(call=>call[4])).toEqual([0,1]);
+ expect(screen.getByRole("textbox",{name:"Replacement text"})).toBe(field);
+ if(!mismatched)expect(field).toHaveFocus();
+ expect(field).toHaveValue("New text");
+ expect([field.selectionStart,field.selectionEnd,field.selectionDirection]).toEqual([2,6,"backward"]);
+ expect(plans()).toEqual(before);
+});
 
 it("renders the exact grouped replacement without changing history, then adopts it once",async()=>{
  const renderPlan=vi.spyOn(nativeAdapter as Required<typeof nativeAdapter>,"renderPagePlan").mockResolvedValue("data:image/png;base64,AA");
