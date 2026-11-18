@@ -330,11 +330,12 @@ it('locates a blocked match without editing and restores the Replace draft when 
  expect(within(reopened).getByLabelText('Replace with')).toHaveValue('New words');
  expect(within(reopened).getByRole('button',{name:'Preview replacements'})).toBeDisabled();
 });
-it.each(['single','bad mapping','selected matches','selected matches then duplicate','different paragraphs','preview refused','batch preview refused','back to replace'])('opens only verified occurrences in one paragraph (%s)',async mode=>{
+it.each(['single','bad mapping','selected matches','selected matches then duplicate','different paragraphs','preview refused','batch preview refused','back to replace','within checked paragraph'])('opens only verified occurrences in one paragraph (%s)',async mode=>{
  const duplicate=mode==='selected matches then duplicate';
  const back=mode==='back to replace';
+ const scoped=mode==='within checked paragraph';
  const previewRefused=mode.endsWith('preview refused');
- const batch=mode==='selected matches'||duplicate||mode==='different paragraphs'||mode==='batch preview refused'||back;
+ const batch=mode==='selected matches'||duplicate||mode==='different paragraphs'||mode==='batch preview refused'||back||scoped;
  const badMapping=mode==='bad mapping';
  const text='Alpha Beta Alpha Beta Alpha Beta';
  const style=styledEditorFixture().styles[0];
@@ -349,14 +350,18 @@ it.each(['single','bad mapping','selected matches','selected matches then duplic
   paragraphStart:anchorIndex===0?0:badMapping?0:6,paragraphEnd:anchorIndex===0?6:badMapping?26:32,
  }));
  const blocker='This match spans separate PDF text objects.';
- const match={matchIndex:0,overlayId:null,rects:[{x:30,y:40,width:63,height:12}],selected:true,blocker:previewRefused?null:blocker,
+ const match={matchIndex:0,overlayId:null,rects:[{x:30,y:40,width:63,height:12}],selected:true,blocker:previewRefused||scoped?null:blocker,
   paragraphSpans:[{objectIndex:0,start:0,end:6},{objectIndex:1,start:0,end:4}]};
- const matches=batch?[match,{...match,matchIndex:1,blocker:null,paragraphSpans:[mode==='different paragraphs'?{objectIndex:2,start:0,end:10}:{objectIndex:1,start:5,end:15}]},
+ const matches=batch?[match,{...match,matchIndex:1,blocker:scoped?blocker:null,paragraphSpans:[mode==='different paragraphs'?{objectIndex:2,start:0,end:10}:{objectIndex:1,start:5,end:15}]},
   {...match,matchIndex:2,selected:false,blocker:null,paragraphSpans:[{objectIndex:1,start:16,end:26}]}]:[match];
+ const scopedMatches=[...matches,{...match,matchIndex:3,blocker:null,paragraphSpans:[{objectIndex:2,start:0,end:10}]}];
  api.planWorkspaceReplacement.mockImplementationOnce(async(_session:string,intent:any)=>({
   planId:'blocked-plan',query:intent.query,replacement:intent.replacement,options:intent.options,
-  pages:[{pageId:pages[1].id,matches:matches.map(row=>({...row,selected:intent.selected==null||intent.selected.some((id:any)=>id.pageId===pages[1].id&&id.matchIndex===row.matchIndex)}))}],
-  selectedCount:intent.selected?.length??matches.length,blockedCount:previewRefused?0:1,affectedPageIds:previewRefused?[pages[1].id]:[],batchBlocker:null,canApply:previewRefused,
+  pages:[
+   ...(scoped?[{pageId:pages[0].id,matches:[{...match,blocker:null}]}]:[]),
+   {pageId:pages[1].id,matches:(scoped?scopedMatches:matches).map(row=>({...row,selected:intent.selected==null||intent.selected.some((id:any)=>id.pageId===pages[1].id&&id.matchIndex===row.matchIndex)}))},
+  ],
+  selectedCount:intent.selected?.length??(scoped?5:matches.length),blockedCount:previewRefused?0:1,affectedPageIds:previewRefused?[pages[1].id]:[],batchBlocker:null,canApply:previewRefused,
  }));
  await open();const before=currentPages(),dialog=await enter();
  fireEvent.change(within(dialog).getByLabelText('Find text'),{target:{value:'Alpha Beta'}});
@@ -367,12 +372,12 @@ it.each(['single','bad mapping','selected matches','selected matches then duplic
  if(batch){
   api.planWorkspaceReplacement.mockImplementationOnce(async(_session:string,intent:any)=>({
    planId:'subset',query:intent.query,replacement:intent.replacement,options:intent.options,
-   pages:[{pageId:pages[1].id,matches}],selectedCount:2,blockedCount:previewRefused?0:1,affectedPageIds:previewRefused?[pages[1].id]:[],batchBlocker:null,canApply:previewRefused,
+   pages:[...(scoped?[{pageId:pages[0].id,matches:[{...match,blocker:null}]}]:[]),{pageId:pages[1].id,matches:scoped?scopedMatches:matches}],selectedCount:scoped?4:2,blockedCount:previewRefused?0:1,affectedPageIds:previewRefused?[pages[1].id]:[],batchBlocker:null,canApply:previewRefused,
   }));
   fireEvent.click(within(dialog).getByRole('checkbox',{name:/Page 2, match 3/}));
   fireEvent.click(within(dialog).getByRole('button',{name:'Check matches'}));
  }
- const handoff=batch?'Edit selected in paragraph…':'Edit match 1 on page 2 in paragraph';
+ const handoff=scoped?'Edit checked matches in paragraph of match 2 on page 2':batch?'Edit selected in paragraph…':'Edit match 1 on page 2 in paragraph';
  if(previewRefused){
   const previewButton=within(dialog).getByRole('button',{name:'Preview replacements'});
   await waitFor(()=>expect(previewButton).toBeEnabled());
@@ -396,18 +401,20 @@ it.each(['single','bad mapping','selected matches','selected matches then duplic
  expect(currentPages()).toEqual(before);
  expect(api.applyWorkspaceReplacement).not.toHaveBeenCalled();
  if(previewRefused)return;
- if(back){
+ if(back||scoped){
   const pageId=before[1].id;
   api.planWorkspaceReplacement.mockImplementationOnce(async(_session:string,intent:any)=>({
    planId:'back-rechecked',query:intent.query,replacement:intent.replacement,options:intent.options,
-   pages:[{pageId,matches}],selectedCount:2,blockedCount:1,affectedPageIds:[],batchBlocker:null,canApply:false,
+   pages:[...(scoped?[{pageId:pages[0].id,matches:[{...match,blocker:null}]}]:[]),{pageId,matches:scoped?scopedMatches:matches}],selectedCount:scoped?4:2,blockedCount:1,affectedPageIds:[],batchBlocker:null,canApply:false,
   }));
   fireEvent.click(screen.getByRole('button',{name:'Back to Replace'}));
   const returned=await screen.findByRole('dialog',{name:'Replace text'});
-  expect(await within(returned).findByRole('button',{name:'Edit selected in paragraph…'})).toBeEnabled();
+  expect(await within(returned).findByRole('button',{name:handoff})).toBeEnabled();
   expect(within(returned).getByRole('checkbox',{name:/Page 2, match 3/})).not.toBeChecked();
   expect(within(returned).getByLabelText('Replace with')).toHaveValue('New text');
-  expect(api.planWorkspaceReplacement.mock.lastCall?.[1]).toMatchObject({selected:[{pageId,matchIndex:0},{pageId,matchIndex:1}]});
+  const chosen=api.planWorkspaceReplacement.mock.lastCall?.[1].selected;
+  expect(chosen).toHaveLength(scoped?4:2);
+  expect(chosen).toEqual(expect.arrayContaining([{pageId,matchIndex:0},{pageId,matchIndex:1},...(scoped?[{pageId,matchIndex:3},{pageId:before[0].id,matchIndex:0}]:[])]));
   expect(api.beginWorkspaceReplacement).toHaveBeenCalledTimes(2);
   expect(currentPages()).toEqual(before);
   return;

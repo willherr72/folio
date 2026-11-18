@@ -9,7 +9,7 @@ import {searchNavigationRect,type SearchRect} from '../editor/search';
 import {pageVisibleRect} from '../editor/geometry';
 import './workspace-replacement.css';
 
-interface Props {request:WorkspaceReplacementRequest;query:string;initialReplacement?:string;initialSelection?:WorkspaceReplacementIntent['selected'];currentPageId?:string;initialScopePageId?:string;initialPageRange?:string;recheckOnOpen?:boolean;options:WorkspaceReplacementIntent['options'];isCurrent():boolean;borrowedIds():Iterable<string>;onApply(result:WorkspaceReplacementResult,draft:WorkspaceReplacementDraft):boolean;onCancel(draft?:WorkspaceReplacementDraft):void;onLocate?(pageId:string,rect:SearchRect,draft:WorkspaceReplacementDraft):boolean;onEditParagraph?(pageId:string,matches:readonly (readonly ReplacementParagraphSpan[])[],draft:WorkspaceReplacementDraft,isCurrent:()=>boolean):Promise<boolean>}
+interface Props {request:WorkspaceReplacementRequest;query:string;initialReplacement?:string;initialSelection?:WorkspaceReplacementIntent['selected'];currentPageId?:string;initialScopePageId?:string;initialPageRange?:string;recheckOnOpen?:boolean;options:WorkspaceReplacementIntent['options'];isCurrent():boolean;borrowedIds():Iterable<string>;onApply(result:WorkspaceReplacementResult,draft:WorkspaceReplacementDraft):boolean;onCancel(draft?:WorkspaceReplacementDraft):void;onLocate?(pageId:string,rect:SearchRect,draft:WorkspaceReplacementDraft):boolean;onEditParagraph?(pageId:string,matches:readonly (readonly ReplacementParagraphSpan[])[],draft:WorkspaceReplacementDraft,isCurrent:()=>boolean,scope?:'anchor-paragraph'):Promise<boolean>}
 const message=(error:unknown)=>error instanceof Error?error.message:String(error);
 const revoke=(url:string)=>{if(url.startsWith('blob:'))URL.revokeObjectURL(url);};
 export function WorkspaceReplacementDialog(props:Props){
@@ -150,6 +150,15 @@ export function WorkspaceReplacementDialog(props:Props){
  const total=plan?.pages.reduce((n,p)=>n+p.matches.length,0)??0;
  const listed=plan?.pages.flatMap(page=>page.matches.map(match=>({pageId:page.pageId,match})))??[];
  const checked=listed.filter(row=>row.match.selected);
+ const checkedSpansByPage=new Map<string,ReplacementParagraphSpan[][]>();
+ if(props.onEditParagraph&&!recheckReason){
+  for(const {pageId,match} of checked){
+   if(!match.paragraphSpans)continue;
+   const spans=checkedSpansByPage.get(pageId);
+   if(spans)spans.push(match.paragraphSpans);
+   else checkedSpansByPage.set(pageId,[match.paragraphSpans]);
+  }
+ }
  let smallerBatchSize=0;
  // With no blocked rows, a batch blocker means the selection exceeded a size limit.
  if(!recheckReason&&plan?.batchBlocker&&plan.blockedCount===0&&checked.length>1){
@@ -178,13 +187,13 @@ export function WorkspaceReplacementDialog(props:Props){
   if(busy||!props.isCurrent())return;
   if(props.onLocate?.(pageId,rect,{...intent,pageRange}))flow.current?.dispose();
  };
- const editParagraph=async(pageId:string,matches:readonly (readonly ReplacementParagraphSpan[])[])=>{
+ const editParagraph=async(pageId:string,matches:readonly (readonly ReplacementParagraphSpan[])[],scope?:'anchor-paragraph')=>{
   const value=flow.current,edit=props.onEditParagraph;
   if(!value||busy||!edit||!props.isCurrent())return;
   const token=++version.current;
   const current=()=>flow.current===value&&version.current===token&&latest.current.isCurrent();
   setBusy('Preparing paragraph…');setError(null);
-  try{if(await edit(pageId,matches,{...intent,pageRange},current))value.dispose();}
+  try{if(await edit(pageId,matches,{...intent,pageRange},current,scope))value.dispose();}
   catch(cause){if(current())setError(message(cause));}
   finally{if(current())setBusy(null);}
  };
@@ -235,6 +244,9 @@ export function WorkspaceReplacementDialog(props:Props){
     const number=pageNumbers.get(pageId)!;
     const page=props.request.document.pages[number-1];
     const rect=searchNavigationRect({crop:page.crop??{x:0,y:0,width:page.width,height:page.height}},match);
+    const spans=match.paragraphSpans;
+    const checkedSpans=checkedSpansByPage.get(pageId);
+    const canEditParagraph=props.onEditParagraph&&spans&&(match.blocker||(offerParagraphForChecked&&match.selected));
     return <div className="replacement-match-row" key={JSON.stringify([pageId,match.matchIndex])}><label>
     <input type="checkbox" checked={match.selected} disabled={!!busy} onChange={event=>selectMatch(pageId,match.matchIndex,event.target.checked)}/>
     <span>Page {number}, match {match.matchIndex+1} · {match.overlayId?'added text':'PDF text'}
@@ -244,7 +256,10 @@ export function WorkspaceReplacementDialog(props:Props){
    </label>
     <div className="replacement-match-actions">
      {props.onLocate&&rect&&<button type="button" disabled={!!busy} aria-label={`Go to match ${match.matchIndex+1} on page ${number}`} onClick={()=>locate(pageId,rect)}>Go to match</button>}
-     {props.onEditParagraph&&(match.blocker||(offerParagraphForChecked&&match.selected))&&match.paragraphSpans&&<button type="button" disabled={!!busy} aria-label={`Edit match ${match.matchIndex+1} on page ${number} in paragraph`} onClick={()=>void editParagraph(pageId,[match.paragraphSpans!])}>Edit in paragraph…</button>}
+     {canEditParagraph&&spans&&<button type="button" disabled={!!busy} aria-label={`Edit match ${match.matchIndex+1} on page ${number} in paragraph`} onClick={()=>void editParagraph(pageId,[spans])}>Edit in paragraph…</button>}
+     {canEditParagraph&&match.selected&&spans&&checkedSpans&&checkedSpans.length>1&&
+      <button type="button" disabled={!!busy} aria-label={`Edit checked matches in paragraph of match ${match.matchIndex+1} on page ${number}`}
+       onClick={()=>void editParagraph(pageId,[spans,...checkedSpans.filter(item=>item!==spans)],'anchor-paragraph')}>Edit checked in this paragraph…</button>}
     </div>
    </div>;
    })}</div>

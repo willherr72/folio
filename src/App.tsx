@@ -1350,11 +1350,11 @@ export function App({ initialDemo = new URLSearchParams(location.search).get("de
       navigateReading(pageId,rect);
       setReplacementRequest(null);
       return true;
-    }} onEditParagraph={supportsOccurrenceParagraph(replacementRequest.request.adapter,"styled")&&replacementRequest.request.adapter.mapParagraphDraft?async(pageId,matches,draft,isCurrent)=>{
+    }} onEditParagraph={supportsOccurrenceParagraph(replacementRequest.request.adapter,"styled")&&replacementRequest.request.adapter.mapParagraphDraft?async(pageId,matches,draft,isCurrent,scope)=>{
       const {request}=replacementRequest,document=request.history.present;
       const page=document.pages.find(value=>value.id===pageId);
       if(!page||!pageAllows(page,"editContent")||operation.current||!isCurrent())return false;
-      const {anchor,draft:initialDraft}=await prepareReplacementParagraph(request.adapter,page,matches,draft,isCurrent);
+      const {anchor,draft:initialDraft}=await prepareReplacementParagraph(request.adapter,page,matches,draft,isCurrent,scope);
       if(!isCurrent()||operation.current)return false;
       rememberReplacement(request.tabId,document.pages,draft,true);
       navigateReading(pageId,anchor.bounds);

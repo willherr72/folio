@@ -156,7 +156,7 @@ export async function prepareParagraphDraft(adapter:FolioAdapter,sourceId:string
  return Object.freeze({kind,...fitted,font:draft.font});
 }
 
-export async function prepareReplacementParagraph(adapter:FolioAdapter,page:PagePlan,matches:readonly (readonly ReplacementParagraphSpan[])[],intent:Pick<WorkspaceReplacementIntent,"query"|"replacement"|"options">,isCurrent:()=>boolean):Promise<{anchor:EditableTextRun;draft:PreparedParagraphDraft}>{
+export async function prepareReplacementParagraph(adapter:FolioAdapter,page:PagePlan,matches:readonly (readonly ReplacementParagraphSpan[])[],intent:Pick<WorkspaceReplacementIntent,"query"|"replacement"|"options">,isCurrent:()=>boolean,scope?:"anchor-paragraph"):Promise<{anchor:EditableTextRun;draft:PreparedParagraphDraft}>{
  const reject=():never=>{throw new Error(matches.length===1
   ?"This match could not be mapped to one paragraph. Your replacement is still available."
   :"The selected matches could not be mapped to one paragraph. Your replacement is still available.");};
@@ -165,22 +165,27 @@ export async function prepareReplacementParagraph(adapter:FolioAdapter,page:Page
  if(!supportsOccurrenceParagraph(adapter,"styled")||!adapter.mapParagraphDraft||!firstSpan||!isCurrent())return reject();
  const {runs}=await adapter.listOccurrenceTextRuns!(sourceId,pageIndex);
  if(!isCurrent())return reject();
- const required=new Set(matches.flatMap(spans=>spans.map(span=>span.objectIndex)));
- const sourceRuns=new Map<number,EditableTextRun>();
+ const requestedObjects=new Set(matches.flatMap(spans=>spans.map(span=>span.objectIndex)));
+ const sourceRuns=new Map<number,EditableTextRun|null>();
  for(const run of runs){
-  if(run.objectPath||!required.has(run.objectIndex))continue;
-  if(sourceRuns.has(run.objectIndex))return reject();
-  sourceRuns.set(run.objectIndex,structuredClone(run));
+  if(run.objectPath||!requestedObjects.has(run.objectIndex))continue;
+  sourceRuns.set(run.objectIndex,sourceRuns.has(run.objectIndex)?null:structuredClone(run));
  }
  const anchor=sourceRuns.get(firstSpan.objectIndex);
- if(!anchor||sourceRuns.size!==required.size)return reject();
+ if(!anchor)return reject();
  const selection=structuredClone(await adapter.suggestOccurrenceStyledParagraph!(sourceId,pageIndex,anchor.objectIndex,anchor.text));
  if(!isCurrent())return reject();
  const selectedObjects=new Set(selection.objectIndices);
+ const inParagraph=(spans:readonly ReplacementParagraphSpan[])=>spans.every(span=>selectedObjects.has(span.objectIndex));
+ if(!inParagraph(matches[0]))return reject();
+ const paragraphMatches=scope==="anchor-paragraph"?matches.filter(inParagraph):matches;
+ const required=new Set(paragraphMatches.flatMap(spans=>spans.map(span=>span.objectIndex)));
  if([...required].some(index=>!selectedObjects.has(index)))return reject();
  const original=createStyledEditor(selection);
  const mappings=new Map<number,{text:string;boundaries:ReturnType<typeof edges>;map:ReturnType<typeof validateParagraphMapping>}>();
- for(const [index,run] of sourceRuns){
+ for(const index of required){
+  const run=sourceRuns.get(index);
+  if(!run)return reject();
   const text=run.sourceText??run.text;
   const owner={sourceId,pageIndex,objectIndices:selection.objectIndices,anchorIndex:index,paragraphText:selection.text,sourceText:text};
   const map=validateParagraphMapping(await adapter.mapParagraphDraft(sourceId,pageIndex,[...owner.objectIndices],owner.paragraphText,owner.anchorIndex,text,"styled"),owner);
@@ -188,7 +193,7 @@ export async function prepareReplacementParagraph(adapter:FolioAdapter,page:Page
   mappings.set(index,{text,boundaries:edges(text),map});
  }
  const query=normalizeSearchQuery(intent.query,intent.options);
- const ranges=matches.map(spans=>{
+ const ranges=paragraphMatches.map(spans=>{
   let start:number|undefined,end=0;
   for(const span of spans){
    const mapping=mappings.get(span.objectIndex);
@@ -204,6 +209,7 @@ export async function prepareReplacementParagraph(adapter:FolioAdapter,page:Page
   if(start===undefined||normalizeSearchQuery(selection.text.slice(start,end),intent.options)!==query)return reject();
   return {start,end};
  });
+ if(scope==="anchor-paragraph")ranges.sort((a,b)=>a.start-b.start);
  const editor=editStyledEditor(original,ranges.length===1
   ?{type:"replace",...ranges[0],text:intent.replacement}
   :{type:"replace-many",expectedText:selection.text,ranges,text:intent.replacement});
