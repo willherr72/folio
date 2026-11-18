@@ -90,10 +90,13 @@ impl WorkerRuntime {
                 let first=order.iter().position(|p|*p==rebound.page_index).ok_or_else(invalid)?;
                 let expected=order.iter().enumerate().map(|(i,p)|if !duplicate||*p!=rebound.page_index||(i==selected)==(first==selected){*p}else{count}).collect::<Vec<_>>();
                 let next=if edit.object_path.len()==1{
-                    self.replace_text_occurrence(source,&order,selected,edit.object_path[0],&edit.expected_text,&edit.replacement,edit.font_id.as_deref())?
+                    self.replace_text_occurrence(source,&order,selected,edit.object_path[0],&edit.expected_text,&edit.replacement,edit.font_id.as_deref())
                 }else{
-                    self.replace_complete_form_text_occurrence(source,&order,selected,&edit.object_path,&edit.expected_text,&edit.replacement,edit.font_id.as_deref())?
-                };
+                    self.replace_complete_form_text_occurrence(source,&order,selected,&edit.object_path,&edit.expected_text,&edit.replacement,edit.font_id.as_deref())
+                }.map_err(|error|match error{
+                    EngineError::InvalidRequest(reason)=>EngineError::InvalidRequest(format!("Could not replace text on page {}. {reason}",index+1)),
+                    other=>other,
+                })?;
                 if original_ids.contains(next.document.id.as_str())||staged.values().any(|c|c.document.id==next.document.id){return Err(invalid());}
                 if next.page_indices!=expected||next.document.pages.len()!=count+usize::from(duplicate){
                     self.discard_unpublished_source(&next.document.id);return Err(invalid());

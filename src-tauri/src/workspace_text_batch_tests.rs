@@ -48,9 +48,11 @@ fn workspace_text_batch_late_failure_releases_previously_staged_sources(){
     let pages=vec![page(&first.id,0,"one"),page(&second.id,0,"two")];let before=rt.documents.len();
     let edits=vec![edit(&pages[0],"Alpha","New"),edit(&pages[1],"Alpha",&"Too wide ".repeat(100))];
     let(tx,rx)=mpsc::channel();let control=crate::ReplacementPlanningControl::new(Some(tx));
-    assert!(rt.replace_workspace_text_batch(&pages,&edits,&control).is_err());assert_eq!(rt.documents.len(),before);
+    let error=rt.replace_workspace_text_batch(&pages,&edits,&control).unwrap_err();
+    assert_eq!(rt.documents.len(),before);
     assert!(rx.try_iter().any(|progress|progress.completed==1),"The late-failure oracle must reach a completed first stage");
     assert_eq!(text(&mut rt,&first.id,0),"Alpha");assert_eq!(text(&mut rt,&second.id,0),"Alpha");
+    assert!(matches!(&error,EngineError::InvalidRequest(reason) if reason.starts_with("Could not replace text on page 2. ")), "{error}");
 }
 #[test]
 fn workspace_text_batch_cancelled_request_leaves_originals_owned(){
