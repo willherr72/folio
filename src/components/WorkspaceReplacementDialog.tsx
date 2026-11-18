@@ -108,6 +108,14 @@ export function WorkspaceReplacementDialog(props:Props){
  const total=plan?.pages.reduce((n,p)=>n+p.matches.length,0)??0;
  const listed=plan?.pages.flatMap(page=>page.matches.map(match=>({pageId:page.pageId,match})))??[];
  const checked=listed.filter(row=>row.match.selected);
+ let smallerBatchSize=0;
+ // With no blocked rows, a batch blocker means the selection exceeded a size limit.
+ if(!selectionChanged&&plan?.batchBlocker&&plan.blockedCount===0&&checked.length>1){
+  const firstPages=new Set([...new Set(checked.map(row=>row.pageId))].slice(0,32));
+  const withinCounts=Math.min(64,checked.filter(row=>firstPages.has(row.pageId)).length);
+  // Text bytes can exceed the limit even when both counts fit.
+  smallerBatchSize=withinCounts<checked.length?withinCounts:Math.ceil(checked.length/2);
+ }
  const checkedPage=checked[0]?.pageId;
  const offerParagraphForChecked=!selectionChanged&&(previewFailed||props.recheckOnOpen);
  const canEditChecked=props.onEditParagraph&&!selectionChanged&&checked.length>1&&(offerParagraphForChecked||checked.some(row=>row.match.blocker))
@@ -173,6 +181,10 @@ export function WorkspaceReplacementDialog(props:Props){
        .map(({pageId,match})=>({pageId,matchIndex:match.matchIndex})));
       checkButton.current?.focus();
      }}>Uncheck blocked matches</button>}
+    {smallerBatchSize>0&&<button disabled={!!busy} onClick={()=>{
+     chooseMatches(checked.slice(0,smallerBatchSize).map(({pageId,match})=>({pageId,matchIndex:match.matchIndex})));
+     checkButton.current?.focus();
+    }}>Keep first {smallerBatchSize} checked {smallerBatchSize===1?'match':'matches'}</button>}
    </div>
    {canEditChecked&&<button type="button" disabled={!!busy} onClick={()=>void editParagraph(checkedPage,checked.map(row=>row.match.paragraphSpans!))}>Edit selected in paragraph…</button>}
    {selectionChanged&&<p>Selection changed. Check matches again before previewing.</p>}

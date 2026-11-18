@@ -6,19 +6,27 @@ import {createSession} from '../src/editor/workspace';
 import {captureWorkspaceReplacement} from '../src/editor/workspace-replacement';
 import type {WorkspaceReplacementIntent,WorkspaceReplacementProgress} from '../src/editor/workspace-replacement-transport';
 afterEach(cleanup);
-async function setup(count:number,blockedIndices:readonly number[]=[]){
+async function setup(count:number|number[],blockedIndices:readonly number[]=[],batchMatchLimit=Infinity){
  const adapter={...nativeAdapter,beginWorkspaceReplacement:vi.fn().mockResolvedValue('session'),cancelWorkspaceReplacement:vi.fn().mockResolvedValue(undefined),releaseWorkspaceReplacement:vi.fn().mockResolvedValue(undefined)};
- const session=createSession({id:'source',name:'Authored.pdf',pages:[{width:300,height:400}]},adapter,1),pageId=session.history.present.pages[0].id;
+ const counts=typeof count==='number'?[count]:count;
+ const session=createSession({id:'source',name:'Authored.pdf',pages:counts.map(()=>({width:300,height:400}))},adapter,1);
+ const pageIds=session.history.present.pages.map(page=>page.id),pageId=pageIds[0];
  const planWorkspaceReplacement=vi.fn(async(_session:string,intent:WorkspaceReplacementIntent,_progress?:(event:WorkspaceReplacementProgress)=>void)=>{
-  const matches=Array.from({length:count},(_,i)=>({matchIndex:i,overlayId:null,rects:[{x:30,y:40,width:30,height:12}],selected:intent.selected==null||intent.selected.some(s=>s.pageId===pageId&&s.matchIndex===i),blocker:blockedIndices.includes(i)?'This match spans separate PDF text objects.':null,
-   snippet:{before:i===0?'First ': 'Second ',matched:'ALPHA',after:i===0?' item':' entry'}}));const selected=matches.filter(m=>m.selected).length;
-  const blockedCount=matches.filter(m=>m.selected&&m.blocker!==null).length,canApply=selected>0&&blockedCount===0;
-  return {planId:'plan',query:intent.query,replacement:intent.replacement,options:intent.options,pages:[{pageId,matches}],selectedCount:selected,blockedCount,affectedPageIds:canApply?[pageId]:[],batchBlocker:null,canApply};
+  const pages=pageIds.map((id,pageIndex)=>({pageId:id,matches:Array.from({length:counts[pageIndex]},(_,i)=>({
+   matchIndex:i,overlayId:null,rects:[{x:30,y:40,width:30,height:12}],selected:intent.selected==null||intent.selected.some(s=>s.pageId===id&&s.matchIndex===i),
+   blocker:blockedIndices.includes(i)?'This match spans separate PDF text objects.':null,
+   snippet:{before:i===0?'First ': 'Second ',matched:'ALPHA',after:i===0?' item':' entry'},
+  }))}));
+  const matches=pages.flatMap(page=>page.matches),selected=matches.filter(m=>m.selected).length;
+  const affected=pages.filter(page=>page.matches.some(match=>match.selected)).map(page=>page.pageId);
+  const batchBlocker=selected>batchMatchLimit||affected.length>32?'Replace is limited to 64 changed text objects, 32 changed pages and 512 KiB of batch text.':null;
+  const blockedCount=matches.filter(m=>m.selected&&m.blocker!==null).length,canApply=selected>0&&blockedCount===0&&batchBlocker===null;
+  return {planId:'plan',query:intent.query,replacement:intent.replacement,options:intent.options,pages,selectedCount:selected,blockedCount,affectedPageIds:canApply?affected:[],batchBlocker,canApply};
  });
  adapter.planWorkspaceReplacement=planWorkspaceReplacement;
  render(<WorkspaceReplacementDialog request={captureWorkspaceReplacement(session,session.sourceIds)} query="Alpha" options={{matchCase:false,wholeWords:false}} isCurrent={()=>true} borrowedIds={()=>session.sourceIds} onApply={()=>false} onCancel={vi.fn()}/>);
  fireEvent.change(screen.getByLabelText('Replace with'),{target:{value:'New'}});await waitFor(()=>expect(screen.getByRole('button',{name:'Check matches'})).toBeEnabled());fireEvent.click(screen.getByRole('button',{name:'Check matches'}));
- await screen.findByRole('checkbox',{name:/Page 1, match 1\b/});return {planWorkspaceReplacement,pageId};
+ await screen.findByRole('checkbox',{name:/Page 1, match 1\b/});return {planWorkspaceReplacement,pageId,pageIds};
 }
 it('keeps matches visible while selecting an explicit subset and requires checking it again',async()=>{
  const {planWorkspaceReplacement,pageId}=await setup(3);fireEvent.click(screen.getByRole('checkbox',{name:/Page 1, match 1/}));
@@ -54,6 +62,36 @@ it('bounds rendered matches and retains selection when navigating to another res
  await setup(101);expect(screen.getAllByRole('checkbox',{name:/Page 1, match/})).toHaveLength(100);fireEvent.click(screen.getByRole('button',{name:'Next matches'}));
  expect(screen.getAllByRole('checkbox',{name:/Page 1, match/})).toHaveLength(1);expect(screen.getByRole('checkbox',{name:/Page 1, match 101/})).toBeChecked();
  fireEvent.click(screen.getByRole('button',{name:'Previous matches'}));expect(screen.getAllByRole('checkbox',{name:/Page 1, match/})).toHaveLength(100);
+});
+it('narrows a large batch to the first 64 checked matches without reselecting a skipped row',async()=>{
+ const {planWorkspaceReplacement,pageId}=await setup(66,[],64);
+ const first=screen.getByRole('checkbox',{name:/Page 1, match 1\b/});
+ fireEvent.click(first);
+ const check=screen.getByRole('button',{name:'Check matches'});
+ fireEvent.click(check);
+ fireEvent.click(await screen.findByRole('button',{name:'Keep first 64 checked matches'}));
+ expect(check).toHaveFocus();
+ expect(first).not.toBeChecked();
+ expect(screen.getByRole('checkbox',{name:/Page 1, match 65\b/})).toBeChecked();
+ expect(screen.getByRole('checkbox',{name:/Page 1, match 66\b/})).not.toBeChecked();
+ expect(screen.getByRole('button',{name:'Preview replacements'})).toBeDisabled();
+ fireEvent.click(check);
+ await waitFor(()=>expect(screen.getByRole('button',{name:'Preview replacements'})).toBeEnabled());
+ expect(planWorkspaceReplacement.mock.lastCall?.[1].selected).toEqual(Array.from({length:64},(_,i)=>({pageId,matchIndex:i+1})));
+});
+it('narrows a batch to the first 32 checked pages',async()=>{
+ const {planWorkspaceReplacement,pageIds}=await setup(Array(33).fill(1));
+ fireEvent.click(screen.getByRole('button',{name:'Keep first 32 checked matches'}));
+ fireEvent.click(screen.getByRole('button',{name:'Check matches'}));
+ await waitFor(()=>expect(screen.getByRole('button',{name:'Preview replacements'})).toBeEnabled());
+ expect(planWorkspaceReplacement.mock.lastCall?.[1].selected).toEqual(pageIds.slice(0,32).map(pageId=>({pageId,matchIndex:0})));
+});
+it('halves a blocked batch already within the match and page counts',async()=>{
+ const {planWorkspaceReplacement,pageId}=await setup(4,[],2);
+ fireEvent.click(screen.getByRole('button',{name:'Keep first 2 checked matches'}));
+ fireEvent.click(screen.getByRole('button',{name:'Check matches'}));
+ await waitFor(()=>expect(screen.getByRole('button',{name:'Preview replacements'})).toBeEnabled());
+ expect(planWorkspaceReplacement.mock.lastCall?.[1].selected).toEqual([{pageId,matchIndex:0},{pageId,matchIndex:1}]);
 });
 it('reports planning progress and ignores progress from an invalidated check',async()=>{
  const {planWorkspaceReplacement}=await setup(3);
