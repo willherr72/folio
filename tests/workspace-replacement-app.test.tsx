@@ -124,8 +124,10 @@ it('stops a pending preview, ignores its late result, and rechecks the same sele
  fireEvent.load(await dialog.findByAltText('Page before replacement'));
  fireEvent.load(await dialog.findByAltText('Page after replacement'));
  await waitFor(()=>expect(apply).toBeEnabled());
+ expect(dialog.queryByRole('button',{name:'Review change for match 1 on page 1'})).not.toBeInTheDocument();
+ expect(dialog.getByRole('button',{name:'Review change for match 1 on page 2'})).toBeEnabled();
 });
-it('navigates changed pages and waits for the newly displayed comparison before enabling Apply',async()=>{
+it('opens a checked match on another page and waits for its comparison before enabling Apply',async()=>{
  await open();
  const dialog=within(await preview());
  const picker=dialog.getByRole('combobox',{name:'Preview page'});
@@ -142,10 +144,12 @@ it('navigates changed pages and waits for the newly displayed comparison before 
  let finish!:(value:string)=>void;
  const raster=new Promise<string>(resolve=>{finish=resolve;});
  vi.mocked(nativeAdapter.renderPagePlan!).mockImplementation(()=>raster);
- next.focus();
- fireEvent.click(next);
+ const review=dialog.getByRole('button',{name:'Review change for match 1 on page 2'});
+ review.focus();
+ fireEvent.click(review);
  expect(picker).toHaveFocus();
  expect(picker).toHaveValue(pages[1].id);
+ expect(dialog.getByRole('combobox',{name:'Preview area'})).toHaveValue('0');
  expect(next).toBeDisabled();
  expect(dialog.getByText('2 of 2')).toBeVisible();
  expect(dialog.getByText('Loading page preview…')).toBeVisible();
@@ -162,6 +166,7 @@ it('navigates changed pages and waits for the newly displayed comparison before 
  expect(dialog.queryByText('Loading page preview…')).not.toBeInTheDocument();
  fireEvent.click(previous);
  expect(picker).toHaveValue(pages[0].id);
+ expect(dialog.getByRole('combobox',{name:'Preview area'})).toHaveValue('');
  expect(apply).toBeDisabled();
 });
 it('marks only the visible original location on a cropped and rotated page',async()=>{
@@ -191,7 +196,8 @@ it('marks only the visible original location on a cropped and rotated page',asyn
  const area=dialog.getByRole('combobox',{name:'Preview area'});
  expect(area).toHaveValue('');
  const renders=vi.mocked(nativeAdapter.renderPagePlan!).mock.calls.length;
- fireEvent.change(area,{target:{value:'0'}});
+ fireEvent.click(dialog.getByRole('button',{name:'Review change for match 1 on page 1'}));
+ expect(area).toHaveValue('0');
  expect(before.style.width).toBe(after.style.width);
  expect(before.style.left).toBe(after.style.left);
  expect(before.style.top).toBe(after.style.top);

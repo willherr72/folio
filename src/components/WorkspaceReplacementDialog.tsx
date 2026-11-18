@@ -269,6 +269,7 @@ export function WorkspaceReplacementDialog(props:Props){
     const spans=match.paragraphSpans;
     const checkedSpans=checkedSpansByPage.get(pageId);
     const canEditParagraph=props.onEditParagraph&&spans&&(match.blocker||(offerParagraphForChecked&&match.selected));
+    const canReview=match.selected&&rect&&preview?.affectedPageIds.includes(pageId);
     return <div className="replacement-match-row" key={JSON.stringify([pageId,match.matchIndex])}><label>
     <input type="checkbox" checked={match.selected} disabled={!!busy} onChange={event=>selectMatch(pageId,match.matchIndex,event.target.checked)}/>
     <span>Page {number}, match {match.matchIndex+1} · {match.overlayId?'added text':'PDF text'}
@@ -277,6 +278,11 @@ export function WorkspaceReplacementDialog(props:Props){
     </span>
    </label>
     <div className="replacement-match-actions">
+     {canReview&&<button type="button" disabled={!!busy} aria-label={`Review change for match ${match.matchIndex+1} on page ${number}`} onClick={()=>{
+      setPageId(pageId);
+      setDetailIndex(match.matchIndex);
+      previewPicker.current?.focus();
+     }}>Review change</button>}
      {props.onLocate&&rect&&<button type="button" disabled={!!busy} aria-label={`Go to match ${match.matchIndex+1} on page ${number}`} onClick={()=>locate(pageId,rect)}>Go to match</button>}
      {canEditParagraph&&spans&&<button type="button" disabled={!!busy} aria-label={`Edit match ${match.matchIndex+1} on page ${number} in paragraph`} onClick={()=>void editParagraph(pageId,[spans])}>Edit in paragraph…</button>}
      {canEditParagraph&&match.selected&&spans&&checkedSpans&&checkedSpans.length>1&&
