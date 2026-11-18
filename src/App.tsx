@@ -1006,6 +1006,14 @@ export function App({ initialDemo = new URLSearchParams(location.search).get("de
     if(kind&&supportsOccurrenceParagraph(request.adapter,kind)&&!replacement)throw new Error("Paragraph preview omitted its page mapping.");
     if(replacement&&replacement.document!==result)throw new Error("Paragraph preview changed before Apply.");
     const next=replacement?commitPageReplacement(session,request.document,request.page,replacement):commitTextReplacement(session,request.page,result);
+    const resume=request.fromReplacement?replacementDrafts.current.get(request.tabId):undefined;
+    if(resume?.pages===request.document.pages){
+      replacementDrafts.current.set(request.tabId,{
+        ...resume,pages:next.history.present.pages,
+        // Publication preserves other page occurrences. The edited page needs new match indexes.
+        selected:resume.selected?.filter(match=>match.pageId!==request.page.id)??null,
+      });
+    }
     setWorkspace(value=>updateSession(value,request.tabId,()=>next));
     setTextParagraph(null); setTextEdit(null); groupGeneration.current++;setTextGroup(null);setTextGroupError(null);setTool("edit"); setNotice("PDF paragraph updated");
     return true;
