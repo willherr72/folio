@@ -3,7 +3,7 @@ import type {EditableTextRun, TextGroupPreview} from "../editor/types";
 import {Modal} from "./Modal";
 import {ownGroupPreview,transferGroupDraft,type GroupDraft} from "../editor/group-draft";
 import type {ExistingTextDraft} from "../editor/paragraph-draft";
-import {MAX_SINGLE_LINE_LENGTH,SINGLE_LINE_LENGTH_ERROR,singleLinePasteExceedsLimit} from "../editor/paragraph-paste";
+import {MAX_SINGLE_LINE_LENGTH,SINGLE_LINE_LENGTH_ERROR,prepareParagraphPaste,singleLinePasteExceedsLimit,type ParagraphPaste} from "../editor/paragraph-paste";
 import type {ExistingTextDialogPreview} from "./ExistingTextDialog";
 import "./existing-text.css";
 
@@ -33,6 +33,7 @@ export function TextGroupDialog({anchor,runs,busy,error,loading=false,onInspect,
   const [checking,setChecking]=useState(false);
   const [checkError,setCheckError]=useState<string|null>(null);
   const [pasteError,setPasteError]=useState<string|null>(null);
+  const [paragraphPaste,setParagraphPaste]=useState<{prepared:ParagraphPaste;before:GroupDraft["selection"]}|null>(null);
   const request=useRef(0);
   const renderGeneration=useRef(0);
   const rendering=useRef(false);
@@ -46,6 +47,7 @@ export function TextGroupDialog({anchor,runs,busy,error,loading=false,onInspect,
   const desiredSelection=useRef<GroupDraft["selection"]|null>(null);
   const hintId=useId();
   const errorId=useId();
+  const pasteHintId=useId();
   const releasePage=()=>{
     renderGeneration.current++;
     const previous=checkedPage.current;
@@ -61,9 +63,14 @@ export function TextGroupDialog({anchor,runs,busy,error,loading=false,onInspect,
     if(range)input.current?.setSelectionRange(range.start,range.end,range.direction);
     else input.current?.select();
   },[preview,suspended]);
+  const currentSelection=():GroupDraft["selection"]=>({
+    start:input.current?.selectionStart??0,
+    end:input.current?.selectionEnd??0,
+    direction:input.current?.selectionDirection==="backward"?"backward":"forward",
+  });
   const remember=()=>{
     if(!preview)return;
-    checkedDraft.current={indices:preview.objectIndices,text:preview.text,draft:Object.freeze({replacement,selection:Object.freeze({start:input.current?.selectionStart??0,end:input.current?.selectionEnd??0,direction:input.current?.selectionDirection==="backward"?"backward":"forward"})})};
+    checkedDraft.current={indices:preview.objectIndices,text:preview.text,draft:Object.freeze({replacement,selection:Object.freeze(currentSelection())})};
   };
   const ordered=[...runs].sort((a,b)=>a.objectIndex-b.objectIndex);
   const anchorPosition=ordered.findIndex(run=>run.objectIndex===anchor.objectIndex);
@@ -75,12 +82,14 @@ export function TextGroupDialog({anchor,runs,busy,error,loading=false,onInspect,
     : replacement.length>MAX_SINGLE_LINE_LENGTH ? SINGLE_LINE_LENGTH_ERROR : null;
   const message=pasteError ?? checkError ?? error ?? (preview && replacement!==preview.text ? invalid : null);
   const renderingCurrent=pendingRender===renderGeneration.current;
-  const canApply=!!preview && !busy && !suspended && !renderingCurrent && !invalid && replacement!==preview.text;
+  const canApply=!!preview && !busy && !suspended && !renderingCurrent && !paragraphPaste && !invalid && replacement!==preview.text;
+  const canEditParagraph=!!preview && !busy && !suspended && !paragraphSetupAtCapacity && (!!paragraphPaste || canApply);
   const toggle=(index:number)=>{
     if(busy || applying.current || index===anchor.objectIndex)return;
     if(!selected.includes(index) && selected.length>=8)return;
     remember();
     clearPage();
+    setParagraphPaste(null);
     request.current++;setChecking(false);setPreview(null);setCheckError(null);setPasteError(null);onDraftChange?.();
     setSelected(value=>value.includes(index) ? value.filter(item=>item!==index) : [...value,index].sort((a,b)=>a-b));
   };
@@ -111,12 +120,19 @@ export function TextGroupDialog({anchor,runs,busy,error,loading=false,onInspect,
   };
   const back=()=>{if(busy||applying.current)return;request.current++;setChecking(false);onBack?.();};
   const editParagraph=()=>{
-    if(!canApply||!preview||!onEditParagraph||paragraphSetupAtCapacity||applying.current)return;
+    if(!canEditParagraph||!preview||!onEditParagraph||applying.current)return;
     remember();
     const draft=checkedDraft.current!.draft;
     desiredSelection.current=draft.selection;
     clearPage();setPasteError(null);setCheckError(null);
-    onEditParagraph(preview,{...draft,originalText:preview.text,font:null});
+    onEditParagraph(preview,{...(paragraphPaste?.prepared??draft),originalText:preview.text,font:null});
+  };
+  const discardPaste=()=>{
+    if(busy||suspended||!paragraphPaste)return;
+    const {before}=paragraphPaste;
+    setParagraphPaste(null);setPasteError(null);
+    input.current?.focus({preventScroll:true});
+    input.current?.setSelectionRange(before.start,before.end,before.direction);
   };
   const renderPage=async()=>{
     if(!canApply || !preview || !onPreview || rendering.current || applying.current)return;
@@ -162,16 +178,34 @@ export function TextGroupDialog({anchor,runs,busy,error,loading=false,onInspect,
         {preview && <>
           <p className="existing-text-font">{preview.fontDisplayName??preview.fontName} · {Number((preview.displayFontSize??preview.fontSize).toFixed(2))} pt</p>
           <p className="existing-text-original" aria-label="Original text">{preview.text}</p>
-          <label>Replacement text<input ref={input} value={replacement} maxLength={MAX_SINGLE_LINE_LENGTH} readOnly={busy} aria-describedby={`${hintId}${message ? ` ${errorId}` : ""}`} aria-invalid={!!message}
-            onChange={event=>{if(!busy){clearPage();setReplacement(event.target.value);setPasteError(null);setCheckError(null);onDraftChange?.();}}}
+          <label>Replacement text<input ref={input} value={replacement} maxLength={MAX_SINGLE_LINE_LENGTH} readOnly={busy||suspended} aria-describedby={`${hintId}${paragraphPaste ? ` ${pasteHintId}` : ""}${message ? ` ${errorId}` : ""}`} aria-invalid={!!message}
+            onChange={event=>{if(!busy&&!suspended){clearPage();setReplacement(event.target.value);setParagraphPaste(null);setPasteError(null);setCheckError(null);onDraftChange?.();}}}
             onPaste={event=>{
+              if(busy||suspended){event.preventDefault();return;}
               const text=event.clipboardData.getData("text/plain");
+              const tooLong=singleLinePasteExceedsLimit(event.currentTarget,text);
+              if(onEditParagraph&&(/[\r\n]/.test(text)||tooLong)){
+                event.preventDefault();
+                const before=currentSelection();
+                try {
+                  const prepared=prepareParagraphPaste(replacement,before,text);
+                  clearPage();setParagraphPaste({prepared,before});setPasteError(null);setCheckError(null);onDraftChange?.();
+                } catch(error) {setPasteError(error instanceof Error ? error.message : String(error));}
+                return;
+              }
               const problem=/[\u0000-\u001f\u007f-\u009f]/.test(text) ? "Use a single line without control characters."
-                : singleLinePasteExceedsLimit(event.currentTarget,text) ? SINGLE_LINE_LENGTH_ERROR : null;
+                : tooLong ? SINGLE_LINE_LENGTH_ERROR : null;
               if(problem)event.preventDefault();
+              else if(text)setParagraphPaste(null);
               setPasteError(problem);
             }}/></label>
           <p id={hintId}>The replacement uses the original font, size and starting position. Longer text can use available space; the page does not reflow.</p>
+          {paragraphPaste&&<div>
+            <p id={pasteHintId} role="status">{paragraphPaste.prepared.replacement.includes("\n")
+              ? "The pasted text has line breaks. Use Paste as paragraph to keep them."
+              : "This paste exceeds the single-line limit. Use Paste as paragraph to keep the full text."}</p>
+            <button type="button" className="existing-text-original-button" disabled={busy} onClick={discardPaste}>Discard paste</button>
+          </div>}
         </>}
         {message && <p id={errorId} className="existing-text-error" role="alert">{message}</p>}
         {renderingCurrent&&<p role="status">Rendering page preview… You can keep editing or cancel.</p>}
@@ -180,7 +214,7 @@ export function TextGroupDialog({anchor,runs,busy,error,loading=false,onInspect,
       </div>
       <footer className="dialog-actions">{onBack&&<button type="button" className="button" disabled={busy} onClick={back}>Back to Edit text</button>}<button type="button" className="button" disabled={busy&&!onCancelParagraphSetup} onClick={cancel}>{onCancelParagraphSetup?"Cancel paragraph setup":"Cancel"}</button>
         {preview && onPreview && <button type="button" className="button" disabled={!canApply || pendingRender!==null} onClick={()=>void renderPage()}>Preview on page</button>}
-        {preview && onEditParagraph && <button type="button" className="button" disabled={!canApply || paragraphSetupAtCapacity} onClick={editParagraph}>Edit as paragraph…</button>}
+        {preview && onEditParagraph && <button type="button" className="button" disabled={!canEditParagraph} onClick={editParagraph}>{paragraphPaste?"Paste as paragraph":"Edit as paragraph…"}</button>}
         {preview && <button type="submit" className="button primary" disabled={!canApply}>{busy ? "Applying…" : "Apply changes"}</button>}
       </footer>
     </form>

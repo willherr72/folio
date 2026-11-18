@@ -6,6 +6,35 @@ const runs: EditableTextRun[] = ["Hello ", "world", "!"].map((text, objectIndex)
 const preview: TextGroupPreview = {objectIndices:[0,1],text:"Hello world",fontName:"Helvetica",fontSize:12};
 const options=()=>({anchor:runs[0],runs,busy:false,error:null,onInspect:vi.fn().mockResolvedValue(preview),onApply:vi.fn(),onCancel:vi.fn()});
 afterEach(cleanup);
+it.each([["first\r\nsecond","Keep first\nsecond"],["x".repeat(1000),"Keep "+"x".repeat(1000)]])("stages a paragraph paste without changing the checked line",async(clipboard,replacement)=>{
+ const props=options(),onEditParagraph=vi.fn();
+ const view=render(<TextGroupDialog {...props} onEditParagraph={onEditParagraph}/>);
+ fireEvent.click(screen.getByRole("checkbox",{name:"world"}));
+ fireEvent.click(screen.getByRole("button",{name:"Check selection"}));
+ const field=await screen.findByRole<HTMLInputElement>("textbox",{name:"Replacement text"});
+ fireEvent.change(field,{target:{value:"Keep draft"}});
+ field.setSelectionRange(5,10,"backward");
+ const paste=(text:string)=>fireEvent.paste(field,{clipboardData:{getData:()=>text}});
+ expect(paste(clipboard)).toBe(false);
+ expect(field).toHaveValue("Keep draft");
+ expect(screen.getByRole("button",{name:"Apply changes"})).toBeDisabled();
+ expect(paste("z".repeat(4097))).toBe(false);
+ expect(screen.getByRole("alert")).toHaveTextContent("too long");
+ fireEvent.click(screen.getByRole("button",{name:"Paste as paragraph"}));
+ expect(onEditParagraph).toHaveBeenCalledWith(preview,{
+   originalText:preview.text,replacement,font:null,
+   selection:{start:replacement.length,end:replacement.length,direction:"forward"},
+ });
+ view.rerender(<TextGroupDialog {...props} onEditParagraph={onEditParagraph} suspended/>);
+ view.rerender(<TextGroupDialog {...props} onEditParagraph={onEditParagraph}/>);
+ expect(screen.getByRole("button",{name:"Paste as paragraph"})).toBeEnabled();
+ fireEvent.click(screen.getByRole("button",{name:"Discard paste"}));
+ expect(field).toHaveValue("Keep draft");
+ expect(field).toHaveFocus();
+ expect([field.selectionStart,field.selectionEnd,field.selectionDirection]).toEqual([5,10,"backward"]);
+ expect(screen.getByRole("button",{name:"Apply changes"})).toBeEnabled();
+ expect(props.onApply).not.toHaveBeenCalled();
+});
 it("rejects a paste that would silently truncate the checked group draft",async()=>{
  const props=options();render(<TextGroupDialog {...props}/>);
  fireEvent.click(screen.getByRole("checkbox",{name:"world"}));
