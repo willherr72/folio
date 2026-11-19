@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.74.0-dev.8 — Windows development candidate (2026-11-19)
+
+- Check added-text replacements against crops saved in reopened PDFs.
+- Check and preview Find and Replace from the keyboard, with a separate Apply action.
+- Protect saved links and form fields during single-line edits and styled paragraph reflow.
+
 ## 0.74.0-dev.7 — Windows development candidate (2026-11-19)
 
 - Check added-text replacements against the workspace crop, including italic glyph overhang.

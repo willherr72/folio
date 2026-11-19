@@ -18,6 +18,7 @@ are separate from published releases.
 
 | Local build | Status | Included work |
 | --- | --- | --- |
+| **0.74.0-dev.8 development candidate** | Separate Windows portable | Saved-crop protection, keyboard replacement review, and safer text edits near links and fields |
 | **0.74.0-dev.7 development candidate** | Separate Windows portable | Checks painted glyph bounds when replacing added text near a workspace crop |
 | **0.74.0-dev.6 development candidate** | Separate Windows portable | Keeps paragraph placement and edits to existing PDF text inside the visible crop, including Find and Replace |
 | **0.74.0-dev.5 development candidate** | Separate Windows portable | Wraps edits around nearby graphics and fits paragraphs within the visible crop |
