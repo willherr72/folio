@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.70.0-dev.1 — Windows development candidate (2026-11-18)
+
+- Keep typing history, text selection, and paragraph Find and Replace fields
+  while browsing substitute fonts.
+- Retain the paragraph draft and preview when returning to the same selection.
+  Pending automatic previews resume when you return to the draft.
+- Keep the Original or Edited view while a single-line or grouped preview
+  refreshes.
+
 ## 0.69.0-dev.1 — Windows development candidate (2026-11-18)
 
 - Browse an incoming PDF and select pages visually or by range. Insert them
