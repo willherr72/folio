@@ -38,7 +38,11 @@ it("temporarily forces the original without losing the comparison preference",as
  fireEvent.click(screen.getByRole("button",{name:"Original"}));
  view.rerender(<ParagraphPagePreview {...props} forceOriginal candidateUrl="blob:edited"/>);
  view.rerender(<ParagraphPagePreview {...props} selectable={false} candidateUrl="blob:edited"/>);
- expect(screen.getByRole("img",{name:"Original PDF page"})).toBeInTheDocument();expect(props.adapter.closeDocument).not.toHaveBeenCalled();
+ view.rerender(<ParagraphPagePreview {...props} selectable={false} candidateUrl="blob:revised"/>);
+ expect(screen.getByRole("img",{name:"Original PDF page"})).toBeInTheDocument();
+ fireEvent.click(screen.getByRole("button",{name:"Edited"}));
+ expect(screen.getByRole("img",{name:"Paragraph PDF preview"})).toHaveAttribute("src","blob:revised");
+ expect(props.adapter.closeDocument).not.toHaveBeenCalled();
 });
 it("releases a late raster URL on unmount without closing the source",async()=>{
  const props=options();let resolve!:(url:string)=>void;

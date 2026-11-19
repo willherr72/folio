@@ -54,17 +54,21 @@ export function ParagraphWorkspace({canvas,adapter,sourceId,pageIndex,pageWidth,
  const [comparison,setComparison]=useState<"original"|"edited">("edited");
  const report=useRef(onReady);report.current=onReady;
  useLayoutEffect(()=>{report.current(candidate&&edited.url&&!edited.loading?candidate:null,pixels);},[candidate,edited.url,edited.loading,pixels]);
- useEffect(()=>setComparison("edited"),[candidate]);
  const modalChange=useRef(canvas.onModalChange);modalChange.current=canvas.onModalChange;
  useEffect(()=>{modalChange.current(!!picker);return()=>modalChange.current(false);},[!!picker]);
- const showEdited=!!candidate&&!choosing&&comparison==="edited",raster=showEdited?edited:original;
- const view={pageId:canvas.pageId,sessionKey:canvas.sessionKey,bounds,runs,selected,choosing,enabled:enabled&&!picker&&!raster.loading&&!!raster.url,raster,onChange,onToggle,onGestureActive};
+ const wantsEdited=!!candidate&&!choosing&&comparison==="edited";
+ const showEdited=wantsEdited&&!!edited.url;
+ const raster=showEdited||(wantsEdited&&!original.url)?edited:original;
+ const waitingForEdited=wantsEdited&&!showEdited;
+ const view={pageId:canvas.pageId,sessionKey:canvas.sessionKey,bounds,runs,selected,choosing,enabled:enabled&&!picker&&!waitingForEdited&&!raster.loading&&!!raster.url,raster,onChange,onToggle,onGestureActive};
  const hosted=useParagraphViewport(view);
  const panel=<>
   <section ref={panelRef} tabIndex={-1} className="paragraph-workspace-panel existing-text-dialog" aria-label="Edit paragraph">
    <header><h2>Edit paragraph</h2><p>Drag the area or its handles on the page. Preview checks the PDF before applying.</p>
     <div className="paragraph-workspace-toolbar"><button className="button" disabled={dragging||!!picker} onClick={canvas.onLocate}>Locate paragraph</button><button className="button" aria-pressed={!showEdited} disabled={dragging||choosing||!original.url} onClick={()=>setComparison("original")}>Original</button><button className="button" aria-pressed={showEdited} disabled={dragging||choosing||!candidate} onClick={()=>setComparison("edited")}>Edited</button></div>
-    {raster.loading&&<p role="status">Rendering paragraph page…</p>}{raster.error&&<p role="alert">{raster.error} <button className="button" onClick={raster.retry}>Retry preview</button></p>}
+    {raster.loading?<p role="status">Rendering paragraph page…</p>:candidate&&!choosing&&edited.loading?<p role="status">Rendering edited paragraph page…</p>:null}
+    {raster===original&&original.error&&<p role="alert">{original.error} <button className="button" onClick={original.retry}>Retry preview</button></p>}
+    {candidate&&!choosing&&edited.error&&<p role="alert">{edited.error} <button className="button" onClick={edited.retry}>Retry edited preview</button></p>}
    </header>
    {children}
   </section>

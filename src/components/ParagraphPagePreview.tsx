@@ -43,7 +43,6 @@ export function ParagraphPagePreview({adapter,sourceId,pageIndex,pageWidth,pageH
     }).catch(error=>{if(active)setError(error instanceof Error?error.message:String(error));});
     return ()=>{active=false;revoke(owned);};
   },[adapter,sourceId,pageIndex,pageWidth,pageHeight,overlays]);
-  useEffect(()=>{setComparison("edited");},[candidateUrl]);
   const edited=!!candidateUrl && !forceOriginal && comparison==="edited";
   const url=edited?candidateUrl:original;
   const canSelect=selectable && !edited;

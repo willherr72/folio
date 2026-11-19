@@ -11,10 +11,41 @@ it("renders source axes at zoom width, compares, and reports only completed cand
  const ready=vi.fn(),modal=vi.fn();let view!:CanvasParagraphView;
  const props={adapter,sourceId:"source",pageIndex:1,pageWidth:800,pageHeight:900,overlays:[],candidate,onReady:ready,choosing:false,enabled:true,runs:[],selected:[],onToggle:vi.fn(),onChange:vi.fn(),onGestureActive:vi.fn(),canvas:{pageId:"p",sessionKey:"s",zoom:100,onLocate:vi.fn(),onModalChange:modal,renderCanvas:(v:CanvasParagraphView)=>{view=v;return <div data-testid="canvas">{v.raster.url}</div>;}}};
  const v=render(<ParagraphWorkspace {...props}><input aria-label="draft" defaultValue="retained"/></ParagraphWorkspace>);
- await waitFor(()=>expect(adapter.renderPage).toHaveBeenCalledWith("candidate",2,800));expect(view.raster.loading).toBe(true);expect(ready).not.toHaveBeenCalledWith(candidate,800);
+ await waitFor(()=>expect(adapter.renderPage).toHaveBeenCalledWith("candidate",2,800));expect(view.enabled).toBe(false);expect(ready).not.toHaveBeenCalledWith(candidate,800);
+ await waitFor(()=>expect(screen.getByTestId("canvas")).toHaveTextContent("original"));
  await act(async()=>resolve("edited"));await waitFor(()=>expect(ready).toHaveBeenCalledWith(candidate,800));expect(screen.getByTestId("canvas")).toHaveTextContent("edited");
  fireEvent.click(screen.getByRole("button",{name:"Original"}));expect(screen.getByTestId("canvas")).toHaveTextContent("original");
  v.rerender(<ParagraphWorkspace {...props} canvas={{...props.canvas,zoom:200}}><input aria-label="draft" defaultValue="retained"/></ParagraphWorkspace>);
  await waitFor(()=>expect(adapter.renderPage).toHaveBeenCalledWith("candidate",2,1600));expect(screen.getByLabelText("draft")).toHaveValue("retained");
  v.unmount();await act(async()=>resolve("late"));expect(done).toHaveBeenCalledTimes(2);
+});
+it("keeps Original selected across edited results and can retry their raster without switching views",async()=>{
+ const done=vi.fn().mockResolvedValue(undefined);
+ const candidate=(id:string)=>({document:{id,name:"preview",pages:[]},pageIndex:0,release:vi.fn(),retain:vi.fn(()=>done)});
+ const first=candidate("candidate-first"),second=candidate("candidate-second");
+ let failSecond=true;
+ const adapter={...createDemoAdapter(),renderPage:vi.fn(async(id:string)=>{
+  if(id===second.document.id&&failSecond){failSecond=false;throw new Error("Edited render failed");}
+  return id;
+ })};
+ const ready=vi.fn();
+ const props={adapter,sourceId:"source",pageIndex:0,pageWidth:800,pageHeight:900,overlays:[],candidate:first,onReady:ready,
+  choosing:false,enabled:true,runs:[],selected:[],onToggle:vi.fn(),onChange:vi.fn(),onGestureActive:vi.fn(),
+  canvas:{pageId:"p",sessionKey:"s",zoom:100,onLocate:vi.fn(),onModalChange:vi.fn(),renderCanvas:(view:CanvasParagraphView)=><output data-testid="canvas">{view.raster.url}</output>}};
+ const view=render(<ParagraphWorkspace {...props}><input aria-label="draft" defaultValue="Retained"/></ParagraphWorkspace>);
+ await screen.findByText(first.document.id);
+ const original=screen.getByRole("button",{name:"Original"});
+ original.focus();fireEvent.click(original);
+ view.rerender(<ParagraphWorkspace {...props} candidate={null}><input aria-label="draft" defaultValue="Retained"/></ParagraphWorkspace>);
+ view.rerender(<ParagraphWorkspace {...props} candidate={second}><input aria-label="draft" defaultValue="Retained"/></ParagraphWorkspace>);
+ expect(await screen.findByRole("alert")).toHaveTextContent("Edited render failed");
+ expect(original).toHaveFocus();
+ expect(original).toHaveAttribute("aria-pressed","true");
+ expect(screen.getByTestId("canvas")).toHaveTextContent("source");
+ expect(ready).not.toHaveBeenCalledWith(second,800);
+ fireEvent.click(screen.getByRole("button",{name:"Retry edited preview"}));
+ await waitFor(()=>expect(ready).toHaveBeenCalledWith(second,800));
+ expect(screen.getByTestId("canvas")).toHaveTextContent("source");
+ fireEvent.click(screen.getByRole("button",{name:"Edited"}));
+ expect(screen.getByTestId("canvas")).toHaveTextContent(second.document.id);
 });
