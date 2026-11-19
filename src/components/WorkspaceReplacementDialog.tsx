@@ -25,6 +25,7 @@ type RevisedSelection={
 export function WorkspaceReplacementDialog(props:Props){
  const latest=useRef(props);latest.current=props;const input=useRef<HTMLInputElement>(null);
  const checkButton=useRef<HTMLButtonElement>(null);
+ const applyButton=useRef<HTMLButtonElement>(null);
  const matchResults=useRef<HTMLElement>(null);
  const matchList=useRef<HTMLDivElement>(null);
  const matchFilterPicker=useRef<HTMLSelectElement>(null);
@@ -350,7 +351,12 @@ export function WorkspaceReplacementDialog(props:Props){
   else if(canPreview)void prepare(true);
   else matchResults.current?.focus();
  };
- return <Modal title="Replace text" onClose={cancel} initialFocusRef={input} className="workspace-replacement-dialog" description="Check matches, preview changes, then apply them as one Undo action. Use Enter in Find text or Ctrl+Enter in Replace with to check or preview.">
+ const applyFromKeyboard=(event:KeyboardEvent<HTMLElement>)=>{
+  if(event.defaultPrevented||event.key!=='Enter'||!event.ctrlKey||!event.shiftKey||event.altKey||event.metaKey)return;
+  event.preventDefault();
+  if(!event.repeat)applyButton.current?.click();
+ };
+ return <Modal title="Replace text" onClose={cancel} onKeyDown={applyFromKeyboard} initialFocusRef={input} className="workspace-replacement-dialog" description="Use Enter in Find text or Ctrl+Enter in Replace with to check or preview. Use Ctrl+Shift+Enter to apply a ready preview as one Undo action.">
   <div className="replacement-fields">
    <label>Find text<input ref={input} value={intent.query} aria-keyshortcuts="Enter" onKeyDown={checkOrPreviewFromField} onChange={event=>edit({query:event.target.value})}/></label>
    <label>Replace with<textarea rows={2} value={intent.replacement} aria-keyshortcuts="Control+Enter" onKeyDown={checkOrPreviewFromField} onChange={event=>edit({replacement:event.target.value},false)}/></label>
@@ -518,7 +524,7 @@ export function WorkspaceReplacementDialog(props:Props){
    {busy==='Preparing paragraph…'&&<button type="button" onClick={stopParagraphSetup}>Stop paragraph setup</button>}
    <button onClick={()=>void prepare(true)} disabled={!ready||!!busy||!canPreview}>Preview replacements</button>
    {preview&&<button type="button" onClick={()=>void apply(true)} disabled={!ready||!!busy||!imagesReady}>Apply and check remaining matches</button>}
-   <button className="primary" onClick={()=>void apply()} disabled={!ready||!!busy||!imagesReady}>Apply replacements</button>
+   <button ref={applyButton} aria-keyshortcuts="Control+Shift+Enter" className="primary" onClick={()=>void apply()} disabled={!ready||!!busy||!imagesReady}>Apply replacements</button>
   </div>
  </Modal>;
 }

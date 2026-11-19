@@ -103,6 +103,55 @@ it('checks a revised replacement and a valid page range before keyboard preview'
  expect(api.planWorkspaceReplacement.mock.lastCall?.[1]).toMatchObject({replacement:'Revised',scopePageIds:[first]});
  expect(api.previewWorkspaceReplacement).not.toHaveBeenCalled();
 });
+it('applies a raster-ready replacement from the preview with a deliberate keyboard shortcut',async()=>{
+ await open();
+ const before=currentPages(), dialog=within(await enter());
+ const replacement=dialog.getByLabelText('Replace with');
+ const check=dialog.getByRole('button',{name:'Check matches'});
+ const previewButton=dialog.getByRole('button',{name:'Preview replacements'});
+ const apply=dialog.getByRole('button',{name:'Apply replacements'});
+ const shortcut={key:'Enter',ctrlKey:true,shiftKey:true};
+ fireEvent.change(replacement,{target:{value:'New'}});
+ await waitFor(()=>expect(check).toBeEnabled());
+ fireEvent.keyDown(replacement,shortcut);
+ expect(api.planWorkspaceReplacement).not.toHaveBeenCalled();
+ expect(api.applyWorkspaceReplacement).not.toHaveBeenCalled();
+ fireEvent.click(check);
+ await waitFor(()=>expect(previewButton).toBeEnabled());
+ fireEvent.click(previewButton);
+ const beforeImage=await dialog.findByAltText('Page before replacement');
+ const afterImage=await dialog.findByAltText('Page after replacement');
+ const picker=dialog.getByLabelText('Preview page');
+ expect(picker).toHaveFocus();
+ fireEvent.load(beforeImage);
+ fireEvent.keyDown(picker,shortcut);
+ expect(apply).toBeDisabled();
+ expect(api.applyWorkspaceReplacement).not.toHaveBeenCalled();
+ fireEvent.load(afterImage);
+ await waitFor(()=>expect(apply).toBeEnabled());
+ for(const rejected of [{repeat:true},{isComposing:true},{keyCode:229},{altKey:true},{metaKey:true}]){
+  fireEvent.keyDown(picker,{...shortcut,...rejected});
+ }
+ expect(api.applyWorkspaceReplacement).not.toHaveBeenCalled();
+ expect(currentPages()).toEqual(before);
+ fireEvent.keyDown(picker,shortcut);
+ await waitFor(()=>expect(api.applyWorkspaceReplacement).toHaveBeenCalledWith('replacement-session','replacement-preview'));
+ await waitFor(()=>expect(screen.queryByRole('dialog',{name:'Replace text'})).not.toBeInTheDocument());
+ expect(api.applyWorkspaceReplacement).toHaveBeenCalledOnce();
+ expect(currentPages().every((page:PagePlan)=>page.sourceId==='replacement-candidate')).toBe(true);
+ fireEvent.click(screen.getByRole('button',{name:'Undo'}));
+ expect(currentPages()).toEqual(before);
+});
+it('cannot apply an invalidated comparison from the keyboard',async()=>{
+ await open();
+ const before=currentPages(), dialog=within(await preview());
+ const replacement=dialog.getByLabelText('Replace with');
+ fireEvent.change(replacement,{target:{value:'Newer'}});
+ fireEvent.keyDown(replacement,{key:'Enter',ctrlKey:true,shiftKey:true});
+ expect(dialog.getByRole('button',{name:'Apply replacements'})).toBeDisabled();
+ expect(api.applyWorkspaceReplacement).not.toHaveBeenCalled();
+ expect(currentPages()).toEqual(before);
+});
 it('opens workspace Replace from Find and commits duplicate-aware changes as one Undo action',async()=>{
  await open();fireEvent.click(screen.getByRole('button',{name:'Duplicate'}));const before=currentPages();const dialog=await preview();
  expect(api.beginWorkspaceReplacement).toHaveBeenCalledWith(before);expect(within(dialog).getByLabelText('Find text')).toHaveValue('Alpha');

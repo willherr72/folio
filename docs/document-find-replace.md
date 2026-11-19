@@ -1,6 +1,6 @@
 # Document Find and Replace
 
-These steps describe the Find and Replace workflow in the 0.67 Windows development portable.
+These steps describe the current Windows development workflow.
 
 Open a PDF and choose **Find** (Ctrl+F). Enter literal text; Match case and Whole
 words control matching. Enter/F3 and Shift+Enter/Shift+F3 navigate matches. Search
@@ -18,7 +18,8 @@ For replacement:
    the results. Use **Next checked match** to review each change, or choose
    **Before** or **After** in **Comparison view** for a full-width view.
    Changing the text, options, or selection requires a new preview.
-5. Choose **Apply replacements** to commit one Undo action. To apply and keep
+5. Choose **Apply replacements** or press Ctrl+Shift+Enter when the page comparison
+   is ready to commit one Undo action. To apply and keep
    working, choose **Apply and check remaining matches**. The search runs again
    in the same scope, and results start unchecked. **Cancel** discards the
    pending preview.
