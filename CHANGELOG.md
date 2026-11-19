@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.74.0-dev.17 — Windows development candidate (2026-11-19)
+
+- In Find and Replace, preview the checked unblocked matches in one step.
+
 ## 0.74.0-dev.16 — Windows development candidate (2026-11-19)
 
 - Preview a paragraph with Ctrl+Enter and apply a ready preview with Ctrl+Shift+Enter.
