@@ -33,9 +33,10 @@ async function open(){render(<App initialDemo={false}/>);fireEvent.click(screen.
 async function enterDraft(){fireEvent.click(screen.getByRole("button",{name:"Choose text"}));fireEvent.click(screen.getByRole("button",{name:"Edit together…"}));fireEvent.click(await screen.findByRole("checkbox",{name:"words"}));fireEvent.click(screen.getByRole("button",{name:"Check selection"}));fireEvent.change(await screen.findByRole("textbox",{name:"Replacement text"}),{target:{value:"New text"}});}
 async function edit(){await enterDraft();fireEvent.click(screen.getByRole("button",{name:"Apply changes"}));}
 
-it.each(["manual","mismatch","preview overflow","apply overflow","font recovery"])("transfers only a verified group and preserves its draft on return (%s)",async mode=>{
+it.each(["manual","mismatch","preview overflow","apply overflow","font recovery","individual character recovery"])("transfers only a verified group and preserves its draft on return (%s)",async mode=>{
  const mismatched=mode==="mismatch",wrap=mode.endsWith("overflow"),recoverFont=mode==="font recovery";
- const replacement=recoverFont?"New café":"New text";
+ const selectiveFont=mode==="individual character recovery",missingGlyph=recoverFont||selectiveFont;
+ const replacement=missingGlyph?"New café":"New text";
  const font={id:"7".repeat(64),name:"Full Serif",weight:400,italic:false,coverage:[[32,126],[233,233]] as [number,number][]};
  const text=mismatched?"Old words words":"Old words\nNext line.";
  const style=styledEditorFixture().styles[0];
@@ -47,13 +48,14 @@ it.each(["manual","mismatch","preview overflow","apply overflow","font recovery"
  }));
  await open();const before=plans();await enterDraft();
  const field=screen.getByRole<HTMLInputElement>("textbox",{name:"Replacement text"});
- if(recoverFont)fireEvent.change(field,{target:{value:replacement}});
+ if(missingGlyph)fireEvent.change(field,{target:{value:replacement}});
  field.setSelectionRange(2,6,"backward");
- if(wrap||recoverFont){
-  const refusal=recoverFont?"The embedded font has no verified glyph for U+00E9 (é). Choose an explicit substitute font to use this character.":"The replacement would extend outside the visible page.";
+ if(wrap||missingGlyph){
+  const refusal=missingGlyph?"The embedded font has no verified glyph for U+00E9 (é). Choose an explicit substitute font to use this character.":"The replacement would extend outside the visible page.";
   vi.mocked((nativeAdapter as any).replaceTextGroupOccurrence).mockRejectedValueOnce(new Error(refusal));
   vi.spyOn(nativeAdapter as Required<typeof nativeAdapter>,"renderPagePlan").mockResolvedValue("data:image/png;base64,AA");
-  vi.spyOn(nativeAdapter as Required<typeof nativeAdapter>,"previewStyledParagraphOccurrence").mockResolvedValue(candidate());
+  const paragraphPreview=vi.spyOn(nativeAdapter as Required<typeof nativeAdapter>,"previewStyledParagraphOccurrence");
+  if(selectiveFont)paragraphPreview.mockRejectedValue(new Error(refusal));else paragraphPreview.mockResolvedValue(candidate());
   fireEvent.click(screen.getByRole("button",{name:mode==="apply overflow"?"Apply changes":"Preview on page"}));
   if(recoverFont){
    vi.stubGlobal("FontFace",class{load(){return Promise.resolve(this);}});
@@ -68,7 +70,7 @@ it.each(["manual","mismatch","preview overflow","apply overflow","font recovery"
    fireEvent.click(screen.getByRole("button",{name:"Choose substitute font…"}));
    fireEvent.click(await screen.findByRole("button",{name:font.name}));
    const applyFont=screen.getByRole("button",{name:"Apply font"});await waitFor(()=>expect(applyFont).toBeEnabled());fireEvent.click(applyFont);
-  }else fireEvent.click(await screen.findByRole("button",{name:"Wrap in paragraph…"}));
+  }else fireEvent.click(await screen.findByRole("button",{name:selectiveFont?"Change font for individual characters…":"Wrap in paragraph…"}));
  }else fireEvent.click(screen.getByRole("button",{name:"Edit as paragraph…"}));
  if(mismatched){
   expect(await screen.findByRole("alert")).toHaveTextContent("could not be matched");
@@ -83,6 +85,12 @@ it.each(["manual","mismatch","preview overflow","apply overflow","font recovery"
    fireEvent.load(raster);
    expect(screen.getByRole("button",{name:"Apply paragraph"})).toBeEnabled();
    expect(screen.getByRole("checkbox",{name:"Preview as you edit"})).not.toBeChecked();
+  }else if(selectiveFont){
+   expect(await screen.findByRole("alert")).toHaveTextContent("U+00E9");
+   expect(nativeAdapter.previewStyledParagraphOccurrence).toHaveBeenCalledOnce();
+   expect(vi.mocked(nativeAdapter.previewStyledParagraphOccurrence!).mock.lastCall?.[3].styleChanges).toBeUndefined();
+   expect(screen.getByRole("button",{name:"Select unsupported character"})).toBeEnabled();
+   expect(screen.getByRole("button",{name:"Apply paragraph"})).toBeDisabled();
   }else expect(nativeAdapter.replaceTextGroupOccurrence).not.toHaveBeenCalled();
   fireEvent.click(screen.getByRole("button",{name:"Cancel"}));
  }

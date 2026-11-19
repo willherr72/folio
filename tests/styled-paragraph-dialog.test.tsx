@@ -236,7 +236,11 @@ it("does not close an accepted document when apply synchronously unmounts the di
  const h=setup();await ready();await preview();h.props.onApply.mockImplementation(()=>{flushSync(()=>h.unmount());return true;});click("Apply paragraph");expect(h.adapter.closeDocument).not.toHaveBeenCalled();expect(URL.revokeObjectURL).toHaveBeenCalledTimes(1);
 });
 it("preserves a preview when the font picker is canceled, and holds history-only fonts until eviction",async()=>{
- const h=setup();await ready();select(4,7);await choose();await preview();click("Choose substitute font…");click("Cancel font picker");expect(screen.getByRole("button",{name:"Apply paragraph"})).toBeEnabled();click("Use original font");expect(fontApi.release).not.toHaveBeenCalled();
+ const h=setup();const input=await ready();select(4,7);await choose();await preview();click("Choose substitute font…");click("Cancel font picker");expect(screen.getByRole("button",{name:"Apply paragraph"})).toBeEnabled();
+ const usesSubstitute=()=>[...input.querySelectorAll("span")].some(span=>span.style.fontFamily.includes(font.id));
+ expect(usesSubstitute()).toBe(true);
+ select(4,7);click("Use original font");
+ expect(usesSubstitute()).toBe(false);expect(fontApi.release).not.toHaveBeenCalled();
  for(let i=0;i<101;i++)fireEvent.change(screen.getByRole("spinbutton",{name:"Left (pt)"}),{target:{value:String(21+i%2)}});
  await flushFontReleases();expect(fontApi.release).toHaveBeenCalledTimes(1);h.unmount();await flushFontReleases();expect(fontApi.release).toHaveBeenCalledTimes(1);
 });

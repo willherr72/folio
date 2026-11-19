@@ -114,8 +114,10 @@ export function ExistingTextDialog({ run, busy, error, onApply, onPreview, previ
   const message = pasteError ?? previewError ?? error ?? (paragraphPaste || replacement !== originalText ? invalid : null);
   const offerWrap = !!onEditParagraph && !paragraphPaste && !invalid && replacement !== originalText
     && isTextEditLayoutRefusal(message);
-  const offerSubstitute = !!canSubstitute && !font && !paragraphPaste && replacement !== originalText
+  const originalFontRefused = !font && !paragraphPaste && replacement !== originalText
     && isTextEditFontRefusal(message);
+  const offerSubstitute = !!canSubstitute && originalFontRefused;
+  const offerCharacterFont = !!onEditParagraph && !invalid && originalFontRefused;
   const cancel = () => {
     if(suspended||applying.current)return;
     if(onCancelParagraphSetup){
@@ -250,6 +252,7 @@ export function ExistingTextDialog({ run, busy, error, onApply, onPreview, previ
         </div>}
         {message && <p id={errorId} className="existing-text-error" role="alert">{message}</p>}
         {offerSubstitute && <div><button type="button" className="button" aria-describedby={errorId} disabled={busy||suspended} onClick={openFontPicker}>Choose substitute font…</button></div>}
+        {offerCharacterFont && <div><button type="button" className="button" aria-describedby={errorId} disabled={busy||suspended||paragraphSetupAtCapacity} onClick={()=>editParagraph(undefined,true)}>Change font for individual characters…</button></div>}
         {offerWrap && <div><button type="button" className="button" aria-describedby={errorId} disabled={busy||paragraphSetupAtCapacity} onClick={()=>editParagraph(undefined,true)}>Wrap in paragraph…</button></div>}
         {font&&onEditTogether&&!run.objectPath&&<p>Edit together keeps the original font. Use original font, or Edit paragraph to keep your chosen substitute.</p>}
         {previewing&&<p role="status">Rendering page preview… You can keep editing or cancel.</p>}
@@ -267,7 +270,7 @@ export function ExistingTextDialog({ run, busy, error, onApply, onPreview, previ
       <footer className="dialog-actions">
         {editable&&onPreview&&<label><input type="checkbox" checked={automaticPreview.automatic} disabled={busy||suspended} onChange={event=>automaticPreview.setAutomatic(event.target.checked)}/>Preview as you edit</label>}
         {onPreview&&<button ref={previewButton} type="button" className="button" disabled={!canPreview} onClick={()=>void requestPreview()}>Preview on page</button>}
-        {onEditParagraph && !offerWrap && <button type="button" className="button" disabled={busy||paragraphSetupAtCapacity} onClick={()=>editParagraph(paragraphPaste?.prepared)}>{paragraphPaste?"Paste as paragraph":"Edit paragraph…"}</button>}
+        {onEditParagraph && !offerWrap && !offerCharacterFont && <button type="button" className="button" disabled={busy||paragraphSetupAtCapacity} onClick={()=>editParagraph(paragraphPaste?.prepared)}>{paragraphPaste?"Paste as paragraph":"Edit paragraph…"}</button>}
         {onEditTogether && !run.objectPath && <button type="button" className="button" disabled={busy||!!paragraphPaste||!!font} onClick={editTogether}>Edit together…</button>}
         <button type="button" className="button" disabled={busy&&!onCancelParagraphSetup} onClick={cancel}>{onCancelParagraphSetup?"Cancel paragraph setup":"Cancel"}</button>
         {editable && <button type="submit" className="button primary" disabled={!canApply}>{busy ? "Applying…" : "Apply changes"}</button>}

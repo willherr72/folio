@@ -255,6 +255,20 @@ describe("existing text dialog", () => {
     expect(screen.getByRole("textbox",{name:"Replacement text"})).toHaveValue("Original café");
     expect(screen.getByRole<HTMLInputElement>("textbox",{name:"Replacement text"}).selectionDirection).toBe("backward");
   });
+  it("can recover an individual missing character without substituting the full run",async()=>{
+    const error="The standard font cannot encode this character. Choose an explicit substitute font for U+03A9.";
+    const props=options(),onEditParagraph=vi.fn();
+    render(<ExistingTextDialog {...props} run={{...run,canSubstitute:true}} onEditParagraph={onEditParagraph} onPreview={vi.fn().mockRejectedValue(new Error(error))}/>);
+    const field=screen.getByRole<HTMLInputElement>("textbox",{name:"Replacement text"});
+    fireEvent.change(field,{target:{value:"Original text Ω"}});field.setSelectionRange(9,13,"backward");
+    fireEvent.click(screen.getByRole("button",{name:"Preview on page"}));
+    const selective=await screen.findByRole("button",{name:"Change font for individual characters…"});
+    expect(selective).toHaveAccessibleDescription(error);
+    expect(screen.getByRole("button",{name:"Choose substitute font…"})).toBeEnabled();
+    fireEvent.click(selective);
+    expect(onEditParagraph).toHaveBeenCalledWith({originalText:run.text,replacement:"Original text Ω",selection:{start:9,end:13,direction:"backward"},font:null},true);
+    expect(props.onApply).not.toHaveBeenCalled();
+  });
   it("keeps the same replacement input mounted when entering and cancelling the font picker",()=>{
     render(<ExistingTextDialog {...options()} run={{...run,canSubstitute:true}}/>);
     const input=screen.getByRole<HTMLInputElement>("textbox",{name:"Replacement text"});

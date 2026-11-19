@@ -152,7 +152,7 @@ export function TextGroupDialog({anchor,runs,busy,error,loading=false,onInspect,
     desiredSelection.current=draft.selection;
     automaticPreview.consume();clearPage();setPasteError(null);setCheckError(null);
     const transfer={...(paragraphPaste?.prepared??draft),originalText:preview.text,font};
-    if(offerWrap||font)onEditParagraph(preview,transfer,true);
+    if(offerWrap||offerSubstitute||font)onEditParagraph(preview,transfer,true);
     else onEditParagraph(preview,transfer);
   };
   const openFontPicker=()=>{
@@ -245,6 +245,7 @@ export function TextGroupDialog({anchor,runs,busy,error,loading=false,onInspect,
         </>}
         {message && <p id={errorId} className="existing-text-error" role="alert">{message}</p>}
         {offerSubstitute&&<div><button type="button" className="button" aria-describedby={errorId} disabled={!canEditParagraph} onClick={openFontPicker}>Choose substitute font…</button></div>}
+        {offerSubstitute&&<div><button type="button" className="button" aria-describedby={errorId} disabled={!canEditParagraph} onClick={()=>editParagraph()}>Change font for individual characters…</button></div>}
         {renderingCurrent&&<p role="status">Rendering page preview… You can keep editing or cancel.</p>}
       </div>
       {pageUrl&&checkedPage.current&&<TextPageComparison key={renderGeneration.current}
@@ -256,7 +257,7 @@ export function TextGroupDialog({anchor,runs,busy,error,loading=false,onInspect,
       <footer className="dialog-actions">{onBack&&<button type="button" className="button" disabled={busy} onClick={back}>Back to Edit text</button>}<button type="button" className="button" disabled={busy&&!onCancelParagraphSetup} onClick={cancel}>{onCancelParagraphSetup?"Cancel paragraph setup":"Cancel"}</button>
         {preview && onPreview && <button type="button" className="button" disabled={!canEdit || pendingRender!==null} onClick={()=>void renderPage()}>Preview on page</button>}
         {preview&&onPreview&&<label><input type="checkbox" checked={automaticPreview.automatic} disabled={busy||suspended} onChange={event=>automaticPreview.setAutomatic(event.target.checked)}/>Preview as you edit</label>}
-        {preview && onEditParagraph && <button type="button" className="button" aria-describedby={offerWrap?errorId:undefined} disabled={!canEditParagraph} onClick={()=>editParagraph()}>{paragraphPaste?"Paste as paragraph":offerWrap?"Wrap in paragraph…":"Edit as paragraph…"}</button>}
+        {preview && onEditParagraph && !offerSubstitute && <button type="button" className="button" aria-describedby={offerWrap?errorId:undefined} disabled={!canEditParagraph} onClick={()=>editParagraph()}>{paragraphPaste?"Paste as paragraph":offerWrap?"Wrap in paragraph…":"Edit as paragraph…"}</button>}
         {preview && <button type="submit" className="button primary" disabled={!canApply}>{busy ? "Applying…" : "Apply changes"}</button>}
       </footer>
     </form>
