@@ -5,7 +5,7 @@ import {paragraphReadAdapter,previewStyledParagraph,type ParagraphOccurrence,typ
 import {useEffect,useMemo,useId,useRef,useState} from "react";
 import type {FolioAdapter} from "../editor/adapter";
 import {applyAutomaticParagraphFit,fitEditedParagraphDraft} from "../editor/paragraph-draft-fit";
-import type {PreparedParagraphDraft} from "../editor/paragraph-draft";
+import {isTextEditFontRefusal,type PreparedParagraphDraft} from "../editor/paragraph-draft";
 import type {AnnotationRect,DocumentInfo,PageContentReplacement,EditableTextRun,Overlay,ParagraphAlignment,StyledParagraphSelection} from "../editor/types";
 import {createStyledEditor,editStyledEditor,redoStyledEditor,styledEditorFontIds,styledEditorRequest,undoStyledEditor,type StyledEditorState,type StyledEditorTransaction} from "../editor/styled-paragraph-editor";
 import {styledRangeStyle,styledText} from "../editor/styled-paragraph";
@@ -50,13 +50,14 @@ export function StyledParagraphDialog({adapter:baseAdapter,occurrence,canvas,sou
  const flight=useRef(false),[nativeBusy,setNativeBusy]=useState(false);
  const adapter=useMemo(()=>paragraphReadAdapter(baseAdapter,occurrence,"styled"),[baseAdapter,occurrence]);
  const fitHelpId=useId();
+ const fontRecoveryHintId=useId();
  const [runs,setRuns]=useState<EditableTextRun[]>([]),[selected,setSelected]=useState([anchor.objectIndex]);
  const [editor,setEditor]=useState<StyledEditorState|null>(null),[loading,setLoading]=useState(true),[adjusting,setAdjusting]=useState(false);
  const [operationWorking,setWorking]=useState(false),[dragging,setDragging]=useState(false),[error,setError]=useState<string|null>(null);
  const [fitNotice,setFitNotice]=useState<string|null>(null);
  const [provisionalInput,setProvisionalInput]=useState(false);
  const [automaticFit,setAutomaticFit]=useState(true),automaticFitEnabled=useRef(true),needsAutomaticFit=useRef(false);
- const [preview,setPreview]=useState<Candidate|null>(null),[picker,setPicker]=useState<{token:number;state:StyledEditorState}|null>(null);
+ const [preview,setPreview]=useState<Candidate|null>(null),[picker,setPicker]=useState<{token:number;state:StyledEditorState;previewAfterChoice:boolean}|null>(null);
  const [invalid,setInvalid]=useState<ReadonlySet<string>>(new Set());
  const [positionReset,setPositionReset]=useState(0);
  const current=useRef(editor),candidate=useRef<Candidate|null>(null),generation=useRef(0),alive=useRef(false),pending=useRef(false);
@@ -159,6 +160,7 @@ export function StyledParagraphDialog({adapter:baseAdapter,occurrence,canvas,sou
  // A retained draft is hidden during selection adjustment. Report failures of
  // the active operation there; restore draft validation when editing resumes.
  const feedbackError=error||(!choosing?fontError:null)||fieldError;
+ const fontRefusal=!choosing&&isTextEditFontRefusal(error);
  const fitArea=async()=>{
   if(pending.current||dragging||!canPreview||!editor||!adapter.fitStyledParagraph)return;
   needsAutomaticFit.current=false;const request=styledEditorRequest(editor);stop();const token=generation.current;pending.current=true;setWorking(true);
@@ -197,7 +199,7 @@ export function StyledParagraphDialog({adapter:baseAdapter,occurrence,canvas,sou
   }catch(error){if(alive.current&&token===generation.current)setError(message(error));}
   finally{if(canvas){flight.current=false;if(alive.current)setNativeBusy(false);}for(const done of held)void done();if(url)revoke(url);if(owned)void owned.release();if(alive.current&&token===generation.current){pending.current=false;setWorking(false);}}
  };
- const canvasPreview=useParagraphCanvasPreview(canvas,preview,canPreview,working||dragging||!!picker,makePreview);
+ const canvasPreview=useParagraphCanvasPreview(canvas,preview,canPreview,working||dragging||!!picker,makePreview,true);
  const rasterReady=canvasPreview.ready(paragraphRasterWidth(pageWidth,canvas?.zoom??100));
  const apply=()=>{
   const owned=candidate.current;if(!owned||pending.current||dragging||choosing||!canPreview||!rasterReady)return;
@@ -218,6 +220,7 @@ export function StyledParagraphDialog({adapter:baseAdapter,occurrence,canvas,sou
    if(!alive.current||picker.token!==generation.current||current.current!==picker.state)throw new Error("The paragraph changed. Choose the font again.");
    const next=editStyledEditor(picker.state,{type:"format",patch:{fontId:info.id}});
    fonts.current.set(info.id,info);change(next,"edit");setPicker(null);focusText();
+   if(picker.previewAfterChoice)canvasPreview.queue();
   }}/>;
  }
  const content=<>
@@ -235,7 +238,7 @@ export function StyledParagraphDialog({adapter:baseAdapter,occurrence,canvas,sou
     <div ref={inputContainer}><ParagraphTextEditor value={editor} onChange={next=>change(next,"edit")} onError={setError} onPendingInput={notePendingInput} disabled={choosing||dragging} busy={working}/></div>
     <div className="paragraph-selection-actions"><button className="button" disabled={!editor.past.length||dragging} onClick={()=>change(undoStyledEditor(editor))}>Undo</button><button className="button" disabled={!editor.future.length||dragging} onClick={()=>change(redoStyledEditor(editor))}>Redo</button><button className="button" disabled={dragging} onClick={reset}>Reset paragraph</button></div>
     <p>{range!.start===range!.end?"Formatting applies to text you type next.":"Formatting applies to the selected text."} Check the PDF preview for exact font appearance.</p>
-    <div className="existing-text-font-choice"><div><span>Font</span><strong>{common(names)??"Mixed"}</strong></div><button className="button" disabled={working||dragging} onClick={()=>setPicker({token:generation.current,state:editor})}>Choose substitute font…</button><button className="existing-text-original-button" disabled={dragging} onClick={()=>format({type:"format",patch:{fontId:null}})}>Use original font</button></div>
+    <div className="existing-text-font-choice"><div><span>Font</span><strong>{common(names)??"Mixed"}</strong></div><button className="button" aria-describedby={fontRefusal?fontRecoveryHintId:undefined} disabled={working||dragging||(fontRefusal&&range!.start===range!.end)} onClick={()=>setPicker({token:generation.current,state:editor,previewAfterChoice:fontRefusal})}>Choose substitute font…</button><button className="existing-text-original-button" disabled={dragging} onClick={()=>format({type:"format",patch:{fontId:null}})}>Use original font</button></div>
     <div className="paragraph-dimensions"><NumberField label="Font size (pt)" value={common(sizes)} min={1} max={300} disabled={dragging} resetKey={range} onValidity={valid=>fieldValidity("size",valid)} onChange={fontSize=>format({type:"format",patch:{fontSize}})}/><button className="button" disabled={dragging} onClick={()=>format({type:"format",patch:{fontSize:null}})}>Reset font size</button></div>
     <div className="paragraph-dimensions"><label>Text color<input type="color" disabled={dragging} value={common(colors)??"#000000"} onChange={event=>format({type:"format",patch:{color:event.target.value}})}/></label><span>{common(colors)??"Mixed colors"}</span><button className="button" disabled={dragging} onClick={()=>format({type:"format",patch:{color:null}})}>Use original color</button></div>
     <label>Paragraph alignment<select disabled={dragging} value={snapshot.alignment} onChange={event=>transact({type:"paragraph",alignment:event.target.value as ParagraphAlignment})}><option value="left">Left</option><option value="center">Center</option><option value="right">Right</option><option value="justify">Justify</option></select></label>
@@ -248,6 +251,7 @@ export function StyledParagraphDialog({adapter:baseAdapter,occurrence,canvas,sou
   <footer className="dialog-actions paragraph-editor-footer">
    {(canOfferFit||working||fitNotice||feedbackError)&&<div className="paragraph-feedback" tabIndex={feedbackError?0:undefined}>
     {feedbackError&&<p role="alert" className="existing-text-error">{feedbackError}</p>}
+    {fontRefusal&&<p id={fontRecoveryHintId}>Select the characters you want to change, then choose a substitute font.</p>}
     {working&&<p role="status">Checking the PDF…</p>}{fitNotice&&<p role="status">{fitNotice}</p>}
     {canOfferFit&&<p id={fitHelpId}>Preview can automatically fit edited text. Fit area to text also adjusts the area without changing fonts or sizes.</p>}
    </div>}

@@ -84,9 +84,9 @@ export function ParagraphWorkspace({canvas,adapter,sourceId,pageIndex,pageWidth,
 }
 
 /** Coalesce area gestures and opted-in draft changes into one checked preview. */
-export function useParagraphCanvasPreview(canvas:ParagraphCanvasPresentation|undefined,candidate:ParagraphPreview|null,valid:boolean,busy:boolean,makePreview:()=>Promise<void>){
+export function useParagraphCanvasPreview(canvas:ParagraphCanvasPresentation|undefined,candidate:ParagraphPreview|null,valid:boolean,busy:boolean,makePreview:()=>Promise<void>,previewWithoutCanvas=false){
  const [ready,setReady]=useState<{candidate:ParagraphPreview|null;pixels:number}>();
- const queue=usePreviewQueue(!!canvas,valid&&!busy,makePreview);
+ const queue=usePreviewQueue(!!canvas||previewWithoutCanvas,valid&&!busy,makePreview);
  return {...queue,ready:(pixels:number)=>!canvas||!!candidate&&ready?.candidate===candidate&&ready.pixels===pixels,
   onReady:(candidate:ParagraphPreview|null,pixels:number)=>setReady({candidate,pixels})};
 }

@@ -84,6 +84,22 @@ it("shows compact bounds without changing untouched exact requests or history",a
  click("Redo");click("Reset position");await preview();expect(h.adapter.previewStyledParagraph).toHaveBeenLastCalledWith("source",0,expect.objectContaining({bounds}));
 });
 function select(start:number,end=start){const root=screen.getByRole("textbox",{name:"Paragraph text"});act(()=>{root.focus();const point=(offset:number):[Node,number]=>{const walker=document.createTreeWalker(root,NodeFilter.SHOW_TEXT);let n;while((n=walker.nextNode())){if(offset<=n.textContent!.length)return [n,offset];offset-=n.textContent!.length;}return [root,root.childNodes.length];};const range=document.createRange();range.setStart(...point(start));range.setEnd(...point(end));getSelection()!.removeAllRanges();getSelection()!.addRange(range);document.dispatchEvent(new Event("selectionchange"));});}
+it("requires a selection after font refusal and previews only the selected substitute",async()=>{
+ const nativePreview=vi.fn().mockRejectedValueOnce(new Error("The standard font cannot encode this character. Choose an explicit substitute font.")).mockResolvedValue(candidate);
+ const h=setup({previewStyledParagraph:nativePreview});await ready();select(6,7);type("é");
+ click("Preview paragraph");expect(await screen.findByRole("alert")).toHaveTextContent("cannot encode");
+ expect(screen.getByRole("button",{name:"Choose substitute font…"})).toBeDisabled();
+ expect(screen.getByText("Select the characters you want to change, then choose a substitute font.")).toBeVisible();
+ select(6,7);click("Choose substitute font…");expect(screen.getByTestId("font-sample")).toHaveTextContent(/^é$/);
+ click("Cancel font picker");expect(await ready()).toHaveTextContent("one twé");expect(nativePreview).toHaveBeenCalledOnce();
+ click("Choose substitute font…");click("Choose test font");
+ await waitFor(()=>expect(screen.getByRole("button",{name:"Apply paragraph"})).toBeEnabled());
+ expect(nativePreview).toHaveBeenCalledTimes(2);
+ const request=nativePreview.mock.lastCall![2];
+ const substituted=request.styleChanges.find((style:{fontId?:string})=>style.fontId===font.id).styleId;
+ expect(request.runs.filter((run:{styleId:number})=>run.styleId===substituted)).toEqual([{styleId:substituted,text:"é"}]);
+ expect(h.props.onApply).not.toHaveBeenCalled();
+});
 function type(text:string){act(()=>screen.getByRole("textbox",{name:"Paragraph text"}).dispatchEvent(new InputEvent("beforeinput",{bubbles:true,cancelable:true,inputType:"insertText",data:text})));}
 
 it("fits the complete current draft as one undoable area change and requires a new preview",async()=>{
