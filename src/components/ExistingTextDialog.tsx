@@ -13,6 +13,7 @@ const maxPendingPreviews = 2;
 
 export interface ExistingTextDialogPreview {
   readonly url:string;
+  renderOriginal?():Promise<string>;
   apply():void|Promise<void>;
   release():Promise<void>;
 }
@@ -48,10 +49,19 @@ export function ExistingTextDialog({ run, busy, error, onApply, onPreview, previ
   const [pendingPreviews,setPendingPreviews]=useState(0);
   const [previewZoom,setPreviewZoom]=useState(false);
   const previewPane=useRef<HTMLDivElement>(null);
+  const originalUrl=useRef<string|null>(null);
+  const [originalLoading,setOriginalLoading]=useState(false);
+  const [originalError,setOriginalError]=useState(false);
+  const [showOriginal,setShowOriginal]=useState(false);
+  const discardOriginal=()=>{
+    if(originalUrl.current?.startsWith('blob:'))URL.revokeObjectURL(originalUrl.current);
+    originalUrl.current=null;
+  };
   const invalidatePreview=(update=true)=>{
     previewGeneration.current++;const previous=checkedPreview.current;checkedPreview.current=null;
     if(previous)void previous.candidate.release().catch(()=>{});
-    if(update){setPreviewUrl(null);setPreviewError(null);setPreviewing(false);setPreviewZoom(false);}
+    discardOriginal();
+    if(update){setPreviewUrl(null);setPreviewError(null);setPreviewing(false);setPreviewZoom(false);setOriginalLoading(false);setOriginalError(false);setShowOriginal(false);}
   };
   useEffect(() => {
     alive.current = true;
@@ -73,6 +83,22 @@ export function ExistingTextDialog({ run, busy, error, onApply, onPreview, previ
     pane.scrollTop=Math.min(pane.scrollHeight-pane.clientHeight,Math.max(0,(center.y-visible.y)/visible.height*pane.scrollHeight-pane.clientHeight/2));
   };
   useLayoutEffect(centerPreview,[previewUrl,previewZoom,previewPage,run.bounds]);
+  const toggleOriginal=async()=>{
+    const candidate=checkedPreview.current?.candidate;
+    if(!candidate?.renderOriginal||originalLoading||busy)return;
+    if(originalUrl.current){setShowOriginal(value=>!value);return;}
+    if(pendingPreviews>=maxPendingPreviews)return;
+    const token=previewGeneration.current;
+    setOriginalError(false);setOriginalLoading(true);setPendingPreviews(count=>count+1);
+    try{
+      const url=await candidate.renderOriginal();
+      if(!alive.current||token!==previewGeneration.current){if(url?.startsWith('blob:'))URL.revokeObjectURL(url);return;}
+      if(typeof url!=='string'||!url)throw new Error('Original page image is unavailable.');
+      originalUrl.current=url;
+    }catch{
+      if(alive.current&&token===previewGeneration.current){setOriginalError(true);setOriginalLoading(false);}
+    }finally{if(alive.current)setPendingPreviews(count=>count-1);}
+  };
   const chooseFont = (info: FontInfo) => {
     if(suspended||busy)return;
     const previous = fontLease.current;
@@ -255,8 +281,18 @@ export function ExistingTextDialog({ run, busy, error, onApply, onPreview, previ
       {previewUrl&&<section className="existing-text-page-preview" aria-label="Page preview">
         <p>Preview only. Apply changes to update your document.</p>
         {zoomAvailable&&<button type="button" className="button" aria-pressed={previewZoom} onClick={()=>setPreviewZoom(value=>!value)}>Zoom to edited text</button>}
+        {checkedPreview.current?.candidate.renderOriginal&&<button type="button" className="button" aria-disabled={busy||originalLoading||(!originalUrl.current&&pendingPreviews>=maxPendingPreviews)} onClick={()=>void toggleOriginal()}>
+          {showOriginal?'Show edited page':'Show original page'}
+        </button>}
+        {originalLoading&&<p role="status">Loading original page…</p>}
+        {originalError&&<p role="alert">The original page could not be displayed. Try showing it again.</p>}
         <div ref={previewPane} role="region" aria-label="PDF preview image" tabIndex={previewZoom?0:undefined}>
-          <img className={previewZoom?"is-text-zoomed":undefined} src={previewUrl} alt="Rendered PDF page with replacement text" onLoad={centerPreview}/>
+          <div className={`existing-text-preview-raster${previewZoom?' is-text-zoomed':''}`}>
+            <img aria-hidden={showOriginal||undefined} src={previewUrl} alt="Rendered PDF page with replacement text" onLoad={centerPreview}/>
+            {originalUrl.current&&<img className="existing-text-preview-original" aria-hidden={!showOriginal||undefined} src={originalUrl.current} alt="Original PDF page"
+              onLoad={event=>{if(event.currentTarget.getAttribute('src')===originalUrl.current&&originalLoading){setOriginalLoading(false);setShowOriginal(true);}}}
+              onError={event=>{if(event.currentTarget.getAttribute('src')===originalUrl.current){discardOriginal();setOriginalLoading(false);setShowOriginal(false);setOriginalError(true);}}}/>}
+          </div>
         </div>
       </section>}
       </div>

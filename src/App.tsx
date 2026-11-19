@@ -784,8 +784,14 @@ export function App({ initialDemo = new URLSearchParams(location.search).get("de
   const previewTextEdit=async(replacement:string,fontId?:string)=>{
     const request=textEdit;
     if(!request)throw new Error("This text edit is no longer available.");
-    return previewTextCandidate(request.adapter,()=>textEditIsCurrent(request),
+    const preview=await previewTextCandidate(request.adapter,()=>textEditIsCurrent(request),
       ()=>prepareTextEdit(request,replacement,fontId),candidate=>adoptTextEdit(request,candidate));
+    const render=request.adapter.renderPagePlan;
+    if(!render)return preview;
+    return {...preview,renderOriginal:()=>{
+      if(!textEditIsCurrent(request))throw new Error("This text edit is no longer available.");
+      return render.call(request.adapter,request.page,1200);
+    }};
   };
   const beginOcr=()=>{
     if(blocked||!activeTab||!current||!selectedPage||!pageAllows(selectedPage,"editContent")||!pageAllows(selectedPage,"copyContent")||!adapter.prepareOcrPage||!adapter.applyOcr)return;

@@ -49,6 +49,48 @@ describe("existing text dialog", () => {
     fireEvent.change(input,{target:{value:"First"}});fireEvent.click(screen.getByRole("button",{name:"Preview on page"}));await screen.findByRole("img");fireEvent.change(input,{target:{value:"Second"}});
     expect(screen.queryByRole("img")).not.toBeInTheDocument();expect(candidate.release).toHaveBeenCalledOnce();fireEvent.click(screen.getByRole("button",{name:"Apply changes"}));expect(props.onApply).toHaveBeenCalledWith("Second");expect(candidate.apply).not.toHaveBeenCalled();
   });
+  it("switches between the original and edited images without moving the zoom or recreating the edit",async()=>{
+    const candidate={url:"data:image/png;base64,AA",renderOriginal:vi.fn().mockResolvedValue("data:image/png;base64,BB"),apply:vi.fn(),release:vi.fn().mockResolvedValue(undefined)};
+    const onPreview=vi.fn().mockResolvedValue(candidate);
+    render(<ExistingTextDialog {...options()} previewPage={{width:300,height:400,rotation:0}} onPreview={onPreview}/>);
+    fireEvent.change(screen.getByRole("textbox",{name:"Replacement text"}),{target:{value:"Changed"}});
+    fireEvent.click(screen.getByRole("button",{name:"Preview on page"}));
+    const edited=await screen.findByAltText("Rendered PDF page with replacement text");
+    expect(candidate.renderOriginal).not.toHaveBeenCalled();
+    const pane=screen.getByRole("region",{name:"PDF preview image"});
+    const zoom=screen.getByRole("button",{name:"Zoom to edited text"});
+    fireEvent.click(zoom);pane.scrollLeft=85;pane.scrollTop=130;
+    fireEvent.click(screen.getByRole("button",{name:"Show original page"}));
+    const original=await screen.findByAltText("Original PDF page");
+    expect(edited).not.toHaveAttribute("aria-hidden");
+    fireEvent.load(original);
+    expect(original).not.toHaveAttribute("aria-hidden");expect(edited).toHaveAttribute("aria-hidden","true");
+    expect(pane.scrollLeft).toBe(85);expect(pane.scrollTop).toBe(130);
+    expect(zoom).toHaveAttribute("aria-pressed","true");
+    fireEvent.click(screen.getByRole("button",{name:"Show edited page"}));
+    expect(edited).not.toHaveAttribute("aria-hidden");expect(original).toHaveAttribute("aria-hidden","true");
+    fireEvent.click(screen.getByRole("button",{name:"Show original page"}));
+    expect(original).not.toHaveAttribute("aria-hidden");
+    expect(candidate.renderOriginal).toHaveBeenCalledOnce();expect(onPreview).toHaveBeenCalledOnce();
+    fireEvent.click(screen.getByRole("button",{name:"Apply changes"}));
+    expect(candidate.apply).toHaveBeenCalledOnce();
+  });
+  it("drops a late original image after the draft changes",async()=>{
+    let finish!:(url:string)=>void;
+    const candidate={url:"data:image/png;base64,AA",renderOriginal:vi.fn(()=>new Promise<string>(resolve=>{finish=resolve;})),apply:vi.fn(),release:vi.fn().mockResolvedValue(undefined)};
+    const props=options();
+    render(<ExistingTextDialog {...props} onPreview={vi.fn().mockResolvedValue(candidate)}/>);
+    const input=screen.getByRole("textbox",{name:"Replacement text"});
+    fireEvent.change(input,{target:{value:"Changed"}});
+    fireEvent.click(screen.getByRole("button",{name:"Preview on page"}));
+    await screen.findByAltText("Rendered PDF page with replacement text");
+    fireEvent.click(screen.getByRole("button",{name:"Show original page"}));
+    fireEvent.change(input,{target:{value:"Newer"}});
+    await act(async()=>finish("data:image/png;base64,BB"));
+    expect(screen.queryByAltText("Original PDF page")).not.toBeInTheDocument();
+    expect(candidate.release).toHaveBeenCalledOnce();
+    expect(input).toHaveValue("Newer");
+  });
   it("releases a late preview after cancellation without restoring its image",async()=>{
     const props=options(),candidate={url:"data:image/png;base64,AA",apply:vi.fn(),release:vi.fn().mockResolvedValue(undefined)};let finish!:(value:typeof candidate)=>void;
     render(<ExistingTextDialog {...props} onPreview={()=>new Promise(resolve=>{finish=resolve;})}/>);fireEvent.change(screen.getByRole("textbox",{name:"Replacement text"}),{target:{value:"Changed"}});fireEvent.click(screen.getByRole("button",{name:"Preview on page"}));

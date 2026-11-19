@@ -25,7 +25,10 @@
 .existing-text-page-preview p {margin:0;font-size:12px;color:var(--muted);}
 .existing-text-page-preview>div {overflow:auto;min-height:0;max-height:60dvh;border:1px solid var(--line);background:var(--control);}
 .existing-text-page-preview img {display:block;width:100%;height:auto;}
-.existing-text-page-preview img.is-text-zoomed {width:200%;max-width:none;}
+.existing-text-preview-raster {position:relative;}
+.existing-text-preview-raster.is-text-zoomed {width:200%;}
+.existing-text-page-preview img.existing-text-preview-original {position:absolute;inset:0;height:100%;}
+.existing-text-preview-raster img[aria-hidden="true"] {visibility:hidden;}
 .existing-text-page-preview > button {align-self:start;}
 .existing-text-dialog .dialog-actions {flex-wrap:wrap;}
 @media(max-width:700px){.has-page-preview .existing-text-preview-body{grid-template-columns:minmax(0,1fr);}.existing-text-page-preview>div{max-height:35dvh;}}
