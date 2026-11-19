@@ -16,11 +16,15 @@ export interface FittedParagraphDraft {readonly editor:StyledEditorState;readonl
 export function ownParagraphFitContext(context:ParagraphDraftFitContext):ParagraphDraftFitContext {
  return Object.freeze({...context,...(context.crop?{crop:Object.freeze({...context.crop})}:{})});
 }
-function inside(bounds:AnnotationRect,context:ParagraphDraftFitContext):boolean {
- if(!validParagraphBounds(bounds,context.width,context.height))return false;
+export function checkedParagraphFitBounds(result:AnnotationRect,context:ParagraphDraftFitContext):AnnotationRect {
+ const bounds={x:result?.x,y:result?.y,width:result?.width,height:result?.height};
  const crop=context.crop;
- return !crop||(validParagraphBounds(crop,context.width,context.height)&&bounds.x>=crop.x&&bounds.y>=crop.y
-  &&bounds.x+bounds.width<=crop.x+crop.width&&bounds.y+bounds.height<=crop.y+crop.height);
+ if(!validParagraphBounds(bounds,context.width,context.height)
+  ||(crop&&(!validParagraphBounds(crop,context.width,context.height)||bounds.x<crop.x||bounds.y<crop.y
+   ||bounds.x+bounds.width>crop.x+crop.width||bounds.y+bounds.height>crop.y+crop.height))){
+  throw new Error("The fitted area would extend outside the visible page.");
+ }
+ return bounds;
 }
 /** A native proposal is part of the current edit, not an extra history step. */
 export function applyAutomaticParagraphFit(editor:StyledEditorState,bounds:AnnotationRect):StyledEditorState {
@@ -58,8 +62,7 @@ async function fitAutomaticParagraphDraft(adapter:FolioAdapter,sourceId:string,p
    ||(owned.crop&&!validParagraphBounds(owned.crop,owned.width,owned.height)))throw new Error("The visible page geometry could not be verified.");
   const result=await fit(sourceId,pageIndex,styledEditorRequest(editor));
   if(owned.isCurrent?.()===false)return Object.freeze({editor});
-  const bounds={x:result?.x,y:result?.y,width:result?.width,height:result?.height};
-  if(!inside(bounds,owned))throw new Error("The fitted area would extend outside the visible page.");
+  const bounds=checkedParagraphFitBounds(result,owned);
   const next=applyAutomaticParagraphFit(editor,bounds);
   const changed=next.present.bounds!==editor.present.bounds;
   return Object.freeze({editor:next,fitFeedback:Object.freeze({kind:changed?"fitted":"unchanged",

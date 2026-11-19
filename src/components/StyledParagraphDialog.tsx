@@ -4,7 +4,7 @@ import {paragraphRasterWidth,type ParagraphCanvasPresentation} from "../editor/p
 import {paragraphReadAdapter,previewStyledParagraph,type ParagraphOccurrence,type ParagraphPreview} from "../editor/paragraph-transaction";
 import {useEffect,useMemo,useId,useRef,useState} from "react";
 import type {FolioAdapter} from "../editor/adapter";
-import {applyAutomaticParagraphFit,fitEditedParagraphDraft} from "../editor/paragraph-draft-fit";
+import {applyAutomaticParagraphFit,checkedParagraphFitBounds,fitEditedParagraphDraft} from "../editor/paragraph-draft-fit";
 import {isTextEditFontRefusal,textEditRefusedCharacter,type PreparedParagraphDraft} from "../editor/paragraph-draft";
 import type {AnnotationRect,DocumentInfo,PageContentReplacement,EditableTextRun,Overlay,ParagraphAlignment,StyledParagraphSelection} from "../editor/types";
 import {createStyledEditor,editStyledEditor,redoStyledEditor,styledEditorFontIds,styledEditorRequest,undoStyledEditor,type StyledEditorState,type StyledEditorTransaction} from "../editor/styled-paragraph-editor";
@@ -201,9 +201,9 @@ export function StyledParagraphDialog({adapter:baseAdapter,occurrence,canvas,sou
   const request=styledEditorRequest(editor);stop();const token=generation.current;pending.current=true;setWorking(true);
   const held=[...new Set(request.styleChanges?.flatMap(style=>style.fontId?[style.fontId]:[])??[])].map(id=>holdCustomFont(id));
   try{
-   const bounds=await adapter.fitStyledParagraph(sourceId,pageIndex,request);
+   const result=await adapter.fitStyledParagraph(sourceId,pageIndex,request);
    if(!alive.current||token!==generation.current||!current.current)return;
-   if(!validParagraphBounds(bounds,pageWidth,pageHeight))throw new Error("The fitted area is outside the page.");
+   const bounds=checkedParagraphFitBounds(result,{width:pageWidth,height:pageHeight,crop});
    const latest=current.current;
    const settled=applyAutomaticParagraphFit(latest,latest.present.bounds);
    const fitted=editStyledEditor(settled,{type:"area",bounds,intent:"fit"});

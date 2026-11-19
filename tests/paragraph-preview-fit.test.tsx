@@ -90,6 +90,23 @@ it.each(["refused","invalid","crop"])("retains the edited draft and native previ
  const fit=kind==="refused"?vi.fn().mockRejectedValue(new Error("No safe area.")):vi.fn().mockResolvedValue(kind==="invalid"?{...fitted,width:999}:fitted);
  const h=setup({fitStyledParagraph:fit},kind==="crop"?{x:0,y:0,width:220,height:500}:undefined);await edit();await preview();expect(h.adapter.fitStyledParagraph).toHaveBeenCalledTimes(1);expect(input()).toHaveTextContent("one longer");expect(field("Area width (pt)")).toHaveValue(200);expect(h.adapter.previewStyledParagraph).toHaveBeenLastCalledWith("source",0,expect.objectContaining({bounds:original.bounds}));expect(screen.getByText(/Your edited text is preserved/)).toBeVisible();
 });
+it("preserves the draft and allows a retry when manual fitting crosses the crop",async()=>{
+ const insideCrop={...fitted,width:190};
+ const fit=vi.fn().mockResolvedValueOnce(fitted).mockResolvedValueOnce(insideCrop);
+ const h=setup({fitStyledParagraph:fit},{x:0,y:0,width:220,height:500});
+ await edit();
+ click("Fit area to text");
+ await waitFor(()=>expect(screen.getByRole("alert")).toHaveTextContent("The fitted area would extend outside the visible page."));
+ expect(field("Area width (pt)")).toHaveValue(200);
+ expect(input()).toHaveTextContent("one longer");
+ expect(screen.getByRole("button",{name:"Apply paragraph"})).toBeDisabled();
+ expect(h.adapter.previewStyledParagraph).not.toHaveBeenCalled();
+ click("Fit area to text");
+ await waitFor(()=>expect(field("Area width (pt)")).toHaveValue(190));
+ await preview();
+ expect(h.adapter.previewStyledParagraph).toHaveBeenLastCalledWith("source",0,expect.objectContaining({bounds:insideCrop}));
+ expect(fit).toHaveBeenCalledTimes(2);
+});
 it("discards a delayed fit after another edit and fits the newer draft on demand",async()=>{
  let finish!:(b:AnnotationRect)=>void;const fit=vi.fn().mockResolvedValue(fitted).mockImplementationOnce(()=>new Promise(resolve=>finish=resolve));const h=setup({fitStyledParagraph:fit});await edit();click("Preview paragraph");expect(fit).toHaveBeenCalledTimes(1);select(4,10);type("new");await act(async()=>finish(fitted));expect(h.adapter.previewStyledParagraph).not.toHaveBeenCalled();expect(input()).toHaveTextContent("one new");expect(field("Area width (pt)")).toHaveValue(200);await preview();expect(fit).toHaveBeenCalledTimes(2);expect(h.adapter.previewStyledParagraph).toHaveBeenLastCalledWith("source",0,expect.objectContaining({runs:[{text:"one ",styleId:0},{text:"new",styleId:1}]}));
 });
