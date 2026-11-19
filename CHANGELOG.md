@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.74.0-dev.14 — Windows development candidate (2026-11-19)
+
+- Fit longer paragraph edits into stepped margins around artwork.
+- Reset the original paragraph area and baseline while keeping the edited text and formatting.
+- Switching off automatic fitting while a preview loads checks the existing frame.
+
 ## 0.74.0-dev.13 — Windows development candidate (2026-11-19)
 
 - Offer Fit and Preview when text does not fit its paragraph frame.
