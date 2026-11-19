@@ -88,6 +88,22 @@ it("stops automatic Replace before reselecting a match in previously inserted te
  click("Next match");
  expect(h.state().present.selection).toMatchObject({start:4,end:7});
 });
+it("keeps a shifted adjacent match replaceable after shrinking the preceding match",()=>{
+ const h=setup("aaaaaa");open();query("aa");replacement("a");click("Next match");
+ click("Replace");expect(h.state().present.selection).toMatchObject({start:1,end:3});
+ expect(screen.getByRole("button",{name:"Replace"})).toBeEnabled();
+ click("Replace");expect(h.state().present.selection).toMatchObject({start:2,end:4});
+ click("Replace");expect(styledText(h.state().present.draft)).toBe("aaa");
+ expect(h.state().present.selection).toMatchObject({start:3,end:3});
+ expect(screen.getByRole("button",{name:"Replace"})).toBeDisabled();
+ expect(h.state().past).toHaveLength(3);
+});
+it("keeps Replace all nonoverlapping when a forward match overlaps the whole-paragraph result",()=>{
+ const h=setup("aaaaaa");open();query("aa");replacement("a");click("Next match");click("Replace");
+ expect(h.state().present.selection).toMatchObject({start:1,end:3});
+ replacement("X");click("Replace all");expect(styledText(h.state().present.draft)).toBe("XXa");
+ expect(h.state().past).toHaveLength(2);
+});
 it("replaces all literally in one Undo step and recomputes after Undo/Redo",async()=>{
  const h=setup();open();query("one");replacement("$&");click("Replace all");expect(styledText(h.state().present.draft)).toBe("$& two $&");expect(h.state().past).toHaveLength(1);await waitFor(()=>expect(h.root).toHaveFocus());fireEvent.keyDown(h.root,{key:"z",ctrlKey:true});expect(styledText(h.state().present.draft)).toBe("one two one");expect(screen.getByRole("status")).toHaveTextContent("2 matches");fireEvent.keyDown(h.root,{key:"y",ctrlKey:true});expect(styledText(h.state().present.draft)).toBe("$& two $&");
 });

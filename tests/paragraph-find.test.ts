@@ -24,6 +24,11 @@ it("uses Unicode word and grapheme boundaries without canonical normalization",(
  expect(matches("𐐀 𐐨", "𐐨")).toEqual([{start:0,end:2},{start:3,end:5}]);
  expect(matches("---", "-",{wholeWords:true})).toEqual([]);
 });
+it("scans forward from a checked boundary without losing surrounding word context",()=>{
+ expect(findParagraphMatches("aaaaa","aa",options,1)).toEqual([{start:1,end:3},{start:3,end:5}]);
+ expect(findParagraphMatches("bobcat cat","cat",{...options,wholeWords:true},3)).toEqual([{start:7,end:10}]);
+ expect(()=>findParagraphMatches("👩‍💻cat","cat",options,1)).toThrow(/boundary/);
+});
 it("rejects malformed or excessive query work without returning unsafe ranges",()=>{
  for(const query of ["\ud800","x\t","\u0000","x".repeat(4097)])expect(()=>matches("text",query)).toThrow();
  expect(()=>matches("text","é".repeat(2049))).toThrow();

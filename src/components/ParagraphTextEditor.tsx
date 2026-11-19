@@ -14,6 +14,12 @@ export function ParagraphTextEditor({value,onChange,onError,onPendingInput,disab
  const text=styledText(value.present.draft),selection=value.present.selection;
  const result=useMemo(()=>{try{return {matches:findParagraphMatches(text,query,{matchCase,wholeWords}),error:null};}catch(error){return {matches:[] as readonly ParagraphMatch[],error:error instanceof Error?error.message:String(error)};}},[text,query,matchCase,wholeWords]);
  const matches=result.matches,index=matches.findIndex(match=>match.start===selection.start&&match.end===selection.end);
+ const options={matchCase,wholeWords};
+ // The current selection can be a literal match that overlaps one found by
+ // starting at the beginning. Check it with the full paragraph's boundaries.
+ const atSelection=index<0&&!result.error&&selection.start<selection.end
+  ?findParagraphMatches(text,query,options,selection.start)[0]:undefined;
+ const selectedMatch=matches[index]??(atSelection?.start===selection.start&&atSelection.end===selection.end?atSelection:undefined);
  const focusDraft=()=>requestAnimationFrame(()=>{const root=input.current?.querySelector<HTMLElement>('[role="textbox"]');if(root){const range=latest.current.present.selection;root.focus();restoreStyledDomSelection(root,range);}});
  const show=()=>{
   if(disabled)return;
@@ -26,18 +32,19 @@ export function ParagraphTextEditor({value,onChange,onError,onPendingInput,disab
  useEffect(()=>setError(null),[query,replacement,matchCase,wholeWords,value.present.draft]);
  const navigate=(direction:1|-1)=>{
   if(disabled)return;
-  const match=nextParagraphMatch(matches,selection,direction);if(match){onChange(editStyledEditor(value,{type:"select",...match}));focusDraft();}
+  const following=direction===1&&index<0&&selectedMatch?findParagraphMatches(text,query,options,selectedMatch.end)[0]:undefined;
+  const match=following??nextParagraphMatch(matches,selection,direction);if(match){onChange(editStyledEditor(value,{type:"select",...match}));focusDraft();}
  };
  const replace=(all:boolean)=>{
-  if(disabled||busy||result.error||(!all&&index<0)||!matches.length)return;
+  const ranges=all?matches:selectedMatch?[selectedMatch]:[];
+  if(disabled||busy||result.error||!ranges.length)return;
   try{
-   const insert=paragraphFindText(replacement),ranges=all?matches:[matches[index]];
+   const insert=paragraphFindText(replacement);
    let next=editStyledEditor(value,{type:"replace-many",expectedText:text,ranges,text:insert});
    if(!all){
     const end=next.present.selection.end;
-    const remaining=findParagraphMatches(styledText(next.present.draft),query,{matchCase,wholeWords});
     // Replace advances past its output. Next match still wraps on request.
-    const match=remaining.find(match=>match.start>=end);
+    const match=findParagraphMatches(styledText(next.present.draft),query,options,end)[0];
     next=editStyledEditor(next,{type:"select",...(match??{start:end,end})});
    }
    onChange(next);setError(null);focusDraft();
@@ -56,7 +63,7 @@ export function ParagraphTextEditor({value,onChange,onError,onPendingInput,disab
   // scope. Rebind at each commit so native events use render-current search state.
   scope.addEventListener("keydown",keydown,true);return()=>scope.removeEventListener("keydown",keydown,true);
  });
- const status=!query?"Enter text to find in this paragraph.":matches.length?index>=0?`${index+1} of ${matches.length} matches`:`${matches.length} ${matches.length===1?"match":"matches"}`:"No matches";
+ const status=!query?"Enter text to find in this paragraph.":index>=0?`${index+1} of ${matches.length} matches`:selectedMatch?"Match selected":matches.length?`${matches.length} ${matches.length===1?"match":"matches"}`:"No matches";
  return <div ref={host} className="paragraph-text-editor">
   <button className="button" disabled={disabled} aria-expanded={open} onClick={show}>Find and replace…</button>
   {open&&<section className="paragraph-find" aria-label="Find and replace in paragraph">
@@ -65,7 +72,7 @@ export function ParagraphTextEditor({value,onChange,onError,onPendingInput,disab
    <div className="paragraph-find-options"><label><input type="checkbox" disabled={disabled} checked={matchCase} onChange={event=>setMatchCase(event.target.checked)}/>Match case</label><label><input type="checkbox" disabled={disabled} checked={wholeWords} onChange={event=>setWholeWords(event.target.checked)}/>Whole words</label></div>
    <div className="paragraph-selection-actions"><button className="button" disabled={disabled||!matches.length||!!result.error} onClick={()=>navigate(-1)}>Previous match</button><button className="button" disabled={disabled||!matches.length||!!result.error} onClick={()=>navigate(1)}>Next match</button></div>
    <label>Replace with in paragraph<textarea rows={2} value={replacement} disabled={disabled} onChange={event=>setReplacement(event.target.value)}/></label>
-   <div className="paragraph-selection-actions"><button className="button" disabled={disabled||busy||index<0||!!result.error} onClick={()=>replace(false)}>Replace</button><button className="button" disabled={disabled||busy||!matches.length||!!result.error} onClick={()=>replace(true)}>Replace all</button><button className="button" onClick={close}>Close find</button></div>
+   <div className="paragraph-selection-actions"><button className="button" disabled={disabled||busy||!selectedMatch||!!result.error} onClick={()=>replace(false)}>Replace</button><button className="button" disabled={disabled||busy||!matches.length||!!result.error} onClick={()=>replace(true)}>Replace all</button><button className="button" onClick={close}>Close find</button></div>
    <p role="status">{status}</p>{(result.error||error)&&<p role="alert" className="existing-text-error">{result.error||error}</p>}
   </section>}
   <div ref={input}><StyledParagraphInput value={value} onChange={onChange} onError={onError} onPendingInput={onPendingInput} disabled={disabled}/></div>

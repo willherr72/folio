@@ -12,14 +12,17 @@ export function paragraphFindText(text:string):string {
  for(const c of text){const cp=c.codePointAt(0)!;if(cp>=0xd800&&cp<=0xdfff)throw new Error("Use well-formed Unicode text.");}
  return text;
 }
-export function findParagraphMatches(text:string,query:string,options:ParagraphFindOptions):readonly ParagraphMatch[]{
+export function findParagraphMatches(text:string,query:string,options:ParagraphFindOptions,from=0):readonly ParagraphMatch[]{
  query=paragraphFindText(query);if(!query)return Object.freeze([]);
  if(text.length>4096||encoder.encode(text).length>4096)throw new Error("Use a bounded paragraph draft.");
  const edges=new Set([0,text.length,...Array.from(graphemes.segment(text),part=>part.index)]);
+ if(!edges.has(from))throw new Error("Start searching at a paragraph character boundary.");
  const segments=options.wholeWords?Array.from(words.segment(text)):[];
  const starts=new Set(segments.filter(part=>part.isWordLike).map(part=>part.index));
  const ends=new Set(segments.filter(part=>part.isWordLike).map(part=>part.index+part.segment.length));
  const expression=new RegExp(query.replace(/[.*+?^${}()|[\]\\]/g,"\\$&"),options.matchCase?"gu":"giu");
+ // Keep word and grapheme checks in document context even for a forward scan.
+ expression.lastIndex=from;
  const matches:ParagraphMatch[]=[];
  let match:RegExpExecArray|null;
  while((match=expression.exec(text))){
