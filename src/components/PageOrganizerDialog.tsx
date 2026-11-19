@@ -1,10 +1,12 @@
 import {useId,useMemo,useLayoutEffect,useEffect,useRef,useState,type KeyboardEvent,type DragEvent} from "react";
 import {Modal} from "./Modal";
+import {CropPageDialog} from "./CropPageDialog";
 import {usePageWindow} from "./usePageWindow";
 import {Thumbnail} from "./PageView";
 import {createHistory,undo,redo,planDigest,uniqueId} from "../editor/model";
 import {createOrganizer,selectOrganizer,selectAllOrganizer,organizerKeyTarget,commitOrganizer,type OrganizerAction,type OrganizerFrame} from "../editor/page-organizer";
-import {canArrangePages} from "../editor/protection";
+import {canArrangePages,pageAllows} from "../editor/protection";
+import type {CropTarget} from "../editor/page-crop";
 import {PAGE_RANGE_EXAMPLE,selectPages} from "../editor/page-selection";
 import type {FolioAdapter} from "../editor/adapter";
 import type {EditorDocument,History,PagePlan} from "../editor/types";
@@ -14,12 +16,14 @@ export function PageOrganizerDialog({document,adapter,onClose,onApply,onExtract}
  const[history,setHistory]=useState(()=>createHistory(createOrganizer(document))),[busy,setBusy]=useState(false),[failure,setFailure]=useState<string|null>(null),[notice,setNotice]=useState<string|null>(null),[moveBefore,setMoveBefore]=useState("1");
  const[dragged,setDragged]=useState<string[]>([]),[dragOrigin,setDragOrigin]=useState<string|null>(null),[dropTarget,setDropTarget]=useState<{id:string;side:"before"|"after"}|null>(null);
  const[range,setRange]=useState(""),[rangeError,setRangeError]=useState<string|null>(null);
+ const[cropTargets,setCropTargets]=useState<CropTarget[]|null>(null);
  const state=useRef(history);state.current=history;
  const historyFocus=useRef<HTMLElement|null>(null);
  const grid=useRef<HTMLDivElement>(null),initialFocus=useRef<HTMLButtonElement>(null),focusRequested=useRef(false),revealRequested=useRef(false),pending=useRef(false),alive=useRef(true);
  const drag=useRef<{ids:string[];pages:PagePlan[]}|null>(null);const helpId=useId();
  const rangeInput=useRef<HTMLInputElement>(null),rangeErrorId=useId();
  const frame=history.present,selected=new Set(frame.selection.ids),count=selected.size,allowed=canArrangePages(document.pages),disabled=busy||!allowed;
+ const canCrop=!!adapter.renderPagePlan&&count>0&&frame.document.pages.every(page=>!selected.has(page.id)||pageAllows(page,"editContent"));
  const changed=useMemo(()=>planDigest(frame.document)!==planDigest(document),[frame.document,document]),moveTarget=moveBefore.trim()?Number(moveBefore):NaN,validMove=Number.isInteger(moveTarget)&&moveTarget>=1&&moveTarget<=frame.document.pages.length+1;
  const windowed=usePageWindow(grid,{count:frame.document.pages.length,initialIndex:frame.document.pages.findIndex(p=>p.id===document.selectedPageId),retained:[frame.document.pages.findIndex(p=>p.id===frame.selection.focusId),frame.document.pages.findIndex(p=>p.id===dragOrigin)]});
  const install=(next:History<OrganizerFrame>)=>{state.current=next;setHistory(next);};
@@ -74,11 +78,15 @@ export function PageOrganizerDialog({document,adapter,onClose,onApply,onExtract}
    const typing=e.target instanceof HTMLElement&&e.target.matches("input,textarea,[contenteditable=true]");
    if((e.ctrlKey||e.metaKey)&&!typing&&["z","y"].includes(e.key.toLowerCase())){e.preventDefault();e.stopPropagation();travel(e.key.toLowerCase()==="y"||e.shiftKey?"redo":"undo",!!grid.current?.contains(e.target as Node),e.target);}
  };
- return <Modal className="page-organizer-dialog" title="Organize pages" description="Arrange a draft here, then Apply it as one document Undo step. Cancel leaves the document unchanged." onClose={close} initialFocusRef={initialFocus}>
+ return <><Modal active={!cropTargets} className="page-organizer-dialog" title="Organize pages" description="Arrange a draft here, then Apply it as one document Undo step. Cancel leaves the document unchanged." onClose={close} initialFocusRef={initialFocus}>
   <div className="organizer-body" onKeyDownCapture={localKey}>
    <div className="organizer-actions" role="group" aria-label="Page arrangement actions">
     <button className="button" disabled={disabled||!history.past.length} onClick={event=>travel("undo",false,event.currentTarget)}>Undo page action</button><button className="button" disabled={disabled||!history.future.length} onClick={event=>travel("redo",false,event.currentTarget)}>Redo page action</button>
     <button className="button" disabled={disabled||!count} onClick={()=>run({type:"rotate",direction:-1})}>Rotate left</button><button className="button" disabled={disabled||!count} onClick={()=>run({type:"rotate",direction:1})}>Rotate right</button>
+    {!!adapter.renderPagePlan&&<button className="button" disabled={disabled||!canCrop} onClick={()=>{
+     if(pending.current)return;
+     cancelDrag();setCropTargets(frame.document.pages.flatMap((page,index)=>selected.has(page.id)?[{page,number:index+1}]:[]));
+    }}>Crop selected pages…</button>}
     <button className="button" disabled={disabled||!count||frame.document.pages.length+count>10000} onClick={()=>run({type:"duplicate",ids:frame.selection.ids.map(()=>uniqueId("page"))})}>Duplicate selected</button><button className="button" disabled={disabled||!count||count===frame.document.pages.length} onClick={()=>run({type:"delete"})}>Delete selected</button>
     <button className="button" disabled={disabled||!count} onClick={()=>run({type:"move",boundary:0})}>Move to start</button><button className="button" disabled={disabled||!count} onClick={()=>run({type:"move",boundary:frame.document.pages.length})}>Move to end</button>
     <label>Move before page <input type="number" min="1" max={frame.document.pages.length+1} disabled={disabled} value={moveBefore} onChange={e=>setMoveBefore(e.target.value)} aria-invalid={!validMove}/></label><button className="button" disabled={disabled||!count||!validMove} onClick={()=>run({type:"move",boundary:moveTarget-1})}>Move</button>
@@ -108,5 +116,9 @@ export function PageOrganizerDialog({document,adapter,onClose,onApply,onExtract}
   </div>
   <div className="organizer-feedback">{failure&&<p className="error-note" role="alert">{failure}</p>}{notice&&<p role="status">{notice}</p>}{busy&&<p role="status">Saving selected pages… Finish or cancel the native Save dialog to continue.</p>}</div>
   <div className="dialog-actions" onKeyDownCapture={localKey}><button className="button" disabled={disabled||!count||adapter.kind!=="native"} onClick={()=>void extract()}>Extract selected…</button><span className="organizer-footer-spacer"/><button className="button" disabled={busy} onClick={close}>Cancel</button><button className="button primary" disabled={disabled||!changed} onClick={apply}>Apply arrangement</button></div>
- </Modal>;
+ </Modal>
+ {cropTargets&&<CropPageDialog adapter={adapter} batch={cropTargets}
+  page={(cropTargets.find(target=>target.page.id===frame.selection.focusId)??cropTargets[0]).page}
+  onCancel={()=>setCropTargets(null)} onApply={margins=>{run({type:"crop",margins});setCropTargets(null);}}/>}
+ </>;
 }

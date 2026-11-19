@@ -1,12 +1,13 @@
 import {cloneOverlay,commit,planDigest} from "./model";
 import {filterBookmarks} from "./bookmarks";
-import {allowsWorkspaceEdit,canArrangePages} from "./protection";
+import {allowsWorkspaceEdit,canArrangePages,pageAllows} from "./protection";
+import {cropTargetsFromMargins,validPageCrop,type CropMargins} from "./page-crop";
 import type {EditorDocument,History,Rotation} from "./types";
 import type {DocumentSession} from "./workspace";
 
 export interface OrganizerSelection{ids:string[];anchorId:string;focusId:string}
 export interface OrganizerFrame{document:EditorDocument;selection:OrganizerSelection}
-export type OrganizerAction={type:"rotate";direction:-1|1}|{type:"duplicate";ids:string[]}|{type:"delete"}|{type:"move";boundary:number};
+export type OrganizerAction={type:"rotate";direction:-1|1}|{type:"crop";margins:CropMargins}|{type:"duplicate";ids:string[]}|{type:"delete"}|{type:"move";boundary:number};
 export function createOrganizer(document:EditorDocument):OrganizerFrame{
  const id=document.pages.find(p=>p.id===document.selectedPageId)?.id??document.pages[0]?.id;
  if(!id||document.pages.length>10000)throw Error("Organizing requires 1 to 10,000 pages.");
@@ -35,6 +36,12 @@ export function organizePages(frame:OrganizerFrame,action:OrganizerAction):Organ
  if(!ids.size)return frame;
  const selected=original.filter(p=>ids.has(p.id));let pages=original,selection=frame.selection;
  if(action.type==="rotate")pages=original.map(p=>ids.has(p.id)?{...p,rotation:((p.rotation+action.direction*90+360)%360) as Rotation}:p);
+ else if(action.type==="crop"){
+  const targets=original.flatMap((page,index)=>ids.has(page.id)?[{page,number:index+1}]:[]);
+  const cropped=new Map(cropTargetsFromMargins(targets,action.margins).map(page=>[page.id,page]));
+  pages=original.map(page=>cropped.get(page.id)??page);
+  if(pages.every((page,index)=>page===original[index]))return frame;
+ }
  else if(action.type==="duplicate"){
   if(original.length+selected.length>10000)throw Error("A document can contain at most 10,000 pages.");
   if(action.ids.length!==selected.length||new Set(action.ids).size!==action.ids.length||action.ids.some(id=>!id||known.has(id)))throw Error("Copies require unique new page IDs.");
@@ -67,6 +74,12 @@ export function applyOrganizerDocument(session:DocumentSession,expected:EditorDo
  const originals=new Map(expected.pages.map(p=>[p.id,p])),sources=new Map<string,Set<number>>();
  for(const page of expected.pages){let indexes=sources.get(page.sourceId);if(!indexes){indexes=new Set();sources.set(page.sourceId,indexes);}indexes.add(page.pageIndex);}
  for(const page of draft.pages){const before=originals.get(page.id);if(!page.id||!sources.get(page.sourceId)?.has(page.pageIndex)||(before&&(before.sourceId!==page.sourceId||before.pageIndex!==page.pageIndex)))throw Error("An organized page has an unexpected source identity.");}
+ if(draft.pages.some(page=>page.crop&&!validPageCrop(page,page.crop)))throw Error("An organized page has an invalid crop.");
+ if(expected.pages.some(page=>{
+  if(pageAllows(page,"editContent"))return false;
+  const next=draft.pages.find(item=>item.id===page.id);
+  return next&&JSON.stringify(next.crop)!==JSON.stringify(page.crop);
+ }))throw Error("This document does not permit cropping the edited pages.");
  if(!canArrangePages(current.pages)||!allowsWorkspaceEdit(current,draft))throw Error("This document does not permit page assembly.");
  if(planDigest(current)===planDigest(draft))return session;
  return {...session,history:commit(session.history,()=>draft)};

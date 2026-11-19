@@ -3,6 +3,7 @@ import {pageAllows} from "./protection";
 import type {AnnotationRect,EditorDocument,PagePlan} from "./types";
 
 export interface CropMargins {left:number;top:number;right:number;bottom:number}
+export interface CropTarget {page:PagePlan;number:number}
 export function validPageCrop(page:Pick<PagePlan,"width"|"height">,crop:AnnotationRect):boolean {
   return [crop.x,crop.y,crop.width,crop.height,page.width,page.height].every(Number.isFinite)
     &&crop.x>=0&&crop.y>=0&&crop.width>=1&&crop.height>=1
@@ -21,12 +22,24 @@ export function cropFromMargins(page:PagePlan,margins:CropMargins):AnnotationRec
   const crop={x:Math.min(a.x,b.x),y:Math.min(a.y,b.y),width:Math.abs(a.x-b.x),height:Math.abs(a.y-b.y)};
   return validPageCrop(page,crop)?crop:null;
 }
+function withCrop(page:PagePlan,crop?:AnnotationRect):PagePlan {
+  if(crop&&crop.x===0&&crop.y===0&&crop.width===page.width&&crop.height===page.height)crop=undefined;
+  const before=page.crop;
+  if((!before&&!crop)||(before&&crop&&before.x===crop.x&&before.y===crop.y&&before.width===crop.width&&before.height===crop.height))return page;
+  const next={...page};if(crop)next.crop={...crop};else delete next.crop;
+  return next;
+}
+export function cropTargetsFromMargins(targets:readonly CropTarget[],margins:CropMargins):PagePlan[] {
+  return targets.map(({page,number})=>{
+    if(!pageAllows(page,"editContent"))throw new Error(`Page ${number} does not permit cropping.`);
+    const crop=cropFromMargins(page,margins);
+    if(!crop)throw new Error(`The margins must leave at least 1 pt of width and height on page ${number}.`);
+    return withCrop(page,crop);
+  });
+}
 export function cropPage(document:EditorDocument,pageId:string,crop?:AnnotationRect):EditorDocument {
   const page=document.pages.find(p=>p.id===pageId);
   if(!page||!pageAllows(page,"editContent")||(crop&&!validPageCrop(page,crop)))return document;
-  if(crop&&crop.x===0&&crop.y===0&&crop.width===page.width&&crop.height===page.height)crop=undefined;
-  const before=page.crop;
-  if((!before&&!crop)||(before&&crop&&before.x===crop.x&&before.y===crop.y&&before.width===crop.width&&before.height===crop.height))return document;
-  const next={...page};if(crop)next.crop={...crop};else delete next.crop;
+  const next=withCrop(page,crop);if(next===page)return document;
   return {...document,pages:document.pages.map(p=>p===page?next:p),selectedOverlayId:null};
 }

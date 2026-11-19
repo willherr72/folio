@@ -2,7 +2,7 @@ import {useMemo,useRef,useState,type PointerEvent} from "react";
 import {Modal} from "./Modal";
 import type {FolioAdapter} from "../editor/adapter";
 import type {AnnotationRect,PagePlan} from "../editor/types";
-import {cropFromMargins,cropMargins,type CropMargins} from "../editor/page-crop";
+import {cropFromMargins,cropMargins,cropTargetsFromMargins,type CropMargins,type CropTarget} from "../editor/page-crop";
 import {displayDimensions,pageVisibleRect} from "../editor/geometry";
 import {pageAllows} from "../editor/protection";
 import {useComposedPage} from "../editor/use-composed-page";
@@ -14,21 +14,32 @@ const fields=(m:CropMargins):Fields=>({left:String(m.left),top:String(m.top),rig
 const labels={left:"Left",top:"Top",right:"Right",bottom:"Bottom"};
 const handles=["nw","n","ne","e","se","s","sw","w"] as const;
 type Handle=typeof handles[number];
-interface Props {adapter:FolioAdapter;page:PagePlan;onApply(crop?:AnnotationRect):void;onCancel():void}
+type Props={adapter:FolioAdapter;page:PagePlan;onCancel():void}&(
+  {batch?:undefined;onApply(crop?:AnnotationRect):void}|{batch:readonly CropTarget[];onApply(margins:CropMargins):void});
+const zeroMargins={left:0,top:0,right:0,bottom:0};
 
-export function CropPageDialog({adapter,page,onApply,onCancel}:Props) {
-  const [values,setValues]=useState(()=>fields(cropMargins(page)));
+export function CropPageDialog(props:Props) {
+  const {adapter,batch,onCancel}=props;
+  const [sampleId,setSampleId]=useState(props.page.id);
+  const page=batch?.find(target=>target.page.id===sampleId)?.page??props.page;
+  const [values,setValues]=useState(()=>fields(batch?zeroMargins:cropMargins(page)));
   const [previewPlan,setPreviewPlan]=useState<PagePlan|null>(null);
   const [applied,setApplied]=useState(false),submitted=useRef(false);
   const gesture=useRef<{pointer:number;handle:Handle;box:AnnotationRect;start:{x:number;y:number}}|null>(null);
   const full=displayDimensions(page.width,page.height,page.rotation);
   const base=useMemo(()=>({...page,crop:undefined}),[page]);
   const original=useComposedPage(adapter,base,900,true,true);
-  const draft=useMemo(()=>sides.some(side=>values[side].trim()==="")?null:cropFromMargins(page,{left:Number(values.left),top:Number(values.top),right:Number(values.right),bottom:Number(values.bottom)}),[page,values]);
+  const margins=useMemo(()=>sides.some(side=>values[side].trim()==="")?null:{left:Number(values.left),top:Number(values.top),right:Number(values.right),bottom:Number(values.bottom)},[values]);
+  const draft=useMemo(()=>margins?cropFromMargins(page,margins):null,[page,margins]);
+  const batchError=useMemo(()=>{
+    if(!batch||!margins)return null;
+    try{cropTargetsFromMargins(batch,margins);return null;}
+    catch(error){return error instanceof Error?error.message:String(error);}
+  },[batch,margins]);
   const box=draft?pageVisibleRect({...page,crop:draft}):null;
   const preview=useComposedPage(adapter,previewPlan??base,900,!!previewPlan,true);
   const allowed=pageAllows(page,"editContent")&&!!adapter.renderPagePlan;
-  const error=!allowed?"This PDF does not permit cropping pages.":!draft?"Use nonnegative margins that leave at least 1 pt of width and height.":null;
+  const error=!allowed?"This PDF does not permit cropping pages.":batchError??(!draft?"Use nonnegative margins that leave at least 1 pt of width and height.":null);
   const ready=!!previewPlan&&!!preview.url&&!preview.loading&&!preview.error&&!error&&!applied;
   const change=(next:Fields)=>{setValues(next);setPreviewPlan(null);};
   const position=(event:PointerEvent<SVGSVGElement>)=>{const r=event.currentTarget.getBoundingClientRect();return {x:(event.clientX-r.left)*full.width/r.width,y:(event.clientY-r.top)*full.height/r.height};};
@@ -47,8 +58,13 @@ export function CropPageDialog({adapter,page,onApply,onCancel}:Props) {
     if(cancel)change(fields({left:active.box.x,top:active.box.y,right:full.width-active.box.x-active.box.width,bottom:full.height-active.box.y-active.box.height}));else move(event);
     gesture.current=null;try{event.currentTarget.releasePointerCapture(event.pointerId);}catch{/* Capture can already be released. */}
   };
-  const apply=()=>{if(!ready||!draft||submitted.current)return;submitted.current=true;setApplied(true);onApply(draft.x===0&&draft.y===0&&draft.width===page.width&&draft.height===page.height?undefined:draft);};
-  return <Modal className="crop-page-dialog" title="Crop page" description="Cropping hides content outside the selected area; it does not remove it." onClose={onCancel}>
+  const apply=()=>{
+    if(!ready||!draft||!margins||submitted.current)return;
+    submitted.current=true;setApplied(true);
+    if(props.batch)props.onApply(margins);
+    else props.onApply(draft.x===0&&draft.y===0&&draft.width===page.width&&draft.height===page.height?undefined:draft);
+  };
+  return <Modal className="crop-page-dialog" title={batch?"Crop selected pages":"Crop page"} description="Cropping hides content outside the selected area; it does not remove it." onClose={onCancel}>
     <div className="crop-page-layout">
       <div className="crop-source-panel">
         <p>Original visible area · drag an edge or corner</p>
@@ -73,11 +89,17 @@ export function CropPageDialog({adapter,page,onApply,onCancel}:Props) {
         {original.error&&<p role="alert" className="error-note">{original.error}</p>}
       </div>
       <div className="crop-settings">
+        {batch&&<>
+          <p>Set margins for all {batch.length} selected pages, measured from each page’s original visible area.</p>
+          <label>Preview page <select value={sampleId} onChange={event=>{gesture.current=null;setSampleId(event.target.value);setPreviewPlan(null);}}>
+            {batch.map(target=><option key={target.page.id} value={target.page.id}>Page {target.number}</option>)}
+          </select></label>
+        </>}
         <fieldset disabled={!allowed||applied}><legend>Margins in displayed orientation</legend><div className="crop-margin-fields">
           {sides.map(side=><label key={side}>{labels[side]} margin (pt)<input type="number" min="0" step="any" value={values[side]} aria-invalid={!!error} onChange={event=>change({...values,[side]:event.target.value})}/></label>)}
         </div></fieldset>
         <p aria-live="polite">{box?`Retained size: ${box.width.toFixed(2)} × ${box.height.toFixed(2)} pt`:"Enter valid margins to set the retained size."}</p>
-        <button className="button" disabled={!allowed||applied} onClick={()=>change(fields({left:0,top:0,right:0,bottom:0}))}>Reset crop</button>
+        <button className="button" disabled={!allowed||applied} onClick={()=>change(fields(zeroMargins))}>Reset crop</button>
         <p>Reset returns to this source’s original visible area. After saving and reopening, the saved crop becomes the new visible area.</p>
         {error&&<p role="alert" className="error-note">{error}</p>}
         <button className="button" disabled={!!error||applied||preview.loading} onClick={()=>{if(draft)setPreviewPlan({...page,crop:{...draft}});}}>Preview crop</button>

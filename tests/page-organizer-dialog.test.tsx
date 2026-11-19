@@ -8,6 +8,31 @@ const document:EditorDocument={name:"Pages.pdf",pages:Array.from({length:5},(_,i
 function setup(){const props={document,adapter:createDemoAdapter(),onClose:vi.fn(),onApply:vi.fn(),onExtract:vi.fn().mockResolvedValue(null)};const view=render(<PageOrganizerDialog {...props}/>);return{...props,...view};}
 const option=(n:number)=>screen.getByRole("option",{name:`Page ${n} of 5`});
 afterEach(()=>{cleanup();vi.restoreAllMocks();});
+it("previews a selected crop on different pages and stages it as one organizer action",async()=>{
+ const pages=document.pages.map((page,index)=>index===2?{...page,width:100}:page);
+ const onApply=vi.fn(),renderPagePlan=vi.fn().mockResolvedValue("data:image/png;base64,AA");
+ render(<PageOrganizerDialog document={{...document,pages}} adapter={{...createDemoAdapter(),renderPagePlan}}
+  onClose={vi.fn()} onApply={onApply} onExtract={vi.fn()}/>);
+ fireEvent.click(option(3),{ctrlKey:true});
+ fireEvent.click(screen.getByRole("button",{name:"Crop selected pages…"}));
+ expect(screen.getAllByRole("dialog")).toHaveLength(1);
+ const left=screen.getByLabelText("Left margin (pt)");
+ fireEvent.change(left,{target:{value:"120"}});
+ expect(screen.getByRole("alert")).toHaveTextContent(/page 3/i);
+ expect(screen.getByRole("button",{name:"Preview crop"})).toBeDisabled();
+ fireEvent.change(left,{target:{value:"20"}});
+ fireEvent.change(screen.getByRole("combobox",{name:"Preview page"}),{target:{value:pages[0].id}});
+ fireEvent.click(screen.getByRole("button",{name:"Preview crop"}));
+ await waitFor(()=>expect(screen.getByRole("button",{name:"Apply crop"})).toBeEnabled());
+ fireEvent.click(screen.getByRole("button",{name:"Apply crop"}));
+ expect(onApply).not.toHaveBeenCalled();
+ expect(screen.getByRole("dialog",{name:"Organize pages"})).toBeVisible();
+ fireEvent.click(screen.getByRole("button",{name:"Undo page action"}));
+ expect(screen.getByRole("button",{name:"Apply arrangement"})).toBeDisabled();
+ fireEvent.click(screen.getByRole("button",{name:"Redo page action"}));
+ fireEvent.click(screen.getByRole("button",{name:"Apply arrangement"}));
+ expect(onApply.mock.calls[0][0].pages.map((page:EditorDocument['pages'][number])=>page.crop?.width)).toEqual([280,undefined,80,undefined,undefined]);
+});
 it("selects typed ranges in draft order and leaves the selection intact on invalid input",()=>{
  const s=setup();
  fireEvent.click(screen.getByRole("button",{name:"Move to end"}));
