@@ -64,6 +64,7 @@ export function StyledParagraphDialog({adapter:baseAdapter,occurrence,canvas,sou
  const [preview,setPreview]=useState<Candidate|null>(null),[picker,setPicker]=useState<{token:number;state:StyledEditorState;previewAfterChoice:boolean}|null>(null);
  const [invalid,setInvalid]=useState<ReadonlySet<string>>(new Set());
  const [positionReset,setPositionReset]=useState(0);
+ const [areaReset,setAreaReset]=useState(0);
  const [fontSizeReset,setFontSizeReset]=useState(0);
  const current=useRef(editor),candidate=useRef<Candidate|null>(null),generation=useRef(0),alive=useRef(false),pending=useRef(false);
  const pendingFitPreview=useRef<{candidate:Candidate;fit:PreviewFit}|null>(null);
@@ -341,8 +342,15 @@ export function StyledParagraphDialog({adapter:baseAdapter,occurrence,canvas,sou
     <div className="paragraph-dimensions"><label>Text color<input type="color" disabled={dragging} value={common(colors)??"#000000"} onChange={event=>format({type:"format",patch:{color:event.target.value}})}/></label><span>{common(colors)??"Mixed colors"}</span><button className="button" disabled={dragging} onClick={()=>format({type:"format",patch:{color:null}})}>Use original color</button></div>
     <label>Paragraph alignment<select disabled={dragging} value={snapshot.alignment} onChange={event=>transact({type:"paragraph",alignment:event.target.value as ParagraphAlignment})}><option value="left">Left</option><option value="center">Center</option><option value="right">Right</option><option value="justify">Justify</option></select></label>
     <NumberField label="Line spacing (× font size)" value={snapshot.lineSpacing} min={0.6} max={3} resetKey={editor.original} disabled={dragging} onValidity={valid=>fieldValidity("spacing",valid)} onChange={lineSpacing=>transact({type:"paragraph",lineSpacing})}/>
-    <div className="paragraph-dimensions">{([["x","Left (pt)"],["y","Top (pt)"],["width","Area width (pt)"],["height","Area height (pt)"]] as const).map(([key,label])=><NumberField key={key} label={label} value={snapshot.bounds[key]} min={key==="x"||key==="y"?0:0.01} resetKey={editor.original} resetSignal={key==="x"||key==="y"?positionReset:0} disabled={dragging} onValidity={valid=>fieldValidity(key,valid)} onChange={value=>patchBounds({[key]:value})}/>)}</div>
-    <button className="button" disabled={dragging} onClick={()=>{transact({type:"reset-position"});setPositionReset(value=>value+1);}}>Reset position</button>
+    <div className="paragraph-dimensions">{([["x","Left (pt)"],["y","Top (pt)"],["width","Area width (pt)"],["height","Area height (pt)"]] as const).map(([key,label])=><NumberField key={key} label={label} value={snapshot.bounds[key]} min={key==="x"||key==="y"?0:0.01} resetKey={editor.original} resetSignal={areaReset+(key==="x"||key==="y"?positionReset:0)} disabled={dragging} onValidity={valid=>fieldValidity(key,valid)} onChange={value=>patchBounds({[key]:value})}/>)}</div>
+    <div className="paragraph-selection-actions">
+     <button className="button" disabled={dragging} onClick={()=>{transact({type:"reset-position"});setPositionReset(value=>value+1);}}>Reset position</button>
+     <button className="button" disabled={dragging} onClick={()=>{
+      if(pending.current||pendingFitPreview.current||transferredFit.current)invalidate();
+      transact({type:"reset-area"});
+      setAreaReset(value=>value+1);
+     }}>Reset area</button>
+    </div>
     <p>Left and Top use the page shown in the preview. Size changes reflow text within the area; newlines create hard breaks.</p>
    </div>}
   </div>{!canvas&&<ParagraphPagePreview crop={crop} adapter={adapter} sourceId={sourceId} pageIndex={pageIndex} pageWidth={pageWidth} pageHeight={pageHeight} overlays={overlays} runs={runs} selected={selected} selectable={choosing&&!loading&&!working} forceOriginal={choosing} onToggle={toggle} bounds={!choosing?snapshot?.bounds:undefined} candidateUrl={preview?.url} onBoundsChange={!choosing&&dimensionsValid&&!working?bounds=>transact({type:"area",bounds}):undefined} onDraggingChange={setDragging}/>}</div>

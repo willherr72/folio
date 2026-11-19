@@ -27,6 +27,7 @@ export type StyledEditorTransaction=
  | {type:"format";patch:StyledEditorFormat}
  | {type:"area";bounds:AnnotationRect;intent?:"fit"|"move"|"resize"}
  | {type:"reset-position"}
+ | {type:"reset-area"}
  | {type:"paragraph";alignment?:ParagraphAlignment;lineSpacing?:number};
 const fail=(message:string):never=>{throw new Error(message);};
 const alignments:readonly string[]=["left","center","right","justify"];
@@ -121,6 +122,10 @@ export function editStyledEditor(state:StyledEditorState,transaction:StyledEdito
   // the positioning delta while retaining that headroom and the current draft.
   const position=original&&anchor?{x:current.bounds.x+original.x-anchor.x,y:current.bounds.y+original.y-anchor.y}:{x:state.original.bounds.x,y:state.original.bounds.y};
   return commit(state,snapshot({...current,bounds:{...current.bounds,...position},...(original?{baselineAnchor:original}:{})},current.draft.runs,current.styles));
+ }
+ if(transaction.type==="reset-area"){
+  const {bounds,baselineAnchor}=state.original;
+  return commit(state,snapshot({...current,bounds,baselineAnchor:baselineAnchor??undefined},current.draft.runs,current.styles));
  }
  if(transaction.type==="area"){
   const bounds=area(transaction.bounds);

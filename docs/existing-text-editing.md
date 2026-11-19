@@ -111,6 +111,8 @@ and Apply still enforce native source-font, placement and neighboring-content
 checks; automatic fitting does not guarantee every replacement can be applied.
 When a fixed-frame preview is refused for lack of room or overlap, **Fit and
 preview paragraph** tries a fitted frame and opens the checked preview in one step.
+Use **Reset area** to restore the original frame and baseline while keeping your
+edited text and formatting. An area change can be undone from the paragraph editor.
 When fitting a clear styled paragraph area, Folio treats nearby saved links
 and form fields as obstacles. Preview refuses new text overlap with their
 interaction rectangles.

@@ -229,6 +229,56 @@ it("keeps a styled draft when numeric placement moves it outside the crop",async
  await preview();
  expect(h.adapter.previewStyledParagraph).toHaveBeenLastCalledWith("source",0,expect.objectContaining({bounds:{...original.bounds,x:45}}));
 });
+it("restores the original area and baseline without discarding a formatted draft",async()=>{
+ const h=setup({}, {x:15,y:15,width:230,height:200});
+ await edit();
+ select(4,10);
+ fireEvent.change(field("Font size (pt)"),{target:{value:"18"}});
+ fireEvent.change(field("Left (pt)"),{target:{value:"30"}});
+ fireEvent.change(field("Area width (pt)"),{target:{value:"225"}});
+ expect(screen.getByRole("alert")).toHaveTextContent("Keep the entire paragraph area inside the visible crop.");
+ expect(screen.getByRole("button",{name:"Preview paragraph"})).toBeDisabled();
+ click("Reset area");
+ expect(field("Left (pt)")).toHaveValue(20);
+ expect(field("Area width (pt)")).toHaveValue(200);
+ expect(input()).toHaveTextContent("one longer");
+ await preview();
+ expect(h.adapter.fitStyledParagraph).not.toHaveBeenCalled();
+ expect(h.adapter.previewStyledParagraph).toHaveBeenLastCalledWith("source",0,expect.objectContaining({
+  bounds:original.bounds,baselineAnchor:original.baselineAnchor,
+  styleChanges:expect.arrayContaining([expect.objectContaining({fontSize:18})]),
+ }));
+ click("Undo");
+ expect(field("Left (pt)")).toHaveValue(30);
+ expect(field("Area width (pt)")).toHaveValue(225);
+ expect(input()).toHaveTextContent("one longer");
+});
+it("clears invalid frame fields without adding an undo step for unchanged geometry",async()=>{
+ setup();
+ await edit();
+ fireEvent.change(field("Area width (pt)"),{target:{value:""}});
+ fireEvent.change(field("Area height (pt)"),{target:{value:""}});
+ expect(screen.getByRole("button",{name:"Preview paragraph"})).toBeDisabled();
+ click("Reset area");
+ expect(field("Area width (pt)")).toHaveValue(200);
+ expect(field("Area height (pt)")).toHaveValue(100);
+ expect(screen.getByRole("button",{name:"Preview paragraph"})).toBeEnabled();
+ click("Undo");
+ expect(input()).toHaveTextContent("one two");
+});
+it("cancels a pending fit when Reset area keeps the same frame",async()=>{
+ let finish!:(bounds:AnnotationRect)=>void;
+ const fit=vi.fn().mockImplementation(()=>new Promise(resolve=>finish=resolve));
+ const h=setup({fitStyledParagraph:fit});
+ await edit();
+ click("Preview paragraph");
+ expect(fit).toHaveBeenCalledOnce();
+ click("Reset area");
+ await act(async()=>finish(fitted));
+ expect(h.adapter.previewStyledParagraph).not.toHaveBeenCalled();
+ expect(field("Area width (pt)")).toHaveValue(200);
+ expect(input()).toHaveTextContent("one longer");
+});
 it("discards a delayed fit after another edit and fits the newer draft on demand",async()=>{
  let finish!:(b:AnnotationRect)=>void;const fit=vi.fn().mockResolvedValue(fitted).mockImplementationOnce(()=>new Promise(resolve=>finish=resolve));const h=setup({fitStyledParagraph:fit});await edit();click("Preview paragraph");expect(fit).toHaveBeenCalledTimes(1);select(4,10);type("new");await act(async()=>finish(fitted));expect(h.adapter.previewStyledParagraph).not.toHaveBeenCalled();expect(input()).toHaveTextContent("one new");expect(field("Area width (pt)")).toHaveValue(200);await preview();expect(fit).toHaveBeenCalledTimes(2);expect(h.adapter.previewStyledParagraph).toHaveBeenLastCalledWith("source",0,expect.objectContaining({runs:[{text:"one ",styleId:0},{text:"new",styleId:1}]}));
 });
