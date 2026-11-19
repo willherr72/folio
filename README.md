@@ -18,6 +18,7 @@ are separate from published releases.
 
 | Local build | Status | Included work |
 | --- | --- | --- |
+| **0.71.0-dev.1 development candidate** | Separate Windows portable | Recoverable editing and print previews |
 | **0.70.0-dev.1 development candidate** | Separate Windows portable | More reliable text drafts, paragraph selection adjustment, and Original/Edited comparisons |
 | **0.69.0-dev.1 development candidate** | Separate Windows portable | Visual PDF range insertion and replacement, editable page numbering, and Bates-style labels |
 | **0.68.0-dev.1 development candidate** | Separate Windows portable | Automatic text previews, staged page inserts and batch crops, selected-page split, and full-page organizer previews |

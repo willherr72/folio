@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.71.0-dev.1 — Windows development candidate (2026-11-19)
+
+- Wait for an edited text or paragraph preview to display before applying it.
+  Retry an unreadable image without losing the draft or repeating the edit.
+- Recover unreadable previews when editing forms, images, and pages. Keep the
+  pending change available while the preview reloads.
+- Retry a failed print preview while keeping the selected page.
+
 ## 0.70.0-dev.1 — Windows development candidate (2026-11-18)
 
 - Keep typing history, text selection, and paragraph Find and Replace fields
