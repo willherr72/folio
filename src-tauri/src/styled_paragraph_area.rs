@@ -16,6 +16,34 @@ pub(super) fn annotation_padding(raster: &image::RgbaImage, geometry: PageGeomet
 pub(super) fn pad_annotation_region([x0,y0,x1,y1]: [f32;4], padding: f32) -> [f32;4] {
  [x0-padding,y0-padding,x1+padding,y1+padding]
 }
+
+pub(super) fn check_paragraph_annotation_overlap<'a>(
+    annotations: &[[f32; 4]],
+    prepared: &Prepared,
+    glyphs: impl Iterator<Item = &'a Glyph>,
+    padding: f32,
+) -> EngineResult<()> {
+    if annotations.is_empty() {
+        return Ok(());
+    }
+    let old: Vec<_> = prepared.before.iter()
+        .filter(|run| prepared.selection.object_indices.contains(&run.index) && !run.text.trim().is_empty())
+        .map(|run| pad_annotation_region(run.bounds, padding))
+        .collect();
+    // Blank parts of a paragraph frame can cross an annotation. Compare
+    // painted glyphs with the space the original text already occupied.
+    for glyph in glyphs.filter(|glyph| !glyph.text.trim().is_empty()) {
+        let [_, _, x0, y0, x1, y1] = glyph.position;
+        let painted = pad_annotation_region([x0, y0, x1, y1], padding);
+        if annotations.iter().any(|rect| {
+            adds_overlap(&[0.; 4], &painted, rect)
+                && old.iter().all(|source| adds_overlap(source, &painted, rect))
+        }) {
+            return Err(invalid("The paragraph would overlap a neighboring annotation or form field."));
+        }
+    }
+    Ok(())
+}
 fn aligned_bounds(mut trial:[f32;4],original:[f32;4],alignment:ParagraphAlignment)->[f32;4]{
  let width=trial[2]-trial[0];
  trial[0]=match alignment{ParagraphAlignment::Center=>(original[0]+original[2]-width)*0.5,ParagraphAlignment::Right=>original[2]-width,_=>original[0]};
@@ -78,6 +106,15 @@ impl WorkerRuntime {
   let pdf=crate::pdf_output::view(&bytes)?;
   let id=pdf.get_pages().into_values().nth(index).ok_or_else(||invalid("The source page for the paragraph edit is missing."))?;
   form_text::annotation_rectangles(&pdf,id,&native)
+ }
+
+ pub(super) fn paragraph_annotations_near(
+     &self, source_id: &str, page_index: usize, bounds: [f32; 4], padding: f32,
+ ) -> EngineResult<Vec<[f32; 4]>> {
+     let frame = pad_annotation_region(bounds, padding);
+     let mut annotations = self.paragraph_annotation_rectangles(source_id, page_index)?;
+     annotations.retain(|region| adds_overlap(&[0.; 4], &frame, region));
+     Ok(annotations)
  }
 
  pub(in crate::engine) fn fit_styled_paragraph(&self,source_id:&str,page_index:usize,request:&StyledParagraphLayoutRequest,crop:Option<&AnnotationRect>)->EngineResult<AnnotationRect>{

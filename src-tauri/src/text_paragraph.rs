@@ -1297,6 +1297,15 @@ impl WorkerRuntime {
                 return Err(invalid("The text does not fit inside the paragraph area."));
             }
         }
+        let padding = styled_paragraph_area::annotation_padding(&original, geometry);
+        // Include the small tolerance admitted by the glyph bounds check.
+        let annotation_bounds = self.paragraph_annotations_near(source_id, page_index, new_bounds, padding + EPSILON)?;
+        styled_paragraph_area::check_paragraph_annotation_overlap(
+            &annotation_bounds,
+            &prepared,
+            after[range.clone()].iter().flat_map(|run| &after_glyphs[&run.index]),
+            padding,
+        )?;
         let changed = raster(&page)?;
         if original.dimensions() != changed.dimensions() {
             return Err(invalid("The paragraph changed the page dimensions."));

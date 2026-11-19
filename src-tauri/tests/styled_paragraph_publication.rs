@@ -1,4 +1,4 @@
-use folio_engine::{AnnotationRect,ExportRequest,PagePlan,ParagraphAlignment,PdfEngine,StyledParagraphLayoutRequest,StyledParagraphRun};
+use folio_engine::{AnnotationRect,ExportRequest,PagePlan,ParagraphAlignment,ParagraphFormatting,PdfEngine,StyledParagraphLayoutRequest,StyledParagraphRun};
 use lopdf::{dictionary,Document,Object,Stream};
 use std::path::{Path,PathBuf};
 fn engine()->PdfEngine{PdfEngine::start(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("resources/pdfium/pdfium.dll")).unwrap()}
@@ -13,13 +13,9 @@ fn fixture(path:&Path,rotation:i32,extra:&str){
 }
 fn run(text:&str,style_id:usize)->StyledParagraphRun{StyledParagraphRun{text:text.into(),style_id}}
 
-#[test]
-fn styled_paragraph_fits_around_a_saved_link_and_refuses_overlapping_ink() {
-    let engine = engine();
-    let temp = tempfile::tempdir().unwrap();
-    let path = temp.path().join("paragraph-next-to-link.pdf");
-    fixture(&path, 0, "");
-    let mut pdf = Document::load(&path).unwrap();
+fn paragraph_next_to_link(path: &Path) -> (Document, lopdf::ObjectId) {
+    fixture(path, 0, "");
+    let mut pdf = Document::load(path).unwrap();
     let page_id = pdf.get_pages()[&1];
     let text = pdf.add_object(Stream::new(dictionary! {}, b"BT /F1 12 Tf 60 500 Td (Old) Tj ET".to_vec()));
     let link = pdf.add_object(dictionary! {
@@ -31,7 +27,62 @@ fn styled_paragraph_fits_around_a_saved_link_and_refuses_overlapping_ink() {
     let page = pdf.get_dictionary_mut(page_id).unwrap();
     page.set("Contents", text);
     page.set("Annots", vec![Object::Reference(link)]);
-    pdf.save(&path).unwrap();
+    pdf.save(path).unwrap();
+    (pdf, link)
+}
+
+#[test]
+fn uniform_paragraph_checks_saved_link_against_replacement_ink() {
+    let engine = engine();
+    let temp = tempfile::tempdir().unwrap();
+    let path = temp.path().join("uniform-next-to-link.pdf");
+    let (pdf, link) = paragraph_next_to_link(&path);
+    let original = std::fs::read(&path).unwrap();
+    let source = engine.open_document(&path).unwrap();
+    let selection = engine.suggest_occurrence_text_paragraph(&source.id, 0, 0, "Old").unwrap();
+    let bounds = AnnotationRect { width: 150., height: 40., ..selection.bounds };
+    let formatting = ParagraphFormatting::default();
+    let occurrence_preview = |replacement: &str, bounds: &AnnotationRect| {
+        engine.preview_text_paragraph_occurrence(
+            &source.id, &[0], 0, &selection.object_indices, &selection.text,
+            replacement, bounds, &formatting,
+        )
+    };
+    let error = occurrence_preview("Old with words", &bounds).unwrap_err();
+    assert!(error.to_string().contains("neighboring annotation or form field"), "{error}");
+    let error = engine.preview_text_paragraph(
+        &source.id, 0, &selection.object_indices, &selection.text, "Old with words", &bounds,
+    ).unwrap_err();
+    assert!(error.to_string().contains("neighboring annotation or form field"), "{error}");
+
+    // The frame overlaps the link, but the short replacement does not.
+    let clear = occurrence_preview("New", &bounds).unwrap();
+    engine.close_document(&clear.document.id).unwrap();
+    let wrapped = occurrence_preview(
+        "Old with new", &AnnotationRect { width: 34., height: 50., ..bounds },
+    ).unwrap();
+    let saved = temp.path().join("uniform-wrapped-next-to-link.pdf");
+    export(&engine, &wrapped.document, &saved);
+    let reopened = engine.open_document(&saved).unwrap();
+    let text = engine.extract_text(&reopened.id, 0).unwrap();
+    assert_eq!(text.lines().map(str::trim).collect::<Vec<_>>(), ["Old", "with", "new"]);
+    let saved = Document::load(&saved).unwrap();
+    let page_id = saved.get_pages()[&1];
+    let page = saved.get_dictionary(page_id).unwrap();
+    let annots = saved.dereference(page.get(b"Annots").unwrap()).unwrap().1.as_array().unwrap();
+    let output_link = saved.dereference(&annots[0]).unwrap().1.as_dict().unwrap();
+    assert_eq!(output_link.get(b"Rect").unwrap(), pdf.get_dictionary(link).unwrap().get(b"Rect").unwrap());
+    assert_eq!(output_link.get(b"Dest").unwrap().as_array().unwrap()[0].as_reference().unwrap(), page_id);
+    assert_eq!(std::fs::read(&path).unwrap(), original);
+    for id in [&reopened.id, &wrapped.document.id, &source.id] { engine.close_document(id).unwrap(); }
+}
+
+#[test]
+fn styled_paragraph_fits_around_a_saved_link_and_refuses_overlapping_ink() {
+    let engine = engine();
+    let temp = tempfile::tempdir().unwrap();
+    let path = temp.path().join("paragraph-next-to-link.pdf");
+    let (pdf, link) = paragraph_next_to_link(&path);
     let original = std::fs::read(&path).unwrap();
     let source = engine.open_document(&path).unwrap();
     let selection = engine.suggest_occurrence_styled_paragraph(&source.id, 0, 0, "Old").unwrap();
