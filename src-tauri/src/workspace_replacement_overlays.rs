@@ -10,6 +10,60 @@ fn rotate(text:&TextOverlay,r:&mut AnnotationRect){
         _=>AnnotationRect{x:text.x+x,y:text.y+y,width:w,height:h},
     };
 }
+
+fn character_fits(character: &PdfTextCharacter, bounds: &AnnotationRect) -> bool {
+    let epsilon = 0.01;
+    let PdfTextCharacter { x, y, width, height, .. } = *character;
+    [x, y, width, height].into_iter().all(f32::is_finite)
+        && x >= bounds.x - epsilon
+        && y >= bounds.y - epsilon
+        && x + width <= bounds.x + bounds.width + epsilon
+        && y + height <= bounds.y + bounds.height + epsilon
+}
+
+fn fits_visible_crop(
+    candidate: &[PdfTextCharacter],
+    original: &[PdfTextCharacter],
+    original_offsets: &[usize],
+    edits: &[(usize, usize)],
+    replacement_len: usize,
+    crop: &AnnotationRect,
+) -> bool {
+    let mut edits = edits.iter().copied().peekable();
+    let (mut original_cursor, mut candidate_cursor) = (0, 0);
+    let mut offset = 0;
+    for character in candidate {
+        let start = offset;
+        offset += character.text.len();
+        if character.text.chars().all(whitespace) || character_fits(character, crop) {
+            continue;
+        }
+
+        // Text already outside the crop can stay if this character comes
+        // from an untouched range and still has the same position and size.
+        while let Some(&(edit_start, edit_end)) = edits.peek() {
+            let replacement_start = candidate_cursor + (edit_start - original_cursor);
+            if offset <= replacement_start {
+                break;
+            }
+            let replacement_end = replacement_start + replacement_len;
+            if start < replacement_end {
+                return false;
+            }
+            original_cursor = edit_end;
+            candidate_cursor = replacement_end;
+            edits.next();
+        }
+        let original_start = original_cursor + (start - candidate_cursor);
+        let original_character = original_offsets.binary_search(&original_start)
+            .ok().and_then(|index| original.get(index));
+        if original_character != Some(character) {
+            return false;
+        }
+    }
+    true
+}
+
 impl WorkerRuntime{
     fn workspace_overlay_characters(&self,text:&TextOverlay,page:&PagePlan)->EngineResult<Vec<PdfTextCharacter>>{
         let custom=text.font_id.as_deref().map(|id|self.fonts.get(id)).transpose()?;
@@ -54,12 +108,22 @@ impl WorkerRuntime{
             let mut replacement=String::new();let mut reason=None;
             if length>512*1024{reason=Some("The added text exceeds the replacement batch limit.");}
             else{
-                replacement=text.text.clone();for(a,b)in edits.into_iter().rev(){replacement.replace_range(a..b,&intent.replacement);}
+                replacement=text.text.clone();for &(a,b) in edits.iter().rev(){replacement.replace_range(a..b,&intent.replacement);}
                 if replacement==text.text{continue;}
                 if !replacement.is_empty(){
-                    let mut candidate=text.clone();candidate.text=replacement.clone();
-                    let fits=self.workspace_overlay_characters(&candidate,page).is_ok_and(|characters|characters.iter().filter(|c|!c.text.chars().all(whitespace)).all(|c|[c.x,c.y,c.width,c.height].iter().all(|v|v.is_finite())&&c.x>=-0.01&&c.y>=-0.01&&c.x+c.width<=page.width+0.01&&c.y+c.height<=page.height+0.01));
-                    if !fits{reason=Some("The replacement does not fit the page or its saved text area with the current font.");}
+                    let mut candidate = text.clone();
+                    candidate.text = replacement.clone();
+                    let bounds = AnnotationRect { x: 0., y: 0., width: page.width, height: page.height };
+                    let does_not_fit = "The replacement does not fit the page or its saved text area with the current font.";
+                    reason = match self.workspace_overlay_characters(&candidate, page) {
+                        Ok(layout) if layout.iter().filter(|c| !c.text.chars().all(whitespace))
+                            .all(|c| character_fits(c, &bounds)) => {
+                            page.crop.as_ref().filter(|crop| !fits_visible_crop(
+                                &layout, &characters, &offsets, &edits, intent.replacement.len(), crop,
+                            )).map(|_| "The replacement would extend outside the visible page.")
+                        }
+                        _ => Some(does_not_fit),
+                    };
                 }
             }
             if let Some(reason)=reason{for row in &mut rows[start..]{if row.selected{row.blocker=Some(reason.into());}}}

@@ -78,6 +78,70 @@ fn workspace_replacement_blocks_all_selected_failures_and_allows_explicit_subset
     chosen.selected=Some(vec![WorkspaceReplacementSelection{page_id:"foreign".into(),match_index:0}]);assert!(plan(&mut rt,&pages,&chosen).is_err());
 }
 #[test]
+fn workspace_replacement_blocks_added_text_overflow_and_allows_a_checked_subset() {
+    let mut rt = runtime();
+    let info = source(&mut rt, 1.);
+    let mut pages = [page(&info.id, "whole", 1.), page(&info.id, "cropped", 1.)];
+    pages[1].crop.as_mut().unwrap().width = 65.;
+    for page in &mut pages {
+        page.overlays.push(added("Token"));
+    }
+    let before = rt.documents.len();
+    let mut request = intent("Token", "Token with added words");
+    let blocked = plan(&mut rt, &pages, &request).unwrap();
+    assert_eq!(blocked.selected_count, 2);
+    assert_eq!(blocked.blocked_count, 1);
+    assert!(!blocked.can_apply && blocked.overlay_edits.is_empty() && blocked.affected_page_ids.is_empty());
+    assert_eq!(blocked.pages[1].matches[0].blocker.as_deref(), Some("The replacement would extend outside the visible page."));
+    assert!(rt.preview_workspace_replacement(&pages, &blocked, &Default::default()).is_err());
+    assert_eq!(rt.documents.len(), before);
+
+    request.selected = Some(vec![WorkspaceReplacementSelection { page_id: "whole".into(), match_index: 0 }]);
+    let subset = plan(&mut rt, &pages, &request).unwrap();
+    assert_eq!(subset.affected_page_ids, ["whole"]);
+    let result = rt.preview_workspace_replacement(&pages, &subset, &Default::default()).unwrap();
+    assert_eq!(result.overlays[0].text.as_deref(), Some("Token with added words"));
+
+    request.replacement = "New".into();
+    request.selected = None;
+    let fitting = plan(&mut rt, &pages, &request).unwrap();
+    assert!(fitting.can_apply);
+    assert_eq!(fitting.overlay_edits.len(), 2);
+    assert!(fitting.overlay_edits.iter().all(|edit| edit.text.as_deref() == Some("New")));
+    assert_eq!(pages[1].overlays, [added("Token")]);
+
+    pages[1].overlays[0] = added("I Tail");
+    let mut shift = intent("I", "Wide");
+    shift.options.whole_words = true;
+    let shifted = plan(&mut rt, &pages[1..], &shift).unwrap();
+    assert_eq!(shifted.selected_count, 1);
+    assert_eq!(shifted.blocked_count, 1, "the replacement fits, but moves the tail past the crop");
+}
+
+#[test]
+fn workspace_replacement_crop_keeps_previously_hidden_text_in_place() {
+    let mut rt = runtime();
+    let unit = 1.7;
+    let info = source(&mut rt, unit);
+    let mut page = page(&info.id, "rotated", unit);
+    page.crop = Some(AnnotationRect { x:20.*unit, y:100.*unit, width:70.*unit, height:130.*unit });
+    let Overlay::Text(mut text) = added("Old\nHidden") else { unreachable!() };
+    text.x = 40.*unit;
+    text.y = 200.*unit;
+    text.font_size *= unit;
+    text.rotation = 90;
+    // The second line protrudes to the left in source-display coordinates.
+    page.overlays.push(Overlay::Text(text));
+    let pages = [page];
+    let fitting = plan(&mut rt, &pages, &intent("Old", "New")).unwrap();
+    assert!(fitting.can_apply);
+    assert_eq!(fitting.overlay_edits[0].text.as_deref(), Some("New\nHidden"));
+    let overflowing = plan(&mut rt, &pages, &intent("Old", "Old with extra words")).unwrap();
+    assert_eq!(overflowing.blocked_count, 1);
+    assert!(!overflowing.can_apply);
+}
+
+#[test]
 fn workspace_replacement_measures_each_page_without_serializing_the_growing_plan() {
     let mut rt=runtime();
     let info=source(&mut rt,1.);
