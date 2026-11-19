@@ -34,6 +34,8 @@ export function ExistingTextDialog({ run, busy, error, onApply, onPreview, previ
   const [replacement, setReplacement] = useState(originalText);
   const [font, setFont] = useState<FontInfo | null>(null);
   const [pickerOpen, setPickerOpen] = useState(false);
+  const [needsFontPreview,setNeedsFontPreview]=useState(false);
+  const recoveringFont=useRef(false);
   const fontLease = useRef<(() => Promise<void>) | null>(null);
   const applying = useRef<Promise<void> | null>(null);
   const alive = useRef(false);
@@ -61,13 +63,17 @@ export function ExistingTextDialog({ run, busy, error, onApply, onPreview, previ
     if(suspended||busy)return;
     const previous = fontLease.current;
     fontLease.current = holdCustomFont(info.id);
-    invalidatePreview();setFont(info); setPickerOpen(false); automaticPreview.queueDraft();onDraftChange?.();
+    invalidatePreview();setFont(info);setPickerOpen(false);onDraftChange?.();
+    if(onPreview&&!paragraphPaste&&(recoveringFont.current||needsFontPreview)){
+      setNeedsFontPreview(true);
+      automaticPreview.queue();
+    }else automaticPreview.queueDraft();
     void previous?.();
   };
   const useOriginal = () => {
     if(suspended||busy)return;
     const previous = fontLease.current; fontLease.current = null;
-    invalidatePreview();setFont(null);automaticPreview.queueDraft();onDraftChange?.(); void previous?.();
+    invalidatePreview();setFont(null);setNeedsFontPreview(false);automaticPreview.consume();automaticPreview.queueDraft();onDraftChange?.();void previous?.();
   };
   const submit = () => {
     if (!canApply || applying.current) return;
@@ -103,7 +109,7 @@ export function ExistingTextDialog({ run, busy, error, onApply, onPreview, previ
     : /[\u0000-\u001f\u007f-\u009f]/.test(replacement) ? "Use a single line without control characters."
     : replacement.length > MAX_SINGLE_LINE_LENGTH ? SINGLE_LINE_LENGTH_ERROR : font ? customTextError(font, replacement) : null;
   const canEdit = (run.supported || (!!canSubstitute && !!font)) && !busy && !previewing && !suspended && !pickerOpen && !composing && !paragraphPaste && !invalid && (replacement !== originalText || !!font);
-  const canApply = canEdit && (!checkedPreview.current || previewReady);
+  const canApply = canEdit && (previewReady || (!needsFontPreview && !checkedPreview.current));
   const canPreview = canEdit && pendingPreviews < maxPendingPreviews;
   const message = pasteError ?? previewError ?? error ?? (paragraphPaste || replacement !== originalText ? invalid : null);
   const offerWrap = !!onEditParagraph && !paragraphPaste && !invalid && replacement !== originalText
@@ -160,6 +166,7 @@ export function ExistingTextDialog({ run, busy, error, onApply, onPreview, previ
   const openFontPicker = () => {
     if (busy || suspended) return;
     returnSelection.current = replacementSelection();
+    recoveringFont.current=offerSubstitute||(!run.supported&&!font);
     setPickerOpen(true);
   };
   const snapshotDraft=(paste?:ParagraphPaste):ExistingTextDraft=>{
@@ -225,6 +232,10 @@ export function ExistingTextDialog({ run, busy, error, onApply, onPreview, previ
             : "This paste exceeds the single-line limit. Use Paste as paragraph to keep the full text."}</p>
           <button type="button" className="existing-text-original-button" disabled={busy} onClick={discardPaste}>Discard paste</button>
         </div>}
+        {canSubstitute&&!run.supported&&!font&&<>
+          {run.reason&&<p>{run.reason}</p>}
+          <p>Choose a substitute font to edit this text.</p>
+        </>}
         {run.isEmbedded && <p>The embedded font may contain only some characters.</p>}
         {!canSubstitute && (run.fontSubstitutionReason
           ? <p>{run.fontSubstitutionReason}</p>
@@ -242,13 +253,15 @@ export function ExistingTextDialog({ run, busy, error, onApply, onPreview, previ
         {offerWrap && <div><button type="button" className="button" aria-describedby={errorId} disabled={busy||paragraphSetupAtCapacity} onClick={()=>editParagraph(undefined,true)}>Wrap in paragraph…</button></div>}
         {font&&onEditTogether&&!run.objectPath&&<p>Edit together keeps the original font. Use original font, or Edit paragraph to keep your chosen substitute.</p>}
         {previewing&&<p role="status">Rendering page preview… You can keep editing or cancel.</p>}
+        {needsFontPreview&&!previewing&&!previewUrl&&!message&&<p role="status">A page preview is required for this font change.</p>}
         {canApply&&onPreview&&!canPreview&&<p role="status">Waiting for earlier previews to finish. You can still apply your changes.</p>}
         {onEditParagraph&&paragraphSetupAtCapacity&&!busy&&<p role="status">Waiting for earlier paragraph checks to finish.</p>}
       </div>
       {previewUrl&&checkedPreview.current&&<TextPageComparison key={previewGeneration.current}
         candidate={checkedPreview.current.candidate} previewPage={previewPage} bounds={run.bounds} position={previewPosition} busy={busy}
         canLoadImage={pendingPreviews<maxPendingPreviews}
-        onEditedReady={setPreviewReady} onDiscardPreview={()=>{invalidatePreview();inputRef.current?.focus({preventScroll:true});}}
+        onEditedReady={ready=>{setPreviewReady(ready);if(ready)setNeedsFontPreview(false);}}
+        onDiscardPreview={()=>{invalidatePreview();setNeedsFontPreview(false);inputRef.current?.focus({preventScroll:true});}}
         onImagePendingChange={delta=>{if(alive.current)setPendingPreviews(count=>count+delta);}}/>}
       </div>
       <footer className="dialog-actions">
