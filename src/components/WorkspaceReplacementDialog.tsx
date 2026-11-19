@@ -1,4 +1,4 @@
-import {useEffect,useLayoutEffect,useMemo,useRef,useState,type CSSProperties} from 'react';
+import {useEffect,useId,useLayoutEffect,useMemo,useRef,useState,type CSSProperties} from 'react';
 import {Modal} from './Modal';
 import type {WorkspaceReplacementRequest,WorkspaceReplacementResult} from '../editor/workspace-replacement';
 import {WorkspaceReplacementWorkflow,type CheckedWorkspaceReplacementPreview} from '../editor/workspace-replacement-workflow';
@@ -13,6 +13,7 @@ interface Props {request:WorkspaceReplacementRequest;query:string;initialReplace
 const message=(error:unknown)=>error instanceof Error?error.message:String(error);
 const revoke=(url:string)=>{if(url.startsWith('blob:'))URL.revokeObjectURL(url);};
 const MATCHES_PER_PAGE=100;
+const PREVIEW_VIEWS={both:'Both',before:'Before',after:'After'} as const;
 type MatchFilter=ReplacementResultView['filter'];
 type RevisedSelection={
  selected:NonNullable<WorkspaceReplacementIntent['selected']>;
@@ -26,6 +27,7 @@ export function WorkspaceReplacementDialog(props:Props){
  const matchFilterPicker=useRef<HTMLSelectElement>(null);
  const matchPageInput=useRef<HTMLInputElement>(null);
  const previewPicker=useRef<HTMLSelectElement>(null);
+ const previewViewGroup=useId();
  const flow=useRef<WorkspaceReplacementWorkflow|null>(null),version=useRef(0);
  const [intent,setIntent]=useState<WorkspaceReplacementIntent>({query:props.query,replacement:props.initialReplacement??'',options:{...props.options},selected:props.initialSelection??null,scopePageId:props.initialScopePageId});
  const [pageRange,setPageRange]=useState(props.initialPageRange);
@@ -36,6 +38,7 @@ export function WorkspaceReplacementDialog(props:Props){
  const [pageId,setPageId]=useState('');
  const [detailIndex,setDetailIndex]=useState<number|null>(null);
  const [markMatches,setMarkMatches]=useState(true);
+ const [previewView,setPreviewView]=useState<keyof typeof PREVIEW_VIEWS>('both');
  const [expired,setExpired]=useState(false);
  const [matchPage,setMatchPage]=useState(0),[recheckReason,setRecheckReason]=useState<'selection'|'replacement'|'preview-stopped'|null>(null);
  const pageNumbers=useMemo(()=>new Map(props.request.document.pages.map((page,index)=>[page.id,index+1])),[props.request]);
@@ -444,10 +447,18 @@ export function WorkspaceReplacementDialog(props:Props){
    </div>
    <p>{preview.affectedPageIds.length} page{preview.affectedPageIds.length===1?'':'s'} will change.</p>
    {rasterError&&<p role="alert" className="replacement-error">{rasterError}</p>}
-   <div className="replacement-preview-pair">{(['before','after'] as const).map(side=><figure key={side}>
-    <figcaption>{side==='before'?'Before':'After'}</figcaption>
+   <fieldset className="replacement-preview-views">
+    <legend>Comparison view</legend>
+    {(Object.keys(PREVIEW_VIEWS) as (keyof typeof PREVIEW_VIEWS)[]).map(view=><label key={view}>
+     <input type="radio" name={previewViewGroup} checked={previewView===view} onChange={()=>setPreviewView(view)}/>
+     {PREVIEW_VIEWS[view]}
+    </label>)}
+   </fieldset>
+   <div className={`replacement-preview-pair${previewView==='both'?'':' replacement-preview-single'}`}>
+    {(['before','after'] as const).map(side=><figure key={side} hidden={previewView!=='both'&&previewView!==side}>
+    <figcaption>{PREVIEW_VIEWS[side]}</figcaption>
     <div className={`replacement-preview-frame${detailImage?' replacement-preview-detail':''}`} style={{aspectRatio:previewAspect}}>
-     {side==='before'&&!imagesLoaded&&!rasterError&&<span role="status" className="replacement-preview-loading">Loading page preview…</span>}
+     {side===(previewView==='after'?'after':'before')&&!imagesLoaded&&!rasterError&&<span role="status" className="replacement-preview-loading">Loading page preview…</span>}
      {raster.key===rasterKey&&raster[side]&&<img key={rasterKey+side} src={raster[side]} style={detailImage} alt={side==='before'?'Page before replacement':'Page after replacement'} onLoad={()=>setRaster(value=>value.key===rasterKey?{...value,[side==='before'?'beforeLoaded':'afterLoaded']:true}:value)} onError={()=>setRaster(value=>value.key===rasterKey?{...value,error:'The page preview could not be displayed. Try previewing again.'}:value)}/>}
      {side==='before'&&imagesLoaded&&markMatches&&previewArea&&previewMarkers.map(({index,rect})=>
       <span key={index} aria-hidden="true" className="replacement-preview-marker" data-testid="replacement-preview-marker" style={{

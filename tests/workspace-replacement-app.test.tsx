@@ -279,6 +279,40 @@ it('marks only the visible original location on a cropped and rotated page',asyn
  expect(dialog.queryByTestId('replacement-preview-marker')).not.toBeInTheDocument();
  expect(dialog.getByRole('button',{name:'Apply replacements'})).toBeEnabled();
 });
+it('shows either side at the same match position without rerendering or weakening Apply',async()=>{
+ await open();
+ const dialog=within(await preview());
+ fireEvent.click(dialog.getByRole('button',{name:'Next checked match'}));
+ const before=dialog.getByAltText('Page before replacement');
+ const after=dialog.getByAltText('Page after replacement');
+ const area=dialog.getByRole('combobox',{name:'Preview area'});
+ const apply=dialog.getByRole('button',{name:'Apply replacements'});
+ const renders=vi.mocked(nativeAdapter.renderPagePlan!).mock.calls.length;
+ expect(dialog.getByRole('radio',{name:'Both'})).toBeChecked();
+ fireEvent.click(dialog.getByRole('radio',{name:'Before'}));
+ expect(before).toBeVisible();
+ expect(after).not.toBeVisible();
+ fireEvent.click(dialog.getByRole('radio',{name:'After'}));
+ expect(before).not.toBeVisible();
+ expect(after).toBeVisible();
+ expect(before.style.cssText).toBe(after.style.cssText);
+ expect(area).toHaveValue('0');
+ expect(apply).toBeEnabled();
+ expect(vi.mocked(nativeAdapter.renderPagePlan!).mock.calls.length).toBe(renders);
+ expect(api.previewWorkspaceReplacement).toHaveBeenCalledTimes(1);
+
+ fireEvent.click(dialog.getByRole('button',{name:'Next checked match'}));
+ expect(dialog.getByRole('radio',{name:'After'})).toBeChecked();
+ const nextAfter=await dialog.findByAltText('Page after replacement');
+ fireEvent.load(nextAfter);
+ expect(nextAfter).toBeVisible();
+ expect(apply).toBeDisabled();
+ fireEvent.load(dialog.getByAltText('Page before replacement'));
+ expect(apply).toBeEnabled();
+ fireEvent.click(dialog.getByRole('radio',{name:'Both'}));
+ expect(dialog.getByAltText('Page before replacement')).toBeVisible();
+ expect(nextAfter).toBeVisible();
+});
 it('steps through the checked details in order and reuses the current page images',async()=>{
  const originalPlan=api.planWorkspaceReplacement.getMockImplementation()!;
  api.planWorkspaceReplacement.mockImplementationOnce(async(...args:any[])=>{

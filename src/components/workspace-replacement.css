@@ -12,7 +12,10 @@
 .replacement-match-actions { display: flex; flex-wrap: wrap; gap: 8px; }
 .replacement-match-list .replacement-error { display: block; margin-top: 4px; }
 .replacement-error { color: var(--error); overflow-wrap: anywhere; }
+.replacement-preview-views { min-width: 0; margin: 0 0 8px; padding: 0; border: 0; }
+.replacement-preview-views label { display: inline-flex; align-items: center; gap: 4px; margin-inline-end: 12px; }
 .replacement-preview-pair { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 12px; }
+.replacement-preview-single { grid-template-columns: minmax(0,1fr); }
 .replacement-preview-pair figure { margin: 0; min-width: 0; }
 /* Use the PDF aspect ratio inside the border. The integer raster dimensions
    can round differently, so fit the image to the same box as the outlines. */
