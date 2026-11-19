@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.72.0-dev.1 — Windows development candidate (2026-11-19)
+
+- Automatically preview a paragraph after wrapping a single-line or grouped
+  edit that would overlap other text or extend beyond the page.
+- Automatically preview a substitute after the original font rejects a
+  character. Grouped edits carry the full draft into the paragraph editor.
+- Recover unsupported paragraph characters with a substitute for selected text.
+  Folio can select the first missing character when it knows the font's coverage.
+
 ## 0.71.0-dev.1 — Windows development candidate (2026-11-19)
 
 - Wait for an edited text or paragraph preview to display before applying it.
