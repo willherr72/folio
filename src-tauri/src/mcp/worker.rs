@@ -5,7 +5,7 @@ use super::{
     protocol::{self, Call},
 };
 use crate::automation::text_preview::FileProof;
-use crate::automation::paragraph_preview::{ANNOTATION_OVERLAP_REASON, FIT_UNAVAILABLE_REASON};
+use crate::automation::paragraph_preview::{ANNOTATION_OVERLAP_REASON, AREA_TOO_SMALL_REASON, CONTENT_OVERLAP_REASON, FIT_UNAVAILABLE_REASON};
 use serde_json::{json, Value};
 use std::{
     fs::File,
@@ -485,6 +485,8 @@ impl Worker {
                         let reason = value["error"]["reason"].as_str().unwrap_or_default();
                         let message = match reason {
                             ANNOTATION_OVERLAP_REASON => Some("The paragraph would overlap a saved annotation or form field. Adjust the area or retry with fit enabled."),
+                            AREA_TOO_SMALL_REASON => Some("The text does not fit in the paragraph area. Enlarge the area, shorten the text, or retry with fit enabled."),
+                            CONTENT_OVERLAP_REASON => Some("The paragraph area overlaps neighboring page content. Adjust the area or retry with fit enabled."),
                             FIT_UNAVAILABLE_REASON => Some("No clear area can fit the paragraph at its current font sizes. Shorten the text, change its size, or adjust the area."),
                             _ => None,
                         };

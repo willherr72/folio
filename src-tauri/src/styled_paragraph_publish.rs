@@ -209,7 +209,7 @@ impl WorkerRuntime {
                 changed_area[0]=changed_area[0].min(run.bounds[0]);changed_area[1]=changed_area[1].min(run.bounds[1]);
                 changed_area[2]=changed_area[2].max(run.bounds[2]);changed_area[3]=changed_area[3].max(run.bounds[3]);
             }else if !run.text.trim().is_empty()&&adds_overlap(&[0.;4],&new_bounds,&run.bounds){
-                return Err(invalid("The paragraph area would overlap neighboring text."));
+                return Err(EngineError::ParagraphContentOverlap("The paragraph area would overlap neighboring text."));
             }
         }
         {
@@ -219,7 +219,7 @@ impl WorkerRuntime {
                 if prepared.highlight_sources.iter().any(|mark|mark.rectangle.object_index==index){continue;}
                 if !(index<request.object_indices[0]&&solid_page_background(&object,geometry)?)
                     &&occupied_regions(&object,geometry)?.iter().any(|other|adds_overlap(&[0.;4],&changed_area,other)){
-                    return Err(invalid("The paragraph overlaps graphics or highlighting. That selection is not supported yet."));
+                    return Err(EngineError::ParagraphContentOverlap("The paragraph overlaps graphics or highlighting. That selection is not supported yet."));
                 }
             }
         }

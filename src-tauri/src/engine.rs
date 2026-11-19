@@ -185,6 +185,10 @@ pub enum EngineError {
     InvalidRequest(String),
     #[error("invalid request: The paragraph would overlap a neighboring annotation or form field.")]
     ParagraphAnnotationOverlap,
+    #[error("invalid request: {0}")]
+    ParagraphAreaTooSmall(&'static str),
+    #[error("invalid request: {0}")]
+    ParagraphContentOverlap(&'static str),
     #[error("invalid request: No clear area {scope} can fit the paragraph at its current font sizes.")]
     ParagraphFitUnavailable { scope: &'static str },
     #[error("PDF operation failed: {0}")]

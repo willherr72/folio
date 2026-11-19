@@ -12,6 +12,8 @@ use std::{collections::{BTreeMap, BTreeSet}, path::Path};
 
 const MAX_REQUEST: usize = 32 * 1024;
 pub(crate) const ANNOTATION_OVERLAP_REASON: &str = "annotation_overlap";
+pub(crate) const AREA_TOO_SMALL_REASON: &str = "paragraph_area_too_small";
+pub(crate) const CONTENT_OVERLAP_REASON: &str = "paragraph_content_overlap";
 pub(crate) const FIT_UNAVAILABLE_REASON: &str = "paragraph_fit_unavailable";
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

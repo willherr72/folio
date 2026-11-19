@@ -297,6 +297,8 @@ fn error_code(error: &EngineError) -> &'static str {
         EngineError::WorkerStopped => "engine_stopped",
         EngineError::InvalidRequest(_)
         | EngineError::ParagraphAnnotationOverlap
+        | EngineError::ParagraphAreaTooSmall(_)
+        | EngineError::ParagraphContentOverlap(_)
         | EngineError::ParagraphFitUnavailable { .. } => "invalid_request",
         EngineError::PermissionDenied(_) => "permission_denied",
         EngineError::Pdfium(_) => "invalid_document",
@@ -423,6 +425,8 @@ pub fn run(
             let message=match &e {EngineError::Initialization(_)=>"Cannot load PDFium. Supply --engine or package resources/pdfium beside the CLI.".to_string(),EngineError::Pdfium(_)=>"The PDF could not be processed.".to_string(),EngineError::Io(_)=>"The file operation failed. Check the paths and access permissions.".to_string(),_=>e.to_string()};
             let reason = match &e {
                 EngineError::ParagraphAnnotationOverlap => Some(automation::paragraph_preview::ANNOTATION_OVERLAP_REASON),
+                EngineError::ParagraphAreaTooSmall(_) => Some(automation::paragraph_preview::AREA_TOO_SMALL_REASON),
+                EngineError::ParagraphContentOverlap(_) => Some(automation::paragraph_preview::CONTENT_OVERLAP_REASON),
                 EngineError::ParagraphFitUnavailable { .. } => Some(automation::paragraph_preview::FIT_UNAVAILABLE_REASON),
                 _ => None,
             };

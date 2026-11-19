@@ -134,7 +134,7 @@ fn wrap_hard_line(atoms:&[Atom],blank_style:usize,styles:MetricView<'_>,width:f3
         let word=&atoms[start..end];
         let word_bounds=extent(word,styles,word[0].style,&[],0.);
         if !allow_overwide_words&&word_bounds.right-word_bounds.left>width+EPSILON {
-            return Err(invalid("A word does not fit in the paragraph area. Enlarge the area in the text's direction."));
+            return Err(EngineError::ParagraphAreaTooSmall("A word does not fit in the paragraph area. Enlarge the area in the text's direction."));
         }
         let old_length=current.len();current.extend_from_slice(word);
         let combined=extent(&current,styles,blank_style,&[],0.);
@@ -349,7 +349,7 @@ fn place_rows(rows:Vec<Row>,styles:MetricView<'_>,text_styles:MetricView<'_>,bou
         }else{first_baseline.unwrap_or(bounds[3]-measured.ascent)};
         if !baseline.is_finite()||baseline-measured.descent<bounds[1]-EPSILON
             ||(first_baseline.is_some()&&baseline+measured.ascent>bounds[3]+EPSILON) {
-            return Err(invalid("The text does not fit in the paragraph area. Enlarge the area or shorten the text."));
+            return Err(EngineError::ParagraphAreaTooSmall("The text does not fit in the paragraph area. Enlarge the area or shorten the text."));
         }
         let mut placed:Vec<StyledParagraphPlacedRun>=Vec::new();let mut physical:Vec<Vec<PlacedOccurrence>>=Vec::new();let mut cursor=bounds[0]+offset-text.left;
         for (index,atom) in row.atoms.iter().enumerate(){

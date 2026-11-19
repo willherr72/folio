@@ -799,6 +799,10 @@ When a paragraph would add overlap with a saved annotation or form field, CLI
 and MCP errors keep `error.code: "invalid_request"` and include
 `error.reason: "annotation_overlap"`. For an edit submitted with fitting disabled,
 retry with `fit:true` or adjust the area before previewing again.
+When the draft does not fit within its frame, the reason is
+`paragraph_area_too_small`. A frame that conflicts with nearby text or graphics
+returns `paragraph_content_overlap`. Both reasons use `invalid_request` and
+can be used to decide when to retry with `fit:true` or supply different bounds.
 If fitting cannot find a clear area at the current font sizes, the same code
 includes `error.reason: "paragraph_fit_unavailable"`. Shorten the draft, change
 its font size, or adjust the area before retrying.

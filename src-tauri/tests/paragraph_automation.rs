@@ -131,6 +131,32 @@ fn save(bundle: &Value, path: &Path) -> Output {
     )
 }
 #[test]
+fn cli_distinguishes_paragraph_frame_size_and_content_overlap() {
+    let dir = tempfile::tempdir().unwrap();
+    let source = dir.path().join("source.pdf");
+    fixture(&source);
+    let original = fs::read(&source).unwrap();
+    let selected = inspect(&source, None);
+    let area = &selected["paragraph"]["bounds"];
+    for (width, height, reason) in [
+        (10, 40, "paragraph_area_too_small"),
+        (150, 3, "paragraph_area_too_small"),
+        (150, 120, "paragraph_content_overlap"),
+    ] {
+        let mut request = edit(&selected, "Old content updated");
+        request["bounds"] = json!({"x":area["x"],"y":area["y"],"width":width,"height":height});
+        let out = preview(&source, dir.path(), &request, None);
+        assert!(!out.status.success());
+        assert!(out.stdout.is_empty());
+        let error: Value = serde_json::from_slice::<Value>(&out.stderr).unwrap()["error"].clone();
+        assert_eq!(error["code"], "invalid_request");
+        assert_eq!(error["reason"], reason);
+    }
+    assert!(!fs::read_dir(dir.path()).unwrap().flatten().any(|entry| entry.path().is_dir()));
+    assert_eq!(fs::read(source).unwrap(), original);
+}
+
+#[test]
 fn cli_formats_one_span_and_reopens_the_saved_paragraph() {
     let dir = tempfile::tempdir().unwrap();
     let source = dir.path().join("source.pdf");
