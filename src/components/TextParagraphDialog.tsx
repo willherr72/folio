@@ -57,6 +57,7 @@ export function TextParagraphDialog({adapter:baseAdapter,occurrence,canvas,sourc
   const [error,setError]=useState<string|null>(null);
   const [suggestionNotice,setSuggestionNotice]=useState<string|null>(null);
   const [preview,setPreview]=useState<Candidate|null>(null);
+  const [composing,setComposing]=useState(false);
   const candidate=useRef<Candidate|null>(null);
   const generation=useRef(0);
   const alive=useRef(false);
@@ -87,7 +88,7 @@ export function TextParagraphDialog({adapter:baseAdapter,occurrence,canvas,sourc
     let active=true;
     const token=generation.current;
     clearFont();
-    pending.current=false;focusNext.current=null;setAdjusting(false);setWorking(false);setLoading(true);setRuns([]);setSelected([anchor.objectIndex]);setSelection(null);setPreview(null);setSuggestionNotice(null);setError(null);
+    pending.current=false;focusNext.current=null;setAdjusting(false);setWorking(false);setComposing(false);setLoading(true);setRuns([]);setSelected([anchor.objectIndex]);setSelection(null);setPreview(null);setSuggestionNotice(null);setError(null);
     const loadRuns=async()=>adapter.listTextRuns!(sourceId,pageIndex);
     const loadSuggestion=async()=>adapter.suggestTextParagraph?.(sourceId,pageIndex,anchor.objectIndex,anchor.text)??null;
     void Promise.allSettled([loadRuns(),loadSuggestion()]).then(([listed,suggested])=>{
@@ -120,9 +121,10 @@ export function TextParagraphDialog({adapter:baseAdapter,occurrence,canvas,sourc
     stopPending();
     const owned=candidate.current;candidate.current=null;setPreview(null);release(owned);
   };
+  const revise=()=>{invalidate();canvasPreview.queueDraft();};
   const beginAdjustment=()=>{
     if(!selection||pending.current||dragging)return;
-    stopPending();setSelected([...selection.objectIndices]);focusNext.current="pieces";setAdjusting(true);
+    stopPending();canvasPreview.consume();setSelected([...selection.objectIndices]);focusNext.current="pieces";setAdjusting(true);
   };
   const cancelAdjustment=()=>{
     if(!selection)return;
@@ -152,7 +154,7 @@ export function TextParagraphDialog({adapter:baseAdapter,occurrence,canvas,sourc
   const chosenSpacing=Number(lineSpacing);
   const spacingValid=lineSpacing.trim()!==""&&Number.isFinite(chosenSpacing)&&chosenSpacing>=0.6&&chosenSpacing<=3;
   const fontError=font?customTextError(font,text):null;
-  const canPreview=!choosing && !!selection && dimensionsValid && sizeValid && spacingValid && !fontError && !!text.trim() && new TextEncoder().encode(text).length<=4096;
+  const canPreview=!choosing && !composing && !!selection && dimensionsValid && sizeValid && spacingValid && !fontError && !!text.trim() && new TextEncoder().encode(text).length<=4096;
   const makePreview=async():Promise<void>=>{
     if((canvas&&(flight.current||pickerOpen))||pending.current || dragging || !canPreview || !selection)return;
     canvasPreview.consume();
@@ -200,7 +202,7 @@ export function TextParagraphDialog({adapter:baseAdapter,occurrence,canvas,sourc
   const cancel=()=>{invalidate();onCancel();};
   const pickerView=pickerOpen?<FontPicker sourceFontName={selection?.fontDisplayName??selection?.fontName} text={text} fontSize={chosenSize} currentFontId={font?.id} title="Choose a substitute font" description="Choose a font for this paragraph. Preview the edited PDF before applying the change." onClose={()=>{setPickerOpen(false);requestAnimationFrame(()=>textInput.current?.focus());}} onChoose={info=>{
     const previous=fontLease.current;fontLease.current=holdCustomFont(info.id);
-    setFont(info);setPickerOpen(false);invalidate();void previous?.();requestAnimationFrame(()=>textInput.current?.focus());
+    setFont(info);setPickerOpen(false);revise();void previous?.();requestAnimationFrame(()=>textInput.current?.focus());
   }}/>:null;
   const content=<>
     <div className="paragraph-body">
@@ -224,39 +226,41 @@ export function TextParagraphDialog({adapter:baseAdapter,occurrence,canvas,sourc
             <p className="existing-text-font">{selection.fontDisplayName??selection.fontName} · {Number(selection.fontSize.toFixed(2))} pt · {selection.objectIndices.length} {selection.objectIndices.length===1?"piece":"pieces"}</p>
             <button className="button" disabled={dragging||working} onClick={beginAdjustment}>Adjust selection</button>
           </div>
-          <label>Paragraph text<textarea ref={textInput} rows={6} disabled={dragging} value={text} maxLength={4096} onChange={event=>{invalidate();setText(event.target.value);}}/></label>
+          <label>Paragraph text<textarea ref={textInput} rows={6} disabled={dragging} value={text} maxLength={4096}
+            onCompositionStart={()=>setComposing(true)} onCompositionEnd={()=>setComposing(false)}
+            onChange={event=>{revise();setText(event.target.value);}}/></label>
           <div className="existing-text-font-choice">
             <div><span>Replacement font</span><strong>{font?.name??"Original PDF font"}</strong></div>
             <button className="button" disabled={dragging||working||!sizeValid} onClick={()=>setPickerOpen(true)}>Choose substitute font…</button>
-            {font&&<button className="existing-text-original-button" disabled={dragging} onClick={()=>{invalidate();clearFont();}}>Use original font</button>}
+            {font&&<button className="existing-text-original-button" disabled={dragging} onClick={()=>{revise();clearFont();}}>Use original font</button>}
           </div>
           {fontError&&<p className="existing-text-error" role="alert">{fontError}</p>}
           <div className="paragraph-dimensions">
-            <label>Font size (pt)<PreciseNumberInput disabled={dragging} min="1" max="300" step="any" value={fontSize} onChange={event=>{invalidate();setFontSize(event.target.value);}}/></label>
-            <button className="button" disabled={dragging||chosenSize===selection.fontSize} onClick={()=>{invalidate();setFontSize(String(selection.fontSize));}}>Reset font size</button>
+            <label>Font size (pt)<PreciseNumberInput disabled={dragging} min="1" max="300" step="any" value={fontSize} onChange={event=>{revise();setFontSize(event.target.value);}}/></label>
+            <button className="button" disabled={dragging||chosenSize===selection.fontSize} onClick={()=>{revise();setFontSize(String(selection.fontSize));}}>Reset font size</button>
           </div>
           {!sizeValid&&<p className="existing-text-error">Use a font size from 1 to 300 pt.</p>}
           <div className="paragraph-dimensions">
-            <label>Text color<input type="color" disabled={dragging} value={color??selection.color??"#000000"} onChange={event=>{invalidate();setColor(event.target.value.toUpperCase());}}/></label>
-            <button className="button" disabled={dragging||color===null} onClick={()=>{invalidate();setColor(null);}}>Use original color</button>
+            <label>Text color<input type="color" disabled={dragging} value={color??selection.color??"#000000"} onChange={event=>{revise();setColor(event.target.value.toUpperCase());}}/></label>
+            <button className="button" disabled={dragging||color===null} onClick={()=>{revise();setColor(null);}}>Use original color</button>
           </div>
           <p>{color??selection.color??"Original PDF color"}</p>
-          <label>Paragraph alignment<select disabled={dragging} value={alignment} onChange={event=>{invalidate();setAlignment(event.target.value as ParagraphAlignment);}}><option value="left">Left</option><option value="center">Center</option><option value="right">Right</option><option value="justify">Justify</option></select></label>
+          <label>Paragraph alignment<select disabled={dragging} value={alignment} onChange={event=>{revise();setAlignment(event.target.value as ParagraphAlignment);}}><option value="left">Left</option><option value="center">Center</option><option value="right">Right</option><option value="justify">Justify</option></select></label>
           {alignment==="justify"&&<p>Wrapped lines spread the space between words to fill the area. Last lines and lines ending at a newline keep natural spacing.</p>}
           {selection.alignment&&<p>Initial alignment was estimated from the selected lines. Check the preview.</p>}
           <div className="paragraph-dimensions">
-            <label>Line spacing (× font size)<PreciseNumberInput disabled={dragging} min="0.6" max="3" step="any" value={lineSpacing} onChange={event=>{invalidate();setLineSpacing(event.target.value);setSpacingEdited(true);}}/></label>
-            <button className="button" disabled={dragging||!spacingEdited} onClick={()=>{invalidate();setLineSpacing(spacingDraft(selection.lineSpacing??1.2));setSpacingEdited(false);}}>Reset line spacing</button>
+            <label>Line spacing (× font size)<PreciseNumberInput disabled={dragging} min="0.6" max="3" step="any" value={lineSpacing} onChange={event=>{revise();setLineSpacing(event.target.value);setSpacingEdited(true);}}/></label>
+            <button className="button" disabled={dragging||!spacingEdited} onClick={()=>{revise();setLineSpacing(spacingDraft(selection.lineSpacing??1.2));setSpacingEdited(false);}}>Reset line spacing</button>
           </div>
           <p>{selection.lineSpacing!=null?"Initial line spacing was estimated from the selected lines.":"Line spacing could not be inferred; the default is 1.2."} 1 is single spacing; 2 is double spacing. Widely spaced lines may need Adjust selection.</p>
           {!spacingValid&&<p className="existing-text-error">Use line spacing from 0.6 to 3 times the font size.</p>}
           <div className="paragraph-dimensions">
-            <label>Left (pt)<PreciseNumberInput disabled={dragging} min="0" step="any" value={left} onChange={event=>{invalidate();setLeft(event.target.value);}}/></label>
-            <label>Top (pt)<PreciseNumberInput disabled={dragging} min="0" step="any" value={top} onChange={event=>{invalidate();setTop(event.target.value);}}/></label>
-            <label>Area width (pt)<PreciseNumberInput disabled={dragging} min="0.01" step="any" value={width} onChange={event=>{invalidate();setWidth(event.target.value);}}/></label>
-            <label>Area height (pt)<PreciseNumberInput disabled={dragging} min="0.01" step="any" value={height} onChange={event=>{invalidate();setHeight(event.target.value);}}/></label>
+            <label>Left (pt)<PreciseNumberInput disabled={dragging} min="0" step="any" value={left} onChange={event=>{revise();setLeft(event.target.value);}}/></label>
+            <label>Top (pt)<PreciseNumberInput disabled={dragging} min="0" step="any" value={top} onChange={event=>{revise();setTop(event.target.value);}}/></label>
+            <label>Area width (pt)<PreciseNumberInput disabled={dragging} min="0.01" step="any" value={width} onChange={event=>{revise();setWidth(event.target.value);}}/></label>
+            <label>Area height (pt)<PreciseNumberInput disabled={dragging} min="0.01" step="any" value={height} onChange={event=>{revise();setHeight(event.target.value);}}/></label>
           </div>
-          <button className="button text-group-check" disabled={dragging||(left===String(selection.bounds.x)&&top===String(selection.bounds.y))} onClick={()=>{invalidate();setLeft(String(selection.bounds.x));setTop(String(selection.bounds.y));}}>Reset position</button>
+          <button className="button text-group-check" disabled={dragging||(left===String(selection.bounds.x)&&top===String(selection.bounds.y))} onClick={()=>{revise();setLeft(String(selection.bounds.x));setTop(String(selection.bounds.y));}}>Reset position</button>
           <p>Left and Top use the page shown in this preview, including rotation saved in the PDF. Extra workspace rotation is excluded. Text keeps its direction; the original font and color are used unless you change them. Size changes reflow within the area; newlines create hard breaks.</p>
           {!dimensionsValid&&<p className="existing-text-error">Keep the entire paragraph area inside the page.</p>}
         </>}
@@ -269,7 +273,7 @@ export function TextParagraphDialog({adapter:baseAdapter,occurrence,canvas,sourc
         onBoundsChange={selection&&!choosing&&dimensionsValid&&!working?bounds=>{if(bounds.x===area.x&&bounds.y===area.y)return;invalidate();setLeft(String(bounds.x));setTop(String(bounds.y));}:undefined}
         onDraggingChange={setDragging}/>}
     </div>
-    <footer className="dialog-actions"><button className="button" onClick={cancel}>Cancel</button><button className="button" disabled={!canPreview || working || dragging} onClick={()=>void makePreview()}>Preview paragraph</button><button className="button primary" disabled={!canPreview || choosing || !preview || working || dragging || !rasterReady} onClick={apply}>Apply paragraph</button></footer>
+    <footer className="dialog-actions">{canvas&&!choosing&&<label><input type="checkbox" checked={canvasPreview.automatic} onChange={event=>canvasPreview.setAutomatic(event.target.checked)}/>Preview as you edit</label>}<button className="button" onClick={cancel}>Cancel</button><button className="button" disabled={!canPreview || working || dragging} onClick={()=>void makePreview()}>Preview paragraph</button><button className="button primary" disabled={!canPreview || choosing || !preview || working || dragging || !rasterReady} onClick={apply}>Apply paragraph</button></footer>
   </>;
   if(canvas)return <ParagraphWorkspace canvas={canvas} adapter={adapter} sourceId={sourceId} pageIndex={pageIndex} pageWidth={pageWidth} pageHeight={pageHeight} overlays={overlays} candidate={preview} onReady={canvasPreview.onReady} runs={runs} selected={selected} bounds={selection&&!choosing?(dimensionsValid?area:selection.bounds):undefined} choosing={choosing} loading={loading} enabled={!loading&&!working&&(choosing||canPreview)} dragging={dragging} picker={pickerView} onToggle={toggle} onChange={bounds=>{invalidate();setLeft(String(bounds.x));setTop(String(bounds.y));setWidth(String(bounds.width));setHeight(String(bounds.height));canvasPreview.queue();}} onGestureActive={setDragging}>{content}</ParagraphWorkspace>;
   if(pickerView)return pickerView;

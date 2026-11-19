@@ -78,10 +78,21 @@ export function ParagraphWorkspace({canvas,adapter,sourceId,pageIndex,pageWidth,
  return hosted?panel:<div className="paragraph-workspace">{panel}</div>;
 }
 
-/** Area changes queue one preview of the latest valid draft after the gesture. */
+/** Coalesce area gestures and opted-in draft changes into one checked preview. */
 export function useParagraphCanvasPreview(canvas:ParagraphCanvasPresentation|undefined,candidate:ParagraphPreview|null,valid:boolean,busy:boolean,makePreview:()=>Promise<void>){
- const [ready,setReady]=useState<{candidate:ParagraphPreview|null;pixels:number}>(),[revision,setRevision]=useState(0);
- const consumed=useRef(0),preview=useRef(makePreview);preview.current=makePreview;
- useEffect(()=>{if(!canvas||!valid||busy||revision===consumed.current)return;const timer=setTimeout(()=>{consumed.current=revision;void preview.current();},350);return()=>clearTimeout(timer);},[!!canvas,valid,busy,revision]);
- return {ready:(pixels:number)=>!canvas||!!candidate&&ready?.candidate===candidate&&ready.pixels===pixels,onReady:(candidate:ParagraphPreview|null,pixels:number)=>setReady({candidate,pixels}),consume:()=>{consumed.current=revision;},queue:()=>setRevision(v=>v+1)};
+ const [ready,setReady]=useState<{candidate:ParagraphPreview|null;pixels:number}>();
+ const [areaRevision,setAreaRevision]=useState(0),[draftRevision,setDraftRevision]=useState(0);
+ const [automatic,setAutomatic]=useState(false);
+ const consumed=useRef({area:0,draft:0}),preview=useRef(makePreview);preview.current=makePreview;
+ const consume=()=>{consumed.current={area:areaRevision,draft:draftRevision};};
+ useEffect(()=>{
+  const pending=areaRevision!==consumed.current.area||(automatic&&draftRevision!==consumed.current.draft);
+  if(!canvas||!valid||busy||!pending)return;
+  const timer=setTimeout(()=>{consume();void preview.current();},350);
+  return()=>clearTimeout(timer);
+ },[!!canvas,valid,busy,automatic,areaRevision,draftRevision]);
+ return {ready:(pixels:number)=>!canvas||!!candidate&&ready?.candidate===candidate&&ready.pixels===pixels,
+  onReady:(candidate:ParagraphPreview|null,pixels:number)=>setReady({candidate,pixels}),consume,
+  queue:()=>setAreaRevision(value=>value+1),queueDraft:()=>{if(canvas&&automatic)setDraftRevision(value=>value+1);},
+  automatic,setAutomatic:(enabled:boolean)=>{if(!enabled)consumed.current.draft=draftRevision;setAutomatic(enabled);}};
 }

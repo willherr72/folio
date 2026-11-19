@@ -79,7 +79,7 @@ export function StyledParagraphDialog({adapter:baseAdapter,occurrence,canvas,sou
   const history=!!previous&&(previous.past.includes(next.present)||previous.future.includes(next.present));
   if(history&&pending.current)stop();
   if(!previous||JSON.stringify(styledEditorRequest(next))!==JSON.stringify(styledEditorRequest(previous))){
-   invalidate();needsAutomaticFit.current=reason==="edit"&&!history;
+   invalidate();canvasPreview.queueDraft();needsAutomaticFit.current=reason==="edit"&&!history;
   }else if(reason!=="edit"||history)needsAutomaticFit.current=false;
   store(next);
  };
@@ -114,7 +114,7 @@ export function StyledParagraphDialog({adapter:baseAdapter,occurrence,canvas,sou
  useEffect(()=>{if(previousOverlays.current!==overlays){previousOverlays.current=overlays;if(current.current)invalidate();}},[overlays]);
  const validity=(key:string,valid:boolean)=>setInvalid(old=>{if(old.has(key)===!valid)return old;const next=new Set(old);if(valid)next.delete(key);else next.add(key);return next;});
  const fieldValidity=(key:string,valid:boolean)=>{validity(key,valid);if(!valid)invalidate();};
- const beginAdjustment=()=>{if(!editor||pending.current||dragging)return;stop();setSelected([...editor.original.objectIndices]);setAdjusting(true);requestAnimationFrame(()=>pieceGroup.current?.focus());};
+ const beginAdjustment=()=>{if(!editor||pending.current||dragging)return;stop();canvasPreview.consume();setSelected([...editor.original.objectIndices]);setAdjusting(true);requestAnimationFrame(()=>pieceGroup.current?.focus());};
  const cancelAdjustment=()=>{if(!editor)return;stop();setSelected([...editor.original.objectIndices]);setAdjusting(false);focusText();};
  const toggle=(index:number)=>{if(!choosing||pending.current||dragging)return;if(selected.length>=MAX_PARAGRAPH_PIECES&&!selected.includes(index))return;stop();setSelected(old=>old.includes(index)?old.filter(id=>id!==index):[...old,index].sort((a,b)=>a-b));};
  const check=async()=>{
@@ -240,6 +240,7 @@ export function StyledParagraphDialog({adapter:baseAdapter,occurrence,canvas,sou
     {canOfferFit&&<p id={fitHelpId}>Preview can automatically fit edited text. Fit area to text also adjusts the area without changing fonts or sizes.</p>}
    </div>}
    <div className="paragraph-footer-actions">
+    {canvas&&!choosing&&<label><input type="checkbox" checked={canvasPreview.automatic} onChange={event=>canvasPreview.setAutomatic(event.target.checked)}/>Preview as you edit</label>}
     {canOfferFit&&<label><input type="checkbox" checked={automaticFit} disabled={working||dragging} onChange={event=>{
      const enabled=event.target.checked;automaticFitEnabled.current=enabled;setAutomaticFit(enabled);
      if(enabled&&needsAutomaticFit.current)invalidate();

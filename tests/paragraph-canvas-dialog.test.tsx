@@ -11,6 +11,43 @@ vi.mock("../src/components/FontPicker",()=>({FontPicker:({onClose,onChoose}:{onC
 const selection=styledEditorFixture(),anchor={objectIndex:0,text:"one ",fontName:"Courier",fontSize:12,bounds:{x:20,y:30,width:30,height:12},supported:true};
 beforeEach(()=>{vi.spyOn(fontApi,"release").mockResolvedValue(undefined);});
 afterEach(async()=>{cleanup();await flushFontReleases();vi.restoreAllMocks();});
+it.each(["styled","uniform"])("previews the latest %s draft only when automatic preview is enabled",async kind=>{
+ const preview=vi.fn().mockResolvedValue({id:"auto-preview",name:"preview",pages:[{width:400,height:500}]});
+ const adapter={...createDemoAdapter(),listTextRuns:vi.fn().mockResolvedValue({runs:[anchor]}),suggestStyledParagraph:vi.fn().mockResolvedValue(selection),inspectStyledParagraph:vi.fn(),previewStyledParagraph:preview,
+  suggestTextParagraph:vi.fn().mockResolvedValue({...selection,text:"one two",fontName:"Courier",fontSize:12,color:"#000000"}),inspectTextParagraph:vi.fn(),previewTextParagraph:preview,renderPage:vi.fn().mockResolvedValue("data:page"),closeDocument:vi.fn().mockResolvedValue(undefined)};
+ const canvas={pageId:"p",sessionKey:"s",zoom:100,onLocate:vi.fn(),onModalChange:vi.fn(),renderCanvas:()=> <div/>};
+ const onApply=vi.fn();
+ const Dialog=kind==="styled"?StyledParagraphDialog:TextParagraphDialog;
+ render(<Dialog adapter={adapter} sourceId="auto-preview-source" pageIndex={0} pageWidth={400} pageHeight={500} anchor={anchor} onApply={onApply} onCancel={vi.fn()} canvas={canvas}/>);
+ const input=await screen.findByRole("textbox",{name:"Paragraph text"});
+ const type=(text:string)=>{
+  if(kind==="uniform")fireEvent.change(input,{target:{value:text}});
+  else act(()=>input.dispatchEvent(new InputEvent("beforeinput",{bubbles:true,cancelable:true,inputType:"insertText",data:text})));
+ };
+ const automatic=screen.getByRole("checkbox",{name:"Preview as you edit"});
+ expect(automatic).not.toBeChecked();
+ type("Manual draft");
+ await act(async()=>{await new Promise(resolve=>setTimeout(resolve,400));});
+ expect(preview).not.toHaveBeenCalled();
+ fireEvent.click(automatic);
+ if(kind==="uniform"){
+  fireEvent.compositionStart(input);type("Composing");
+  await act(async()=>{await new Promise(resolve=>setTimeout(resolve,400));});
+  expect(preview).not.toHaveBeenCalled();
+  fireEvent.compositionEnd(input);
+ }
+ type("Next draft");type("final");
+ expect(preview).not.toHaveBeenCalled();
+ await waitFor(()=>expect(preview).toHaveBeenCalledOnce());
+ await waitFor(()=>expect(screen.getByRole("button",{name:"Apply paragraph"})).toBeEnabled());
+ const submitted=preview.mock.lastCall;
+ expect(JSON.stringify(submitted)).toContain("final");
+ expect(onApply).not.toHaveBeenCalled();
+ type("Do not render");fireEvent.click(automatic);
+ await act(async()=>{await new Promise(resolve=>setTimeout(resolve,400));});
+ expect(preview).toHaveBeenCalledOnce();
+ expect(screen.getByRole("button",{name:"Apply paragraph"})).toBeDisabled();
+});
 it.each(["styled","uniform"])("keeps %s controls in the workspace and updates the complete area",async kind=>{
  let view!:CanvasParagraphView;
  const preview=vi.fn().mockResolvedValue({id:"preview",name:"preview",pages:[{width:400,height:500}]}),adapter={...createDemoAdapter(),listTextRuns:vi.fn().mockResolvedValue({runs:[anchor]}),suggestStyledParagraph:vi.fn().mockResolvedValue(selection),inspectStyledParagraph:vi.fn(),previewStyledParagraph:preview,suggestTextParagraph:vi.fn().mockResolvedValue({...selection,text:"one two",fontName:"Courier",fontSize:12,color:"#000000"}),inspectTextParagraph:vi.fn(),previewTextParagraph:preview,renderPage:vi.fn().mockResolvedValue("data:page"),closeDocument:vi.fn().mockResolvedValue(undefined)};
