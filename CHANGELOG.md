@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.74.0-dev.1 — Windows development candidate (2026-11-19)
+
+- Recover individual characters from single-line and grouped font refusals.
+  Paragraph preview selects the exact rejected copy of a repeated character.
+- Keep adjacent matches in order when a shorter paragraph replacement shifts
+  the remaining text.
+- Press Escape during paragraph selection adjustment to keep the draft, Find
+  fields, and preview. Holding Escape leaves the current tool selected.
+
 ## 0.73.0-dev.1 — Windows development candidate (2026-11-19)
 
 - Preview replacements that need paragraph editing, then apply and check for
