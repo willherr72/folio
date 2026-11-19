@@ -718,22 +718,24 @@ export function App({ initialDemo = new URLSearchParams(location.search).get("de
     setOrganizer(null);setTool("select");setNotice("Page arrangement applied. Save a copy when finished.");
     if(draft.selectedPageId)setNavigationRequest(value=>({pageId:draft.selectedPageId!,revision:(value?.revision??0)+1}));
   };
-  const importOrganizedPdf = async (draft:EditorDocument):Promise<OrganizerImport|null> => {
+  const stageOrganizerPages = async (
+    draft:EditorDocument,acquire:(adapter:FolioAdapter)=>Promise<DocumentInfo|null>,expectedCount?:number
+  ):Promise<OrganizerImport|null> => {
     const request=organizer;
     if(operation.current||!request||request.adapter.kind!=="native")return null;
     operation.current=true;
     let incoming:DocumentInfo|null=null;
     try{
-      incoming=await passwords.open(request.adapter,async()=>{
-        await drainFontAcquisitions();await flushFontReleases();await drainImageAcquisitions();await flushImageReleases();
-      });
+      if(expectedCount!==undefined&&draft.pages.length+expectedCount>10000)throw new Error("A document can contain at most 10,000 pages.");
+      incoming=await acquire(request.adapter);
       if(!incoming)return null;
       const id=incoming.id;
       if(!id||request.imports.has(id)||workspaceCurrent.current.tabs.some(tab=>tab.sourceIds.includes(id))){
         incoming=null;
-        throw new Error("The inserted PDF must have a new source identity.");
+        throw new Error("The inserted pages must have a new source identity.");
       }
       if(!incoming.pages.length)throw new Error("The inserted PDF has no pages.");
+      if(expectedCount!==undefined&&incoming.pages.length!==expectedCount)throw new Error("Page creation returned an unexpected number of pages.");
       if(draft.pages.length+incoming.pages.length>10000)throw new Error("A document can contain at most 10,000 pages.");
       if(incoming.protection?.permissions.assemble===false)throw new Error("This PDF does not allow combining pages.");
       if(incoming.protection||draft.pages.some(page=>page.protection)){
@@ -756,6 +758,9 @@ export function App({ initialDemo = new URLSearchParams(location.search).get("de
       operation.current=false;
     }
   };
+  const importOrganizedPdf = (draft:EditorDocument) => stageOrganizerPages(draft,sourceAdapter=>passwords.open(sourceAdapter,async()=>{
+    await drainFontAcquisitions();await flushFontReleases();await drainImageAcquisitions();await flushImageReleases();
+  }));
   const extractOrganizedPages = async (draft:EditorDocument,pages:PagePlan[]) => {
     if(operation.current||!organizer)return null;
     const request=organizer;operation.current=true;
@@ -1397,7 +1402,7 @@ export function App({ initialDemo = new URLSearchParams(location.search).get("de
       onBack={()=>{if(!operation.current){groupGeneration.current++;setTextGroup(null);setTextGroupError(null);}}}
       onCancel={()=>{if(!operation.current){groupGeneration.current++;setTextGroup(null);setTextGroupError(null);setTextEdit(null);setTextEditError(null);}}}/>}
     {(recovery.pending||recovery.error)&&<RecoveryDialog count={recovery.pending?.tabs.length??0} error={recovery.error} busy={recovery.working} onRestore={()=>void recovery.restore()} onDiscard={()=>void recovery.discard()} onSkip={recovery.skip}/>}
-    {organizer&&<PageOrganizerDialog document={organizer.document} adapter={organizer.adapter} onApply={applyOrganization} onImport={importOrganizedPdf}
+    {organizer&&<PageOrganizerDialog document={organizer.document} adapter={organizer.adapter} onApply={applyOrganization} onImport={importOrganizedPdf} onCreatePages={stageOrganizerPages}
       onRetainImports={ids=>releaseOrganizerImports(organizer,ids)} suspended={!!passwords.prompt} onExtract={extractOrganizedPages}
       onSplitBusyChange={value=>{operation.current=value;}} onClose={()=>{if(!operation.current)setOrganizer(null);}}/>}
     {extraction&&<ExtractPagesDialog pages={extraction.pages} currentPageId={extraction.currentPageId} onClose={()=>setExtraction(null)} onExport={extractPages}/>}

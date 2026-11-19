@@ -8,7 +8,7 @@ import type {DocumentSession} from "./workspace";
 export interface OrganizerSelection{ids:string[];anchorId:string;focusId:string}
 export interface OrganizerFrame{document:EditorDocument;selection:OrganizerSelection}
 export interface OrganizerImport{pages:PagePlan[];bookmarks:DocumentBookmark[];bookmarkError?:string}
-export type OrganizerAction={type:"rotate";direction:-1|1}|{type:"crop";margins:CropMargins}|{type:"duplicate";ids:string[]}|{type:"delete"}|{type:"move";boundary:number}|{type:"insert";insertion:OrganizerImport};
+export type OrganizerAction={type:"rotate";direction:-1|1}|{type:"crop";margins:CropMargins}|{type:"duplicate";ids:string[]}|{type:"delete"}|{type:"move";boundary:number}|{type:"insert";insertion:OrganizerImport;position?:"before"|"after"|"end"};
 export function createOrganizer(document:EditorDocument):OrganizerFrame{
  const id=document.pages.find(p=>p.id===document.selectedPageId)?.id??document.pages[0]?.id;
  if(!id||document.pages.length>10000)throw Error("Organizing requires 1 to 10,000 pages.");
@@ -41,10 +41,11 @@ export function organizePages(frame:OrganizerFrame,action:OrganizerAction):Organ
   if(!canArrangePages(incoming.pages))throw Error("This PDF does not allow combining pages.");
   const focus=original.findIndex(page=>page.id===frame.selection.focusId);
   if(focus<0)throw Error("Choose a page to insert after.");
+  const boundary=action.position==="end"?original.length:focus+(action.position==="before"?0:1);
   const bookmarks=[...(document.bookmarks??[]),...incoming.bookmarks];
   if(bookmarks.length>MAX_BOOKMARKS)throw Error("Inserting this PDF would exceed the 4000-bookmark limit.");
   const first=incomingIds[0],bookmarkError=document.bookmarkError??incoming.bookmarkError;
-  return {document:{...insertPages(document,incoming.pages,focus+1),selectedPageId:first,selectedOverlayId:null,
+  return {document:{...insertPages(document,incoming.pages,boundary),
    ...(document.bookmarks!==undefined||bookmarks.length?{bookmarks}:{}),...(bookmarkError?{bookmarkError}:{})},
    selection:{ids:incomingIds,focusId:first,anchorId:first}};
  }

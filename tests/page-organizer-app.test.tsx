@@ -9,6 +9,44 @@ vi.mock("../src/components/DocumentViewport",()=>({DocumentViewport:(p:any)=><ou
 beforeEach(()=>{localStorage.clear();Object.defineProperty(window,"__TAURI_INTERNALS__",{value:{invoke:vi.fn().mockResolvedValue(0),transformCallback:()=>0},configurable:true});vi.spyOn(nativeAdapter,"openPdf").mockResolvedValue({id:"organizer-source",name:"Pages.pdf",pages:[{width:300,height:400},{width:300,height:400},{width:300,height:400}],bookmarks:[{id:"b",title:"Second",level:0,destination:{kind:"array",value:[{kind:"page",value:"1"},{kind:"name",value:[70,105,116]}]}}]});vi.spyOn(nativeAdapter,"renderPage").mockResolvedValue("data:image/png;base64,AA");vi.spyOn(nativeAdapter as Required<Pick<typeof nativeAdapter,"renderPagePlan">>,"renderPagePlan").mockImplementation(async()=>"data:image/png;base64,AA");vi.spyOn(nativeAdapter,"closeDocument").mockResolvedValue();vi.spyOn(nativeAdapter,"exportPdf").mockResolvedValue("Selected.pdf");});
 afterEach(()=>{cleanup();clearRenderCache(["organizer-source"]);vi.restoreAllMocks();delete(window as any).__TAURI_INTERNALS__;});
 async function open(){render(<App initialDemo={false}/>);fireEvent.click(screen.getByRole("button",{name:"Open a PDF"}));await screen.findByRole("tab",{name:"Pages.pdf"});fireEvent.click(screen.getByRole("button",{name:"Organize pages"}));return screen.getByRole("dialog",{name:"Organize pages"});}
+it("stages blank and image pages at the chosen positions and applies them together",async()=>{
+ const desktop=nativeAdapter as Required<Pick<typeof nativeAdapter,"createBlankDocument"|"createImageDocument"|"pickImages">>;
+ const blank=vi.spyOn(desktop,"createBlankDocument").mockResolvedValue({id:"blank-source",name:"Blank.pdf",pages:[{width:1008,height:612}]});
+ const images=vi.spyOn(desktop,"createImageDocument").mockResolvedValue({id:"image-source",name:"Image.pdf",pages:[{width:612,height:792},{width:612,height:792}]});
+ vi.spyOn(desktop,"pickImages").mockResolvedValue(["red.png","blue.png"]);
+ const organizer=within(await open());
+ fireEvent.click(organizer.getByRole("option",{name:"Page 2 of 3"}));
+ fireEvent.click(organizer.getByRole("button",{name:"Insert blank page…"}));
+ const blankDialog=within(screen.getByRole("dialog",{name:"Insert blank page"}));
+ expect(screen.getAllByRole("dialog")).toHaveLength(1);
+ fireEvent.change(blankDialog.getByRole("combobox",{name:"Paper size"}),{target:{value:"legal"}});
+ fireEvent.change(blankDialog.getByRole("combobox",{name:"Orientation"}),{target:{value:"landscape"}});
+ fireEvent.change(blankDialog.getByRole("combobox",{name:"Insert"}),{target:{value:"before"}});
+ fireEvent.click(blankDialog.getByRole("button",{name:"Insert page"}));
+ expect(await organizer.findByRole("option",{name:"Page 2 of 4",selected:true})).toHaveFocus();
+ expect(blank).toHaveBeenCalledWith(1008,612);
+ fireEvent.click(organizer.getByRole("button",{name:"Insert image pages…"}));
+ const imageDialog=within(screen.getByRole("dialog",{name:"Insert image pages"}));
+ fireEvent.click(imageDialog.getByRole("button",{name:"Add images…"}));
+ await imageDialog.findByText("blue.png");
+ fireEvent.click(imageDialog.getByRole("button",{name:"Move image 2 up"}));
+ fireEvent.change(imageDialog.getByRole("combobox",{name:"Insert"}),{target:{value:"end"}});
+ fireEvent.click(imageDialog.getByRole("button",{name:"Insert pages"}));
+ expect(await organizer.findByRole("option",{name:"Page 5 of 6",selected:true})).toHaveFocus();
+ expect(images).toHaveBeenCalledWith(["blue.png","red.png"],{width:612,height:792,margin:36,autoOrientation:true});
+ fireEvent.click(organizer.getByRole("button",{name:"Undo page action"}));
+ expect(organizer.getByRole("option",{name:"Page 2 of 4",selected:true})).toBeVisible();
+ fireEvent.click(organizer.getByRole("button",{name:"Redo page action"}));
+ const current=()=>JSON.parse(screen.getByTestId("draft-pages").textContent!).map((page:{sourceId:string;pageIndex:number})=>[page.sourceId,page.pageIndex]);
+ expect(current()).toHaveLength(3);
+ fireEvent.click(organizer.getByRole("button",{name:"Apply arrangement"}));
+ expect(current()).toEqual([["organizer-source",0],["blank-source",0],["organizer-source",1],["organizer-source",2],["image-source",0],["image-source",1]]);
+ fireEvent.click(screen.getByRole("button",{name:"Undo"}));
+ expect(current()).toEqual([["organizer-source",0],["organizer-source",1],["organizer-source",2]]);
+ expect(screen.getByRole("button",{name:"Undo"})).toBeDisabled();
+ expect(nativeAdapter.closeDocument).not.toHaveBeenCalledWith("blank-source");
+ expect(nativeAdapter.closeDocument).not.toHaveBeenCalledWith("image-source");
+});
 it.each(["apply","cancel"])("stages an imported PDF and retains only adopted sources on %s",async action=>{
  const organizer=within(await open());
  vi.mocked(nativeAdapter.openPdf).mockResolvedValueOnce({id:"donor-source",name:"Other.pdf",pages:[{width:300,height:400}]});

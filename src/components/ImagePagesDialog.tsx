@@ -6,8 +6,8 @@ import "./release-dialogs.css";
 import "./image-pages-dialog.css";
 
 const sizes={letter:[612,792],a4:[595.28,841.89],legal:[612,1008]} as const;
-export function ImagePagesDialog({inserting,onPick,onCreate,onClose}:{
-  inserting:boolean;onPick():Promise<string[]|null>;
+export function ImagePagesDialog({inserting,organizing,onPick,onCreate,onClose}:{
+  inserting:boolean;organizing?:boolean;onPick():Promise<string[]|null>;
   onCreate(paths:string[],options:ImagePageOptions,position:BlankPagePosition):Promise<boolean>;onClose():void;
 }) {
   const [images,setImages]=useState<Array<{id:number;path:string}>>([]);
@@ -68,7 +68,7 @@ export function ImagePagesDialog({inserting,onPick,onCreate,onClose}:{
         <label>Paper size<select disabled={!!busy} value={paper} onChange={e=>setPaper(e.target.value as typeof paper)}><option value="letter">Letter · 8.5 × 11 in</option><option value="a4">A4 · 210 × 297 mm</option><option value="legal">Legal · 8.5 × 14 in</option></select></label>
         <label>Orientation<select disabled={!!busy} value={orientation} onChange={e=>setOrientation(e.target.value)}><option value="auto">Automatic for each image</option><option value="portrait">Portrait</option><option value="landscape">Landscape</option></select></label>
         <label>Margins<select disabled={!!busy} value={margin} onChange={e=>setMargin(Number(e.target.value))}><option value="36">½ inch · 36 pt</option><option value="0">None</option></select></label>
-        {inserting&&<label>Insert<select disabled={!!busy} value={position} onChange={e=>setPosition(e.target.value as BlankPagePosition)}><option value="before">Before current page</option><option value="after">After current page</option><option value="end">At end of document</option></select></label>}
+        {inserting&&<label>Insert<select disabled={!!busy} value={position} onChange={e=>setPosition(e.target.value as BlankPagePosition)}><option value="before">Before {organizing?"focused":"current"} page</option><option value="after">After {organizing?"focused":"current"} page</option><option value="end">At end of document</option></select></label>}
       </div>
       {error&&<p className="error-note" role="alert">{error}</p>}
       {busy&&<p role="status">{busy}</p>}

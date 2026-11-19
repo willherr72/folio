@@ -1,6 +1,8 @@
 import {useId,useMemo,useLayoutEffect,useEffect,useRef,useState,type KeyboardEvent,type DragEvent} from "react";
 import {Modal} from "./Modal";
 import {CropPageDialog} from "./CropPageDialog";
+import {BlankPageDialog,type BlankPagePosition} from "./BlankPageDialog";
+import {ImagePagesDialog} from "./ImagePagesDialog";
 import {SplitPdfDialog} from "./SplitPdfDialog";
 import {usePageWindow} from "./usePageWindow";
 import {Thumbnail} from "./PageView";
@@ -11,18 +13,20 @@ import type {CropTarget} from "../editor/page-crop";
 import {PAGE_RANGE_EXAMPLE,selectPages} from "../editor/page-selection";
 import {filterBookmarks} from "../editor/bookmarks";
 import type {FolioAdapter} from "../editor/adapter";
-import type {EditorDocument,History,PagePlan} from "../editor/types";
+import type {DocumentInfo,EditorDocument,History,PagePlan} from "../editor/types";
 import "./page-organizer.css";
 interface Props{
  document:EditorDocument;adapter:FolioAdapter;onClose():void;onApply(draft:EditorDocument):void;
  onExtract(draft:EditorDocument,pages:PagePlan[]):Promise<string|null>;onSplitBusyChange?(busy:boolean):void;
  onImport?(draft:EditorDocument):Promise<OrganizerImport|null>;onRetainImports?(ids:ReadonlySet<string>):void;suspended?:boolean;
+ onCreatePages?(draft:EditorDocument,create:(adapter:FolioAdapter)=>Promise<DocumentInfo>,pageCount:number):Promise<OrganizerImport|null>;
 }
-export function PageOrganizerDialog({document,adapter,onClose,onApply,onExtract,onSplitBusyChange,onImport,onRetainImports,suspended}:Props){
+export function PageOrganizerDialog({document,adapter,onClose,onApply,onExtract,onSplitBusyChange,onImport,onCreatePages,onRetainImports,suspended}:Props){
  const[history,setHistory]=useState(()=>createHistory(createOrganizer(document))),[activity,setActivity]=useState<"extract"|"import"|null>(null),[failure,setFailure]=useState<string|null>(null),[notice,setNotice]=useState<string|null>(null),[moveBefore,setMoveBefore]=useState("1");
  const[dragged,setDragged]=useState<string[]>([]),[dragOrigin,setDragOrigin]=useState<string|null>(null),[dropTarget,setDropTarget]=useState<{id:string;side:"before"|"after"}|null>(null);
  const[range,setRange]=useState(""),[rangeError,setRangeError]=useState<string|null>(null);
  const[cropTargets,setCropTargets]=useState<CropTarget[]|null>(null);
+ const[creation,setCreation]=useState<"blank"|"images"|null>(null);
  const[splitDraft,setSplitDraft]=useState<{document:EditorDocument;pages:PagePlan[];draftPageNumbers:number[]}|null>(null);
  const state=useRef(history);state.current=history;
  const historyFocus=useRef<HTMLElement|null>(null);
@@ -52,7 +56,7 @@ export function PageOrganizerDialog({document,adapter,onClose,onApply,onExtract,
   // Recover only the control that initiated history, and never steal new focus.
   const active=window.document.activeElement;
   if(owner&&(!owner.isConnected||owner.matches(":disabled"))&&(active===owner||active===window.document.body))focusRequested.current=true;
-  if(busy||(!focusRequested.current&&!revealRequested.current))return;revealRequested.current=false;windowed.reveal(frame.document.pages.findIndex(p=>p.id===frame.selection.focusId));if(!focusRequested.current)return;focusRequested.current=false;const target=Array.from(grid.current?.querySelectorAll<HTMLButtonElement>('[role="option"]')??[]).find(e=>e.dataset.pageId===frame.selection.focusId);target?.focus({preventScroll:true});target?.scrollIntoView?.({block:"nearest",inline:"nearest"});},[frame,busy,windowed.reveal]);
+  if(busy||creation||(!focusRequested.current&&!revealRequested.current))return;revealRequested.current=false;windowed.reveal(frame.document.pages.findIndex(p=>p.id===frame.selection.focusId));if(!focusRequested.current)return;focusRequested.current=false;const target=Array.from(grid.current?.querySelectorAll<HTMLButtonElement>('[role="option"]')??[]).find(e=>e.dataset.pageId===frame.selection.focusId);target?.focus({preventScroll:true});target?.scrollIntoView?.({block:"nearest",inline:"nearest"});},[frame,busy,creation,windowed.reveal]);
  const choose=(id:string,options:Parameters<typeof selectOrganizer>[2],focus=false)=>{if(pending.current)return;focusRequested.current=focus;if(focus)windowed.reveal(state.current.present.document.pages.findIndex(p=>p.id===id));const h=state.current;install({...h,present:selectOrganizer(h.present,id,options)});};
  const run=(action:OrganizerAction,focus=false)=>{if(pending.current||!allowed)return;try{focusRequested.current=focus;revealRequested.current=true;commitAction(action);setFailure(null);setNotice(null);}catch(e){setFailure(e instanceof Error?e.message:String(e));}};
  const travel=(direction:"undo"|"redo",focus=false,origin?:EventTarget|null)=>{if(pending.current)return;const active=window.document.activeElement;historyFocus.current=origin===active&&active instanceof HTMLElement?active:null;cancelDrag();focusRequested.current=focus;revealRequested.current=true;install(direction==="undo"?undo(state.current):redo(state.current));setFailure(null);setNotice(null);};
@@ -86,6 +90,20 @@ export function PageOrganizerDialog({document,adapter,onClose,onApply,onExtract,
   }catch(error){if(alive.current)setFailure(error instanceof Error?error.message:String(error));}
   finally{pending.current=false;if(alive.current){focusRequested.current=true;setActivity(null);}}
  };
+ const openCreation=(kind:NonNullable<typeof creation>)=>{
+  if(pending.current||!allowed||!onCreatePages)return;
+  cancelDrag();setFailure(null);setNotice(null);setCreation(kind);
+ };
+ const closeCreation=()=>{focusRequested.current=true;setCreation(null);};
+ const createPages=async(position:BlankPagePosition,pageCount:number,create:(adapter:FolioAdapter)=>Promise<DocumentInfo>)=>{
+  if(pending.current||!allowed||!onCreatePages)return false;
+  pending.current=true;
+  try{
+   const insertion=await onCreatePages(state.current.present.document,create,pageCount);
+   if(!alive.current||!insertion)return false;
+   commitAction({type:"insert",insertion,position});return true;
+  }finally{pending.current=false;}
+ };
  const split=()=>{
   if(pending.current||!allowed||!count||adapter.kind!=="native")return;
   cancelDrag();setFailure(null);setNotice(null);
@@ -110,12 +128,14 @@ export function PageOrganizerDialog({document,adapter,onClose,onApply,onExtract,
    const typing=e.target instanceof HTMLElement&&e.target.matches("input,textarea,[contenteditable=true]");
    if((e.ctrlKey||e.metaKey)&&!typing&&["z","y"].includes(e.key.toLowerCase())){e.preventDefault();e.stopPropagation();travel(e.key.toLowerCase()==="y"||e.shiftKey?"redo":"undo",!!grid.current?.contains(e.target as Node),e.target);}
  };
- return <><Modal active={!suspended&&!cropTargets&&!splitDraft} className="page-organizer-dialog" title="Organize pages" description="Arrange a draft here, then Apply it as one document Undo step. Cancel leaves the document unchanged." onClose={close} initialFocusRef={initialFocus}>
+ return <><Modal active={!suspended&&!cropTargets&&!splitDraft&&!creation} className="page-organizer-dialog" title="Organize pages" description="Arrange a draft here, then Apply it as one document Undo step. Cancel leaves the document unchanged." onClose={close} initialFocusRef={initialFocus}>
   <div className="organizer-body" onKeyDownCapture={localKey}>
    <div className="organizer-actions" role="group" aria-label="Page arrangement actions">
     <button className="button" disabled={disabled||!history.past.length} onClick={event=>travel("undo",false,event.currentTarget)}>Undo page action</button><button className="button" disabled={disabled||!history.future.length} onClick={event=>travel("redo",false,event.currentTarget)}>Redo page action</button>
     <button className="button" disabled={disabled||!count} onClick={()=>run({type:"rotate",direction:-1})}>Rotate left</button><button className="button" disabled={disabled||!count} onClick={()=>run({type:"rotate",direction:1})}>Rotate right</button>
     {onImport&&adapter.kind==="native"&&<button className="button" disabled={disabled||frame.document.pages.length>=10000} onClick={()=>void insertPdf()}>Insert PDF…</button>}
+    {onCreatePages&&adapter.kind==="native"&&adapter.createBlankDocument&&<button className="button" disabled={disabled||frame.document.pages.length>=10000} onClick={()=>openCreation("blank")}>Insert blank page…</button>}
+    {onCreatePages&&adapter.kind==="native"&&adapter.pickImages&&adapter.createImageDocument&&<button className="button" disabled={disabled||frame.document.pages.length>=10000} onClick={()=>openCreation("images")}>Insert image pages…</button>}
     {!!adapter.renderPagePlan&&<button className="button" disabled={disabled||!canCrop} onClick={()=>{
      if(pending.current)return;
      cancelDrag();setCropTargets(frame.document.pages.flatMap((page,index)=>selected.has(page.id)?[{page,number:index+1}]:[]));
@@ -150,6 +170,10 @@ export function PageOrganizerDialog({document,adapter,onClose,onApply,onExtract,
   <div className="organizer-feedback">{failure&&<p className="error-note" role="alert">{failure}</p>}{notice&&<p role="status">{notice}</p>}{activity&&<p role="status">{activity==="import"?"Opening PDF…":"Saving selected pages… Finish or cancel the native Save dialog to continue."}</p>}</div>
   <div className="dialog-actions" onKeyDownCapture={localKey}><button className="button" disabled={disabled||!count||adapter.kind!=="native"} onClick={()=>void extract()}>Extract selected…</button>{adapter.kind==="native"&&<button className="button" disabled={disabled||!count} onClick={split}>Split selected pages…</button>}<span className="organizer-footer-spacer"/><button className="button" disabled={busy} onClick={close}>Cancel</button><button className="button primary" disabled={disabled||!changed} onClick={apply}>Apply arrangement</button></div>
  </Modal>
+ {creation==="blank"&&<BlankPageDialog inserting organizing onClose={closeCreation}
+  onCreate={({width,height,position})=>createPages(position,1,source=>source.createBlankDocument!(width,height))}/>}
+ {creation==="images"&&<ImagePagesDialog inserting organizing onClose={closeCreation} onPick={()=>adapter.pickImages!()}
+  onCreate={(paths,options,position)=>createPages(position,paths.length,source=>source.createImageDocument!(paths,options))}/>}
  {cropTargets&&<CropPageDialog adapter={adapter} batch={cropTargets}
   page={(cropTargets.find(target=>target.page.id===frame.selection.focusId)??cropTargets[0]).page}
   onCancel={()=>setCropTargets(null)} onApply={margins=>{run({type:"crop",margins});setCropTargets(null);}}/>}
