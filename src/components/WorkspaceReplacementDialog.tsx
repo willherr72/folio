@@ -14,6 +14,10 @@ const message=(error:unknown)=>error instanceof Error?error.message:String(error
 const revoke=(url:string)=>{if(url.startsWith('blob:'))URL.revokeObjectURL(url);};
 const MATCHES_PER_PAGE=100;
 type MatchFilter=ReplacementResultView['filter'];
+type RevisedSelection={
+ selected:NonNullable<WorkspaceReplacementIntent['selected']>;
+ review?:{pageId:string;index:number};
+};
 export function WorkspaceReplacementDialog(props:Props){
  const latest=useRef(props);latest.current=props;const input=useRef<HTMLInputElement>(null);
  const checkButton=useRef<HTMLButtonElement>(null);
@@ -97,7 +101,7 @@ export function WorkspaceReplacementDialog(props:Props){
  const replacementChanged=recheckReason==='replacement';
  const needsRecheck=recheckReason==='selection'||replacementChanged;
  const canPreview=needsRecheck?(plan?.selectedCount??0)>0:!recheckReason&&!!plan?.canApply;
- async function prepare(wantPreview=false){
+ async function prepare(wantPreview=false,revised?:RevisedSelection){
   const value=flow.current;
   if(!value||range.error||(wantPreview&&!canPreview))return;
   const current=++version.current;
@@ -108,10 +112,10 @@ export function WorkspaceReplacementDialog(props:Props){
   setProgress(null);
   let checkedPlan=plan;
   try{
-   if(!wantPreview||needsRecheck){
+   if(!wantPreview||needsRecheck||revised){
     setBusy('Checking matches…');
-    if(!needsRecheck){setPlan(null);setRecheckReason(null);}
-    checkedPlan=await value.check({...intent,scopePageIds:range.ids},report);
+    if(!needsRecheck&&!revised){setPlan(null);setRecheckReason(null);}
+    checkedPlan=await value.check({...intent,selected:revised?.selected??intent.selected,scopePageIds:range.ids},report);
     if(!isCurrent())return;
     setPlan(checkedPlan);
     setRecheckReason(null);
@@ -122,8 +126,11 @@ export function WorkspaceReplacementDialog(props:Props){
    setBusy('Creating preview…');setProgress(null);setDetailIndex(null);
    const result=await value.preview(checkedPlan,report);
    if(isCurrent()){
-    const preferred=[pageId,props.request.document.selectedPageId].find(id=>id&&result.affectedPageIds.includes(id));
+    const target=revised?.review;
+    const preferred=[target?.pageId,pageId,props.request.document.selectedPageId].find(id=>id&&result.affectedPageIds.includes(id));
     setPreview(result);setPageId(preferred??result.affectedPageIds[0]);
+    if(target&&preferred===target.pageId&&checkedPlan.pages.some(page=>page.pageId===target.pageId
+     &&page.matches.some(match=>match.matchIndex===target.index&&match.selected)))setDetailIndex(target.index);
    }
   }
   catch(cause){
@@ -283,6 +290,16 @@ export function WorkspaceReplacementDialog(props:Props){
    .map(({pageId,match})=>({pageId,matchIndex:match.matchIndex})));
   matchPageInput.current?.focus();
  }
+ function uncheckReviewedMatch(){
+  const current=reviewTargets[activeReview];
+  if(!current||busy)return;
+  const selected=checked.filter(({pageId,match})=>pageId!==current.pageId||match.matchIndex!==current.index)
+   .map(({pageId,match})=>({pageId,matchIndex:match.matchIndex}));
+  const review=reviewTargets[activeReview+1]??reviewTargets[activeReview-1];
+  chooseMatches(selected);
+  matchResults.current?.focus();
+  if(selected.length>0)void prepare(true,{selected,review});
+ }
  const locate=(pageId:string,rect:SearchRect)=>{
   if(busy||!props.isCurrent())return;
   if(props.onLocate?.(pageId,rect,draft()))flow.current?.dispose();
@@ -421,6 +438,9 @@ export function WorkspaceReplacementDialog(props:Props){
      <button type="button" disabled={!!busy||!reviewTargets[nextReview]} onClick={()=>showReview(nextReview,1)}>Next checked match</button>
      {activeReview>=0&&<span role="status">Match {activeReview+1} of {reviewTargets.length}</span>}
     </>}
+    {activeReview>=0&&<button type="button" disabled={!!busy} onClick={uncheckReviewedMatch}>
+     {checked.length>1?'Uncheck this match and preview again':'Uncheck this match'}
+    </button>}
    </div>
    <p>{preview.affectedPageIds.length} page{preview.affectedPageIds.length===1?'':'s'} will change.</p>
    {rasterError&&<p role="alert" className="replacement-error">{rasterError}</p>}

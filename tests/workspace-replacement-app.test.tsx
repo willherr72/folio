@@ -321,6 +321,47 @@ it('steps through the checked details in order and reuses the current page image
  expect(area).toHaveValue('1');
  expect(dialog.getByText('Match 2 of 3')).toBeVisible();
 });
+it('unchecks the reviewed match and previews the remaining selection without reusing a candidate',async()=>{
+ await open();
+ const dialog=within(await preview());
+ const apply=dialog.getByRole('button',{name:'Apply replacements'});
+ fireEvent.click(dialog.getByRole('button',{name:'Next checked match'}));
+ expect(dialog.getByText('Match 1 of 2')).toBeVisible();
+ const originalPlan=api.planWorkspaceReplacement.getMockImplementation()!;
+ let finish!:()=>void;
+ api.planWorkspaceReplacement.mockImplementationOnce(async(...args:any[])=>{
+  await new Promise<void>(resolve=>{finish=resolve;});
+  const response=await originalPlan(...args);
+  response.pages[0].matches[0].selected=false;
+  return {...response,planId:'after-skip',selectedCount:1,affectedPageIds:[pages[1].id]};
+ });
+ const originalPreview=api.previewWorkspaceReplacement.getMockImplementation()!;
+ api.previewWorkspaceReplacement.mockImplementationOnce(async()=>{
+  const response=await originalPreview();
+  response.result.sources[0].document.id='candidate-after-skip';
+  return {...response,previewId:'preview-after-skip',affectedPageIds:[pages[1].id]};
+ });
+ fireEvent.click(dialog.getByRole('button',{name:'Uncheck this match and preview again'}));
+ await waitFor(()=>expect(finish).toBeDefined());
+ expect(apply).toBeDisabled();
+ expect(dialog.queryByAltText('Page after replacement')).not.toBeInTheDocument();
+ expect(dialog.getByRole('checkbox',{name:/Page 1, match 1/})).not.toBeChecked();
+ expect(api.previewWorkspaceReplacement).toHaveBeenCalledTimes(1);
+ finish();
+ fireEvent.load(await dialog.findByAltText('Page before replacement'));
+ fireEvent.load(await dialog.findByAltText('Page after replacement'));
+ expect(api.planWorkspaceReplacement.mock.lastCall?.[1].selected).toEqual([{pageId:pages[1].id,matchIndex:0}]);
+ expect(api.previewWorkspaceReplacement).toHaveBeenLastCalledWith('replacement-session','after-skip',expect.any(Function));
+ expect(dialog.getByRole('combobox',{name:'Preview page'})).toHaveValue(pages[1].id);
+ expect(dialog.getByRole('combobox',{name:'Preview area'})).toHaveValue('0');
+ expect(apply).toBeEnabled();
+ fireEvent.click(dialog.getByRole('button',{name:'Uncheck this match'}));
+ expect(dialog.getByText('2 matches · 0 selected · 0 blocked')).toBeVisible();
+ expect(dialog.getByRole('button',{name:'Preview replacements'})).toBeDisabled();
+ expect(apply).toBeDisabled();
+ expect(api.previewWorkspaceReplacement).toHaveBeenCalledTimes(2);
+ expect(api.applyWorkspaceReplacement).not.toHaveBeenCalled();
+});
 it('keeps an unfinished replacement draft with its own tab',async()=>{
  await open();
  fireEvent.keyDown(window,{key:'h',ctrlKey:true});
