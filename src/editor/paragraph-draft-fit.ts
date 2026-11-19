@@ -65,7 +65,7 @@ async function fitAutomaticParagraphDraft(adapter:FolioAdapter,sourceId:string,p
   const changed=next.present.bounds!==editor.present.bounds;
   return Object.freeze({editor:next,fitFeedback:Object.freeze({kind:changed?"fitted":"unchanged",
    message:kind==="transferred"?(changed?"Area fitted to the transferred text. Preview before applying.":"The existing area fits the transferred text. Preview before applying.")
-    :(changed?"Area fitted to the edited text. Preview the paragraph before applying.":"The current area fits the edited text.")})});
+    :(changed?"Area fitted to the edited text.":"The current area fits the edited text.")})});
  }catch(error){
   if(owned.isCurrent?.()===false)return Object.freeze({editor});
   const detail=error instanceof Error?error.message:typeof error==="string"?error:"Automatic paragraph fitting is unavailable.";

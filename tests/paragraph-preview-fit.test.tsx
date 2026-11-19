@@ -56,15 +56,20 @@ it("retains the draft and frame when a one-step retry cannot fit",async()=>{
  expect(screen.getByRole("button",{name:"Apply paragraph"})).toBeDisabled();
 });
 
-it.each(["native preview","image render"])("keeps the original frame and history when retry fails at %s",async failure=>{
- const preview=vi.fn().mockRejectedValueOnce(new Error("invalid request: The paragraph area would overlap neighboring text."));
+it.each([
+ ["explicit","native preview"],["explicit","image render"],
+ ["automatic","native preview"],["automatic","image render"],
+])("keeps the original frame and history when %s fitting fails at %s",async (mode,failure)=>{
+ const preview=vi.fn();
+ if(mode==="explicit")preview.mockRejectedValueOnce(new Error("invalid request: The paragraph area would overlap neighboring text."));
  if(failure==="native preview")preview.mockRejectedValueOnce(new Error("The PDF preview was refused."));
  else preview.mockResolvedValueOnce(doc);
  const renderPage=vi.fn().mockImplementation(id=>id===doc.id
   ?Promise.reject(new Error("The comparison image could not be rendered.")):Promise.resolve("data:image/png;base64,AA"));
  const h=setup({previewStyledParagraph:preview,renderPage});await edit();
- fireEvent.click(screen.getByRole("checkbox",{name:"Automatically fit edited text"}));
- click("Preview paragraph");fireEvent.click(await screen.findByRole("button",{name:"Fit and preview paragraph"}));
+ if(mode==="explicit")fireEvent.click(screen.getByRole("checkbox",{name:"Automatically fit edited text"}));
+ click("Preview paragraph");
+ if(mode==="explicit")fireEvent.click(await screen.findByRole("button",{name:"Fit and preview paragraph"}));
  await waitFor(()=>expect(screen.getByRole("alert")).toHaveTextContent(failure==="native preview"?"preview was refused":"image could not be rendered"));
  expect(preview).toHaveBeenLastCalledWith("source",0,expect.objectContaining({bounds:fitted}));
  expect(field("Area width (pt)")).toHaveValue(200);
@@ -74,13 +79,15 @@ it.each(["native preview","image render"])("keeps the original frame and history
  click("Undo");expect(input()).toHaveTextContent("one two");
 });
 
-it("keeps the old canvas frame until the fitted preview image loads",async()=>{
+it.each(["explicit","automatic"])("keeps the old canvas frame until the %s fitted preview image loads",async mode=>{
  let view:CanvasParagraphView;
  const canvas={pageId:"p",sessionKey:"s",zoom:100,onLocate:vi.fn(),onModalChange:vi.fn(),renderCanvas:(next:CanvasParagraphView)=>{view=next;return <div data-testid="canvas"/>;}};
- const preview=vi.fn().mockRejectedValueOnce(new Error("The paragraph area would overlap neighboring text.")).mockResolvedValue(doc);
+ const preview=vi.fn().mockResolvedValue(doc);
+ if(mode==="explicit")preview.mockRejectedValueOnce(new Error("The paragraph area would overlap neighboring text."));
  const h=setup({previewStyledParagraph:preview},undefined,canvas);await edit();
- fireEvent.click(screen.getByRole("checkbox",{name:"Automatically fit edited text"}));
- click("Preview paragraph");fireEvent.click(await screen.findByRole("button",{name:"Fit and preview paragraph"}));
+ if(mode==="explicit")fireEvent.click(screen.getByRole("checkbox",{name:"Automatically fit edited text"}));
+ click("Preview paragraph");
+ if(mode==="explicit")fireEvent.click(await screen.findByRole("button",{name:"Fit and preview paragraph"}));
  await waitFor(()=>expect(view.editedRaster).toBeDefined());
  expect(field("Area width (pt)")).toHaveValue(200);
  act(()=>view.editedRaster!.onImageError());
@@ -222,8 +229,8 @@ it("keeps Apply disabled until the fitted canvas candidate raster is ready",asyn
  let view!:CanvasParagraphView,finish!:(url:string)=>void;
  const canvas={pageId:"p",sessionKey:"s",zoom:100,onLocate:vi.fn(),onModalChange:vi.fn(),renderCanvas:(next:CanvasParagraphView)=>{view=next;return <div data-testid="canvas"/>;}};
  const h=setup({renderPage:vi.fn().mockImplementation(id=>id==="source"?Promise.resolve("data:image/png;base64,AA"):new Promise(resolve=>finish=resolve))},undefined,canvas);
- await edit();click("Preview paragraph");await waitFor(()=>expect(h.adapter.renderPage).toHaveBeenCalledWith("candidate",0,600));expect(view.bounds).toEqual(fitted);expect(screen.getByRole("button",{name:"Apply paragraph"})).toBeDisabled();
- await act(async()=>finish("data:image/png;base64,AA"));expect(screen.getByRole("button",{name:"Apply paragraph"})).toBeDisabled();act(()=>view.editedRaster!.onImageLoad());await waitFor(()=>expect(screen.getByRole("button",{name:"Apply paragraph"})).toBeEnabled());expect(h.adapter.fitStyledParagraph).toHaveBeenCalledTimes(1);
+ await edit();click("Preview paragraph");await waitFor(()=>expect(h.adapter.renderPage).toHaveBeenCalledWith("candidate",0,600));expect(view.bounds).toEqual(original.bounds);expect(screen.getByRole("button",{name:"Apply paragraph"})).toBeDisabled();
+ await act(async()=>finish("data:image/png;base64,AA"));expect(screen.getByRole("button",{name:"Apply paragraph"})).toBeDisabled();act(()=>view.editedRaster!.onImageLoad());await waitFor(()=>expect(screen.getByRole("button",{name:"Apply paragraph"})).toBeEnabled());expect(view.bounds).toEqual(fitted);expect(h.adapter.fitStyledParagraph).toHaveBeenCalledTimes(1);
 });
 it("discards an automatic fit when the paragraph is reset",async()=>{
  let finish!:(b:AnnotationRect)=>void;const h=setup({fitStyledParagraph:vi.fn().mockImplementation(()=>new Promise(resolve=>finish=resolve))});await edit();click("Preview paragraph");expect(h.adapter.fitStyledParagraph).toHaveBeenCalledOnce();click("Reset paragraph");await act(async()=>finish(fitted));expect(input()).toHaveTextContent("one two");expect(field("Area width (pt)")).toHaveValue(200);expect(h.adapter.previewStyledParagraph).not.toHaveBeenCalled();

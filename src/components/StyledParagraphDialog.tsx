@@ -29,6 +29,7 @@ interface Props {
  onApplyAndContinue?(document:DocumentInfo,replacement?:PageContentReplacement):boolean;
 }
 type Candidate=ParagraphPreview&{url:string};
+type PreviewFit={bounds:AnnotationRect;mode:"automatic"|"explicit";notice?:string};
 const message=(error:unknown)=>error instanceof Error?error.message:String(error);
 const revoke=(url:string)=>{if(url.startsWith("blob:"))URL.revokeObjectURL(url);};
 const release=(value:Candidate|null)=>{if(value){revoke(value.url);void value.release();}};
@@ -65,7 +66,7 @@ export function StyledParagraphDialog({adapter:baseAdapter,occurrence,canvas,sou
  const [positionReset,setPositionReset]=useState(0);
  const [fontSizeReset,setFontSizeReset]=useState(0);
  const current=useRef(editor),candidate=useRef<Candidate|null>(null),generation=useRef(0),alive=useRef(false),pending=useRef(false);
- const pendingFitPreview=useRef<{candidate:Candidate;bounds:AnnotationRect}|null>(null);
+ const pendingFitPreview=useRef<{candidate:Candidate;fit:PreviewFit}|null>(null);
  const leases=useRef(new Map<string,()=>Promise<void>>()),fonts=useRef(new Map<string,FontInfo>());
  const inputContainer=useRef<HTMLDivElement>(null),pieceGroup=useRef<HTMLFieldSetElement>(null);
  const working=operationWorking||nativeBusy;
@@ -225,11 +226,15 @@ export function StyledParagraphDialog({adapter:baseAdapter,occurrence,canvas,sou
   }
   finally{await Promise.all(held.map(done=>done()));if(alive.current&&token===generation.current){pending.current=false;setWorking(false);}}
  };
- const adoptPreviewFit=(bounds:AnnotationRect)=>{
+ const adoptPreviewFit=({bounds,mode,notice}:PreviewFit)=>{
   const latest=current.current;
   if(!latest)return;
-  const settled=applyAutomaticParagraphFit(latest,latest.present.bounds);
-  store(editStyledEditor(settled,{type:"area",bounds,intent:"fit"}));
+  if(mode==="automatic")store(applyAutomaticParagraphFit(latest,bounds));
+  else{
+   const settled=applyAutomaticParagraphFit(latest,latest.present.bounds);
+   store(editStyledEditor(settled,{type:"area",bounds,intent:"fit"}));
+  }
+  if(notice)setFitNotice(notice);
  };
  const makePreview=async(manual=false,retryFit=false):Promise<void>=>{
   if(picker||(canvas&&flight.current)||pending.current||dragging||!canPreview||!editor)return;
@@ -238,35 +243,35 @@ export function StyledParagraphDialog({adapter:baseAdapter,occurrence,canvas,sou
   let request=styledEditorRequest(editor);invalidate();const token=generation.current;pending.current=true;setWorking(true);if(canvas){flight.current=true;setNativeBusy(true);}
   const requestIds=new Set(request.styleChanges?.flatMap(style=>style.fontId?[style.fontId]:[])??[]);
   const held=[...requestIds].map(id=>holdCustomFont(id));let owned:ParagraphPreview|null=null,url:string|null=null;
-  let proposedBounds:AnnotationRect|null=null;
+  let proposedFit:PreviewFit|null=null;
   let fittedAlready=retryFit,checkingFrame=false;
   try{
    if(retryFit&&adapter.fitStyledParagraph){
     const result=await (crop?adapter.fitStyledParagraph(sourceId,pageIndex,request,crop):adapter.fitStyledParagraph(sourceId,pageIndex,request));
     if(!alive.current||token!==generation.current||!current.current)return;
-    proposedBounds=checkedParagraphFitBounds(result,{width:pageWidth,height:pageHeight,crop});
-    request={...request,bounds:proposedBounds};
+    const bounds=checkedParagraphFitBounds(result,{width:pageWidth,height:pageHeight,crop});
+    proposedFit={bounds,mode:"explicit"};
    }else if(automaticFitEnabled.current&&editor.present.needsFit&&adapter.fitStyledParagraph){
     fittedAlready=true;
     const fitted=await fitEditedParagraphDraft(adapter,sourceId,pageIndex,editor,{width:pageWidth,height:pageHeight,crop,
      isCurrent:()=>alive.current&&token===generation.current});
     if(!alive.current||token!==generation.current||!current.current)return;
-    // Selection can change without changing the native request. Apply owned
-    // geometry to the latest state so a late reply never restores an old caret.
-    const next=applyAutomaticParagraphFit(current.current,fitted.editor.present.bounds);
-    store(next);request=styledEditorRequest(next);
-    if(fitted.fitFeedback)setFitNotice(fitted.fitFeedback.message);
+    const feedback=fitted.fitFeedback;
+    proposedFit={bounds:fitted.editor.present.bounds,mode:"automatic"};
+    if(feedback?.kind==="unavailable")setFitNotice(feedback.message);
+    else if(feedback)proposedFit.notice=feedback.message;
    }
+   if(proposedFit)request={...request,bounds:proposedFit.bounds};
    checkingFrame=true;
    owned=await previewStyledParagraph(baseAdapter,occurrence,sourceId,pageIndex,request);if(!alive.current||token!==generation.current)return;
    checkingFrame=false;
    url=canvas?"":await renderParagraphPage(adapter,owned.document.id,owned.pageIndex,pageWidth,pageHeight,overlays);if(!alive.current||token!==generation.current)return;
    const value={...owned,url};
-   if(proposedBounds){
+   if(proposedFit){
     // Canvas renders and decodes the candidate separately. Keep the proposal
     // outside history until that image is ready, including after a render retry.
-    if(canvas)pendingFitPreview.current={candidate:value,bounds:proposedBounds};
-    else adoptPreviewFit(proposedBounds);
+    if(canvas)pendingFitPreview.current={candidate:value,fit:proposedFit};
+    else adoptPreviewFit(proposedFit);
    }
    candidate.current=value;setPreview(value);owned=null;url=null;
   }catch(error){if(alive.current&&token===generation.current){
@@ -280,7 +285,7 @@ export function StyledParagraphDialog({adapter:baseAdapter,occurrence,canvas,sou
   const fitted=pendingFitPreview.current;
   if(fitted&&ready===fitted.candidate&&ready===candidate.current){
    pendingFitPreview.current=null;
-   adoptPreviewFit(fitted.bounds);
+   adoptPreviewFit(fitted.fit);
   }
   canvasPreview.onReady(ready,pixels);
  };
