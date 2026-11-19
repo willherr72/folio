@@ -7,7 +7,7 @@ import {paragraphEditorKind,supportsOccurrenceParagraph} from "./paragraph-trans
 import {normalizeSearchQuery} from "./search-matching";
 import type {ReplacementParagraphSpan,WorkspaceReplacementIntent} from "./workspace-replacement-transport";
 import {createStyledEditor,editStyledEditor,type StyledEditorRange,type StyledEditorState} from "./styled-paragraph-editor";
-import {snapStyledCaret,styledRangeStyle,type StyledRun} from "./styled-paragraph";
+import {diffParagraphText,snapStyledCaret,styledRangeStyle,type StyledRun} from "./styled-paragraph";
 export interface ExistingTextDraft {
  readonly originalText:string;readonly replacement:string;
  readonly selection:StyledEditorRange;readonly font:FontInfo|null;
@@ -51,35 +51,6 @@ export function validateParagraphMapping(value:ParagraphDraftMapping,owner:Mappi
   ||value.sourceText.slice(0,value.sourceStart).trim()||value.sourceText.slice(value.sourceEnd).trim())fail();
  return Object.freeze({...value,objectIndices:Object.freeze([...value.objectIndices])}) as ParagraphDraftMapping;
 }
-interface Change {start:number;end:number;text:string}
-/** Bounded grapheme LCS. Equal text keeps styling; ties consume source first. */
-function difference(source:string,replacement:string){
- const original=Array.from(segmenter.segment(source)),updated=Array.from(segmenter.segment(replacement));
- let prefix=0;
- while(prefix<original.length&&prefix<updated.length&&original[prefix].segment===updated[prefix].segment)prefix++;
- if(prefix===original.length||prefix===updated.length){
-  const start=original[prefix]?.index??source.length;
-  const text=replacement.slice(updated[prefix]?.index??replacement.length);
-  return {changes:start===source.length&&!text?[]:[{start,end:source.length,text}]};
- }
- // The forward diff always matches an equal leading grapheme immediately.
- // Keep the UTF-16 offsets on the remaining segments for source-style mapping.
- const a=original.slice(prefix),b=updated.slice(prefix);
- const stride=b.length+1,table=new Uint16Array((a.length+1)*stride);
- for(let i=a.length-1;i>=0;i--)for(let j=b.length-1;j>=0;j--){table[i*stride+j]=a[i].segment===b[j].segment?table[(i+1)*stride+j+1]+1:Math.max(table[(i+1)*stride+j],table[i*stride+j+1]);}
- const changes:Change[]=[];
- let i=0,j=0,pending:Change|null=null;
- const flush=()=>{if(pending){changes.push(pending);pending=null;}};
- while(i<a.length||j<b.length){
-  if(i<a.length&&j<b.length&&a[i].segment===b[j].segment){flush();i++;j++;}
-  else{
-   pending??={start:a[i]?.index??source.length,end:a[i]?.index??source.length,text:""};
-   if(i<a.length&&(j===b.length||table[(i+1)*stride+j]>=table[i*stride+j+1])){pending.end=a[i].index+a[i].segment.length;i++;}
-   else{pending.text+=b[j].segment;j++;}
-  }
- }
- flush();return {changes};
-}
 export function transferStyledDraft(selection:StyledParagraphSelection,mapping:ParagraphDraftMapping,draft:ExistingTextDraft):StyledEditorState {
  const map=validateParagraphMapping(mapping,{...mapping,objectIndices:selection.objectIndices,paragraphText:selection.text,sourceText:draft.originalText});
  if(!bounded(draft.originalText)||!bounded(draft.replacement)||/[\u0000-\u0009\u000b-\u001f\u007f-\u009f]/.test(draft.replacement)||!draft.replacement.trim())fail();
@@ -95,7 +66,7 @@ export function transferStyledDraft(selection:StyledParagraphSelection,mapping:P
  while(trailing<suffix.length&&trailing<draft.replacement.length-leading&&suffix[suffix.length-1-trailing]===draft.replacement[draft.replacement.length-1-trailing])trailing++;
  if(!edges(draft.replacement).has(leading)||!edges(draft.replacement).has(draft.replacement.length-trailing))fail();
  const replacement=draft.replacement.slice(leading,draft.replacement.length-trailing);
- const {changes}=difference(draft.originalText.slice(map.sourceStart,map.sourceEnd),replacement);
+ const changes=diffParagraphText(draft.originalText.slice(map.sourceStart,map.sourceEnd),replacement);
  const project=(at:number)=>map.paragraphStart+at;
  // Compose against the original runs and validate only the final draft.
  // Sequential edits can temporarily exceed the byte limit, or create a
@@ -233,9 +204,7 @@ export async function prepareReplacementParagraph(adapter:FolioAdapter,page:Page
   return {start,end};
  });
  if(scope==="anchor-paragraph")ranges.sort((a,b)=>a.start-b.start);
- const editor=editStyledEditor(original,ranges.length===1
-  ?{type:"replace",...ranges[0],text:intent.replacement}
-  :{type:"replace-many",expectedText:selection.text,ranges,text:intent.replacement});
+ const editor=editStyledEditor(original,{type:"replace-many",expectedText:selection.text,ranges,text:intent.replacement});
  const fitted=await fitTransferredParagraphDraft(adapter,sourceId,pageIndex,editor,{width:page.width,height:page.height,crop:page.crop,isCurrent});
  if(!isCurrent())return reject();
  return {anchor,draft:{kind:"styled",...fitted,font:null}};

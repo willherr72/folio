@@ -72,6 +72,36 @@ export function replaceStyledRange(doc:StyledParagraph,start:number,end:number,t
   text=text.replace(/\r\n?/g,"\n");checkText(text);
   return createStyledParagraph([...sliceRuns(doc,0,start),{text,styleId:chosen},...sliceRuns(doc,end,styledText(doc).length)],doc.styleIds,chosen);
 }
+interface Change {start:number;end:number;text:string}
+/** Bounded grapheme LCS. Equal text keeps styling; ties consume source first. */
+export function diffParagraphText(source:string,replacement:string){
+ const original=Array.from(segmenter.segment(source)),updated=Array.from(segmenter.segment(replacement));
+ let prefix=0;
+ while(prefix<original.length&&prefix<updated.length&&original[prefix].segment===updated[prefix].segment)prefix++;
+ if(prefix===original.length||prefix===updated.length){
+  const start=original[prefix]?.index??source.length;
+  const text=replacement.slice(updated[prefix]?.index??replacement.length);
+  return start===source.length&&!text?[]:[{start,end:source.length,text}];
+ }
+ // The forward diff always matches an equal leading grapheme immediately.
+ // Keep the UTF-16 offsets on the remaining segments for source-style mapping.
+ const a=original.slice(prefix),b=updated.slice(prefix);
+ const stride=b.length+1,table=new Uint16Array((a.length+1)*stride);
+ for(let i=a.length-1;i>=0;i--)for(let j=b.length-1;j>=0;j--){table[i*stride+j]=a[i].segment===b[j].segment?table[(i+1)*stride+j+1]+1:Math.max(table[(i+1)*stride+j],table[i*stride+j+1]);}
+ const changes:Change[]=[];
+ let i=0,j=0,pending:Change|null=null;
+ const flush=()=>{if(pending){changes.push(pending);pending=null;}};
+ while(i<a.length||j<b.length){
+  if(i<a.length&&j<b.length&&a[i].segment===b[j].segment){flush();i++;j++;}
+  else{
+   pending??={start:a[i]?.index??source.length,end:a[i]?.index??source.length,text:""};
+   if(i<a.length&&(j===b.length||table[(i+1)*stride+j]>=table[i*stride+j+1])){pending.end=a[i].index+a[i].segment.length;i++;}
+   else{pending.text+=b[j].segment;j++;}
+  }
+ }
+ flush();return changes;
+}
+
 /** Compose final runs from original coordinates; no partially edited snapshot. */
 export function replaceStyledRanges(doc:StyledParagraph,ranges:readonly {start:number;end:number}[],text:string):StyledParagraph {
  if(ranges.length>MAX_BYTES)fail("Use at most 4096 paragraph matches.");
@@ -92,8 +122,24 @@ export function replaceStyledRanges(doc:StyledParagraph,ranges:readonly {start:n
   while(consumed<to){const run=doc.runs[runIndex],end=runStart+run.text.length,limit=Math.min(end,to);if(copy)append({text:run.text.slice(consumed-runStart,limit-runStart),styleId:run.styleId});consumed=limit;if(consumed===end){runStart=end;runIndex++;}}
  };
  for(const [index,item]of changes.entries()){
-  advance(item.start,true);const styleId=doc.runs[runIndex].styleId;if(index===0)emptyStyle=styleId;
-  advance(item.end,false);append({text,styleId});
+  advance(item.start,true);
+  const firstRun=doc.runs[runIndex];
+  if(index===0)emptyStyle=firstRun.styleId;
+  if(!text||item.end<=runStart+firstRun.text.length){
+   advance(item.end,false);append({text,styleId:firstRun.styleId});
+   continue;
+  }
+  for(const change of diffParagraphText(original.slice(item.start,item.end),text)){
+   const start=item.start+change.start;
+   advance(start,true);
+   // Insertions inherit the preceding grapheme inside the match. At the
+   // beginning of a match, use its first style rather than its neighbor's.
+   const insertAfterRun=change.start===change.end&&change.start>0&&start===runStart;
+   const styleId=doc.runs[insertAfterRun?runIndex-1:runIndex].styleId;
+   advance(item.start+change.end,false);
+   append({text:change.text,styleId});
+  }
+  advance(item.end,true);
  }
  advance(original.length,true);
  return createStyledParagraph(runs,doc.styleIds,emptyStyle);

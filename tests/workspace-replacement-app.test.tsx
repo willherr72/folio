@@ -647,7 +647,7 @@ it('locates a blocked match without editing and restores the Replace draft when 
  expect(within(reopened).getByLabelText('Replace with')).toHaveValue('New words');
  expect(within(reopened).getByRole('button',{name:'Preview replacements'})).toBeDisabled();
 });
-it.each(['single','bad mapping','selected matches','selected matches then duplicate','different paragraphs','preview refused','batch preview refused','back to replace','within checked paragraph','edit during setup','stop setup','resume after apply','apply and continue'])('opens only verified occurrences in one paragraph (%s)',async mode=>{
+it.each(['single','mixed formatting','bad mapping','selected matches','selected matches then duplicate','different paragraphs','preview refused','batch preview refused','back to replace','within checked paragraph','edit during setup','stop setup','resume after apply','apply and continue'])('opens only verified occurrences in one paragraph (%s)',async mode=>{
  const duplicate=mode==='selected matches then duplicate';
  const back=mode==='back to replace';
  const continueAfterApply=mode==='apply and continue';
@@ -656,9 +656,14 @@ it.each(['single','bad mapping','selected matches','selected matches then duplic
  const previewRefused=mode.endsWith('preview refused');
  const batch=mode==='selected matches'||duplicate||mode==='different paragraphs'||mode==='batch preview refused'||back||scoped;
  const badMapping=mode==='bad mapping';
+ const mixed=mode==='mixed formatting';
+ const replacement=mixed?'Alpha new Beta':'New text';
  const text='Alpha Beta Alpha Beta Alpha Beta';
- const style=styledEditorFixture().styles[0];
- const selection={...styledEditorFixture(),text,objectIndices:[0,1],runs:[{text,styleId:0}],styles:[{...style,objectIndices:[0,1]}]};
+ const fixture=styledEditorFixture();
+ const selection={...fixture,text,objectIndices:[0,1],
+  runs:mixed?[{text:'Alpha ',styleId:0},{text:text.slice(6),styleId:1}]:[{text,styleId:0}],
+  styles:mixed?fixture.styles:[{...fixture.styles[0],objectIndices:[0,1]}],
+ };
  const runs=[{objectIndex:0,text:'Alpha ',fontName:'Helvetica',fontSize:12,bounds:{x:30,y:40,width:30,height:12},supported:true},
   {objectIndex:1,text:'Beta Alpha Beta Alpha Beta',fontName:'Helvetica',fontSize:12,bounds:{x:60,y:40,width:140,height:12},supported:true},
   {objectIndex:2,text:'Alpha Beta',fontName:'Helvetica',fontSize:12,bounds:{x:30,y:140,width:70,height:12},supported:true}];
@@ -683,9 +688,12 @@ it.each(['single','bad mapping','selected matches','selected matches then duplic
   selectedCount:intent.selected?.length??(scoped?5:matches.length),blockedCount:previewRefused?0:1,affectedPageIds:previewRefused?[pages[1].id]:[],batchBlocker:null,canApply:previewRefused,
  });
  api.planWorkspaceReplacement.mockImplementationOnce(planResponse);
+ const preview=afterApply?vi.spyOn(nativeAdapter as Required<typeof nativeAdapter>,'previewStyledParagraphOccurrence').mockResolvedValue({
+  document:{id:'replacement-candidate',name:'Paragraph candidate',pages:[size,size]},pageIndices:[0,1],
+ }):null;
  await open();const before=currentPages(),dialog=await enter();
  fireEvent.change(within(dialog).getByLabelText('Find text'),{target:{value:'Alpha Beta'}});
- fireEvent.change(within(dialog).getByLabelText('Replace with'),{target:{value:'New text'}});
+ fireEvent.change(within(dialog).getByLabelText('Replace with'),{target:{value:replacement}});
  if(afterApply){
   fireEvent.change(within(dialog).getByLabelText('Search in'),{target:{value:'range'}});
   fireEvent.change(within(dialog).getByLabelText('Page range'),{target:{value:'1,2'}});
@@ -751,15 +759,17 @@ it.each(['single','bad mapping','selected matches','selected matches then duplic
   expect(api.applyWorkspaceReplacement).not.toHaveBeenCalled();
   return;
  }
- expect(await screen.findByRole('textbox',{name:'Paragraph text'})).toHaveTextContent(batch?'New text New text Alpha Beta':'New text Alpha Beta Alpha Beta');
+ const paragraph=await screen.findByRole('textbox',{name:'Paragraph text'});
+ expect(paragraph).toHaveTextContent(mixed?'Alpha new Beta Alpha Beta Alpha Beta':batch?'New text New text Alpha Beta':'New text Alpha Beta Alpha Beta');
+ if(mixed){
+  expect(paragraph.querySelector('[data-style-id="0"]')?.textContent).toBe('Alpha new ');
+  expect(paragraph.querySelector('[data-style-id="1"]')?.textContent).toBe('Beta Alpha Beta Alpha Beta');
+ }
  expect(screen.queryByRole('dialog',{name:'Replace text'})).not.toBeInTheDocument();
  expect(currentPages()).toEqual(before);
  expect(api.applyWorkspaceReplacement).not.toHaveBeenCalled();
  if(previewRefused)return;
  if(afterApply){
-  const preview=vi.spyOn(nativeAdapter as Required<typeof nativeAdapter>,'previewStyledParagraphOccurrence').mockResolvedValue({
-   document:{id:'replacement-candidate',name:'Paragraph candidate',pages:[size,size]},pageIndices:[0,1],
-  });
   const apply=screen.getByRole('button',{name:continueAfterApply?'Apply and check remaining matches':'Apply paragraph'});
   const raster=await screen.findByTestId('edited-paragraph-raster');
   expect(preview).toHaveBeenCalledOnce();
@@ -820,7 +830,7 @@ it.each(['single','bad mapping','selected matches','selected matches then duplic
  if(duplicate)fireEvent.click(screen.getByRole('button',{name:'Duplicate'}));
  fireEvent.keyDown(window,{key:'h',ctrlKey:true});
  const reopened=await screen.findByRole('dialog',{name:'Replace text'});
- expect(within(reopened).getByLabelText('Replace with')).toHaveValue('New text');
+ expect(within(reopened).getByLabelText('Replace with')).toHaveValue(replacement);
  if(batch){
   const pageId=before[1].id;
   const expected=duplicate?null:[{pageId,matchIndex:0},{pageId,matchIndex:1}];

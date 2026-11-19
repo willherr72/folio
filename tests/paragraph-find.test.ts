@@ -59,6 +59,18 @@ it("uses the first matched style for inserted text across a mixed match",()=>{
  const state=createStyledEditor(styledEditorFixture()),next=replace(state,"e tw","NEW");
  expect(styledEditorRequest(next).runs).toEqual([{text:"onNEW",styleId:0},{text:"o",styleId:1}]);
 });
+it("keeps mixed styles on unchanged graphemes within each extended match",()=>{
+ const source={...styledEditorFixture(),text:"one two / one two",runs:[
+  {text:"one ",styleId:0},{text:"two",styleId:1},{text:" / one ",styleId:0},{text:"two",styleId:1},
+ ]};
+ const before=createStyledEditor(source),changed=replace(before,"one two","one more two!");
+ expect(styledEditorRequest(changed).runs).toEqual([
+  {text:"one more ",styleId:0},{text:"two!",styleId:1},{text:" / one more ",styleId:0},{text:"two!",styleId:1},
+ ]);
+ expect(changed.present.selection.start).toBe("one more two! / one more two!".length);
+ expect(changed.past).toHaveLength(1);
+ expect(undoStyledEditor(changed).present).toBe(before.present);
+});
 it("treats no matches and identical replacements as no-op history, preserving mixed spans",()=>{
  const state=createStyledEditor(styledEditorFixture());expect(replace(state,"missing","x")).toBe(state);expect(replace(state,"one two","one two")).toBe(state);
 });
