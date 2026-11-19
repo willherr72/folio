@@ -125,6 +125,8 @@ are preserved. **Undo** and **Redo** in the dialog restore draft edits; after
 Plain-text paste keeps the surrounding styles. **Preview paragraph** renders
 the actual PDF; source font labels and draft size/color cues do not promise an
 exact embedded-font rendering inside the text input.
+From the paragraph text field, press **Ctrl+Enter** to preview and
+**Ctrl+Shift+Enter** to apply when the checked preview is ready.
 
 Missing characters in a PDF subset still require an explicit substitute font.
 When Folio can identify the exact missing character in the draft, **Choose font

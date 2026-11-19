@@ -1,12 +1,12 @@
 import {StyledParagraphInput} from "./StyledParagraphInput";
-import {useEffect,useLayoutEffect,useMemo,useRef,useState} from "react";
+import {useEffect,useLayoutEffect,useMemo,useRef,useState,type KeyboardEventHandler} from "react";
 import {editStyledEditor,type StyledEditorState} from "../editor/styled-paragraph-editor";
 import {styledText} from "../editor/styled-paragraph";
 import {restoreStyledDomSelection} from "../editor/styled-paragraph-dom";
 import {findParagraphMatches,nextParagraphMatch,paragraphFindText,type ParagraphMatch} from "../editor/paragraph-find";
-interface Props {value:StyledEditorState;onChange(value:StyledEditorState):void;onError(message:string):void;onPendingInput?(pending:boolean):void;disabled?:boolean;busy?:boolean}
+interface Props {value:StyledEditorState;onChange(value:StyledEditorState):void;onError(message:string):void;onPendingInput?(pending:boolean):void;onKeyDown?:KeyboardEventHandler<HTMLDivElement>;disabled?:boolean;busy?:boolean}
 /** Search owns only the current immutable draft; PDF admission remains native. */
-export function ParagraphTextEditor({value,onChange,onError,onPendingInput,disabled=false,busy=false}:Props){
+export function ParagraphTextEditor({value,onChange,onError,onPendingInput,onKeyDown,disabled=false,busy=false}:Props){
  const [open,setOpen]=useState(false),[query,setQuery]=useState(""),[replacement,setReplacement]=useState("");
  const [matchCase,setMatchCase]=useState(false),[wholeWords,setWholeWords]=useState(false),[error,setError]=useState<string|null>(null);
  const host=useRef<HTMLDivElement>(null),input=useRef<HTMLDivElement>(null),find=useRef<HTMLTextAreaElement>(null),findFocus=useRef(false);
@@ -75,6 +75,6 @@ export function ParagraphTextEditor({value,onChange,onError,onPendingInput,disab
    <div className="paragraph-selection-actions"><button className="button" disabled={disabled||busy||!selectedMatch||!!result.error} onClick={()=>replace(false)}>Replace</button><button className="button" disabled={disabled||busy||!matches.length||!!result.error} onClick={()=>replace(true)}>Replace all</button><button className="button" onClick={close}>Close find</button></div>
    <p role="status">{status}</p>{(result.error||error)&&<p role="alert" className="existing-text-error">{result.error||error}</p>}
   </section>}
-  <div ref={input}><StyledParagraphInput value={value} onChange={onChange} onError={onError} onPendingInput={onPendingInput} disabled={disabled}/></div>
+  <div ref={input} onKeyDown={onKeyDown}><StyledParagraphInput value={value} onChange={onChange} onError={onError} onPendingInput={onPendingInput} disabled={disabled}/></div>
  </div>;
 }

@@ -11,6 +11,37 @@ vi.mock("../src/components/FontPicker",()=>({FontPicker:({onClose,onChoose}:{onC
 const selection=styledEditorFixture(),anchor={objectIndex:0,text:"one ",fontName:"Courier",fontSize:12,bounds:{x:20,y:30,width:30,height:12},supported:true};
 beforeEach(()=>{vi.spyOn(fontApi,"release").mockResolvedValue(undefined);});
 afterEach(async()=>{cleanup();await flushFontReleases();vi.restoreAllMocks();});
+it.each(["styled","uniform"])("checks and applies a %s paragraph from the keyboard only after its raster is ready",async kind=>{
+ const candidate={id:"keyboard-preview",name:"Preview",pages:[{width:400,height:500}]};
+ const preview=vi.fn().mockResolvedValue(candidate);
+ const adapter={...createDemoAdapter(),listTextRuns:vi.fn().mockResolvedValue({runs:[anchor]}),
+  suggestStyledParagraph:vi.fn().mockResolvedValue(selection),inspectStyledParagraph:vi.fn(),previewStyledParagraph:preview,
+  suggestTextParagraph:vi.fn().mockResolvedValue({...selection,fontName:"Courier",fontSize:12,color:"#000000"}),inspectTextParagraph:vi.fn(),
+  previewTextParagraph:preview,renderPage:vi.fn().mockResolvedValue("data:page"),closeDocument:vi.fn().mockResolvedValue(undefined)};
+ const canvas={pageId:"p",sessionKey:"s",zoom:100,onLocate:vi.fn(),onModalChange:vi.fn(),
+  renderCanvas:({editedRaster:raster}:CanvasParagraphView)=>raster?<img data-testid="edited-paragraph-raster" src={raster.url} onLoad={raster.onImageLoad}/>:null};
+ const onApply=vi.fn().mockReturnValue(true),Dialog=kind==="styled"?StyledParagraphDialog:TextParagraphDialog;
+ render(<Dialog adapter={adapter} sourceId="source" pageIndex={0} pageWidth={400} pageHeight={500} anchor={anchor} onApply={onApply} onCancel={vi.fn()} canvas={canvas}/>);
+ const input=await screen.findByRole("textbox",{name:"Paragraph text"});
+ const key=(options:KeyboardEventInit={})=>fireEvent.keyDown(input,{key:"Enter",ctrlKey:true,...options});
+ key({isComposing:true});
+ key({repeat:true});
+ key({shiftKey:true});
+ expect(preview).not.toHaveBeenCalled();
+ expect(onApply).not.toHaveBeenCalled();
+ key();
+ expect(preview).toHaveBeenCalledOnce();
+ const raster=await screen.findByTestId("edited-paragraph-raster");
+ key({shiftKey:true});
+ expect(onApply).not.toHaveBeenCalled();
+ fireEvent.load(raster);
+ await waitFor(()=>expect(screen.getByRole("button",{name:"Apply paragraph"})).toBeEnabled());
+ key({shiftKey:true,repeat:true});
+ expect(onApply).not.toHaveBeenCalled();
+ key({shiftKey:true});
+ expect(onApply).toHaveBeenCalledWith(candidate);
+ expect(preview).toHaveBeenCalledOnce();
+});
 it.each(["styled","uniform"])("previews the latest %s draft only when automatic preview is enabled",async kind=>{
  const preview=vi.fn().mockResolvedValue({id:"auto-preview",name:"preview",pages:[{width:400,height:500}]});
  const adapter={...createDemoAdapter(),listTextRuns:vi.fn().mockResolvedValue({runs:[anchor]}),suggestStyledParagraph:vi.fn().mockResolvedValue(selection),inspectStyledParagraph:vi.fn(),previewStyledParagraph:preview,

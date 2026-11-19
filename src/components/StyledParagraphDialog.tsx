@@ -1,5 +1,5 @@
 import {PreciseNumberInput} from "./PreciseNumberInput";
-import {ParagraphWorkspace,useParagraphCanvasPreview} from "./ParagraphWorkspace";
+import {ParagraphWorkspace,useParagraphCanvasPreview,useParagraphCommitShortcuts} from "./ParagraphWorkspace";
 import {paragraphRasterWidth,type ParagraphCanvasPresentation} from "../editor/paragraph-canvas";
 import {paragraphReadAdapter,previewStyledParagraph,type ParagraphOccurrence,type ParagraphPreview} from "../editor/paragraph-transaction";
 import {useEffect,useMemo,useId,useRef,useState} from "react";
@@ -299,6 +299,7 @@ export function StyledParagraphDialog({adapter:baseAdapter,occurrence,canvas,sou
   finally{if(canvas){flight.current=false;if(alive.current)setNativeBusy(false);}for(const done of held)void done();if(url)revoke(url);if(owned)void owned.release();if(alive.current&&token===generation.current){pending.current=false;setWorking(false);}}
  };
  const canvasPreview=useParagraphCanvasPreview(canvas,preview,canPreview,working||dragging||!!picker,makePreview,true);
+ const shortcuts=useParagraphCommitShortcuts();
  const onCanvasReady=(ready:ParagraphPreview|null,pixels:number)=>{
   const fitted=pendingFitPreview.current;
   if(fitted&&ready===fitted.candidate&&ready===candidate.current){
@@ -345,7 +346,7 @@ export function StyledParagraphDialog({adapter:baseAdapter,occurrence,canvas,sou
    </>:null}
    {editor&&snapshot&&<div key={editor.original.objectIndices.join(",")} className="paragraph-draft-fields" hidden={choosing}>
     <div className="paragraph-editor-heading"><p>{editor.original.objectIndices.length} paragraph pieces</p><button className="button" disabled={working||dragging} onClick={beginAdjustment}>Adjust selection</button></div>
-    <div ref={inputContainer}><ParagraphTextEditor value={editor} onChange={next=>change(next,"edit")} onError={setError} onPendingInput={notePendingInput} disabled={choosing||dragging} busy={working}/></div>
+    <div ref={inputContainer}><ParagraphTextEditor value={editor} onChange={next=>change(next,"edit")} onError={setError} onPendingInput={notePendingInput} onKeyDown={shortcuts.onKeyDown} disabled={choosing||dragging} busy={working}/></div>
     <div className="paragraph-selection-actions"><button className="button" disabled={!editor.past.length||dragging} onClick={()=>change(undoStyledEditor(editor))}>Undo</button><button className="button" disabled={!editor.future.length||dragging} onClick={()=>change(redoStyledEditor(editor))}>Redo</button><button className="button" disabled={dragging} onClick={reset}>Reset paragraph</button></div>
     <p>{range!.start===range!.end?"Formatting applies to text you type next.":"Formatting applies to the selected text."} Check the PDF preview for exact font appearance.</p>
     <div className="existing-text-font-choice"><div><span>Font</span><strong>{common(names)??"Mixed"}</strong></div><button className="button" aria-describedby={fontRefusal?fontRecoveryHintId:undefined} disabled={working||dragging||(fontRefusal&&range!.start===range!.end)} onClick={()=>setPicker({token:generation.current,state:editor,previewAfterChoice:fontRefusal})}>Choose substitute font…</button><button className="existing-text-original-button" disabled={dragging} onClick={()=>format({type:"format",patch:{fontId:null}})}>Use original font</button></div>
@@ -392,7 +393,9 @@ export function StyledParagraphDialog({adapter:baseAdapter,occurrence,canvas,sou
     {canOfferFit&&<button className="button" aria-describedby={fitHelpId} disabled={!canPreview||working||dragging} onClick={()=>void fitArea()}>Fit area to text</button>}
     <div className="paragraph-commit-actions">
      {onBackToReplacement&&<button className="button" onClick={()=>leave(onBackToReplacement)}>Back to Replace</button>}
-     <button className="button" onClick={cancel}>Cancel</button><button className="button" disabled={!canPreview||working||dragging} onClick={()=>void makePreview(true)}>Preview paragraph</button><button className="button primary" disabled={!canPreview||!preview||working||dragging||!rasterReady} onClick={()=>apply()}>Apply paragraph</button>
+     <button className="button" onClick={cancel}>Cancel</button>
+     <button ref={shortcuts.previewButton} aria-keyshortcuts="Control+Enter" title="Ctrl+Enter in paragraph text" className="button" disabled={!canPreview||working||dragging} onClick={()=>void makePreview(true)}>Preview paragraph</button>
+     <button ref={shortcuts.applyButton} aria-keyshortcuts="Control+Shift+Enter" title="Ctrl+Shift+Enter in paragraph text" className="button primary" disabled={!canPreview||!preview||working||dragging||!rasterReady} onClick={()=>apply()}>Apply paragraph</button>
      {onApplyAndContinue&&<button className="button" disabled={!canPreview||!preview||working||dragging||!rasterReady} onClick={()=>apply(onApplyAndContinue)}>Apply and check remaining matches</button>}
     </div>
    </div>

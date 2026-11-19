@@ -1,5 +1,5 @@
 import {PreciseNumberInput} from "./PreciseNumberInput";
-import {ParagraphWorkspace,useParagraphCanvasPreview} from "./ParagraphWorkspace";
+import {ParagraphWorkspace,useParagraphCanvasPreview,useParagraphCommitShortcuts} from "./ParagraphWorkspace";
 import {paragraphRasterWidth,type ParagraphCanvasPresentation} from "../editor/paragraph-canvas";
 import {paragraphReadAdapter,previewTextParagraph,type ParagraphOccurrence,type ParagraphPreview} from "../editor/paragraph-transaction";
 import type {AnnotationRect} from "../editor/types";
@@ -205,6 +205,7 @@ export function TextParagraphDialog({adapter:baseAdapter,occurrence,canvas,sourc
     }
   };
  const canvasPreview=useParagraphCanvasPreview(canvas,preview,canPreview,working||dragging||pickerOpen,makePreview);
+ const shortcuts=useParagraphCommitShortcuts();
  const rasterReady=canvasPreview.ready(paragraphRasterWidth(pageWidth,canvas?.zoom??100));
   const apply=()=>{
     const value=candidate.current;if(!value || pending.current || dragging || choosing || !canPreview || !rasterReady)return;
@@ -250,7 +251,7 @@ export function TextParagraphDialog({adapter:baseAdapter,occurrence,canvas,sourc
             <button className="button" disabled={dragging||working} onClick={beginAdjustment}>Adjust selection</button>
           </div>
           <label>Paragraph text<textarea ref={textInput} rows={6} disabled={dragging} value={text} maxLength={4096}
-            onCompositionStart={()=>setComposing(true)} onCompositionEnd={()=>setComposing(false)}
+            onKeyDown={shortcuts.onKeyDown} onCompositionStart={()=>setComposing(true)} onCompositionEnd={()=>setComposing(false)}
             onChange={event=>{revise();setText(event.target.value);}}/></label>
           <div className="existing-text-font-choice">
             <div><span>Replacement font</span><strong>{font?.name??"Original PDF font"}</strong></div>
@@ -297,7 +298,12 @@ export function TextParagraphDialog({adapter:baseAdapter,occurrence,canvas,sourc
         onBoundsChange={selection&&!choosing&&dimensionsValid&&!working?bounds=>{if(bounds.x===area.x&&bounds.y===area.y)return;invalidate();setLeft(String(bounds.x));setTop(String(bounds.y));}:undefined}
         onDraggingChange={setDragging}/>}
     </div>
-    <footer className="dialog-actions">{canvas&&!choosing&&<label><input type="checkbox" checked={canvasPreview.automatic} onChange={event=>canvasPreview.setAutomatic(event.target.checked)}/>Preview as you edit</label>}<button className="button" onClick={cancel}>Cancel</button><button className="button" disabled={!canPreview || working || dragging} onClick={()=>void makePreview(true)}>Preview paragraph</button><button className="button primary" disabled={!canPreview || choosing || !preview || working || dragging || !rasterReady} onClick={apply}>Apply paragraph</button></footer>
+    <footer className="dialog-actions">
+      {canvas&&!choosing&&<label><input type="checkbox" checked={canvasPreview.automatic} onChange={event=>canvasPreview.setAutomatic(event.target.checked)}/>Preview as you edit</label>}
+      <button className="button" onClick={cancel}>Cancel</button>
+      <button ref={shortcuts.previewButton} aria-keyshortcuts="Control+Enter" title="Ctrl+Enter in paragraph text" className="button" disabled={!canPreview || working || dragging} onClick={()=>void makePreview(true)}>Preview paragraph</button>
+      <button ref={shortcuts.applyButton} aria-keyshortcuts="Control+Shift+Enter" title="Ctrl+Shift+Enter in paragraph text" className="button primary" disabled={!canPreview || choosing || !preview || working || dragging || !rasterReady} onClick={apply}>Apply paragraph</button>
+    </footer>
   </>;
   if(canvas)return <ParagraphWorkspace canvas={canvas} adapter={adapter} sourceId={sourceId} pageIndex={pageIndex} pageWidth={pageWidth} pageHeight={pageHeight} overlays={overlays} candidate={preview} comparison={canvasPreview.comparison} onComparisonChange={canvasPreview.setComparison} onReady={canvasPreview.onReady} runs={runs} selected={selected} bounds={selection&&!choosing?(dimensionsValid?area:selection.bounds):undefined} choosing={choosing} loading={loading} enabled={!loading&&!working&&(choosing||canCheckDraft)} dragging={dragging} picker={pickerView} onToggle={toggle} onChange={bounds=>{invalidate();setLeft(String(bounds.x));setTop(String(bounds.y));setWidth(String(bounds.width));setHeight(String(bounds.height));canvasPreview.queue();}} onGestureActive={setDragging} onCancelAdjustment={adjusting&&selection?cancelAdjustment:undefined}>{content}</ParagraphWorkspace>;
   return <><Modal active={!pickerOpen} title="Edit paragraph" className="existing-text-dialog paragraph-dialog" onClose={cancel} onEscape={adjusting&&selection?cancelAdjustment:cancel}>{content}</Modal>{pickerView}</>;
