@@ -1170,6 +1170,36 @@ fn ligature_paragraph_mixed_occurrences_never_borrow_a_ligatures_width() {
 }
 
 #[test]
+fn paragraph_font_refusal_counts_unmeasured_ligature_text_and_hard_breaks() {
+    use folio_engine::{StyledParagraphLayoutRequest, StyledParagraphRun, StyledParagraphStyleChange};
+    let e=engine();let temp=tempfile::tempdir().unwrap();let input=temp.path().join("mixed-font-refusal.pdf");
+    fixture(&input,"ffi",false,false);
+    let mut pdf=Document::load(&input).unwrap();let page=*pdf.get_pages().values().next().unwrap();
+    let mut content=Content::decode(&pdf.get_page_content_with_limit(page,16*1024*1024).unwrap()).unwrap();
+    let index=content.operations.iter().position(|op|op.operator=="Tj").unwrap()+1;
+    content.operations.splice(index..index,[
+        Operation::new("Tf",vec![Object::Name(b"F2".to_vec()),24.into()]),
+        Operation::new("Tj",vec![Object::string_literal(" tail")]),
+    ]);
+    let contents=pdf.add_object(Stream::new(dictionary!{},content.encode().unwrap()));
+    pdf.get_dictionary_mut(page).unwrap().set("Contents",contents);pdf.save(&input).unwrap();
+    let source=e.open_document(&input).unwrap();let selected=e.inspect_styled_paragraph(&source.id,0,&[0,1]).unwrap();
+    assert_eq!(selected.text,"Office tail");assert_eq!(selected.styles.len(),2);
+    let font=e.fonts().register(include_bytes!("../../tests/fixtures/shaped-text/DejaVuSans.ttf").to_vec()).unwrap();
+    let run=|text:&str,style_id|StyledParagraphRun{text:text.into(),style_id};
+    let mut bounds=selected.bounds;bounds.width=220.;bounds.height=85.;
+    let request=StyledParagraphLayoutRequest {
+        baseline_anchor:None,object_indices:selected.object_indices,expected_text:selected.text,
+        runs:vec![run("Office\n",0),run("🙂 Ω",2),run(" Ω",1)],
+        style_changes:vec![StyledParagraphStyleChange{style_id:2,source_style_id:1,font_size:None,color:None,font_id:Some(font.id)}],
+        bounds,alignment:folio_engine::ParagraphAlignment::Left,line_spacing:1.2,
+    };
+    let error=e.preview_styled_paragraph(&source.id,0,&request).unwrap_err().to_string();
+    assert!(error.ends_with("(Paragraph character 12, U+03A9.)"),"{error}");
+    e.close_document(&source.id).unwrap();
+}
+
+#[test]
 fn ligature_paragraph_formatting_keeps_later_scalar_words_and_exact_source_rgb() {
     let e=engine();let temp=tempfile::tempdir().unwrap();
     for precise in [false,true] {

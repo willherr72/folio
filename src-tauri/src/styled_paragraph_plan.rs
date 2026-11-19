@@ -210,14 +210,31 @@ impl WorkerRuntime {
 /// Shared measurement for fresh layout and independent memory replay. The probe
 /// document contains one isolated verified resource sample per page, in ID order.
 pub(super) fn measure(document:&PdfDocument<'_>,runs:&[StyledParagraphRun],styles:&[ResolvedStyle])->EngineResult<Vec<StyleMetrics>> {
+    measure_scalar_styles(document,runs,styles,|_|true)
+}
 
+pub(super) fn measure_scalar_styles(
+    document:&PdfDocument<'_>,runs:&[StyledParagraphRun],styles:&[ResolvedStyle],measure_style:impl Fn(usize)->bool,
+)->EngineResult<Vec<StyleMetrics>> {
+        let mut characters=vec![Vec::new();styles.len()];
+        let mut position=0;
+        for run in runs {
+            let group=characters.get_mut(run.style_id).ok_or_else(||invalid("Unknown paragraph style."))?;
+            let measure=measure_style(run.style_id);
+            for ch in run.text.chars(){
+                position+=1;
+                // Separators and exact source glyphs still occupy positions in
+                // the draft even when the scalar probe does not measure them.
+                if measure&&ch!='\n'{group.push((position,ch));}
+            }
+        }
         let mut metrics=Vec::new();
-        for (style_id,style) in styles.iter().enumerate(){
+        for (style_id,(style,characters)) in styles.iter().zip(characters).enumerate(){
             let size=style.size;
             if let Some(asset)=&style.substitute {
                 let face=asset.face()?;let scale=size/face.units_per_em() as f32;
                 let mut glyphs=HashMap::new();
-                for ch in runs.iter().filter(|r|r.style_id==style_id).flat_map(|r|r.text.chars()).filter(|c|*c!='\n') {
+                for &(_,ch) in &characters {
                     if glyphs.contains_key(&ch){continue;}
                     if !embedded_font::unshaped(&format!("a{ch}")){return Err(invalid("This paragraph supports bounded unshaped text only."));}
                     let glyph=asset.glyph_id(ch)?;let bbox=face.glyph_bounding_box(ttf_parser::GlyphId(glyph));
@@ -242,7 +259,7 @@ pub(super) fn measure(document:&PdfDocument<'_>,runs:&[StyledParagraphRun],style
                 // CFF programs still need the ordinary native ink measurement.
                 if let Some(face)=ttf_parser::Face::parse(&bytes,0).ok().filter(|face|face.tables().glyf.is_some() && face.tables().hmtx.is_some() && face.tables().cff.is_none()) {
                 let scale=size/face.units_per_em() as f32;let proof=run.proof.as_ref().unwrap();let mut glyphs=HashMap::new();
-                for ch in runs.iter().filter(|r|r.style_id==style_id).flat_map(|r|r.text.chars()).filter(|c|*c!='\n'){
+                for &(_,ch) in &characters {
                     if glyphs.contains_key(&ch){continue;}let glyph=proof.glyph(ch).ok_or_else(||invalid("Missing saved paragraph glyph."))?;
                     let ink=if ch==' ' {[0.;4]}else{face.glyph_bounding_box(ttf_parser::GlyphId(glyph)).map_or([0.;4],|b|[b.x_min as f32*scale,b.y_min as f32*scale,b.x_max as f32*scale,b.y_max as f32*scale])};
                     glyphs.insert(ch,GlyphMetric{advance:style.advance(ch)?,ink});
@@ -253,12 +270,15 @@ pub(super) fn measure(document:&PdfDocument<'_>,runs:&[StyledParagraphRun],style
             let ascent=font.ascent(PdfPoints::new(size))?.value;
             let descent=-font.descent(PdfPoints::new(size))?.value;
             let mut glyphs=HashMap::new();
-            for ch in runs.iter().filter(|r|r.style_id==style_id).flat_map(|r|r.text.chars()).filter(|c|*c!='\n'){
+            for (position,ch) in characters {
                 if glyphs.contains_key(&ch){continue;}
                 let value=ch.to_string();
                 // Prove that the writer can encode this exact glyph using
                 // the bound source font; display metadata is not sufficient.
-                positioned_text::encoded(run,&value)?;
+                positioned_text::encoded(run,&value).map_err(|error|match error {
+                    EngineError::InvalidRequest(reason)=>invalid(&format!("{reason} (Paragraph character {position}, U+{:04X}.)",ch as u32)),
+                    other=>other,
+                })?;
                 let width=advance(run,&value)?*size;
                 let probe=PdfPageTextObject::new(document,&value,token,PdfPoints::new(size))?;
                 let rect=probe.bounds()?;

@@ -105,6 +105,8 @@ it.each([
  ["The standard font cannot encode this character. Choose an explicit substitute font for U+03A9.","Ω",true],
  ["The embedded font has no verified glyph for U+03A9 (Ω). Choose an explicit substitute font to use this character.","Ω",true],
  ["The standard font cannot encode this character. Choose an explicit substitute font for U+03A9.","Ω Ω",false],
+ ["The standard font cannot encode this character. Choose an explicit substitute font for U+03A9. (Paragraph character 8, U+03A9.)","Ω",false],
+ ["The standard font cannot encode this character. Choose an explicit substitute font for U+03A9. (Paragraph character 0, U+03A9.)","Ω",false],
 ])("uses the rejected character only when the draft identifies a unique match (%s)",async (message,replacement,unique)=>{
  const h=setup({previewStyledParagraph:vi.fn().mockRejectedValueOnce(new Error(message)).mockResolvedValue(candidate)});
  await ready();select(6,7);type(replacement);click("Preview paragraph");await screen.findByRole("alert");
@@ -120,6 +122,19 @@ it.each([
  expect(request.runs.filter(run=>run.styleId===style.styleId)).toEqual([{styleId:style.styleId,text:"Ω"}]);
 });
 function type(text:string){act(()=>screen.getByRole("textbox",{name:"Paragraph text"}).dispatchEvent(new InputEvent("beforeinput",{bubbles:true,cancelable:true,inputType:"insertText",data:text})));}
+
+it("selects the reported copy of a repeated character after a supplementary scalar",async()=>{
+ const refusal="The standard font character is outside the supported Latin repertoire. (Paragraph character 11, U+03A9.)";
+ const nativePreview=vi.fn().mockRejectedValueOnce(new Error(refusal)).mockResolvedValue(candidate);
+ setup({previewStyledParagraph:nativePreview});await ready();select(7);type("🙂Ω Ω");
+ click("Preview paragraph");await screen.findByRole("alert");
+ click("Select unsupported character");click("Choose substitute font…");expect(screen.getByTestId("font-sample")).toHaveTextContent(/^Ω$/u);
+ click("Choose symbol font");await waitFor(()=>expect(screen.getByRole("button",{name:"Apply paragraph"})).toBeEnabled());
+ const request=nativePreview.mock.lastCall![2];
+ const style=request.styleChanges.find((change:{fontId?:string})=>change.fontId===symbolFont.id);
+ expect(request.runs.at(-1)).toEqual({text:"Ω",styleId:style.styleId});
+ expect(request.runs.at(-2).text).toBe("two🙂Ω ");
+});
 
 it("fits the complete current draft as one undoable area change and requires a new preview",async()=>{
  const fitted={...selection.bounds,width:240,height:80};const h=setup({fitStyledParagraph:vi.fn().mockResolvedValue(fitted)});await ready();select(4,7);type("longer");fireEvent.change(screen.getByRole("spinbutton",{name:"Font size (pt)"}),{target:{value:"16"}});fireEvent.click(screen.getByRole("checkbox",{name:"Automatically fit edited text"}));await preview();click("Fit area to text");

@@ -97,6 +97,39 @@ fn winansi_font_refusal_reports_the_rejected_character() {
 }
 
 #[test]
+fn styled_paragraph_font_refusal_locates_each_unresolved_copy() {
+    use folio_engine::{ParagraphAlignment, StyledParagraphLayoutRequest, StyledParagraphRun, StyledParagraphStyleChange};
+    let e=engine();let temp=tempfile::tempdir().unwrap();let input=temp.path().join("repeated.pdf");
+    fixture(&input,"WinAnsiEncoding");
+    let font_path=PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../tests/fixtures/corpus/fonts/DejaVuSerif.ttf");
+    let font=e.fonts().register(fs::read(font_path).unwrap()).unwrap();
+    let source=e.open_document(&input).unwrap();
+    let selected=e.inspect_styled_paragraph(&source.id,0,&[0]).unwrap();
+    let mut bounds=selected.bounds;bounds.width=240.;bounds.height=55.;
+    let run=|text:&str,style_id|StyledParagraphRun{text:text.into(),style_id};
+    let mut request=StyledParagraphLayoutRequest{baseline_anchor:None,object_indices:vec![0],expected_text:selected.text,
+        runs:vec![run("Ω",1),run(" x Ω Ω",0)],style_changes:vec![StyledParagraphStyleChange{
+            style_id:1,source_style_id:0,font_id:Some(font.id),font_size:None,color:None,
+        }],bounds,alignment:ParagraphAlignment::Left,line_spacing:1.2};
+    for expected in [5,7] {
+        let error=e.preview_styled_paragraph(&source.id,0,&request).unwrap_err().to_string();
+        assert!(error.contains("substitute font for U+03A9")&&error.ends_with(&format!("(Paragraph character {expected}, U+03A9.)")),"{error}");
+        if expected==5 { request.runs=vec![run("Ω",1),run(" x ",0),run("Ω",1),run(" Ω",0)]; }
+    }
+    request.runs=vec![run("Ω",1),run(" x ",0),run("Ω",1),run(" ",0),run("Ω",1)];
+    let edited=e.preview_styled_paragraph(&source.id,0,&request).unwrap();
+    e.close_document(&edited.id).unwrap();e.close_document(&source.id).unwrap();
+
+    fixture(&input,"MacRomanEncoding");
+    let source=e.open_document(&input).unwrap();
+    request.expected_text=e.inspect_styled_paragraph(&source.id,0,&[0]).unwrap().text;
+    request.runs=vec![run("x ∫ ∫",0)];request.style_changes.clear();
+    let error=e.preview_styled_paragraph(&source.id,0,&request).unwrap_err().to_string();
+    assert!(error.contains("outside the supported Latin repertoire")&&error.ends_with("(Paragraph character 3, U+222B.)"),"{error}");
+    e.close_document(&source.id).unwrap();
+}
+
+#[test]
 fn every_standard_latin_face_preserves_accented_source_font_reediting() {
     for face in ["Helvetica-Bold","Helvetica-Oblique","Helvetica-BoldOblique",
         "Times-Roman","Times-Bold","Times-Italic","Times-BoldItalic",

@@ -205,12 +205,7 @@ pub(super) fn measure(
     }
     let runs = canonical_runs(p, runs, styles)?;
     let bindings = sources(p, styles)?;
-    let scalar_runs = runs
-        .iter()
-        .filter(|r| bindings[r.style_id].is_none())
-        .cloned()
-        .collect::<Vec<_>>();
-    let metrics = styled_paragraph_plan::measure(probes, &scalar_runs, styles)?;
+    let metrics = styled_paragraph_plan::measure_scalar_styles(probes, &runs, styles, |id| bindings[id].is_none())?;
     let request = runs
         .iter()
         .map(|r| paragraph_occurrences::Run {

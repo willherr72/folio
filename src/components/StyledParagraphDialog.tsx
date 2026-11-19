@@ -172,11 +172,21 @@ export function StyledParagraphDialog({adapter:baseAdapter,occurrence,canvas,sou
  // A retained draft is hidden during selection adjustment. Report failures of
  // the active operation there; restore draft validation when editing resumes.
  const feedbackError=error||(!choosing?fontError:null)||fieldError;
- const fontRefusal=!choosing&&(isTextEditFontRefusal(error)||(!error&&!!fontError));
+ const position=/ \(Paragraph character ([0-9]{1,4}), U\+([0-9A-F]{4,6})\.\)$/.exec(error??"");
+ const fontRefusal=!choosing&&(!!position||isTextEditFontRefusal(error)||(!error&&!!fontError));
  const refusedCharacter=fontRefusal?textEditRefusedCharacter(error):null;
- if(!unsupportedCharacter&&refusedCharacter){
-  const start=text.indexOf(refusedCharacter);
-  if(start>=0&&start===text.lastIndexOf(refusedCharacter))unsupportedCharacter={start,end:start+refusedCharacter.length};
+ if(!unsupportedCharacter&&fontRefusal){
+  if(position){
+   const index=Number(position[1])-1,characters=Array.from(text);
+   const character=characters[index];
+   if(character?.codePointAt(0)===Number.parseInt(position[2],16)){
+    const start=characters.slice(0,index).join("").length;
+    unsupportedCharacter={start,end:start+character.length};
+   }
+  }else if(refusedCharacter){
+   const start=text.indexOf(refusedCharacter);
+   if(start>=0&&start===text.lastIndexOf(refusedCharacter))unsupportedCharacter={start,end:start+refusedCharacter.length};
+  }
  }
  const selectUnsupportedCharacter=()=>{
   if(!snapshot||!unsupportedCharacter)return;
