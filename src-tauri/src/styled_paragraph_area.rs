@@ -95,6 +95,20 @@ fn narrow_before_obstacles(
         .then(|| aligned_bounds([left, bottom, left + width, top], original, alignment))
 }
 
+fn intermediate_obstacle_tops(
+    obstacles: &[[f32; 4]], lower: f32, upper: f32,
+) -> impl Iterator<Item = f32> {
+    let mut tops: Vec<_> = obstacles.iter().map(|region| region[3])
+        .filter(|&top| top > lower && top < upper)
+        .collect();
+    tops.sort_unstable_by(f32::total_cmp);
+    tops.dedup();
+    // Each cut can require layout. Bound attempts on dense pages.
+    const MAX_ATTEMPTS: usize = 12;
+    let stride = tops.len().div_ceil(MAX_ATTEMPTS).max(1);
+    tops.into_iter().step_by(stride)
+}
+
 fn fit_around_obstacles(
     original: [f32; 4],
     page: [f32; 4],
@@ -151,17 +165,7 @@ fn fit_around_obstacles(
 
     // Clearing a lower side obstacle can free enough width without giving up
     // the height below a higher one. Search distinct cuts between the endpoints.
-    let mut bottoms: Vec<_> = intersecting.iter().map(|region| region[3])
-        .filter(|&top| top > above_anchor && top < above_all)
-        .collect();
-    bottoms.sort_unstable_by(f32::total_cmp);
-    bottoms.dedup();
-
-    // Each cut runs a measured fit search. Bound that work on dense pages and
-    // sample across the full range of cuts when there are too many to try.
-    const MAX_INTERMEDIATE_ATTEMPTS: usize = 12;
-    let stride = bottoms.len().div_ceil(MAX_INTERMEDIATE_ATTEMPTS).max(1);
-    bottoms.into_iter().step_by(stride).find_map(fit_above)
+    intermediate_obstacle_tops(&intersecting, above_anchor, above_all).find_map(fit_above)
 }
 #[cfg(test)]
 fn fit_area(original:[f32;4],page:[f32;4],obstacles:&[[f32;4]],alignment:ParagraphAlignment,fits:impl Fn([f32;4])->bool)->Option<[f32;4]>{
@@ -218,6 +222,12 @@ fn fit_anchored_area(original:[f32;4],page:[f32;4],obstacles:&[[f32;4]],anchor:i
  };
  combine(wider,[wider[0],min_bottom],1)
   .or_else(||combine(taller,[max_width,taller[1]],0))
+  .or_else(|| {
+   // The widest and tallest frames can both miss a usable step in the
+   // available space. Try widening from the top edge of each intervening obstacle.
+   intermediate_obstacle_tops(obstacles,taller[1],initial[1])
+    .find_map(|bottom|combine([initial[0],bottom],[max_width,bottom],0))
+  })
 }
 
 impl WorkerRuntime {

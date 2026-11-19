@@ -252,6 +252,61 @@ fn fit_uses_the_clearance_between_staggered_obstacles() {
 }
 
 #[test]
+fn fit_finds_an_intermediate_width_and_height_from_a_clear_initial_area() {
+    let engine = engine();
+    let temp = tempfile::tempdir().unwrap();
+    let path = temp.path().join("stepped-margin.pdf");
+    let (mut pdf, _) = paragraph_next_to_link(&path);
+    let content = pdf.add_object(Stream::new(
+        dictionary! {},
+        b"BT /F1 12 Tf 60 500 Td (Old) Tj ET \
+          q 0 .5 .5 rg 85 412 110 18 re f 116 462 79 28 re f Q".to_vec(),
+    ));
+    let page = pdf.get_pages()[&1];
+    let page = pdf.get_dictionary_mut(page).unwrap();
+    page.set("Contents", content);
+    page.set("CropBox", vec![10.into(), 405.into(), 210.into(), 580.into()]);
+    page.remove(b"Annots");
+    pdf.save(&path).unwrap();
+    let original = std::fs::read(&path).unwrap();
+    let source = engine.open_document(&path).unwrap();
+    let selection = engine.inspect_occurrence_styled_paragraph(&source.id, 0, &[0]).unwrap();
+    let replacement = "Old Old Old Old Old Old Old Old Old Old";
+    let mut draft = StyledParagraphLayoutRequest {
+        object_indices: selection.object_indices,
+        expected_text: selection.text,
+        runs: vec![run(replacement, 0)],
+        style_changes: vec![],
+        bounds: selection.bounds.clone(),
+        alignment: ParagraphAlignment::Left,
+        line_spacing: 1.2,
+        baseline_anchor: selection.baseline_anchor,
+    };
+    let mut manual = draft.clone();
+    manual.bounds.width = 54.;
+    manual.bounds.height = 70.;
+    let known_fit = engine.preview_styled_paragraph_occurrence(&source.id, &[0], 0, &manual).unwrap();
+    engine.close_document(&known_fit.document.id).unwrap();
+
+    draft.bounds = engine.fit_occurrence_styled_paragraph(&source.id, 0, &draft).unwrap();
+    assert_eq!(draft.bounds.x, selection.bounds.x);
+    assert!(draft.bounds.width > 50. && draft.bounds.width <= 56.);
+    assert!(draft.bounds.height > 50. && draft.bounds.height <= 78.);
+    let layout = engine.layout_occurrence_styled_paragraph(&source.id, 0, &draft).unwrap();
+    assert_eq!(layout.lines[0].baseline, 500.);
+    let preview = engine.preview_styled_paragraph_occurrence(&source.id, &[0], 0, &draft).unwrap();
+    let saved = temp.path().join("saved.pdf");
+    export(&engine, &preview.document, &saved);
+    let reopened = engine.open_document(&saved).unwrap();
+    let text = engine.extract_text(&reopened.id, 0).unwrap();
+    assert_eq!(text.split_whitespace().collect::<Vec<_>>().join(" "), replacement);
+    assert_eq!(std::fs::read(&path).unwrap(), original);
+    for id in [&reopened.id, &preview.document.id, &source.id] {
+        engine.close_document(id).unwrap();
+    }
+}
+
+#[test]
 fn combined_fit_can_grow_down_before_widening() {
     let engine = engine();
     let temp = tempfile::tempdir().unwrap();
