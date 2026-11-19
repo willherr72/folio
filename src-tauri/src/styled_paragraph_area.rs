@@ -51,6 +51,10 @@ impl<'a> AnnotationClearance<'a> {
         Self { annotations, original_ink, padding }
     }
 
+    fn overlaps_original(&self, rect: &[f32; 4]) -> bool {
+        self.original_ink.iter().any(|source| adds_overlap(&[0.; 4], source, rect))
+    }
+
     pub(super) fn check_glyph(&self, bounds: [f32; 4]) -> EngineResult<()> {
         let painted = pad_annotation_region(bounds, self.padding);
         if self.annotations.iter().any(|rect| {
@@ -181,10 +185,24 @@ impl WorkerRuntime {
   let anchor=|trial|measured.anchored_fit_bounds(request,aligned_bounds(trial,original,request.alignment)).ok()
    .filter(|bounds|prepared.check_context_area(*bounds).is_ok());
   let fitted = fit_anchored_area(original,page,&obstacles,anchor,fits).or_else(|| {
-      let overlapping = intersecting.iter().map(|region| pad_annotation_region(*region, padding)).collect::<Vec<_>>();
-      let narrower = narrow_before_annotations(original, &overlapping, request.alignment)?;
-      obstacles.extend(overlapping);
-      fit_anchored_area(narrower, page, &obstacles, anchor, fits)
+      let clearance = clearance.as_ref()?;
+      let fit_narrower = |regions: &[[f32; 4]]| {
+          let barriers: Vec<_> = regions.iter().map(|region| pad_annotation_region(*region, padding)).collect();
+          let narrower = narrow_before_annotations(original, &barriers, request.alignment)?;
+          let mut strict = obstacles.clone();
+          strict.extend(barriers);
+          fit_anchored_area(narrower, page, &strict, anchor, fits)
+      };
+      // A link covering the original label can span the fixed anchor. Leave
+      // those rectangles to the glyph check while trying to wrap beside
+      // annotations that were clear of the original text.
+      let neighboring: Vec<_> = intersecting.iter().copied()
+          .filter(|region| !clearance.overlaps_original(region))
+          .collect();
+      fit_narrower(&neighboring).or_else(|| {
+          if neighboring.len() == intersecting.len() { return None; }
+          fit_narrower(&intersecting)
+      })
   });
   fitted.filter(|bounds|*bounds!=original).map(|bounds|displayed_bounds(geometry,bounds))
    .ok_or_else(||invalid(if crop.is_some(){"No clear area inside the visible crop can fit the paragraph at its current font sizes."}

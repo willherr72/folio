@@ -126,6 +126,69 @@ fn styled_paragraph_fits_around_a_saved_link_and_refuses_overlapping_ink() {
 }
 
 #[test]
+fn styled_fit_preserves_a_link_on_the_original_label_while_avoiding_the_next_link() {
+    let engine = engine();
+    let temp = tempfile::tempdir().unwrap();
+    let path = temp.path().join("linked-label-next-to-link.pdf");
+    let (mut pdf, neighbor) = paragraph_next_to_link(&path);
+    let page = pdf.get_pages()[&1];
+    let label = pdf.add_object(dictionary! {
+        "Type" => "Annot", "Subtype" => "Link",
+        "Rect" => vec![58.into(), 499.into(), 85.into(), 510.into()],
+        "Border" => vec![0.into(), 0.into(), 0.into()],
+        "Dest" => vec![Object::Reference(page), Object::Name(b"FitH".to_vec()), 480.into()],
+    });
+    pdf.get_dictionary_mut(page).unwrap().set("Annots", vec![Object::Reference(neighbor), Object::Reference(label)]);
+    pdf.save(&path).unwrap();
+    let original = std::fs::read(&path).unwrap();
+    let source = engine.open_document(&path).unwrap();
+    let selection = engine.suggest_occurrence_styled_paragraph(&source.id, 0, 0, "Old").unwrap();
+    let mut draft = StyledParagraphLayoutRequest {
+        object_indices: selection.object_indices,
+        expected_text: selection.text,
+        runs: vec![run("Old Old Old", 0)],
+        style_changes: vec![],
+        bounds: AnnotationRect { width: 150., height: 50., ..selection.bounds },
+        alignment: ParagraphAlignment::Left,
+        line_spacing: 1.2,
+        baseline_anchor: selection.baseline_anchor,
+    };
+    let error = engine.preview_styled_paragraph_occurrence(&source.id, &[0], 0, &draft).unwrap_err();
+    assert!(error.to_string().contains("neighboring annotation or form field"), "{error}");
+    let manual = StyledParagraphLayoutRequest {
+        bounds: AnnotationRect { width: 36., ..draft.bounds.clone() },
+        ..draft.clone()
+    };
+    let manually_wrapped = engine.preview_styled_paragraph_occurrence(&source.id, &[0], 0, &manual).unwrap();
+    engine.close_document(&manually_wrapped.document.id).unwrap();
+
+    draft.bounds = engine.fit_occurrence_styled_paragraph(&source.id, 0, &draft).unwrap();
+    assert_eq!(draft.bounds.x, manual.bounds.x);
+    assert!(draft.bounds.x + draft.bounds.width < 90., "{:?}", draft.bounds);
+    let fitted = engine.preview_styled_paragraph_occurrence(&source.id, &[0], 0, &draft).unwrap();
+    let saved = temp.path().join("fitted-with-both-links.pdf");
+    export(&engine, &fitted.document, &saved);
+    let reopened = engine.open_document(&saved).unwrap();
+    let text = engine.extract_text(&reopened.id, 0).unwrap();
+    assert_eq!(text.lines().map(str::trim).collect::<Vec<_>>(), ["Old", "Old", "Old"]);
+
+    let saved = Document::load(&saved).unwrap();
+    let output_page = saved.get_pages()[&1];
+    let annots = saved.dereference(saved.get_dictionary(output_page).unwrap().get(b"Annots").unwrap()).unwrap().1.as_array().unwrap();
+    assert_eq!(annots.len(), 2);
+    for (annot, input) in annots.iter().zip([neighbor, label]) {
+        let actual = saved.dereference(annot).unwrap().1.as_dict().unwrap();
+        let expected = pdf.get_dictionary(input).unwrap();
+        assert_eq!(actual.get(b"Rect").unwrap(), expected.get(b"Rect").unwrap());
+        let dest = actual.get(b"Dest").unwrap().as_array().unwrap();
+        assert_eq!(dest[0].as_reference().unwrap(), output_page);
+        assert_eq!(dest[1..], expected.get(b"Dest").unwrap().as_array().unwrap()[1..]);
+    }
+    assert_eq!(std::fs::read(&path).unwrap(), original);
+    for id in [&reopened.id, &fitted.document.id, &source.id] { engine.close_document(id).unwrap(); }
+}
+
+#[test]
 fn direct_standard_fonts_survive_styled_and_uniform_paragraph_edits() {
     let engine = engine();
     let temp = tempfile::tempdir().unwrap();
