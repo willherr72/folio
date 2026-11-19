@@ -12,6 +12,8 @@ For replacement:
 2. Enter Find text and Replace with, choose matching options and **Check matches**.
 3. Review the results and choose which matches to change. Use **Match page** to
    narrow the list to a page. A blocked checked match prevents the batch.
+   **Preview unblocked matches** unchecks the blocked matches and rechecks
+   the remaining checked matches before preparing their preview.
 4. Choose **Preview replacements** to check the selected changes and compare
    the results. Use **Next checked match** to review each change, or choose
    **Before** or **After** in **Comparison view** for a full-width view.

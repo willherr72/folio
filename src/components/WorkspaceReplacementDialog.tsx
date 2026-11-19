@@ -110,7 +110,7 @@ export function WorkspaceReplacementDialog(props:Props){
  const canPreview=needsRecheck?(plan?.selectedCount??0)>0:!recheckReason&&!!plan?.canApply;
  async function prepare(wantPreview=false,revised?:RevisedSelection){
   const value=flow.current;
-  if(!value||range.error||(wantPreview&&!canPreview))return;
+  if(!value||range.error||(wantPreview&&!(revised?revised.selected.length>0:canPreview)))return;
   const current=++version.current;
   const isCurrent=()=>flow.current===value&&version.current===current;
   const report=(event:WorkspaceReplacementProgress)=>{if(isCurrent())setProgress(event);};
@@ -306,6 +306,10 @@ export function WorkspaceReplacementDialog(props:Props){
   matchResults.current?.focus();
   if(selected.length>0)void prepare(true,{selected,review});
  }
+ function unblockedSelection(){
+  return checked.filter(({match})=>match.blocker===null)
+   .map(({pageId,match})=>({pageId,matchIndex:match.matchIndex}));
+ }
  function skipRefusedPage(){
   setMatchFilter('checked');setMatchPageNumber('');setMatchPage(0);
   previewSelection(remainingAfterRefusal.map(({pageId,match})=>({pageId,matchIndex:match.matchIndex})));
@@ -400,12 +404,13 @@ export function WorkspaceReplacementDialog(props:Props){
      }}/></label>}
     <button disabled={!!busy} onClick={()=>chooseMatches(null)}>Select all matches</button>
     <button disabled={!!busy} onClick={()=>chooseMatches([])}>Clear selection</button>
-    {!recheckReason&&plan.blockedCount>0&&plan.selectedCount>plan.blockedCount&&
+    {!recheckReason&&plan.blockedCount>0&&plan.selectedCount>plan.blockedCount&&<>
      <button disabled={!!busy} onClick={()=>{
-      chooseMatches(checked.filter(({match})=>match.blocker===null)
-       .map(({pageId,match})=>({pageId,matchIndex:match.matchIndex})));
+      chooseMatches(unblockedSelection());
       checkButton.current?.focus();
-     }}>Uncheck blocked matches</button>}
+     }}>Uncheck blocked matches</button>
+     <button type="button" disabled={!!busy} onClick={()=>previewSelection(unblockedSelection())}>Preview unblocked matches</button>
+    </>}
     {smallerBatchSize>0&&<button disabled={!!busy} onClick={()=>{
      chooseMatches(checked.slice(0,smallerBatchSize).map(({pageId,match})=>({pageId,matchIndex:match.matchIndex})));
      checkButton.current?.focus();

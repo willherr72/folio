@@ -111,6 +111,49 @@ it('opens workspace Replace from Find and commits duplicate-aware changes as one
  fireEvent.click(screen.getByRole('button',{name:'Undo'}));expect(currentPages()).toEqual(before);fireEvent.click(screen.getByRole('button',{name:'Redo'}));expect(currentPages()).toEqual(after);
  expect(nativeAdapter.closeDocument).not.toHaveBeenCalledWith('replacement-source');expect(nativeAdapter.closeDocument).not.toHaveBeenCalledWith('replacement-candidate');
 });
+it.each([false,true])('rechecks only checked unblocked matches before previewing (new blocker=%s)',async newBlocker=>{
+ await open();
+ const before=currentPages() as PagePlan[];
+ const dialog=within(await enter());
+ const row={matchIndex:0,overlayId:null,rects:[{x:30,y:40,width:30,height:12}],selected:true,blocker:null};
+ const blocked={...row,blocker:'This match spans separate PDF text objects.'};
+ api.planWorkspaceReplacement.mockImplementation(async (_session:string,intent:WorkspaceReplacementIntent)=>{
+  const revised=intent.selected?.length===1;
+  const selected=(page:number,matchIndex:number)=>intent.selected==null||intent.selected.some(match=>match.pageId===before[page].id&&match.matchIndex===matchIndex);
+  const editable={...row,matchIndex:1,blocker:revised&&newBlocker?'The replacement does not fit.':null};
+  return {planId:revised?'rechecked':'initial',query:intent.query,replacement:intent.replacement,options:intent.options,
+   pages:[{pageId:before[0].id,matches:[{...blocked,selected:selected(0,0)},editable]},
+    {pageId:before[1].id,matches:[{...row,selected:selected(1,0)}]}],
+   selectedCount:intent.selected?.length??3,blockedCount:!revised||newBlocker?1:0,
+   canApply:revised&&!newBlocker,affectedPageIds:revised&&!newBlocker?[before[0].id]:[],batchBlocker:null};
+ });
+ const makePreview=api.previewWorkspaceReplacement.getMockImplementation()!;
+ api.previewWorkspaceReplacement.mockImplementation(async()=>({...await makePreview(),affectedPageIds:[before[0].id]}));
+ fireEvent.change(dialog.getByLabelText('Replace with'),{target:{value:'New'}});
+ fireEvent.click(dialog.getByRole('button',{name:'Check matches'}));
+ fireEvent.click(await dialog.findByRole('checkbox',{name:/Page 2, match 1/}));
+ fireEvent.click(dialog.getByRole('button',{name:'Check matches'}));
+ await dialog.findByText('3 matches · 2 selected · 1 blocked');
+ expect(dialog.getByRole('button',{name:'Preview replacements'})).toBeDisabled();
+ fireEvent.click(dialog.getByRole('button',{name:'Preview unblocked matches'}));
+ await waitFor(()=>expect(api.planWorkspaceReplacement).toHaveBeenCalledTimes(3));
+ expect(api.planWorkspaceReplacement.mock.lastCall?.[1].selected).toEqual([{pageId:before[0].id,matchIndex:1}]);
+ expect(dialog.getByRole('checkbox',{name:/Page 1, match 1/})).not.toBeChecked();
+ const apply=dialog.getByRole('button',{name:'Apply replacements'});
+ expect(apply).toBeDisabled();
+ if(newBlocker){
+  expect(await dialog.findByText('The replacement does not fit.')).toBeVisible();
+  expect(api.previewWorkspaceReplacement).not.toHaveBeenCalled();
+ }else{
+  fireEvent.load(await dialog.findByAltText('Page before replacement'));
+  expect(apply).toBeDisabled();
+  fireEvent.load(await dialog.findByAltText('Page after replacement'));
+  await waitFor(()=>expect(apply).toBeEnabled());
+  expect(api.previewWorkspaceReplacement.mock.lastCall?.[1]).toBe('rechecked');
+ }
+ expect(api.applyWorkspaceReplacement).not.toHaveBeenCalled();
+ expect(currentPages()).toEqual(before);
+});
 it('cancels a displayed preview without dirtying the document and releases native ownership',async()=>{
  await open();const before=currentPages();const dialog=await preview();fireEvent.click(within(dialog).getByRole('button',{name:'Cancel'}));
  await waitFor(()=>expect(screen.queryByRole('dialog',{name:'Replace text'})).not.toBeInTheDocument());expect(currentPages()).toEqual(before);expect(screen.queryByLabelText('Unsaved changes')).not.toBeInTheDocument();
