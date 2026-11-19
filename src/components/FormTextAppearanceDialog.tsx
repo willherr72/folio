@@ -35,7 +35,7 @@ export function FormTextAppearanceDialog({adapter,document,page,field,sourceIds,
  let request:SetFormTextAppearanceRequest|null=null,admission:string|null=null;
  if(style&&draft){try{request=fieldAppearanceRequest(document,page,field,style,draft);if(!adapter.setFormTextAppearance||!adapter.renderPagePlan)admission='Text appearance requires the desktop PDF service.';}catch(e){admission=e instanceof Error?e.message:String(e);}}
  const preview=useComposedPage(adapter,candidate?.page??page,1000,true,true);
- const ready=!!candidate&&!!preview.url&&!preview.loading&&!preview.error&&!busy&&!applied&&!admission&&!!request;
+ const ready=!!candidate&&preview.loaded&&!busy&&!applied&&!admission&&!!request;
  const invalidate=()=>{generation.current++;dispose();setCandidate(null);setError(null);};
  const change=(next:Partial<AppearanceDraft>)=>{invalidate();setDraft(old=>old?{...old,...next}:null);};
  const close=()=>{closed.current=true;invalidate();onCancel();};
@@ -74,7 +74,7 @@ export function FormTextAppearanceDialog({adapter,document,page,field,sourceIds,
     <button className="button" disabled={applied} onClick={()=>{invalidate();setDraft(appearanceDraft(style));}}>Reset appearance</button>
     <p>Check the preview for clipped text. Shared fields keep their values; this field gets the new appearance.</p>
    </>}
-  </div><div className="form-author-preview"><div style={{aspectRatio:`${visible.width}/${visible.height}`,width:`min(100%, calc(var(--form-preview-height) * ${visible.width/visible.height}))`}}>{preview.url&&<img src={preview.url} alt={candidate?'Text appearance preview':'Page preview'}/>}</div>{preview.loading&&<p role="status">Rendering page…</p>}{preview.error&&<p role="alert">{preview.error}</p>}</div></div>
+  </div><div className="form-author-preview"><div style={{aspectRatio:`${visible.width}/${visible.height}`,width:`min(100%, calc(var(--form-preview-height) * ${visible.width/visible.height}))`}}>{preview.url&&<img key={preview.imageId} src={preview.url} onLoad={preview.onImageLoad} onError={preview.onImageError} alt={candidate?'Text appearance preview':'Page preview'}/>}</div>{preview.loading&&<p role="status">Rendering page…</p>}{preview.error&&<><p role="alert">{preview.error}</p><button type="button" className="button" onClick={preview.retry}>Retry field preview</button></>}</div></div>
   {(inspectionError||error||admission)&&<p role="alert" className="error-note">{inspectionError||error||admission}</p>}
   {busy&&<p role="status">Preparing appearance…</p>}
   <div className="dialog-actions"><button className="button" onClick={close}>Cancel</button><button className="button" disabled={busy||applied||!!admission||!request} onClick={()=>void prepare()}>Preview appearance</button><button className="button primary" disabled={!ready} onClick={apply}>Apply appearance</button></div>

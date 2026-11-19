@@ -13,7 +13,7 @@ const result:DocumentInfo={id:'candidate',name:'Updated.pdf',pages:[{width:300,h
 function setup(){return {adapter:{kind:'native',inspectFormChoices:vi.fn().mockResolvedValue(settings),setFormChoices:vi.fn().mockResolvedValue(result),renderPagePlan:vi.fn().mockResolvedValue('data:image/png;base64,AA=='),renderPage:vi.fn().mockResolvedValue('data:image/png;base64,AA=='),closeDocument:vi.fn().mockResolvedValue(undefined)} as unknown as FolioAdapter,document,page,field,isBorrowed:vi.fn((id:string)=>id==='source'),onApply:vi.fn().mockResolvedValue(undefined),onClose:vi.fn()};}
 function deferred<T>(){let resolve!:(value:T)=>void;let reject!:(reason:unknown)=>void;const promise=new Promise<T>((a,b)=>{resolve=a;reject=b;});return {promise,resolve,reject};}
 async function edit(v:ReturnType<typeof render>){const input=await v.findByLabelText('Display label');fireEvent.change(input,{target:{value:'Changed'}});}
-async function preview(v:ReturnType<typeof render>){fireEvent.click(v.getByRole('button',{name:'Preview choices'}));await waitFor(()=>expect(v.getByRole('button',{name:'Apply choices'})).toBeEnabled());}
+async function preview(v:ReturnType<typeof render>){fireEvent.click(v.getByRole('button',{name:'Preview choices'}));fireEvent.load(await v.findByAltText('Original choices preview'));fireEvent.load(await v.findByAltText('Edited choices preview'));await waitFor(()=>expect(v.getByRole('button',{name:'Apply choices'})).toBeEnabled());}
 afterEach(()=>{cleanup();vi.restoreAllMocks();});
 
 it.each(['Current answer','Default answer'])('requires a chosen replacement or explicit Clear after removing the %s row',async title=>{
@@ -50,9 +50,24 @@ it('previews linked pages and applies the exact candidate once',async()=>{
  expect(p.adapter.setFormChoices).toHaveBeenCalledWith('source',expect.objectContaining({expectedKey:'key',pageIndex:0,annotationIndex:2}));
  fireEvent.change(v.getByLabelText('Preview page'),{target:{value:'1'}});
  await waitFor(()=>expect(p.adapter.renderPage).toHaveBeenCalledWith('candidate',1,900));
- await waitFor(()=>expect(v.getByRole('button',{name:'Apply choices'})).toBeEnabled());fireEvent.click(v.getByRole('button',{name:'Apply choices'}));
+ fireEvent.load(await v.findByAltText('Original choices preview'));fireEvent.load(await v.findByAltText('Edited choices preview'));await waitFor(()=>expect(v.getByRole('button',{name:'Apply choices'})).toBeEnabled());fireEvent.click(v.getByRole('button',{name:'Apply choices'}));
  await waitFor(()=>expect(p.onApply).toHaveBeenCalledWith(result));expect(p.adapter.setFormChoices).toHaveBeenCalledTimes(1);
  v.unmount();expect(p.adapter.closeDocument).not.toHaveBeenCalled();
+});
+it('requires both current comparison images and retries either side without rebuilding the choices edit',async()=>{
+ const p=setup(),v=render(<FormChoicesDialog {...p}/>);await edit(v);
+ const apply=v.getByRole('button',{name:'Apply choices'});
+ fireEvent.click(v.getByRole('button',{name:'Preview choices'}));
+ const edited=await v.findByAltText('Edited choices preview');
+ expect(apply).toBeDisabled();
+ fireEvent.error(await v.findByAltText('Original choices preview'));
+ fireEvent.load(edited);expect(apply).toBeDisabled();
+ fireEvent.click(v.getByRole('button',{name:'Retry original preview'}));
+ fireEvent.load(await v.findByAltText('Original choices preview'));expect(apply).toBeEnabled();
+ fireEvent.error(edited);expect(apply).toBeDisabled();
+ fireEvent.click(v.getByRole('button',{name:'Retry edited preview'}));
+ fireEvent.load(await v.findByAltText('Edited choices preview'));expect(apply).toBeEnabled();
+ expect(p.adapter.setFormChoices).toHaveBeenCalledOnce();expect(p.adapter.closeDocument).not.toHaveBeenCalled();
 });
 it('invalidates on draft changes and resets transient state without losing row focus on preview',async()=>{
  const p=setup(),v=render(<FormChoicesDialog {...p}/>);await edit(v);const input=v.getByLabelText('Display label');input.focus();await preview(v);expect(input).toHaveFocus();
@@ -76,7 +91,7 @@ it('closes malformed owned responses without assuming a pages array',async()=>{
 it('ignores out-of-order previews and disposes each superseded source once',async()=>{
  const p=setup(),first=deferred<DocumentInfo>(),second=deferred<DocumentInfo>();vi.mocked(p.adapter.setFormChoices!).mockReturnValueOnce(first.promise).mockReturnValueOnce(second.promise);
  const v=render(<FormChoicesDialog {...p}/>);await edit(v);fireEvent.click(v.getByRole('button',{name:'Preview choices'}));fireEvent.change(v.getByLabelText('Display label'),{target:{value:'Second'}});fireEvent.click(v.getByRole('button',{name:'Preview choices'}));
- await act(async()=>second.resolve({...result,id:'second'}));await waitFor(()=>expect(v.getByRole('button',{name:'Apply choices'})).toBeEnabled());
+ await act(async()=>second.resolve({...result,id:'second'}));fireEvent.load(await v.findByAltText('Original choices preview'));fireEvent.load(await v.findByAltText('Edited choices preview'));await waitFor(()=>expect(v.getByRole('button',{name:'Apply choices'})).toBeEnabled());
  await act(async()=>first.resolve({...result,id:'first'}));await waitFor(()=>expect(p.adapter.closeDocument).toHaveBeenCalledWith('first'));
  fireEvent.click(v.getByRole('button',{name:'Apply choices'}));await waitFor(()=>expect(p.onApply).toHaveBeenCalledWith(expect.objectContaining({id:'second'})));v.unmount();expect(p.adapter.closeDocument).toHaveBeenCalledTimes(1);
 });
@@ -104,5 +119,5 @@ it('edits the last of 2000 options without truncation and keeps its identity and
 it('will not apply an old image while the changed page is still rendering',async()=>{
  const p=setup(),job=deferred<string>();vi.mocked(p.adapter.renderPagePlan!).mockImplementation(plan=>plan.sourceId==='candidate'?job.promise:Promise.resolve('data:image/png;base64,AA'));
  const v=render(<FormChoicesDialog {...p}/>);await edit(v);fireEvent.click(v.getByRole('button',{name:'Preview choices'}));await v.findByText('Rendering edited page…');expect(v.getByRole('button',{name:'Apply choices'})).toBeDisabled();
- await act(async()=>job.resolve('data:image/png;base64,BB'));await waitFor(()=>expect(v.getByRole('button',{name:'Apply choices'})).toBeEnabled());
+ await act(async()=>job.resolve('data:image/png;base64,BB'));fireEvent.load(await v.findByAltText('Original choices preview'));fireEvent.load(await v.findByAltText('Edited choices preview'));await waitFor(()=>expect(v.getByRole('button',{name:'Apply choices'})).toBeEnabled());
 });

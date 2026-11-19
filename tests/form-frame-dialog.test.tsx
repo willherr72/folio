@@ -12,18 +12,31 @@ const result:PageContentReplacement={document:{id:'candidate',name:'Framed',page
 function setup(){return {adapter:{renderPagePlan:vi.fn().mockResolvedValue('data:image/png;base64,AA'),closeDocument:vi.fn().mockResolvedValue(undefined),inspectFormFrame:vi.fn().mockResolvedValue(style),setFormFrame:vi.fn().mockResolvedValue(result),listFormFields:vi.fn().mockResolvedValue([field])} as unknown as FolioAdapter,document,page,field,sourceIds:['source','other-tab'],onApply:vi.fn().mockReturnValue(true),onCancel:vi.fn()};}
 afterEach(()=>{cleanup();vi.restoreAllMocks();});
 async function edit(v:ReturnType<typeof render>){await v.findByLabelText('Border width (pt)');fireEvent.change(v.getByLabelText('Border width (pt)'),{target:{value:'2.25'}});}
-async function prepare(v:ReturnType<typeof render>){await edit(v);fireEvent.click(v.getByRole('button',{name:'Preview appearance'}));await waitFor(()=>expect(v.getByRole('button',{name:'Apply appearance'})).toBeEnabled());}
+async function prepare(v:ReturnType<typeof render>){await edit(v);fireEvent.click(v.getByRole('button',{name:'Preview appearance'}));fireEvent.load(await v.findByAltText('Border and background preview'));await waitFor(()=>expect(v.getByRole('button',{name:'Apply appearance'})).toBeEnabled());}
 it('previews only changed width and transfers the candidate exactly once',async()=>{
  const p=setup(),v=render(<FormFrameDialog {...p}/>);await v.findByLabelText('Border width (pt)');expect(v.getByRole('button',{name:'Preview appearance'})).toBeDisabled();await prepare(v);
  expect(p.adapter.setFormFrame).toHaveBeenCalledWith('source',[0],0,{annotationIndex:2,expectedBounds:field.bounds,expectedValue:field.value,expectedStyleKey:style.styleKey,changes:{width:2.25}});
  fireEvent.click(v.getByRole('button',{name:'Apply appearance'}));fireEvent.click(v.getByRole('button',{name:'Apply appearance'}));v.unmount();expect(p.onApply).toHaveBeenCalledOnce();expect(p.adapter.closeDocument).not.toHaveBeenCalled();
+});
+it('waits for the border preview to load and retries its raster without rebuilding the field edit',async()=>{
+ const p=setup(),v=render(<FormFrameDialog {...p}/>);await edit(v);
+ const apply=v.getByRole('button',{name:'Apply appearance'});
+ fireEvent.click(v.getByRole('button',{name:'Preview appearance'}));
+ const first=await v.findByAltText('Border and background preview');
+ expect(apply).toBeDisabled();fireEvent.error(first);
+ expect(v.getByRole('alert')).toHaveTextContent('The preview image could not be displayed.');
+ fireEvent.click(v.getByRole('button',{name:'Retry field preview'}));
+ expect(apply).toBeDisabled();const retry=await v.findByAltText('Border and background preview');
+ expect(retry).not.toBe(first);fireEvent.load(retry);expect(apply).toBeEnabled();
+ expect(p.adapter.setFormFrame).toHaveBeenCalledOnce();expect(p.adapter.closeDocument).not.toHaveBeenCalled();
+ fireEvent.click(apply);expect(p.onApply).toHaveBeenCalledWith(result);
 });
 it('resets invalid width strings and supports separate transparent and RGB colors',async()=>{
  const p=setup(),v=render(<FormFrameDialog {...p}/>);await edit(v);
  fireEvent.change(v.getByLabelText('Border width (pt)'),{target:{value:''}});expect(v.getByRole('button',{name:'Preview appearance'})).toBeDisabled();
  fireEvent.click(v.getByRole('button',{name:'Reset appearance'}));expect(v.getByLabelText('Border width (pt)')).toHaveValue(0.5);
  fireEvent.change(v.getByLabelText('Border color'),{target:{value:'transparent'}});fireEvent.change(v.getByLabelText('Background'),{target:{value:'rgb'}});
- fireEvent.change(v.getByLabelText('Background RGB color'),{target:{value:'#123456'}});fireEvent.click(v.getByRole('button',{name:'Preview appearance'}));await waitFor(()=>expect(v.getByRole('button',{name:'Apply appearance'})).toBeEnabled());
+ fireEvent.change(v.getByLabelText('Background RGB color'),{target:{value:'#123456'}});fireEvent.click(v.getByRole('button',{name:'Preview appearance'}));fireEvent.load(await v.findByAltText('Border and background preview'));await waitFor(()=>expect(v.getByRole('button',{name:'Apply appearance'})).toBeEnabled());
  expect(p.adapter.setFormFrame).toHaveBeenLastCalledWith('source',[0],0,expect.objectContaining({changes:{border:{mode:'transparent'},background:{mode:'rgb',color:'#123456'}}}));
  fireEvent.click(v.getByRole('button',{name:'Reset appearance'}));expect(v.getByRole('button',{name:'Apply appearance'})).toBeDisabled();await waitFor(()=>expect(p.adapter.closeDocument).toHaveBeenCalledWith('candidate'));
 });

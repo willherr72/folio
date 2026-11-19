@@ -14,10 +14,10 @@ it('moves in displayed coordinates, previews before Apply and invalidates previo
  const p=setup(),v=render(<FormPositionDialog {...p}/>);const left=v.getByLabelText('Left (pt)') as HTMLInputElement;
  expect(left.value).toBe('340');expect(v.getByRole('button',{name:'Preview position'})).toBeDisabled();
  fireEvent.keyDown(v.getByRole('button',{name:'Move field'}),{key:'ArrowLeft',shiftKey:true});expect(left.value).toBe('330');
- fireEvent.click(v.getByRole('button',{name:'Preview position'}));await waitFor(()=>expect(v.getByRole('button',{name:'Apply position'})).toBeEnabled());
+ fireEvent.click(v.getByRole('button',{name:'Preview position'}));fireEvent.load(await v.findByAltText('Positioned field preview'));await waitFor(()=>expect(v.getByRole('button',{name:'Apply position'})).toBeEnabled());
  expect(p.adapter.positionFormField).toHaveBeenCalledWith('source',[0],0,{annotationIndex:2,expectedBounds:field.bounds,expectedValue:field.value,bounds:{x:20,y:40,width:100,height:30},reflowText:true});
  fireEvent.change(v.getByLabelText('Width (pt)'),{target:{value:'40'}});expect(v.getByRole('button',{name:'Apply position'})).toBeDisabled();await waitFor(()=>expect(p.adapter.closeDocument).toHaveBeenCalledWith('candidate'));
- fireEvent.click(v.getByRole('button',{name:'Preview position'}));await waitFor(()=>expect(v.getByRole('button',{name:'Apply position'})).toBeEnabled());
+ fireEvent.click(v.getByRole('button',{name:'Preview position'}));fireEvent.load(await v.findByAltText('Positioned field preview'));await waitFor(()=>expect(v.getByRole('button',{name:'Apply position'})).toBeEnabled());
  fireEvent.click(v.getByRole('button',{name:'Apply position'}));v.unmount();expect(p.onApply).toHaveBeenCalledOnce();expect(p.adapter.closeDocument).toHaveBeenCalledTimes(1);
 });
 it('rejects empty/outside-crop geometry and resets invalid numeric text',()=>{
@@ -46,7 +46,7 @@ it('defaults text resize to reflow and discards a pending preview when the mode 
  expect(p.adapter.positionFormField).toHaveBeenLastCalledWith('source',[0],0,expect.objectContaining({reflowText:true}));
  fireEvent.change(mode,{target:{value:'scale'}});await act(async()=>done(result));
  expect(v.getByRole('button',{name:'Apply position'})).toBeDisabled();expect(p.adapter.closeDocument).toHaveBeenCalledWith('candidate');
- fireEvent.click(v.getByRole('button',{name:'Preview position'}));await waitFor(()=>expect(v.getByRole('button',{name:'Apply position'})).toBeEnabled());
+ fireEvent.click(v.getByRole('button',{name:'Preview position'}));fireEvent.load(await v.findByAltText('Positioned field preview'));await waitFor(()=>expect(v.getByRole('button',{name:'Apply position'})).toBeEnabled());
  expect(vi.mocked(p.adapter.positionFormField!).mock.calls.at(-1)![3]).not.toHaveProperty('reflowText');
  fireEvent.change(mode,{target:{value:'reflow'}});expect(v.getByRole('button',{name:'Apply position'})).toBeDisabled();
 });

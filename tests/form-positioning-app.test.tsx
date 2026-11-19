@@ -21,7 +21,7 @@ it('positions the selected duplicate through preview and one Undo step',async()=
  fireEvent.click(screen.getByRole('button',{name:'Duplicate'}));const before=JSON.parse(screen.getByTestId('plans').textContent!);
  fireEvent.click(screen.getByRole('button',{name:'Fill forms'}));fireEvent.click(await screen.findByRole('button',{name:'Position and size…'}));
  expect(screen.getByRole('button',{name:'Undo'})).toBeDisabled();fireEvent.change(screen.getByLabelText('Left (pt)'),{target:{value:'130'}});
- fireEvent.click(screen.getByRole('button',{name:'Preview position'}));await waitFor(()=>expect(screen.getByRole('button',{name:'Apply position'})).toBeEnabled());
+ fireEvent.click(screen.getByRole('button',{name:'Preview position'}));fireEvent.load(await screen.findByAltText('Positioned field preview'));await waitFor(()=>expect(screen.getByRole('button',{name:'Apply position'})).toBeEnabled());
  expect(nativeAdapter.positionFormField).toHaveBeenCalledWith('source',[0,0,1],1,expect.objectContaining({bounds:{x:130,y:30,width:100,height:30}}));
  fireEvent.click(screen.getByRole('button',{name:'Apply position'}));await waitFor(()=>expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
  const after=JSON.parse(screen.getByTestId('plans').textContent!);expect(after.map((p:any)=>[p.sourceId,p.pageIndex])).toEqual([['candidate',0],['candidate',2],['candidate',1]]);

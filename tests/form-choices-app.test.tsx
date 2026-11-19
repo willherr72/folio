@@ -21,7 +21,7 @@ async function open(){render(<App initialDemo={false}/>);fireEvent.click(screen.
 async function edit(){fireEvent.click(screen.getByRole('button',{name:'Fill forms'}));fireEvent.click(await screen.findByRole('button',{name:'Edit choices…'}));fireEvent.change(await screen.findByLabelText('Display label'),{target:{value:'Changed'}});}
 it('adopts the preview for every source occurrence with one Undo/Redo step',async()=>{
  await open();fireEvent.click(screen.getByRole('button',{name:'Duplicate'}));const before=JSON.parse(screen.getByTestId('plans').textContent!);await edit();
- expect(screen.getByRole('button',{name:'Undo'})).toBeDisabled();fireEvent.click(screen.getByRole('button',{name:'Preview choices'}));await waitFor(()=>expect(screen.getByRole('button',{name:'Apply choices'})).toBeEnabled());
+ expect(screen.getByRole('button',{name:'Undo'})).toBeDisabled();fireEvent.click(screen.getByRole('button',{name:'Preview choices'}));fireEvent.load(await screen.findByAltText('Original choices preview'));fireEvent.load(await screen.findByAltText('Edited choices preview'));await waitFor(()=>expect(screen.getByRole('button',{name:'Apply choices'})).toBeEnabled());
  expect(screen.getByTestId('plans').textContent).toBe(JSON.stringify(before));fireEvent.click(screen.getByRole('button',{name:'Apply choices'}));await waitFor(()=>expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
  const after=JSON.parse(screen.getByTestId('plans').textContent!);expect(after.map((p:any)=>[p.sourceId,p.pageIndex])).toEqual([['candidate',0],['candidate',0],['candidate',1]]);expect(nativeAdapter.setFormChoices).toHaveBeenCalledTimes(1);
  expect(nativeAdapter.setFormChoices).toHaveBeenCalledWith('source',expect.objectContaining({pageIndex:0,annotationIndex:0,expectedKey:'key',edit:expect.objectContaining({selection:{kind:'keep'},defaults:{kind:'keep'}})}));
@@ -29,7 +29,7 @@ it('adopts the preview for every source occurrence with one Undo/Redo step',asyn
  fireEvent.click(screen.getByRole('button',{name:'Redo'}));expect(JSON.parse(screen.getByTestId('plans').textContent!)).toEqual(after);expect(nativeAdapter.closeDocument).not.toHaveBeenCalledWith('candidate');
 });
 it('Cancel disposes the candidate and leaves document history untouched',async()=>{
- await open();const before=screen.getByTestId('plans').textContent;await edit();fireEvent.click(screen.getByRole('button',{name:'Preview choices'}));await waitFor(()=>expect(screen.getByRole('button',{name:'Apply choices'})).toBeEnabled());fireEvent.click(screen.getByRole('button',{name:'Cancel'}));
+ await open();const before=screen.getByTestId('plans').textContent;await edit();fireEvent.click(screen.getByRole('button',{name:'Preview choices'}));fireEvent.load(await screen.findByAltText('Original choices preview'));fireEvent.load(await screen.findByAltText('Edited choices preview'));await waitFor(()=>expect(screen.getByRole('button',{name:'Apply choices'})).toBeEnabled());fireEvent.click(screen.getByRole('button',{name:'Cancel'}));
  await waitFor(()=>expect(nativeAdapter.closeDocument).toHaveBeenCalledWith('candidate'));expect(screen.getByTestId('plans').textContent).toBe(before);expect(screen.getByRole('button',{name:'Undo'})).toBeDisabled();
 });
 it('does not adopt or close another tab source returned as a preview',async()=>{

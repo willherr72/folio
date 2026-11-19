@@ -49,7 +49,7 @@ export function FormFrameDialog({adapter,document,page,field,sourceIds,isBorrowe
   if(!adapter.setFormFrame||!adapter.renderPagePlan)admission='Border editing requires the desktop PDF service.';
  }catch(e){admission=e instanceof Error?e.message:String(e);}}
  const preview=useComposedPage(adapter,candidate?.page??page,1000,true,true);
- const ready=!!candidate&&!!preview.url&&!preview.loading&&!preview.error&&!busy&&!applied&&!closed.current&&!admission&&!!request;
+ const ready=!!candidate&&preview.loaded&&!busy&&!applied&&!closed.current&&!admission&&!!request;
  const invalidate=()=>{generation.current++;dispose();setCandidate(null);setError(null);};
  const change=(next:Partial<FrameDraft>)=>{invalidate();setDraft(old=>old?{...old,...next}:null);};
  const close=()=>{closed.current=true;invalidate();onCancel();};
@@ -95,7 +95,7 @@ export function FormFrameDialog({adapter,document,page,field,sourceIds,isBorrowe
     <button className="button" disabled={applied} onClick={()=>{invalidate();setDraft(frameDraft(style));}}>Reset appearance</button>
     <p>Answers stay unchanged. Only the selected field gets the new border and background.</p>
    </>}
-  </div><div className="form-author-preview"><div style={{aspectRatio:`${visible.width}/${visible.height}`,width:`min(100%, calc(var(--form-preview-height) * ${visible.width/visible.height}))`}}>{preview.url&&<img src={preview.url} alt={candidate?'Border and background preview':'Page preview'}/>}</div>{preview.loading&&<p role="status">Rendering page…</p>}{preview.error&&<p role="alert">{preview.error}</p>}</div></div>
+  </div><div className="form-author-preview"><div style={{aspectRatio:`${visible.width}/${visible.height}`,width:`min(100%, calc(var(--form-preview-height) * ${visible.width/visible.height}))`}}>{preview.url&&<img key={preview.imageId} src={preview.url} onLoad={preview.onImageLoad} onError={preview.onImageError} alt={candidate?'Border and background preview':'Page preview'}/>}</div>{preview.loading&&<p role="status">Rendering page…</p>}{preview.error&&<><p role="alert">{preview.error}</p><button type="button" className="button" onClick={preview.retry}>Retry field preview</button></>}</div></div>
   {(inspectionError||error||admission)&&<p role="alert" className="error-note">{inspectionError||error||admission}</p>}
   {busy&&<p role="status">Preparing appearance…</p>}
   <div className="dialog-actions"><button className="button" onClick={close}>Cancel</button><button className="button" disabled={busy||applied||closed.current||!!admission||!request} onClick={()=>void prepare()}>Preview appearance</button><button className="button primary" disabled={!ready} onClick={apply}>Apply appearance</button></div>

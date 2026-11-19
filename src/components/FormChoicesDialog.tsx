@@ -11,8 +11,9 @@ const message=(error:unknown)=>error instanceof Error?error.message:String(error
 const revoke=(url?:string)=>{if(url?.startsWith('blob:'))URL.revokeObjectURL(url);};
 
 function useChoiceImage(adapter:FolioAdapter,sourceId:string|null,pageIndex:number,workspacePage?:PagePlan){
- const request=useMemo(()=>sourceId?{adapter,sourceId,pageIndex,workspacePage}:null,[adapter,sourceId,pageIndex,workspacePage]);
- const [state,setState]=useState<{request:typeof request;url?:string;error?:string}>({request:null});
+ const [revision,setRevision]=useState(0);
+ const request=useMemo(()=>sourceId?{adapter,sourceId,pageIndex,workspacePage}:null,[adapter,sourceId,pageIndex,workspacePage,revision]);
+ const [state,setState]=useState<{request:typeof request;url?:string;loaded?:boolean;error?:string}>({request:null});
  useEffect(()=>{
   if(!request)return;let cancelled=false,url:string|undefined;
   void Promise.resolve().then(()=>{
@@ -21,7 +22,11 @@ function useChoiceImage(adapter:FolioAdapter,sourceId:string|null,pageIndex:numb
   }).then(value=>{if(cancelled)revoke(value);else{url=value;setState({request,url:value});}}).catch(error=>{if(!cancelled)setState({request,error:message(error)});});
   return()=>{cancelled=true;revoke(url);};
  },[request]);
- return {url:state.request===request?state.url:undefined,error:state.request===request?state.error:undefined,loading:!!request&&state.request!==request};
+ const current=!!request&&state.request===request;
+ return {url:current?state.url:undefined,loaded:current&&!!state.loaded,error:current?state.error:undefined,loading:!!request&&!current,
+  retry:()=>setRevision(value=>value+1),
+  onLoad:()=>setState(value=>value.request===request&&value.url&&!value.loaded?{...value,loaded:true}:value),
+  onError:()=>setState(value=>value.request===request&&value.url?{request,error:'The preview image could not be displayed.'}:value)};
 }
 
 function AnswerControl({title,value,draft,multiple,editable,disabled,onChange}:{title:string;value:ChoiceDraftSelection;draft:ChoiceDraft;multiple:boolean;editable:boolean;disabled:boolean;onChange(value:ChoiceDraftSelection):void}){
@@ -80,7 +85,7 @@ export function FormChoicesDialog({adapter,document,page,field,isBorrowed,onAppl
  if(settings&&draft)try{request=choiceRequest(settings,draft,page.pageIndex,field.annotationIndex);}catch(cause){validation=message(cause);}
  const workspacePage=document.pages.find(p=>p.sourceId===page.sourceId&&p.pageIndex===previewPage&&(previewPage!==page.pageIndex||p.id===page.id))??document.pages.find(p=>p.sourceId===page.sourceId&&p.pageIndex===previewPage);
  const originalImage=useChoiceImage(adapter,page.sourceId,previewPage,workspacePage),changedImage=useChoiceImage(adapter,candidate?.id??null,previewPage,workspacePage);
- const ready=!!candidate&&!!request&&!validation&&!busy&&!applying&&!applied&&!!changedImage.url&&!changedImage.loading&&!changedImage.error&&!!originalImage.url&&!originalImage.loading&&!originalImage.error;
+ const ready=!!candidate&&!!request&&!validation&&!busy&&!applying&&!applied&&changedImage.loaded&&originalImage.loaded;
  const change=(next:ChoiceDraft)=>{if(submitting.current||applied)return;invalidate();setDraft(next);};
  const close=()=>{if(submitting.current)return;closed.current=true;invalidate();onClose();};
  const prepare=async()=>{
@@ -147,8 +152,15 @@ export function FormChoicesDialog({adapter,document,page,field,isBorrowed,onAppl
     <button className="button" disabled={applying||applied} onClick={()=>{const next=createChoiceDraft(settings);change(next);setSelected(next.rows[0]?.id??'');}}>Reset choices</button>
    </div><div className="form-choices-previews">
     <label>Preview page<select value={previewPage} onChange={e=>setPreviewPage(Number(e.target.value))}>{pages.map(i=><option key={i} value={i}>Source page {i+1}</option>)}</select></label>
-    <figure><figcaption>Original</figcaption>{originalImage.url&&<img src={originalImage.url} alt="Original choices preview"/>}{originalImage.loading&&<p role="status">Rendering original…</p>}{originalImage.error&&<p role="alert">{originalImage.error}</p>}</figure>
-    <figure><figcaption>After edit</figcaption>{candidate&&changedImage.url&&<img src={changedImage.url} alt="Edited choices preview"/>}{changedImage.loading&&<p role="status">Rendering edited page…</p>}{changedImage.error&&<p role="alert">{changedImage.error}</p>}{!candidate&&<p>Change an option or answer, then preview the result.</p>}</figure>
+    <figure><figcaption>Original</figcaption>{originalImage.url&&<img src={originalImage.url} alt="Original choices preview" onLoad={originalImage.onLoad} onError={originalImage.onError}/>}
+     {originalImage.loading&&<p role="status">Rendering original…</p>}
+     {originalImage.error&&<><p role="alert">{originalImage.error}</p><button type="button" className="button" onClick={originalImage.retry}>Retry original preview</button></>}
+    </figure>
+    <figure><figcaption>After edit</figcaption>{candidate&&changedImage.url&&<img src={changedImage.url} alt="Edited choices preview" onLoad={changedImage.onLoad} onError={changedImage.onError}/>}
+     {changedImage.loading&&<p role="status">Rendering edited page…</p>}
+     {changedImage.error&&<><p role="alert">{changedImage.error}</p><button type="button" className="button" onClick={changedImage.retry}>Retry edited preview</button></>}
+     {!candidate&&<p>Change an option or answer, then preview the result.</p>}
+    </figure>
    </div></div>
   </>}
   {(error||validation)&&<p role="alert" className="error-note">{error||validation}</p>}

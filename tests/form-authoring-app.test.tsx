@@ -21,7 +21,7 @@ it("creates a field on just the selected duplicate through preview and one undo 
  const before=JSON.parse(screen.getByTestId("plans").textContent!);
  fireEvent.click(screen.getByRole("button",{name:"Create form field…"}));
  expect(screen.getByRole("button",{name:"Undo"})).toBeDisabled();
- fireEvent.click(screen.getByRole("button",{name:"Preview field"}));await waitFor(()=>expect(screen.getByRole("button",{name:"Apply field"})).toBeEnabled());
+ fireEvent.click(screen.getByRole("button",{name:"Preview field"}));fireEvent.load(await screen.findByAltText("Created field preview"));await waitFor(()=>expect(screen.getByRole("button",{name:"Apply field"})).toBeEnabled());
  expect(nativeAdapter.createFormField).toHaveBeenCalledWith("source",[0,0,1],1,expect.objectContaining({name:"New field"}));
  fireEvent.click(screen.getByRole("button",{name:"Apply field"}));await waitFor(()=>expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
  const after=JSON.parse(screen.getByTestId("plans").textContent!);

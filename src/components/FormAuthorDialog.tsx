@@ -30,7 +30,7 @@ export function FormAuthorDialog({adapter,document,page,sourceIds,onApply,onCanc
  try{formAuthorSelection(document,page);if(!adapter.createFormField||!adapter.renderPagePlan)admission="Creating fields requires the desktop PDF service.";}catch(e){admission=e instanceof Error?e.message:String(e);}
  const invalid=rect.width<4||rect.height<4?"Fields must be at least 4 pt wide and tall.":validateFieldDraft(page,request);
  const preview=useComposedPage(adapter,candidate?.page??page,1000,true,true);
- const ready=!!candidate&&!!preview.url&&!preview.loading&&!preview.error&&!busy&&!applied&&!admission&&!invalid;
+ const ready=!!candidate&&preview.loaded&&!busy&&!applied&&!admission&&!invalid;
  const invalidate=()=>{generation.current++;dispose();setCandidate(null);setError(null);};
  const close=()=>{closed.current=true;invalidate();onCancel();};
  const prepare=async()=>{
@@ -78,7 +78,7 @@ export function FormAuthorDialog({adapter,document,page,sourceIds,onApply,onCanc
    <div className="form-author-position">{([["x","Left"],["y","Top"],["width","Width"],["height","Height"]] as const).map(([key,title])=><label key={key}>{title} (pt)<input type="number" step="0.5" value={area[key]} disabled={applied} onChange={e=>{invalidate();setArea(old=>({...old,[key]:e.target.value}));}}/></label>)}</div>
    <p>Drag the field or its corner. Arrow keys move or resize; Shift uses 10 pt steps. Text uses Helvetica.</p>
   </div><div className="form-author-preview"><div style={{aspectRatio:`${visible.width}/${visible.height}`,width:`min(100%, calc(var(--form-preview-height) * ${visible.width/visible.height}))`}}>
-   {preview.url&&<img src={preview.url} alt={candidate?"Created field preview":"Page preview"}/>}
+   {preview.url&&<img key={preview.imageId} src={preview.url} onLoad={preview.onImageLoad} onError={preview.onImageError} alt={candidate?"Created field preview":"Page preview"}/>}
    <svg aria-label="Field placement" viewBox={`${visible.x} ${visible.y} ${visible.width} ${visible.height}`} onPointerDown={e=>{
     if(applied||e.button!==0||!drawn)return;const handle=(e.target as Element).closest("[data-field-handle]");if(!handle)return;
     e.preventDefault();(handle as SVGElement).focus();e.currentTarget.setPointerCapture(e.pointerId);drag.current={id:e.pointerId,x:e.clientX,y:e.clientY,area:rect,resize:handle.getAttribute("data-field-handle")==="resize"};
@@ -86,7 +86,7 @@ export function FormAuthorDialog({adapter,document,page,sourceIds,onApply,onCanc
     onPointerUp={()=>{drag.current=null;}} onPointerCancel={()=>{drag.current=null;}} onLostPointerCapture={()=>{drag.current=null;}}>
     {drawn&&<><rect {...rect} data-field-handle="move" className="form-author-area" role="button" aria-label="Move field" tabIndex={applied?-1:0} onKeyDown={e=>keyboard(e,false)}/><rect x={rect.x+rect.width-5} y={rect.y+rect.height-5} width="10" height="10" data-field-handle="resize" className="form-author-handle" role="button" aria-label="Resize field" tabIndex={applied?-1:0} onKeyDown={e=>keyboard(e,true)}/></>}
    </svg>
-  </div>{preview.loading&&<p role="status">Rendering page…</p>}{preview.error&&<p role="alert">{preview.error}</p>}</div></div>
+  </div>{preview.loading&&<p role="status">Rendering page…</p>}{preview.error&&<><p role="alert">{preview.error}</p><button type="button" className="button" onClick={preview.retry}>Retry field preview</button></>}</div></div>
   {(admission||error||invalid)&&<p role="alert" className="error-note">{admission||error||invalid}</p>}
   {busy&&<p role="status">Preparing field…</p>}
   <div className="dialog-actions"><button className="button" onClick={close}>Cancel</button><button className="button" disabled={busy||applied||!!invalid||!!admission} onClick={()=>void prepare()}>Preview field</button><button className="button primary" disabled={!ready} onClick={apply}>Apply field</button></div>

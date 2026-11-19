@@ -17,7 +17,7 @@ it('keeps physical size and original CMYK unchanged for alignment-only edits, tr
  expect(v.getByRole('button',{name:'Preview appearance'})).toBeDisabled();
  fireEvent.change(v.getByLabelText('Alignment'),{target:{value:'center'}});
  fireEvent.click(v.getByRole('button',{name:'Preview appearance'}));
- await waitFor(()=>expect(v.getByRole('button',{name:'Apply appearance'})).toBeEnabled());
+ fireEvent.load(await v.findByAltText('Text appearance preview'));await waitFor(()=>expect(v.getByRole('button',{name:'Apply appearance'})).toBeEnabled());
  expect(p.adapter.setFormTextAppearance).toHaveBeenCalledWith('source',[0],0,{annotationIndex:2,expectedBounds:field.bounds,expectedValue:field.value,expectedStyleKey:'source-style',changes:{alignment:'center'}});
  fireEvent.click(v.getByRole('button',{name:'Apply appearance'}));fireEvent.click(v.getByRole('button',{name:'Apply appearance'}));v.unmount();
  expect(p.onApply).toHaveBeenCalledOnce();expect(p.adapter.closeDocument).not.toHaveBeenCalled();
@@ -29,7 +29,7 @@ it('validates blank and out-of-range size, resets strings, and sends explicit Au
  fireEvent.click(v.getByLabelText('Auto fit'));fireEvent.change(v.getByLabelText('Text color'),{target:{value:'custom'}});
  fireEvent.change(v.getByLabelText('RGB color'),{target:{value:'wrong'}});expect(v.getByRole('button',{name:'Preview appearance'})).toBeDisabled();
  fireEvent.change(v.getByLabelText('RGB color'),{target:{value:'#123456'}});fireEvent.click(v.getByRole('button',{name:'Preview appearance'}));
- await waitFor(()=>expect(v.getByRole('button',{name:'Apply appearance'})).toBeEnabled());
+ fireEvent.load(await v.findByAltText('Text appearance preview'));await waitFor(()=>expect(v.getByRole('button',{name:'Apply appearance'})).toBeEnabled());
  expect(p.adapter.setFormTextAppearance).toHaveBeenLastCalledWith('source',[0],0,expect.objectContaining({changes:{fontSize:0,color:'#123456'}}));
  fireEvent.click(v.getByRole('button',{name:'Reset appearance'}));expect(v.getByRole('button',{name:'Apply appearance'})).toBeDisabled();await waitFor(()=>expect(p.adapter.closeDocument).toHaveBeenCalledWith('candidate'));
 });
@@ -74,7 +74,7 @@ it('invalidates pending candidate ownership when the source props change',async(
 });
 it('retains candidate ownership after a declined Apply and closes it on cancellation',async()=>{
  const p=setup();p.onApply.mockReturnValue(false);const v=render(<FormTextAppearanceDialog {...p}/>);await v.findByText('Original serif');
- fireEvent.change(v.getByLabelText('Alignment'),{target:{value:'center'}});fireEvent.click(v.getByRole('button',{name:'Preview appearance'}));await waitFor(()=>expect(v.getByRole('button',{name:'Apply appearance'})).toBeEnabled());
+ fireEvent.change(v.getByLabelText('Alignment'),{target:{value:'center'}});fireEvent.click(v.getByRole('button',{name:'Preview appearance'}));fireEvent.load(await v.findByAltText('Text appearance preview'));await waitFor(()=>expect(v.getByRole('button',{name:'Apply appearance'})).toBeEnabled());
  fireEvent.click(v.getByRole('button',{name:'Apply appearance'}));expect(v.getByRole('alert')).toHaveTextContent('document changed');expect(p.adapter.closeDocument).not.toHaveBeenCalled();
  fireEvent.click(v.getByRole('button',{name:'Cancel'}));await waitFor(()=>expect(p.adapter.closeDocument).toHaveBeenCalledWith('candidate'));
 });
@@ -85,10 +85,10 @@ it('does not apply a candidate whose raster failed',async()=>{
 });
 it('disposes adopted candidates through their producing adapters across identity changes',async()=>{
  const a=setup(),b=setup();
- const v=render(<FormTextAppearanceDialog {...a}/>);await v.findByText('Original serif');fireEvent.change(v.getByLabelText('Alignment'),{target:{value:'right'}});fireEvent.click(v.getByRole('button',{name:'Preview appearance'}));await waitFor(()=>expect(v.getByRole('button',{name:'Apply appearance'})).toBeEnabled());
+ const v=render(<FormTextAppearanceDialog {...a}/>);await v.findByText('Original serif');fireEvent.change(v.getByLabelText('Alignment'),{target:{value:'right'}});fireEvent.click(v.getByRole('button',{name:'Preview appearance'}));fireEvent.load(await v.findByAltText('Text appearance preview'));await waitFor(()=>expect(v.getByRole('button',{name:'Apply appearance'})).toBeEnabled());
  v.rerender(<FormTextAppearanceDialog {...b}/>);
  await waitFor(()=>expect(a.adapter.closeDocument).toHaveBeenCalledWith('candidate'));
  expect(b.adapter.closeDocument).not.toHaveBeenCalled();
- await v.findByText('Original serif');fireEvent.change(v.getByLabelText('Alignment'),{target:{value:'right'}});fireEvent.click(v.getByRole('button',{name:'Preview appearance'}));await waitFor(()=>expect(v.getByRole('button',{name:'Apply appearance'})).toBeEnabled());v.unmount();
+ await v.findByText('Original serif');fireEvent.change(v.getByLabelText('Alignment'),{target:{value:'right'}});fireEvent.click(v.getByRole('button',{name:'Preview appearance'}));fireEvent.load(await v.findByAltText('Text appearance preview'));await waitFor(()=>expect(v.getByRole('button',{name:'Apply appearance'})).toBeEnabled());v.unmount();
  await waitFor(()=>expect(b.adapter.closeDocument).toHaveBeenCalledWith('candidate'));expect(a.adapter.closeDocument).toHaveBeenCalledTimes(1);
 });

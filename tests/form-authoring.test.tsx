@@ -19,13 +19,13 @@ describe("form creation",()=>{
   expect(v.getByRole("button",{name:"Apply field"})).toBeDisabled();
   fireEvent.change(v.getByLabelText("Field name"),{target:{value:"answer"}});
   fireEvent.click(v.getByRole("button",{name:"Preview field"}));
-  await waitFor(()=>expect(v.getByRole("button",{name:"Apply field"})).toBeEnabled());
+  fireEvent.load(await v.findByAltText("Created field preview"));await waitFor(()=>expect(v.getByRole("button",{name:"Apply field"})).toBeEnabled());
   expect(props.adapter.createFormField).toHaveBeenCalledWith("source",[0],0,expect.objectContaining({name:"answer",rotation:90}));
   fireEvent.change(v.getByLabelText("Accessible label"),{target:{value:"Answer"}});
   expect(v.getByRole("button",{name:"Apply field"})).toBeDisabled();
   await waitFor(()=>expect(props.adapter.closeDocument).toHaveBeenCalledWith("candidate"));
   fireEvent.click(v.getByRole("button",{name:"Preview field"}));
-  await waitFor(()=>expect(v.getByRole("button",{name:"Apply field"})).toBeEnabled());
+  fireEvent.load(await v.findByAltText("Created field preview"));await waitFor(()=>expect(v.getByRole("button",{name:"Apply field"})).toBeEnabled());
   fireEvent.click(v.getByRole("button",{name:"Apply field"}));fireEvent.click(v.getByRole("button",{name:"Apply field"}));
   expect(props.onApply).toHaveBeenCalledOnce();v.unmount();
   expect(props.adapter.closeDocument).toHaveBeenCalledTimes(1);

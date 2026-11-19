@@ -17,7 +17,7 @@ it('creates an exclusive labeled radio group and invalidates its preview when ch
  fireEvent.change(v.getByLabelText('Choices (one per line)'),{target:{value:'Yes\nCafé €\nNo'}});
  fireEvent.change(v.getByLabelText('Height (pt)'),{target:{value:'90'}});
  fireEvent.click(v.getByRole('button',{name:'Preview field'}));
- await waitFor(()=>expect(v.getByRole('button',{name:'Apply field'})).toBeEnabled());
+ fireEvent.load(await v.findByAltText('Created field preview'));await waitFor(()=>expect(v.getByRole('button',{name:'Apply field'})).toBeEnabled());
  expect(adapter.createFormField).toHaveBeenCalledWith('source',[0],0,expect.objectContaining({field:{kind:'radio',options:['Yes','Café €','No']}}));
  fireEvent.change(v.getByLabelText('Choices (one per line)'),{target:{value:'Yes'}});
  expect(v.getByRole('button',{name:'Apply field'})).toBeDisabled();expect(v.getByRole('button',{name:'Preview field'})).toBeDisabled();expect(onApply).not.toHaveBeenCalled();

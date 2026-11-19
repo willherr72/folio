@@ -22,7 +22,7 @@ it('changes the selected duplicate frame through preview and one Undo step',asyn
  fireEvent.click(screen.getByRole('button',{name:'Duplicate'}));const before=JSON.parse(screen.getByTestId('plans').textContent!);
  fireEvent.click(screen.getByRole('button',{name:'Fill forms'}));fireEvent.click(await screen.findByRole('button',{name:'Border and background…'}));
  expect(screen.getByRole('button',{name:'Undo'})).toBeDisabled();await screen.findByLabelText('Border width (pt)');fireEvent.change(screen.getByLabelText('Border width (pt)'),{target:{value:'2.25'}});
- fireEvent.click(screen.getByRole('button',{name:'Preview appearance'}));await waitFor(()=>expect(screen.getByRole('button',{name:'Apply appearance'})).toBeEnabled());
+ fireEvent.click(screen.getByRole('button',{name:'Preview appearance'}));fireEvent.load(await screen.findByAltText('Border and background preview'));await waitFor(()=>expect(screen.getByRole('button',{name:'Apply appearance'})).toBeEnabled());
  expect(nativeAdapter.setFormFrame).toHaveBeenCalledWith('source',[0,0,1],1,expect.objectContaining({changes:{width:2.25}}));
  fireEvent.click(screen.getByRole('button',{name:'Apply appearance'}));await waitFor(()=>expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
  const after=JSON.parse(screen.getByTestId('plans').textContent!);expect(after.map((p:any)=>[p.sourceId,p.pageIndex])).toEqual([['candidate',0],['candidate',2],['candidate',1]]);
