@@ -145,17 +145,28 @@ export function WorkspaceReplacementDialog(props:Props){
  const previewIndex=preview?.affectedPageIds.indexOf(pageId)??-1;
  const previewPage=preview?.before.find(page=>page.id===pageId);
  const previewRect=previewPage&&pageVisibleRect(previewPage);
- const previewMarkers=useMemo(()=>{
-  const matches=plan?.pages.find(page=>page.pageId===pageId)?.matches;
-  if(!previewPage||!matches)return [];
-  const crop=previewPage.crop??{x:0,y:0,width:previewPage.width,height:previewPage.height};
-  return matches.flatMap(match=>{
-   if(!match.selected)return [];
-   const rect=searchNavigationRect({crop},match);
-   return rect?[{index:match.matchIndex,rect:pageVisibleRect({...previewPage,crop:rect})}]:[];
+ const reviewTargets=useMemo(()=>{
+  if(!preview||!plan)return [];
+  const originalPages=new Map(preview.before.map(page=>[page.id,page]));
+  const matchesByPage=new Map(plan.pages.map(page=>[page.pageId,page.matches]));
+  return preview.affectedPageIds.flatMap((id,pageOrder)=>{
+   const page=originalPages.get(id);
+   const matches=matchesByPage.get(id);
+   if(!page||!matches)return [];
+   const crop=page.crop??{x:0,y:0,width:page.width,height:page.height};
+   return matches.flatMap(match=>{
+    if(!match.selected)return [];
+    const rect=searchNavigationRect({crop},match);
+    return rect?[{pageId:id,pageOrder,index:match.matchIndex,rect:pageVisibleRect({...page,crop:rect})}]:[];
+   });
   });
- },[plan,pageId,previewPage]);
- const detailMatch=previewMarkers.find(marker=>marker.index===detailIndex)?.rect;
+ },[plan,preview]);
+ const previewMarkers=useMemo(()=>reviewTargets.filter(marker=>marker.pageId===pageId),[reviewTargets,pageId]);
+ const activeReview=reviewTargets.findIndex(marker=>marker.pageId===pageId&&marker.index===detailIndex);
+ const detailMatch=reviewTargets[activeReview]?.rect;
+ const firstOnOrAfterPage=reviewTargets.findIndex(marker=>marker.pageOrder>=previewIndex);
+ const nextReview=activeReview>=0?activeReview+1:firstOnOrAfterPage;
+ const previousReview=activeReview>=0?activeReview-1:(firstOnOrAfterPage<0?reviewTargets.length:firstOnOrAfterPage)-1;
  let previewArea=previewRect;
  let detailImage:CSSProperties|undefined;
  if(previewRect&&detailMatch){
@@ -179,6 +190,13 @@ export function WorkspaceReplacementDialog(props:Props){
   setPageId(nextPage);
   setDetailIndex(null);
   if(nextIndex===(direction<0?0:preview.affectedPageIds.length-1))previewPicker.current?.focus();
+ }
+ function showReview(index:number,direction:-1|1){
+  const target=reviewTargets[index];
+  if(!target||busy)return;
+  setPageId(target.pageId);
+  setDetailIndex(target.index);
+  if(index===(direction<0?0:reviewTargets.length-1))previewPicker.current?.focus();
  }
  useEffect(()=>{
   setExpired(false);if(!preview)return;
@@ -398,6 +416,11 @@ export function WorkspaceReplacementDialog(props:Props){
      <option value="">Full page</option>
      {previewMarkers.map(({index})=><option key={index} value={index}>Match {index+1} detail</option>)}
     </select></label>}
+    {reviewTargets.length>1&&<>
+     <button type="button" disabled={!!busy||previousReview<0} onClick={()=>showReview(previousReview,-1)}>Previous checked match</button>
+     <button type="button" disabled={!!busy||!reviewTargets[nextReview]} onClick={()=>showReview(nextReview,1)}>Next checked match</button>
+     {activeReview>=0&&<span role="status">Match {activeReview+1} of {reviewTargets.length}</span>}
+    </>}
    </div>
    <p>{preview.affectedPageIds.length} page{preview.affectedPageIds.length===1?'':'s'} will change.</p>
    {rasterError&&<p role="alert" className="replacement-error">{rasterError}</p>}

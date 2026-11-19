@@ -279,6 +279,48 @@ it('marks only the visible original location on a cropped and rotated page',asyn
  expect(dialog.queryByTestId('replacement-preview-marker')).not.toBeInTheDocument();
  expect(dialog.getByRole('button',{name:'Apply replacements'})).toBeEnabled();
 });
+it('steps through the checked details in order and reuses the current page images',async()=>{
+ const originalPlan=api.planWorkspaceReplacement.getMockImplementation()!;
+ api.planWorkspaceReplacement.mockImplementationOnce(async(...args:any[])=>{
+  const response=await originalPlan(...args);
+  const first=response.pages[0].matches[0];
+  response.pages[0].matches.push({...first,matchIndex:1,rects:[{x:80,y:110,width:30,height:12}]});
+  return {...response,selectedCount:3};
+ });
+ await open();
+ const dialog=within(await preview());
+ const next=dialog.getByRole('button',{name:'Next checked match'});
+ const previous=dialog.getByRole('button',{name:'Previous checked match'});
+ const page=dialog.getByRole('combobox',{name:'Preview page'});
+ const area=dialog.getByRole('combobox',{name:'Preview area'});
+ const apply=dialog.getByRole('button',{name:'Apply replacements'});
+ expect(previous).toBeDisabled();
+ const renders=vi.mocked(nativeAdapter.renderPagePlan!).mock.calls.length;
+ fireEvent.click(next);
+ expect(area).toHaveValue('0');
+ expect(dialog.getByText('Match 1 of 3')).toBeVisible();
+ fireEvent.click(next);
+ expect(area).toHaveValue('1');
+ expect(dialog.getByText('Match 2 of 3')).toBeVisible();
+ expect(vi.mocked(nativeAdapter.renderPagePlan!).mock.calls.length).toBe(renders);
+ expect(apply).toBeEnabled();
+
+ next.focus();
+ fireEvent.click(next);
+ expect(page).toHaveValue(pages[1].id);
+ expect(area).toHaveValue('0');
+ expect(dialog.getByText('Match 3 of 3')).toBeVisible();
+ expect(next).toBeDisabled();
+ expect(page).toHaveFocus();
+ expect(apply).toBeDisabled();
+ fireEvent.load(await dialog.findByAltText('Page before replacement'));
+ fireEvent.load(await dialog.findByAltText('Page after replacement'));
+ expect(apply).toBeEnabled();
+ fireEvent.click(previous);
+ expect(page).toHaveValue(pages[0].id);
+ expect(area).toHaveValue('1');
+ expect(dialog.getByText('Match 2 of 3')).toBeVisible();
+});
 it('keeps an unfinished replacement draft with its own tab',async()=>{
  await open();
  fireEvent.keyDown(window,{key:'h',ctrlKey:true});
