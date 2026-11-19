@@ -66,6 +66,22 @@ it("keeps Original for the same group and opens Edited for a new group",async()=
  expect(await edit("Edited trio")).not.toHaveAttribute("aria-hidden");
  expect(renderOriginal).toHaveBeenCalledTimes(2);
 });
+it("keeps grouped Apply disabled for a broken preview and restores direct Apply after discarding it",async()=>{
+ const props=options(),candidate={url:"data:image/png;base64,AA",apply:vi.fn(),release:vi.fn().mockResolvedValue(undefined)};
+ render(<TextGroupDialog {...props} onPreview={vi.fn().mockResolvedValue(candidate)}/>);
+ fireEvent.click(screen.getByRole("checkbox",{name:"world"}));
+ fireEvent.click(screen.getByRole("button",{name:"Check selection"}));
+ fireEvent.change(await screen.findByRole("textbox",{name:"Replacement text"}),{target:{value:"Edited pair"}});
+ const apply=screen.getByRole("button",{name:"Apply changes"});
+ fireEvent.click(screen.getByRole("button",{name:"Preview on page"}));
+ const image=await screen.findByAltText("Rendered PDF page with replacement text");
+ expect(apply).toBeDisabled();
+ fireEvent.error(image);expect(apply).toBeDisabled();
+ fireEvent.click(screen.getByRole("button",{name:"Discard preview"}));
+ expect(candidate.release).toHaveBeenCalledOnce();expect(apply).toBeEnabled();
+ fireEvent.click(apply);expect(props.onApply).toHaveBeenCalledWith(preview,"Edited pair");
+ expect(candidate.apply).not.toHaveBeenCalled();
+});
 it("zooms to the checked group and compares it without rebuilding the candidate",async()=>{
  const props=options(),original=vi.fn().mockResolvedValue("data:image/png;base64,BB");
  const candidate={url:"data:image/png;base64,AA",renderOriginal:original,apply:vi.fn(),release:vi.fn().mockResolvedValue(undefined)};
@@ -87,6 +103,7 @@ it("zooms to the checked group and compares it without rebuilding the candidate"
  fireEvent.click(screen.getByRole("button",{name:"Show edited page"}));
  expect(edited).not.toHaveAttribute("aria-hidden");
  expect(original).toHaveBeenCalledOnce();expect(onPreview).toHaveBeenCalledOnce();
+ fireEvent.load(edited);
  fireEvent.click(screen.getByRole("button",{name:"Apply changes"}));
  expect(candidate.apply).toHaveBeenCalledOnce();expect(props.onApply).not.toHaveBeenCalled();
 });

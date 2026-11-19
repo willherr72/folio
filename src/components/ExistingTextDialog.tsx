@@ -41,12 +41,13 @@ export function ExistingTextDialog({ run, busy, error, onApply, onPreview, previ
   const checkedPreview=useRef<{text:string;fontId?:string;candidate:TextPagePreview}|null>(null);
   const previewPosition=useRef<TextPreviewPosition>({zoomed:false});
   const [previewUrl,setPreviewUrl]=useState<string|null>(null),[previewing,setPreviewing]=useState(false),[previewError,setPreviewError]=useState<string|null>(null);
+  const [previewReady,setPreviewReady]=useState(false);
   const [pendingPreviews,setPendingPreviews]=useState(0);
   const [composing,setComposing]=useState(false);
   const invalidatePreview=(update=true)=>{
     previewGeneration.current++;const previous=checkedPreview.current;checkedPreview.current=null;
     if(previous)void previous.candidate.release().catch(()=>{});
-    if(update){setPreviewUrl(null);setPreviewError(null);setPreviewing(false);}
+    if(update){setPreviewUrl(null);setPreviewReady(false);setPreviewError(null);setPreviewing(false);}
   };
   useEffect(() => {
     alive.current = true;
@@ -101,8 +102,9 @@ export function ExistingTextDialog({ run, busy, error, onApply, onPreview, previ
   const invalid = paragraphPaste ? (font&&customTextError(font,activeText)?pastedFontError:null) : !replacement.trim() ? "Enter replacement text."
     : /[\u0000-\u001f\u007f-\u009f]/.test(replacement) ? "Use a single line without control characters."
     : replacement.length > MAX_SINGLE_LINE_LENGTH ? SINGLE_LINE_LENGTH_ERROR : font ? customTextError(font, replacement) : null;
-  const canApply = (run.supported || (!!canSubstitute && !!font)) && !busy && !previewing && !suspended && !pickerOpen && !composing && !paragraphPaste && !invalid && (replacement !== originalText || !!font);
-  const canPreview = canApply && pendingPreviews < maxPendingPreviews;
+  const canEdit = (run.supported || (!!canSubstitute && !!font)) && !busy && !previewing && !suspended && !pickerOpen && !composing && !paragraphPaste && !invalid && (replacement !== originalText || !!font);
+  const canApply = canEdit && (!checkedPreview.current || previewReady);
+  const canPreview = canEdit && pendingPreviews < maxPendingPreviews;
   const message = pasteError ?? previewError ?? error ?? (paragraphPaste || replacement !== originalText ? invalid : null);
   const offerWrap = !!onEditParagraph && !paragraphPaste && !invalid && replacement !== originalText
     && /^(?:invalid request: )?The replacement would (?:overlap neighboring text|extend outside the visible page)\./.test(message ?? "");
@@ -243,8 +245,9 @@ export function ExistingTextDialog({ run, busy, error, onApply, onPreview, previ
       </div>
       {previewUrl&&checkedPreview.current&&<TextPageComparison key={previewGeneration.current}
         candidate={checkedPreview.current.candidate} previewPage={previewPage} bounds={run.bounds} position={previewPosition} busy={busy}
-        canLoadOriginal={pendingPreviews<maxPendingPreviews}
-        onOriginalPendingChange={delta=>{if(alive.current)setPendingPreviews(count=>count+delta);}}/>}
+        canLoadImage={pendingPreviews<maxPendingPreviews}
+        onEditedReady={setPreviewReady} onDiscardPreview={()=>{invalidatePreview();inputRef.current?.focus({preventScroll:true});}}
+        onImagePendingChange={delta=>{if(alive.current)setPendingPreviews(count=>count+delta);}}/>}
       </div>
       <footer className="dialog-actions">
         {editable&&onPreview&&<label><input type="checkbox" checked={automaticPreview.automatic} disabled={busy||suspended} onChange={event=>automaticPreview.setAutomatic(event.target.checked)}/>Preview as you edit</label>}

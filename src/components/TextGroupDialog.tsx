@@ -42,9 +42,10 @@ export function TextGroupDialog({anchor,runs,busy,error,loading=false,onInspect,
   const checkedPage=useRef<TextPagePreview|null>(null);
   const previewPosition=useRef<TextPreviewPosition>({zoomed:false});
   const [pageUrl,setPageUrl]=useState<string|null>(null);
+  const [pageReady,setPageReady]=useState(false);
   const [pendingRender,setPendingRender]=useState<number|null>(null);
   const [composing,setComposing]=useState(false);
-  const [pendingOriginal,setPendingOriginal]=useState(0);
+  const [pendingImages,setPendingImages]=useState(0);
   const previewBounds=useMemo(()=>{
     if(!preview)return;
     const bounds=runs.filter(run=>preview.objectIndices.includes(run.objectIndex)).map(run=>run.bounds);
@@ -67,7 +68,7 @@ export function TextGroupDialog({anchor,runs,busy,error,loading=false,onInspect,
     checkedPage.current=null;
     void previous?.release().catch(()=>{});
   };
-  const clearPage=()=>{releasePage();setPageUrl(null);};
+  const clearPage=()=>{releasePage();setPageUrl(null);setPageReady(false);};
   useEffect(()=>{alive.current=true;return ()=>{alive.current=false;request.current++;releasePage();};},[]);
   useEffect(()=>{
     if(!preview||suspended)return;
@@ -95,8 +96,9 @@ export function TextGroupDialog({anchor,runs,busy,error,loading=false,onInspect,
     : replacement.length>MAX_SINGLE_LINE_LENGTH ? SINGLE_LINE_LENGTH_ERROR : null;
   const message=pasteError ?? checkError ?? error ?? (preview && replacement!==preview.text ? invalid : null);
   const renderingCurrent=pendingRender===renderGeneration.current;
-  const canApply=!!preview && !busy && !suspended && !renderingCurrent && !composing && !paragraphPaste && !invalid && replacement!==preview.text;
-  const canEditParagraph=!!preview && !busy && !suspended && !paragraphSetupAtCapacity && (!!paragraphPaste || canApply);
+  const canEdit=!!preview && !busy && !suspended && !renderingCurrent && !composing && !paragraphPaste && !invalid && replacement!==preview.text;
+  const canApply=canEdit&&(!checkedPage.current||pageReady);
+  const canEditParagraph=!!preview && !busy && !suspended && !paragraphSetupAtCapacity && (!!paragraphPaste || canEdit);
   const toggle=(index:number)=>{
     if(busy || applying.current || index===anchor.objectIndex)return;
     if(!selected.includes(index) && selected.length>=8)return;
@@ -151,7 +153,7 @@ export function TextGroupDialog({anchor,runs,busy,error,loading=false,onInspect,
     input.current?.setSelectionRange(before.start,before.end,before.direction);
   };
   const renderPage=async()=>{
-    if(!canApply || !preview || !onPreview || rendering.current || applying.current)return;
+    if(!canEdit || !preview || !onPreview || rendering.current || applying.current)return;
     automaticPreview.consume();clearPage();setPasteError(null);setCheckError(null);onDraftChange?.();
     const token=renderGeneration.current;
     rendering.current=true;setPendingRender(token);
@@ -159,6 +161,7 @@ export function TextGroupDialog({anchor,runs,busy,error,loading=false,onInspect,
     try {
       candidate=await onPreview(preview,replacement);
       if(!alive.current || token!==renderGeneration.current)return;
+      if(typeof candidate.url!=='string'||!candidate.url)throw new Error('The edited page could not be rendered.');
       checkedPage.current=candidate;setPageUrl(candidate.url);candidate=undefined;
     } catch(error) {
       if(alive.current && token===renderGeneration.current)setCheckError(error instanceof Error ? error.message : String(error));
@@ -168,7 +171,7 @@ export function TextGroupDialog({anchor,runs,busy,error,loading=false,onInspect,
       if(alive.current)setPendingRender(null);
     }
   };
-  const automaticPreview=usePreviewQueue(!!onPreview,canApply&&pendingRender===null,renderPage);
+  const automaticPreview=usePreviewQueue(!!onPreview,canEdit&&pendingRender===null,renderPage);
   const submit=async()=>{
     if(!canApply || !preview || applying.current)return;
     applying.current=true;automaticPreview.consume();
@@ -230,11 +233,12 @@ export function TextGroupDialog({anchor,runs,busy,error,loading=false,onInspect,
       </div>
       {pageUrl&&checkedPage.current&&<TextPageComparison key={renderGeneration.current}
         candidate={checkedPage.current} previewPage={previewPage} bounds={previewBounds} position={previewPosition} busy={busy}
-        canLoadOriginal={pendingOriginal===0}
-        onOriginalPendingChange={delta=>{if(alive.current)setPendingOriginal(count=>count+delta);}}/>}
+        canLoadImage={pendingImages===0}
+        onEditedReady={setPageReady} onDiscardPreview={()=>{clearPage();input.current?.focus({preventScroll:true});}}
+        onImagePendingChange={delta=>{if(alive.current)setPendingImages(count=>count+delta);}}/>}
       </div>
       <footer className="dialog-actions">{onBack&&<button type="button" className="button" disabled={busy} onClick={back}>Back to Edit text</button>}<button type="button" className="button" disabled={busy&&!onCancelParagraphSetup} onClick={cancel}>{onCancelParagraphSetup?"Cancel paragraph setup":"Cancel"}</button>
-        {preview && onPreview && <button type="button" className="button" disabled={!canApply || pendingRender!==null} onClick={()=>void renderPage()}>Preview on page</button>}
+        {preview && onPreview && <button type="button" className="button" disabled={!canEdit || pendingRender!==null} onClick={()=>void renderPage()}>Preview on page</button>}
         {preview&&onPreview&&<label><input type="checkbox" checked={automaticPreview.automatic} disabled={busy||suspended} onChange={event=>automaticPreview.setAutomatic(event.target.checked)}/>Preview as you edit</label>}
         {preview && onEditParagraph && <button type="button" className="button" disabled={!canEditParagraph} onClick={editParagraph}>{paragraphPaste?"Paste as paragraph":"Edit as paragraph…"}</button>}
         {preview && <button type="submit" className="button primary" disabled={!canApply}>{busy ? "Applying…" : "Apply changes"}</button>}

@@ -61,7 +61,7 @@ it("renders the exact grouped replacement without changing history, then adopts 
  const renderPlan=vi.spyOn(nativeAdapter as Required<typeof nativeAdapter>,"renderPagePlan").mockResolvedValue("data:image/png;base64,AA");
  await open();const before=plans();await enterDraft();
  fireEvent.click(screen.getByRole("button",{name:"Preview on page"}));
- await screen.findByRole("img",{name:"Rendered PDF page with replacement text"});
+ fireEvent.load(await screen.findByRole("img",{name:"Rendered PDF page with replacement text"}));
  expect(renderPlan).toHaveBeenCalledWith(expect.objectContaining({id:before[1].id,sourceId:"edited",pageIndex:2,rotation:before[1].rotation,overlays:before[1].overlays}),1200);
  expect(plans()).toEqual(before);
  fireEvent.click(screen.getByRole("button",{name:"Apply changes"}));

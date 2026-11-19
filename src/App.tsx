@@ -831,13 +831,30 @@ export function App({ initialDemo = new URLSearchParams(location.search).get("de
       const pixelWidth=1200;
       url=await renderExistingTextCandidate(editingAdapter,candidate,pixelWidth);
       if(!isCurrent())throw new Error("This text edit is no longer available.");
-      const checked=candidate,rendered=url;let released=false;
+      const checked=candidate,rendered=url;let released=false,pendingEdited:Promise<string>|undefined;
       const render=editingAdapter.renderPagePlan;
       const renderOriginal=render?()=>{
         if(!isCurrent()||released)throw new Error("This text edit is no longer available.");
         return render.call(editingAdapter,page,pixelWidth);
       }:undefined;
-      return {url:rendered,renderOriginal,release:async()=>{if(released)return;released=true;if(rendered.startsWith('blob:'))URL.revokeObjectURL(rendered);await checked.release();},apply:async()=>{
+      const renderEdited=async()=>{
+        if(!isCurrent()||released||pendingEdited)throw new Error("This text edit is no longer available.");
+        const work=renderExistingTextCandidate(editingAdapter,checked,pixelWidth);pendingEdited=work;
+        try{
+          const edited=await work;
+          if(released||!isCurrent()){
+            if(edited.startsWith('blob:'))URL.revokeObjectURL(edited);
+            throw new Error("This text edit is no longer available.");
+          }
+          return edited;
+        }finally{pendingEdited=undefined;}
+      };
+      return {url:rendered,renderOriginal,renderEdited,release:async()=>{
+        if(released)return;released=true;
+        if(rendered.startsWith('blob:'))URL.revokeObjectURL(rendered);
+        await pendingEdited?.catch(()=>{});
+        await checked.release();
+      },apply:async()=>{
         if(operation.current)throw new Error("Another operation is still running.");
         operation.current=true;setBusy("Updating PDF text…");setTextEditError(null);
         try{adopt(checked);}

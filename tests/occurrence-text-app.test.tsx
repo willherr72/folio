@@ -26,7 +26,7 @@ async function edit(){fireEvent.click(screen.getByRole("button",{name:"Choose te
 it("renders a native preview without history changes and adopts that exact source once",async()=>{
  vi.spyOn(nativeAdapter as Required<typeof nativeAdapter>,"renderPagePlan").mockResolvedValue("data:image/png;base64,AA");
  await open();const original=plans();fireEvent.click(screen.getByRole("button",{name:"Choose text"}));fireEvent.change(await screen.findByRole("textbox",{name:"Replacement text"}),{target:{value:"New content"}});
- fireEvent.click(screen.getByRole("button",{name:"Preview on page"}));await screen.findByRole("img",{name:"Rendered PDF page with replacement text"});
+ fireEvent.click(screen.getByRole("button",{name:"Preview on page"}));fireEvent.load(await screen.findByRole("img",{name:"Rendered PDF page with replacement text"}));
  expect(plans()).toEqual(original);expect(nativeAdapter.replaceTextOccurrence).toHaveBeenCalledOnce();
  expect(nativeAdapter.renderPagePlan).toHaveBeenCalledWith(expect.objectContaining({sourceId:"edited",pageIndex:2,rotation:90,overlays:[expect.objectContaining({id:"note"})]}),1200);
  fireEvent.click(screen.getByRole("button",{name:"Apply changes"}));await waitFor(()=>expect(plans()[1].sourceId).toBe("edited"));expect(nativeAdapter.replaceTextOccurrence).toHaveBeenCalledOnce();expect(nativeAdapter.closeDocument).not.toHaveBeenCalledWith("edited");
@@ -37,6 +37,27 @@ it("releases the preview source after render failure and after closing a pending
  await open();const original=plans();fireEvent.click(screen.getByRole("button",{name:"Choose text"}));fireEvent.change(await screen.findByRole("textbox",{name:"Replacement text"}),{target:{value:"New content"}});fireEvent.click(screen.getByRole("button",{name:"Preview on page"}));
  expect(await screen.findByRole("alert")).toHaveTextContent("Renderer unavailable");expect(nativeAdapter.closeDocument).toHaveBeenCalledWith("edited");expect(plans()).toEqual(original);
  vi.mocked(nativeAdapter.closeDocument).mockClear();fireEvent.click(screen.getByRole("button",{name:"Preview on page"}));await waitFor(()=>expect(count).toBe(2));fireEvent.click(screen.getByRole("button",{name:"Cancel"}));await act(async()=>finish("data:image/png;base64,AA"));await waitFor(()=>expect(nativeAdapter.closeDocument).toHaveBeenCalledWith("edited"));expect(plans()).toEqual(original);expect(screen.queryByRole("img",{name:"Rendered PDF page with replacement text"})).not.toBeInTheDocument();
+});
+it("releases a cancelled preview after its edited image retry settles",async()=>{
+ let finish!:(url:string)=>void;
+ const revoke=vi.fn();vi.stubGlobal("URL",class extends URL{static revokeObjectURL=revoke;});
+ const raster=vi.fn().mockResolvedValueOnce("blob:initial-preview").mockImplementationOnce(()=>new Promise(resolve=>finish=resolve));
+ vi.spyOn(nativeAdapter as Required<typeof nativeAdapter>,"renderPagePlan").mockImplementation((plan,width)=>
+  plan.sourceId==="edited"?raster(plan,width):Promise.resolve("data:image/png;base64,AA"));
+ await open();const original=plans();fireEvent.click(screen.getByRole("button",{name:"Choose text"}));
+ fireEvent.change(await screen.findByRole("textbox",{name:"Replacement text"}),{target:{value:"New content"}});
+ fireEvent.click(screen.getByRole("button",{name:"Preview on page"}));
+ fireEvent.error(await screen.findByRole("img",{name:"Rendered PDF page with replacement text"}));
+ fireEvent.click(screen.getByRole("button",{name:"Retry edited preview"}));
+ expect(raster).toHaveBeenCalledTimes(2);expect(raster.mock.calls[1]).toEqual(raster.mock.calls[0]);
+ expect(nativeAdapter.replaceTextOccurrence).toHaveBeenCalledOnce();
+ fireEvent.click(screen.getByRole("button",{name:"Cancel"}));
+ expect(revoke.mock.calls).toEqual([["blob:initial-preview"]]);
+ expect(nativeAdapter.closeDocument).not.toHaveBeenCalledWith("edited");
+ await act(async()=>finish("blob:retry-preview"));
+ expect(revoke.mock.calls).toEqual([["blob:initial-preview"],["blob:retry-preview"]]);
+ expect(vi.mocked(nativeAdapter.closeDocument).mock.calls.filter(([id])=>id==="edited")).toEqual([["edited"]]);
+ expect(plans()).toEqual(original);
 });
 it("applies the current occurrence edit while an outdated preview renders",async()=>{
  let finish!:(url:string)=>void;

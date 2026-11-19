@@ -51,6 +51,7 @@ describe("existing text dialog", () => {
     await screen.findByRole("img",{name:"Rendered PDF page with replacement text"});
     expect(onPreview.mock.calls).toEqual([["Committed final draft"]]);
     expect(candidate.apply).not.toHaveBeenCalled();
+    fireEvent.load(screen.getByAltText("Rendered PDF page with replacement text"));
     fireEvent.click(screen.getByRole("button",{name:"Apply changes"}));
     expect(candidate.apply).toHaveBeenCalledOnce();
   });
@@ -59,6 +60,7 @@ describe("existing text dialog", () => {
     render(<ExistingTextDialog {...props} onPreview={onPreview}/>);
     const input=screen.getByRole("textbox",{name:"Replacement text"});fireEvent.change(input,{target:{value:"Changed"}});fireEvent.click(screen.getByRole("button",{name:"Preview on page"}));
     expect(await screen.findByRole("img",{name:"Rendered PDF page with replacement text"})).toHaveAttribute("src",candidate.url);expect(input).toHaveFocus();expect(props.onApply).not.toHaveBeenCalled();
+    fireEvent.load(screen.getByAltText("Rendered PDF page with replacement text"));
     fireEvent.click(screen.getByRole("button",{name:"Apply changes"}));expect(candidate.apply).toHaveBeenCalledOnce();expect(props.onApply).not.toHaveBeenCalled();
   });
   it("zooms to the selected text within the rotated crop without rebuilding the preview",async()=>{
@@ -86,6 +88,7 @@ describe("existing text dialog", () => {
     expect(pane.scrollTop).toBe(0);
     expect(onPreview).toHaveBeenCalledOnce();
     expect(candidate.release).not.toHaveBeenCalled();
+    fireEvent.load(image);
     fireEvent.click(screen.getByRole("button",{name:"Apply changes"}));
     expect(candidate.apply).toHaveBeenCalledOnce();
   });
@@ -94,6 +97,25 @@ describe("existing text dialog", () => {
     render(<ExistingTextDialog {...props} onPreview={vi.fn().mockResolvedValue(candidate)}/>);const input=screen.getByRole("textbox",{name:"Replacement text"});
     fireEvent.change(input,{target:{value:"First"}});fireEvent.click(screen.getByRole("button",{name:"Preview on page"}));await screen.findByRole("img");fireEvent.change(input,{target:{value:"Second"}});
     expect(screen.queryByRole("img")).not.toBeInTheDocument();expect(candidate.release).toHaveBeenCalledOnce();fireEvent.click(screen.getByRole("button",{name:"Apply changes"}));expect(props.onApply).toHaveBeenCalledWith("Second");expect(candidate.apply).not.toHaveBeenCalled();
+  });
+  it("retries an unreadable edited page and applies the same checked text candidate after it loads",async()=>{
+    const props=options(),candidate={url:"data:image/png;base64,AA",renderEdited:vi.fn().mockResolvedValue("data:image/png;base64,BB"),
+      apply:vi.fn(),release:vi.fn().mockResolvedValue(undefined)};
+    const onPreview=vi.fn().mockResolvedValue(candidate);
+    render(<ExistingTextDialog {...props} onPreview={onPreview}/>);
+    const input=screen.getByRole("textbox",{name:"Replacement text"});
+    const apply=screen.getByRole("button",{name:"Apply changes"});
+    fireEvent.change(input,{target:{value:"Changed"}});
+    fireEvent.click(screen.getByRole("button",{name:"Preview on page"}));
+    const first=await screen.findByAltText("Rendered PDF page with replacement text");
+    expect(apply).toBeDisabled();fireEvent.error(first);expect(apply).toBeDisabled();
+    expect(screen.getByRole("alert")).toHaveTextContent("The edited page could not be displayed.");
+    fireEvent.click(screen.getByRole("button",{name:"Retry edited preview"}));
+    const next=await screen.findByAltText("Rendered PDF page with replacement text");
+    expect(next).toHaveAttribute("src","data:image/png;base64,BB");expect(apply).toBeDisabled();
+    fireEvent.load(next);expect(apply).toBeEnabled();fireEvent.click(apply);
+    expect(onPreview).toHaveBeenCalledOnce();expect(candidate.renderEdited).toHaveBeenCalledOnce();
+    expect(candidate.apply).toHaveBeenCalledOnce();expect(props.onApply).not.toHaveBeenCalled();
   });
   it("switches between the original and edited images without moving the zoom or recreating the edit",async()=>{
     const candidate={url:"data:image/png;base64,AA",renderOriginal:vi.fn().mockResolvedValue("data:image/png;base64,BB"),apply:vi.fn(),release:vi.fn().mockResolvedValue(undefined)};
@@ -118,6 +140,7 @@ describe("existing text dialog", () => {
     fireEvent.click(screen.getByRole("button",{name:"Show original page"}));
     expect(original).not.toHaveAttribute("aria-hidden");
     expect(candidate.renderOriginal).toHaveBeenCalledOnce();expect(onPreview).toHaveBeenCalledOnce();
+    fireEvent.load(edited);
     fireEvent.click(screen.getByRole("button",{name:"Apply changes"}));
     expect(candidate.apply).toHaveBeenCalledOnce();
   });
@@ -308,6 +331,7 @@ describe("existing text dialog", () => {
     expect(screen.queryByRole("img")).not.toBeInTheDocument();
     await act(async()=>finishSecond(second));
     expect(screen.getByRole("img")).toHaveAttribute("src",second.url);
+    fireEvent.load(screen.getByRole("img"));
     fireEvent.click(apply);
     expect(second.apply).toHaveBeenCalledOnce();
     expect(props.onApply).not.toHaveBeenCalled();
@@ -473,6 +497,7 @@ it("keeps a checked preview when a paste is rejected",async()=>{
  expect(input).toHaveValue("Checked replacement");
  expect(screen.getByRole("img",{name:"Rendered PDF page with replacement text"})).toBeInTheDocument();
  expect(candidate.release).not.toHaveBeenCalled();
+ fireEvent.load(screen.getByAltText("Rendered PDF page with replacement text"));
  fireEvent.click(screen.getByRole("button",{name:"Apply changes"}));
  expect(candidate.apply).toHaveBeenCalledOnce();
  expect(props.onApply).not.toHaveBeenCalled();
