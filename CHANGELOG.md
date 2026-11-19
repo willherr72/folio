@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.74.0-dev.10 — Windows development candidate (2026-11-19)
+
+- Fit oversized styled paragraph frames around neighboring text and artwork while keeping the original anchor and font sizes.
+- Distinguish saved-annotation overlap from an unavailable paragraph fit in CLI and MCP error responses.
+
 ## 0.74.0-dev.9 — Windows development candidate (2026-11-19)
 
 - Protect saved links and form fields during uniform paragraph reflow.

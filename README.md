@@ -18,6 +18,7 @@ are separate from published releases.
 
 | Local build | Status | Included work |
 | --- | --- | --- |
+| **0.74.0-dev.10 development candidate** | Separate Windows portable | Fits oversized paragraph frames around neighboring content and reports actionable CLI and MCP refusal reasons |
 | **0.74.0-dev.9 development candidate** | Separate Windows portable | Paragraph reflow around saved links and form fields, including text that is already linked |
 | **0.74.0-dev.8 development candidate** | Separate Windows portable | Saved-crop protection, keyboard replacement review, and safer text edits near links and fields |
 | **0.74.0-dev.7 development candidate** | Separate Windows portable | Checks painted glyph bounds when replacing added text near a workspace crop |
