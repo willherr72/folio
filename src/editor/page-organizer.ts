@@ -85,7 +85,7 @@ export function organizePages(frame:OrganizerFrame,action:OrganizerAction):Organ
  }
  else if(action.type==="number"||action.type==="removeNumbers"){
   const targets=original.flatMap((page,index)=>ids.has(page.id)?[{page,number:index+1}]:[]);
-  const updated=action.type==="number"?planPageNumbers(targets,action.options,action.batchId):targets.map(withoutPageNumbers);
+  const updated=action.type==="number"?planPageNumbers(targets,action.options,action.batchId,original.length):targets.map(withoutPageNumbers);
   const byPage=new Map(updated.map(page=>[page.id,page]));
   pages=original.map(page=>byPage.get(page.id)??page);
   if(pages.every((page,index)=>page===original[index]))return frame;

@@ -8,6 +8,24 @@ const document:EditorDocument={name:"Pages.pdf",pages:Array.from({length:5},(_,i
 function setup(){const props={document,adapter:createDemoAdapter(),onClose:vi.fn(),onApply:vi.fn(),onExtract:vi.fn().mockResolvedValue(null)};const view=render(<PageOrganizerDialog {...props}/>);return{...props,...view};}
 const option=(n:number)=>screen.getByRole("option",{name:`Page ${n} of 5`});
 afterEach(()=>{cleanup();vi.restoreAllMocks();});
+it("numbers sparse selections by draft position and uses the whole-draft total",async()=>{
+ const onApply=vi.fn(),renderPagePlan=vi.fn().mockResolvedValue("data:image/png;base64,AA");
+ render(<PageOrganizerDialog document={document} adapter={{...createDemoAdapter(),renderPagePlan}}
+  onClose={vi.fn()} onApply={onApply} onExtract={vi.fn()}/>);
+ fireEvent.click(option(2));
+ fireEvent.click(option(5),{ctrlKey:true});
+ fireEvent.click(screen.getByRole("button",{name:"Add page numbers…"}));
+ fireEvent.change(screen.getByRole("combobox",{name:"Numbering"}),{target:{value:"draft"}});
+ fireEvent.change(screen.getByRole("combobox",{name:"Format"}),{target:{value:"total"}});
+ await waitFor(()=>expect(renderPagePlan).toHaveBeenLastCalledWith(expect.objectContaining({id:"p4",overlays:[
+  expect.objectContaining({text:"Page 5 of 5"}),
+ ]}),900));
+ await waitFor(()=>expect(screen.getByRole("button",{name:"Add to draft"})).toBeEnabled());
+ fireEvent.click(screen.getByRole("button",{name:"Add to draft"}));
+ fireEvent.click(screen.getByRole("button",{name:"Apply arrangement"}));
+ const draft=onApply.mock.calls[0][0] as EditorDocument;
+ expect(draft.pages.map(page=>page.overlays.map(overlay=>overlay.type==="text"?overlay.text:""))).toEqual([[],["Page 2 of 5"],[],[],["Page 5 of 5"]]);
+});
 it("updates or removes Folio page numbers while keeping ordinary text in the draft",async()=>{
  const existing={type:"text" as const,id:"page-number-9f330cad-249a-4135-be07-2389d31b78cb-0",
   x:50,y:355,text:"Page 7",fontSize:12,color:"#202020"};

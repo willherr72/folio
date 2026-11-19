@@ -211,7 +211,7 @@ export function PageOrganizerDialog({document,adapter,onClose,onApply,onExtract,
  {cropTargets&&<CropPageDialog adapter={adapter} batch={cropTargets}
   page={(cropTargets.find(target=>target.page.id===frame.selection.focusId)??cropTargets[0]).page}
   onCancel={()=>setCropTargets(null)} onApply={margins=>{run({type:"crop",margins});setCropTargets(null);}}/>}
- {numberTargets&&<PageNumberDialog adapter={adapter} targets={numberTargets} focusedPageId={frame.selection.focusId}
+ {numberTargets&&<PageNumberDialog adapter={adapter} targets={numberTargets} pageCount={frame.document.pages.length} focusedPageId={frame.selection.focusId}
   onClose={()=>{focusRequested.current=true;setNumberTargets(null);}}
   onRemove={()=>{run({type:"removeNumbers"},true);setNumberTargets(null);}}
   onApply={(options,batchId)=>{run({type:"number",options,batchId},true);setNumberTargets(null);}}/>}

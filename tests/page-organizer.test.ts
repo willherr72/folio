@@ -7,6 +7,19 @@ import {pageVisibleRect,toDisplayPoint} from "../src/editor/geometry";
 const page=(id:string):PagePlan=>({id,sourceId:"source",pageIndex:id.charCodeAt(0)-97,width:300,height:400,rotation:0,overlays:[]});
 const doc=(ids="abcde"):EditorDocument=>({name:"Pages.pdf",pages:[...ids].map(page),selectedPageId:"b",selectedOverlayId:null});
 const order=(f:ReturnType<typeof createOrganizer>)=>f.document.pages.map(p=>p.id).join("");
+it("formats Bates labels and totals for sparse selections without truncating numbers",()=>{
+ const frame=selectOrganizer(createOrganizer(doc()),"e",{toggle:true});
+ const options={start:99,position:"footer" as const,alignment:"center" as const,margin:10,fontSize:10};
+ const labels=(settings:Parameters<typeof organizePages>[1])=>organizePages(frame,settings).document.pages.flatMap(page=>
+  page.overlays.flatMap(overlay=>overlay.type==="text"?[overlay.text]:[]));
+ expect(labels({type:"number",batchId:"test",options:{...options,format:"bates",sequence:"draft",
+  bates:{prefix:"EX-",suffix:"-A",digits:2}}})).toEqual(["EX-100-A","EX-103-A"]);
+ expect(labels({type:"number",batchId:"test",options:{...options,format:"bates",
+  bates:{prefix:"EX-",suffix:"",digits:5}}})).toEqual(["EX-00099","EX-00100"]);
+ expect(labels({type:"number",batchId:"test",options:{...options,format:"total"}})).toEqual(["Page 99 of 100","Page 100 of 100"]);
+ expect(()=>labels({type:"number",batchId:"test",options:{...options,format:"bates",
+  bates:{prefix:"EX-\n",suffix:"",digits:5}}})).toThrow(/printable ASCII/);
+});
 it("places a page number inside the rotated crop and rejects a batch with a page too small",()=>{
  const original=doc();
  const selected={...original.pages[1],rotation:90 as const,crop:{x:10,y:20,width:160,height:250}};
