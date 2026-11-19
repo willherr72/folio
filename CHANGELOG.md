@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.69.0-dev.1 — Windows development candidate (2026-11-18)
+
+- Browse an incoming PDF and select pages visually or by range. Insert them
+  anywhere in the organizer draft, or replace whole selected pages.
+- Preview header and footer numbers on selected pages. Count consecutively
+  or use draft positions, and choose plain, Page N of M, or Bates-style labels.
+- Update or remove previously saved Folio page numbers in the organizer.
+
 ## 0.68.0-dev.1 — Windows development candidate (2026-11-18)
 
 - Preview single, grouped, and paragraph text edits automatically. Compare the
