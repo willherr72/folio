@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.74.0-dev.13 — Windows development candidate (2026-11-19)
+
+- Offer Fit and Preview when text does not fit its paragraph frame.
+- Offer Wrap in paragraph when a text edit would overlap an existing link or form field.
+- Keep the draft frame and block Apply until the fitted page preview is ready.
+
 ## 0.74.0-dev.12 — Windows development candidate (2026-11-19)
 
 - Wrap taller words below a cropped first line and wrap added words below existing linked labels.
