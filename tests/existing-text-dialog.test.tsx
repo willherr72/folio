@@ -225,13 +225,13 @@ describe("existing text dialog", () => {
     render(<ExistingTextDialog {...props} onPreview={onPreview}/>);const input=screen.getByRole("textbox",{name:"Replacement text"});fireEvent.change(input,{target:{value:"Changed"}});fireEvent.click(screen.getByRole("button",{name:"Preview on page"}));expect(await screen.findByRole("alert")).toHaveTextContent("Native refuses growth");expect(input).toHaveValue("Changed");
     fireEvent.click(screen.getByRole("button",{name:"Preview on page"}));await screen.findByRole("img");expect(screen.queryByRole("alert")).not.toBeInTheDocument();expect(props.onApply).not.toHaveBeenCalled();
   });
-  it("offers paragraph wrapping at a collision and transfers the checked draft and caret",async()=>{
-    const onEditParagraph=vi.fn(),onPreview=vi.fn().mockRejectedValue(new Error("invalid request: The replacement would overlap neighboring text. Editing existing text does not reflow the paragraph. Use paragraph editing to wrap the text, or shorten the replacement."));
+  it.each(["neighboring text","a neighboring annotation or form field"])("offers paragraph wrapping at a collision with %s and transfers the checked draft and caret",async conflict=>{
+    const onEditParagraph=vi.fn(),onPreview=vi.fn().mockRejectedValue(new Error(`invalid request: The replacement would overlap ${conflict}.`));
     render(<ExistingTextDialog {...options()} onEditParagraph={onEditParagraph} onPreview={onPreview}/>);
     const input=screen.getByRole<HTMLInputElement>("textbox",{name:"Replacement text"});
     fireEvent.change(input,{target:{value:"Original this text"}});input.setSelectionRange(9,13,"backward");
     fireEvent.click(screen.getByRole("button",{name:"Preview on page"}));
-    expect(await screen.findByRole("alert")).toHaveTextContent("overlap neighboring text");
+    expect(await screen.findByRole("alert")).toHaveTextContent(`overlap ${conflict}`);
     expect(screen.queryByRole("button",{name:"Edit paragraph…"})).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole("button",{name:"Wrap in paragraph…"}));
     expect(onEditParagraph).toHaveBeenCalledWith({originalText:run.text,replacement:"Original this text",selection:{start:9,end:13,direction:"backward"},font:null},true);
