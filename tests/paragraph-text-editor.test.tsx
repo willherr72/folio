@@ -75,6 +75,18 @@ it("replaces only an exact selected match and moves to the next one",()=>{
 });
 it("advances after an identical Replace without adding history",()=>{
  const h=setup();open();query("one");replacement("one");click("Next match");click("Replace");expect(h.state().present.selection).toMatchObject({start:8,end:11});expect(h.state().past).toHaveLength(0);
+ click("Replace");expect(h.state().present.selection).toMatchObject({start:11,end:11});expect(h.state().past).toHaveLength(0);expect(screen.getByRole("button",{name:"Replace"})).toBeDisabled();
+});
+it("stops automatic Replace before reselecting a match in previously inserted text",()=>{
+ const h=setup();open();query("one");replacement("new one");click("Next match");click("Replace");
+ expect(h.state().present.selection).toMatchObject({start:12,end:15});
+ click("Replace");
+ expect(styledText(h.state().present.draft)).toBe("new one two new one");
+ expect(h.state().present.selection).toMatchObject({start:19,end:19});
+ expect(screen.getByRole("button",{name:"Replace"})).toBeDisabled();
+ expect(h.state().past).toHaveLength(2);
+ click("Next match");
+ expect(h.state().present.selection).toMatchObject({start:4,end:7});
 });
 it("replaces all literally in one Undo step and recomputes after Undo/Redo",async()=>{
  const h=setup();open();query("one");replacement("$&");click("Replace all");expect(styledText(h.state().present.draft)).toBe("$& two $&");expect(h.state().past).toHaveLength(1);await waitFor(()=>expect(h.root).toHaveFocus());fireEvent.keyDown(h.root,{key:"z",ctrlKey:true});expect(styledText(h.state().present.draft)).toBe("one two one");expect(screen.getByRole("status")).toHaveTextContent("2 matches");fireEvent.keyDown(h.root,{key:"y",ctrlKey:true});expect(styledText(h.state().present.draft)).toBe("$& two $&");

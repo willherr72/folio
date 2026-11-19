@@ -33,7 +33,13 @@ export function ParagraphTextEditor({value,onChange,onError,onPendingInput,disab
   try{
    const insert=paragraphFindText(replacement),ranges=all?matches:[matches[index]];
    let next=editStyledEditor(value,{type:"replace-many",expectedText:text,ranges,text:insert});
-   if(!all){const remaining=findParagraphMatches(styledText(next.present.draft),query,{matchCase,wholeWords});const match=nextParagraphMatch(remaining,next.present.selection,1);if(match)next=editStyledEditor(next,{type:"select",...match});}
+   if(!all){
+    const end=next.present.selection.end;
+    const remaining=findParagraphMatches(styledText(next.present.draft),query,{matchCase,wholeWords});
+    // Replace advances past its output. Next match still wraps on request.
+    const match=remaining.find(match=>match.start>=end);
+    next=editStyledEditor(next,{type:"select",...(match??{start:end,end})});
+   }
    onChange(next);setError(null);focusDraft();
   }catch(error){setError(error instanceof Error?error.message:String(error));}
  };
