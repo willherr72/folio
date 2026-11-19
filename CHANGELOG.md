@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.74.0-dev.11 — Windows development candidate (2026-11-19)
+
+- Fit paragraphs between staggered page objects while keeping the source baseline and font sizes.
+- Try growing downward before widening when wider frames run into artwork below the paragraph.
+
 ## 0.74.0-dev.10 — Windows development candidate (2026-11-19)
 
 - Fit oversized styled paragraph frames around neighboring text and artwork while keeping the original anchor and font sizes.
