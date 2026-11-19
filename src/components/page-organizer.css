@@ -7,6 +7,9 @@
 .organizer-actions input {width:64px;border:1px solid var(--line);border-radius:5px;padding:6px;background:var(--control);color:var(--ink);}
 .organizer-selection {display:flex;align-items:center;flex-wrap:wrap;gap:8px;margin-top:10px;font-size:13px;flex-shrink:0;}
 .organizer-selection>span {margin-right:auto;}
+.organizer-range {display:flex;align-items:center;gap:6px;min-width:0;}
+.organizer-range input {width:15ch;min-width:0;border:1px solid var(--line);border-radius:5px;padding:6px;background:var(--control);color:var(--ink);}
+.organizer-range-error {margin:0;}
 .organizer-help {font-size:12px;color:var(--muted);line-height:1.4;margin:8px 0;flex-shrink:0;}
 .organizer-grid {--page-window-height:186px;--page-window-min-width:135px;--page-window-gap:12px;display:block;padding:8px;overflow:auto;min-height:90px;align-content:start;flex:1;border:1px solid var(--line);border-radius:7px;}
 .organizer-page {position:relative;display:flex;flex-direction:column;align-items:center;gap:5px;border:1px solid transparent;border-radius:7px;background:var(--control);color:var(--ink);padding:10px;min-width:0;cursor:pointer;}

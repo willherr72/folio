@@ -5,6 +5,7 @@ import {Thumbnail} from "./PageView";
 import {createHistory,undo,redo,planDigest,uniqueId} from "../editor/model";
 import {createOrganizer,selectOrganizer,selectAllOrganizer,organizerKeyTarget,commitOrganizer,type OrganizerAction,type OrganizerFrame} from "../editor/page-organizer";
 import {canArrangePages} from "../editor/protection";
+import {PAGE_RANGE_EXAMPLE,selectPages} from "../editor/page-selection";
 import type {FolioAdapter} from "../editor/adapter";
 import type {EditorDocument,History,PagePlan} from "../editor/types";
 import "./page-organizer.css";
@@ -12,10 +13,12 @@ interface Props{document:EditorDocument;adapter:FolioAdapter;onClose():void;onAp
 export function PageOrganizerDialog({document,adapter,onClose,onApply,onExtract}:Props){
  const[history,setHistory]=useState(()=>createHistory(createOrganizer(document))),[busy,setBusy]=useState(false),[failure,setFailure]=useState<string|null>(null),[notice,setNotice]=useState<string|null>(null),[moveBefore,setMoveBefore]=useState("1");
  const[dragged,setDragged]=useState<string[]>([]),[dragOrigin,setDragOrigin]=useState<string|null>(null),[dropTarget,setDropTarget]=useState<{id:string;side:"before"|"after"}|null>(null);
+ const[range,setRange]=useState(""),[rangeError,setRangeError]=useState<string|null>(null);
  const state=useRef(history);state.current=history;
  const historyFocus=useRef<HTMLElement|null>(null);
  const grid=useRef<HTMLDivElement>(null),initialFocus=useRef<HTMLButtonElement>(null),focusRequested=useRef(false),revealRequested=useRef(false),pending=useRef(false),alive=useRef(true);
  const drag=useRef<{ids:string[];pages:PagePlan[]}|null>(null);const helpId=useId();
+ const rangeInput=useRef<HTMLInputElement>(null),rangeErrorId=useId();
  const frame=history.present,selected=new Set(frame.selection.ids),count=selected.size,allowed=canArrangePages(document.pages),disabled=busy||!allowed;
  const changed=useMemo(()=>planDigest(frame.document)!==planDigest(document),[frame.document,document]),moveTarget=moveBefore.trim()?Number(moveBefore):NaN,validMove=Number.isInteger(moveTarget)&&moveTarget>=1&&moveTarget<=frame.document.pages.length+1;
  const windowed=usePageWindow(grid,{count:frame.document.pages.length,initialIndex:frame.document.pages.findIndex(p=>p.id===document.selectedPageId),retained:[frame.document.pages.findIndex(p=>p.id===frame.selection.focusId),frame.document.pages.findIndex(p=>p.id===dragOrigin)]});
@@ -35,6 +38,16 @@ export function PageOrganizerDialog({document,adapter,onClose,onApply,onExtract}
  const travel=(direction:"undo"|"redo",focus=false,origin?:EventTarget|null)=>{if(pending.current)return;const active=window.document.activeElement;historyFocus.current=origin===active&&active instanceof HTMLElement?active:null;cancelDrag();focusRequested.current=focus;revealRequested.current=true;install(direction==="undo"?undo(state.current):redo(state.current));setFailure(null);setNotice(null);};
  const close=()=>{if(!pending.current)onClose();};
  const all=()=>{if(pending.current)return;const h=state.current;install({...h,present:selectAllOrganizer(h.present)});};
+ const chooseRange=()=>{
+  if(pending.current||!range.trim())return;
+  const h=state.current;
+  try{
+   const ids=selectPages(h.present.document.pages,"range",null,range).map(page=>page.id);
+   const first=ids[0];
+   cancelDrag();setRangeError(null);focusRequested.current=true;
+   install({...h,present:{...h.present,selection:{ids,anchorId:first,focusId:first}}});
+  }catch(error){setRangeError(error instanceof Error?error.message:String(error));rangeInput.current?.focus();}
+ };
  const extract=async()=>{
   if(pending.current||!count||!allowed||adapter.kind!=="native")return;
   if(frame.document.bookmarkError){setFailure("Resolve unreadable bookmarks in the Bookmarks panel before extracting pages.");return;}
@@ -71,6 +84,14 @@ export function PageOrganizerDialog({document,adapter,onClose,onApply,onExtract}
     <label>Move before page <input type="number" min="1" max={frame.document.pages.length+1} disabled={disabled} value={moveBefore} onChange={e=>setMoveBefore(e.target.value)} aria-invalid={!validMove}/></label><button className="button" disabled={disabled||!count||!validMove} onClick={()=>run({type:"move",boundary:moveTarget-1})}>Move</button>
    </div>
    <div className="organizer-selection"><span role="status">{count} of {frame.document.pages.length} pages selected</span><button className="button" disabled={busy} onClick={all}>Select all</button><button className="button" disabled={busy||!count} onClick={()=>{const h=state.current;install({...h,present:{...h.present,selection:{...h.present.selection,ids:[]}}});}}>Clear selection</button></div>
+   <div className="organizer-selection">
+    <label className="organizer-range">Pages to select <input ref={rangeInput} value={range} placeholder={PAGE_RANGE_EXAMPLE} disabled={busy}
+      aria-invalid={!!rangeError} aria-describedby={rangeError?rangeErrorId:undefined}
+      onChange={event=>{setRange(event.target.value);setRangeError(null);}}
+      onKeyDown={event=>{if(event.key==="Enter"&&!event.nativeEvent.isComposing){event.preventDefault();chooseRange();}}}/></label>
+    <button className="button" disabled={busy||!range.trim()} onClick={chooseRange}>Select page range</button>
+    {rangeError&&<p className="error-note organizer-range-error" id={rangeErrorId} role="alert">{rangeError}</p>}
+   </div>
    <p className="organizer-help" id={helpId}>Ctrl-click toggles pages; Shift-click selects a range. Arrow keys move through the grid; Shift extends selection. Drag selected pages to reorder. Move before page {frame.document.pages.length+1} places them at the end.</p>
    <div ref={grid} className="organizer-grid" role="listbox" aria-label="Pages to organize" aria-multiselectable="true" aria-describedby={helpId} onDragOver={e=>{if(disabled||!drag.current)return;e.preventDefault();e.dataTransfer.dropEffect="move";const box=e.currentTarget.getBoundingClientRect();if(e.clientY<box.top+28)e.currentTarget.scrollTop-=16;else if(e.clientY>box.bottom-28)e.currentTarget.scrollTop+=16;}}>
     <div className="organizer-grid-content" style={{position:"relative",height:windowed.totalHeight}}>

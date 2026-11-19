@@ -8,6 +8,32 @@ const document:EditorDocument={name:"Pages.pdf",pages:Array.from({length:5},(_,i
 function setup(){const props={document,adapter:createDemoAdapter(),onClose:vi.fn(),onApply:vi.fn(),onExtract:vi.fn().mockResolvedValue(null)};const view=render(<PageOrganizerDialog {...props}/>);return{...props,...view};}
 const option=(n:number)=>screen.getByRole("option",{name:`Page ${n} of 5`});
 afterEach(()=>{cleanup();vi.restoreAllMocks();});
+it("selects typed ranges in draft order and leaves the selection intact on invalid input",()=>{
+ const s=setup();
+ fireEvent.click(screen.getByRole("button",{name:"Move to end"}));
+ const range=screen.getByRole("textbox",{name:"Pages to select"});
+ fireEvent.change(range,{target:{value:"5, 2–3, 3"}});
+ fireEvent.keyDown(range,{key:"Enter"});
+ expect(screen.getByText("3 of 5 pages selected")).toBeVisible();
+ expect([2,3,5].every(index=>option(index).getAttribute("aria-selected")==="true")).toBe(true);
+ expect(option(1)).toHaveAttribute("aria-selected","false");
+ expect(option(2)).toHaveFocus();
+ fireEvent.change(range,{target:{value:"4–9"}});
+ fireEvent.click(screen.getByRole("button",{name:"Select page range"}));
+ expect(screen.getByRole("alert")).toHaveTextContent("between 1 and 5");
+ expect(range).toHaveAttribute("aria-invalid","true");
+ expect(range).toHaveFocus();
+ expect(screen.getByText("3 of 5 pages selected")).toBeVisible();
+ fireEvent.change(range,{target:{value:"4–"}});
+ fireEvent.click(screen.getByRole("button",{name:"Select page range"}));
+ expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+ expect(screen.getByText("2 of 5 pages selected")).toBeVisible();
+ fireEvent.click(screen.getByRole("button",{name:"Rotate right"}));
+ fireEvent.click(screen.getByRole("button",{name:"Apply arrangement"}));
+ expect(s.onApply.mock.calls[0][0].pages.map((page:EditorDocument['pages'][number])=>[page.id,page.rotation])).toEqual([
+  ["p1",0],["p2",0],["p3",0],["p4",90],["p0",90],
+ ]);
+});
 it("selects discontiguous/range pages and keeps local undo separate from Apply",()=>{const s=setup();expect(screen.getByRole("button",{name:"Apply arrangement"})).toBeDisabled();fireEvent.click(option(3),{ctrlKey:true});expect(option(1)).toHaveAttribute("aria-selected","true");expect(option(3)).toHaveAttribute("aria-selected","true");fireEvent.click(screen.getByRole("button",{name:"Rotate right"}));expect(s.onApply).not.toHaveBeenCalled();fireEvent.click(screen.getByRole("button",{name:"Undo page action"}));expect(screen.getByRole("button",{name:"Apply arrangement"})).toBeDisabled();fireEvent.click(screen.getByRole("button",{name:"Redo page action"}));fireEvent.click(screen.getByRole("button",{name:"Apply arrangement"}));expect(s.onApply.mock.calls[0][0].pages.map((p:any)=>p.rotation)).toEqual([90,0,90,0,0]);});
 it("supports grid keyboard ranges, toggling and select all without leaking shortcuts",()=>{setup();fireEvent.keyDown(option(1),{key:"ArrowRight",shiftKey:true});expect(option(2)).toHaveFocus();expect(option(2)).toHaveAttribute("aria-selected","true");fireEvent.keyDown(option(2),{key:" ",ctrlKey:true});expect(option(2)).toHaveAttribute("aria-selected","false");fireEvent.keyDown(option(2),{key:"a",ctrlKey:true});expect(screen.getAllByRole("option").every(e=>e.getAttribute("aria-selected")==="true")).toBe(true);expect(screen.getByRole("button",{name:"Delete selected"})).toBeDisabled();});
 it("moves a dragged group in order and rejects drops without local drag ownership",()=>{const s=setup();const transfer={setData:vi.fn(),effectAllowed:"",dropEffect:""};fireEvent.drop(option(5),{dataTransfer:transfer,clientY:100});expect(screen.getByRole("button",{name:"Apply arrangement"})).toBeDisabled();fireEvent.click(option(3),{ctrlKey:true});fireEvent.dragStart(option(1),{dataTransfer:transfer});fireEvent.drop(option(5),{dataTransfer:transfer,clientY:0});fireEvent.click(screen.getByRole("button",{name:"Apply arrangement"}));expect(s.onApply.mock.calls[0][0].pages.map((p:any)=>p.id)).toEqual(["p1","p3","p0","p2","p4"]);});
