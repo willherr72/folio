@@ -2,6 +2,7 @@ import {cloneOverlay,commit,insertPages,planDigest} from "./model";
 import {filterBookmarks,MAX_BOOKMARKS} from "./bookmarks";
 import {allowsWorkspaceEdit,canArrangePages,pageAllows} from "./protection";
 import {cropTargetsFromMargins,validPageCrop,type CropMargins} from "./page-crop";
+import {planPageNumbers,type PageNumberOptions} from "./page-numbering";
 import type {DocumentBookmark,EditorDocument,History,PagePlan,Rotation} from "./types";
 import type {DocumentSession} from "./workspace";
 
@@ -9,7 +10,7 @@ export interface OrganizerSelection{ids:string[];anchorId:string;focusId:string}
 export interface OrganizerFrame{document:EditorDocument;selection:OrganizerSelection}
 export interface OrganizerImport{pages:PagePlan[];bookmarks:DocumentBookmark[];bookmarkError?:string}
 export interface OrganizerPdfImport extends OrganizerImport{name:string}
-export type OrganizerAction={type:"rotate";direction:-1|1}|{type:"crop";margins:CropMargins}|{type:"duplicate";ids:string[]}|{type:"delete"}|{type:"move";boundary:number}|{type:"insert";insertion:OrganizerImport;position?:"before"|"after"|"end"}|{type:"replace";insertion:OrganizerImport};
+export type OrganizerAction={type:"rotate";direction:-1|1}|{type:"crop";margins:CropMargins}|{type:"number";options:PageNumberOptions;batchId:string}|{type:"duplicate";ids:string[]}|{type:"delete"}|{type:"move";boundary:number}|{type:"insert";insertion:OrganizerImport;position?:"before"|"after"|"end"}|{type:"replace";insertion:OrganizerImport};
 export function createOrganizer(document:EditorDocument):OrganizerFrame{
  const id=document.pages.find(p=>p.id===document.selectedPageId)?.id??document.pages[0]?.id;
  if(!id||document.pages.length>10000)throw Error("Organizing requires 1 to 10,000 pages.");
@@ -81,6 +82,14 @@ export function organizePages(frame:OrganizerFrame,action:OrganizerAction):Organ
   const cropped=new Map(cropTargetsFromMargins(targets,action.margins).map(page=>[page.id,page]));
   pages=original.map(page=>cropped.get(page.id)??page);
   if(pages.every((page,index)=>page===original[index]))return frame;
+ }
+ else if(action.type==="number"){
+  const targets=original.flatMap((page,index)=>ids.has(page.id)?[{page,number:index+1}]:[]);
+  const labels=planPageNumbers(targets,action.options,action.batchId);
+  const byPage=new Map(targets.map(({page},index)=>[page.id,labels[index]]));
+  pages=original.map(page=>{
+   const label=byPage.get(page.id);return label?{...page,overlays:[...page.overlays,label]}:page;
+  });
  }
  else if(action.type==="duplicate"){
   if(original.length+selected.length>10000)throw Error("A document can contain at most 10,000 pages.");

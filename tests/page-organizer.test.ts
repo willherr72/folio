@@ -3,9 +3,27 @@ import {createOrganizer,selectOrganizer,selectAllOrganizer,organizerKeyTarget,or
 import {createHistory,undo,redo,planDigest} from "../src/editor/model";
 import type {EditorDocument,PagePlan} from "../src/editor/types";
 import type {DocumentSession} from "../src/editor/workspace";
+import {pageVisibleRect,toDisplayPoint} from "../src/editor/geometry";
 const page=(id:string):PagePlan=>({id,sourceId:"source",pageIndex:id.charCodeAt(0)-97,width:300,height:400,rotation:0,overlays:[]});
 const doc=(ids="abcde"):EditorDocument=>({name:"Pages.pdf",pages:[...ids].map(page),selectedPageId:"b",selectedOverlayId:null});
 const order=(f:ReturnType<typeof createOrganizer>)=>f.document.pages.map(p=>p.id).join("");
+it("places a page number inside the rotated crop and rejects a batch with a page too small",()=>{
+ const original=doc();
+ const selected={...original.pages[1],rotation:90 as const,crop:{x:10,y:20,width:160,height:250}};
+ original.pages[1]=selected;
+ const frame=createOrganizer(original);
+ const action={type:"number" as const,batchId:"test",options:{start:100,format:"number" as const,position:"footer" as const,
+  alignment:"right" as const,margin:18,fontSize:10}};
+ const numbered=organizePages(frame,action);
+ const label=numbered.document.pages[1].overlays[0];
+ expect(label).toMatchObject({text:"100",rotation:270});
+ if(label.type!=="text")throw new Error("Expected editable text");
+ const box=pageVisibleRect(selected);
+ expect(toDisplayPoint(label,selected.width,selected.height,90)).toEqual({x:box.x+box.width-36,y:box.y+box.height-30});
+ original.pages[3]={...original.pages[3],width:32};
+ expect(()=>organizePages(selectOrganizer(frame,"d",{toggle:true}),action)).toThrow(/Page 4 is too small/);
+ expect(original.pages.every(page=>page.overlays.length===0)).toBe(true);
+});
 it("replaces a consecutive range with a different page count and filters removed destinations",()=>{
  const original=doc();
  const bookmark=(id:string)=>({id,title:id,level:0,destination:{kind:"array" as const,value:[{kind:"page" as const,value:id},{kind:"name" as const,value:[70,105,116]}]}});

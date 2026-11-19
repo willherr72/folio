@@ -8,6 +8,29 @@ const document:EditorDocument={name:"Pages.pdf",pages:Array.from({length:5},(_,i
 function setup(){const props={document,adapter:createDemoAdapter(),onClose:vi.fn(),onApply:vi.fn(),onExtract:vi.fn().mockResolvedValue(null)};const view=render(<PageOrganizerDialog {...props}/>);return{...props,...view};}
 const option=(n:number)=>screen.getByRole("option",{name:`Page ${n} of 5`});
 afterEach(()=>{cleanup();vi.restoreAllMocks();});
+it("numbers selected draft pages in draft order, counter-rotates the text, and stages one action",async()=>{
+ const onApply=vi.fn(),renderPagePlan=vi.fn().mockResolvedValue("data:image/png;base64,AA");
+ render(<PageOrganizerDialog document={document} adapter={{...createDemoAdapter(),renderPagePlan}}
+  onClose={vi.fn()} onApply={onApply} onExtract={vi.fn()}/>);
+ fireEvent.click(option(3),{ctrlKey:true});
+ fireEvent.click(screen.getByRole("button",{name:"Rotate right"}));
+ fireEvent.click(screen.getByRole("button",{name:"Add page numbers…"}));
+ expect(screen.getByRole("dialog",{name:"Add page numbers"})).toBeVisible();
+ fireEvent.change(screen.getByRole("spinbutton",{name:"Start at"}),{target:{value:"7"}});
+ fireEvent.change(screen.getByRole("combobox",{name:"Format"}),{target:{value:"page"}});
+ await screen.findByRole("img",{name:"Page number preview"});
+ await waitFor(()=>expect(renderPagePlan).toHaveBeenLastCalledWith(expect.objectContaining({id:"p2",overlays:[
+  expect.objectContaining({text:"Page 8",rotation:270}),
+ ]}),900));
+ await waitFor(()=>expect(screen.getByRole("button",{name:"Add to draft"})).toBeEnabled());
+ fireEvent.click(screen.getByRole("button",{name:"Add to draft"}));
+ expect(onApply).not.toHaveBeenCalled();
+ fireEvent.click(screen.getByRole("button",{name:"Undo page action"}));
+ fireEvent.click(screen.getByRole("button",{name:"Redo page action"}));
+ fireEvent.click(screen.getByRole("button",{name:"Apply arrangement"}));
+ const draft=onApply.mock.calls[0][0] as EditorDocument;
+ expect(draft.pages.map(page=>page.overlays.map(overlay=>overlay.type==="text"?overlay.text:""))).toEqual([["Page 7"],[],["Page 8"],[],[]]);
+});
 it("previews staged pages in draft order and restores the organizer selection",async()=>{
  const pages=document.pages.map((page,index)=>index===0?{...page,crop:{x:20,y:10,width:200,height:300}}:page);
  const onApply=vi.fn(),renderPagePlan=vi.fn().mockResolvedValue("data:image/png;base64,AA");
