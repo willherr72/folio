@@ -327,8 +327,10 @@ export function WorkspaceReplacementDialog(props:Props){
   if(!value||busy||!edit||!props.isCurrent())return;
   const token=++version.current;
   const current=()=>flow.current===value&&version.current===token&&latest.current.isCurrent();
+  const savedDraft=draft();
+  const selected=savedDraft.selected??checked.map(({pageId,match})=>({pageId,matchIndex:match.matchIndex}));
   setBusy('Preparing paragraph…');setError(null);
-  try{if(await edit(pageId,matches,draft(),current,scope))value.dispose();}
+  try{if(await edit(pageId,matches,{...savedDraft,selected},current,scope))value.dispose();}
   catch(cause){if(current())setError(message(cause));}
   finally{if(flow.current===value)setBusy(null);}
  };

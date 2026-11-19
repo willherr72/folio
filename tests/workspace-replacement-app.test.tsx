@@ -647,10 +647,11 @@ it('locates a blocked match without editing and restores the Replace draft when 
  expect(within(reopened).getByLabelText('Replace with')).toHaveValue('New words');
  expect(within(reopened).getByRole('button',{name:'Preview replacements'})).toBeDisabled();
 });
-it.each(['single','bad mapping','selected matches','selected matches then duplicate','different paragraphs','preview refused','batch preview refused','back to replace','within checked paragraph','edit during setup','stop setup','resume after apply'])('opens only verified occurrences in one paragraph (%s)',async mode=>{
+it.each(['single','bad mapping','selected matches','selected matches then duplicate','different paragraphs','preview refused','batch preview refused','back to replace','within checked paragraph','edit during setup','stop setup','resume after apply','apply and continue'])('opens only verified occurrences in one paragraph (%s)',async mode=>{
  const duplicate=mode==='selected matches then duplicate';
  const back=mode==='back to replace';
- const afterApply=mode==='resume after apply';
+ const continueAfterApply=mode==='apply and continue';
+ const afterApply=mode==='resume after apply'||continueAfterApply;
  const scoped=mode==='within checked paragraph'||afterApply;
  const previewRefused=mode.endsWith('preview refused');
  const batch=mode==='selected matches'||duplicate||mode==='different paragraphs'||mode==='batch preview refused'||back||scoped;
@@ -756,34 +757,37 @@ it.each(['single','bad mapping','selected matches','selected matches then duplic
  expect(api.applyWorkspaceReplacement).not.toHaveBeenCalled();
  if(previewRefused)return;
  if(afterApply){
-  vi.spyOn(nativeAdapter as Required<typeof nativeAdapter>,'previewStyledParagraphOccurrence').mockResolvedValue({
+  const preview=vi.spyOn(nativeAdapter as Required<typeof nativeAdapter>,'previewStyledParagraphOccurrence').mockResolvedValue({
    document:{id:'replacement-candidate',name:'Paragraph candidate',pages:[size,size]},pageIndices:[0,1],
   });
-  fireEvent.click(screen.getByRole('button',{name:'Preview paragraph'}));
-  const apply=screen.getByRole('button',{name:'Apply paragraph'});
+  const apply=screen.getByRole('button',{name:continueAfterApply?'Apply and check remaining matches':'Apply paragraph'});
   const raster=await screen.findByTestId('edited-paragraph-raster');
+  expect(preview).toHaveBeenCalledOnce();
   expect(apply).toBeDisabled();
   fireEvent.load(raster);
   await waitFor(()=>expect(apply).toBeEnabled());
-  fireEvent.click(apply);
-  await waitFor(()=>expect(screen.queryByRole('textbox',{name:'Paragraph text'})).not.toBeInTheDocument());
-  fireEvent.keyDown(window,{key:'h',ctrlKey:true});
-  const reopened=within(await screen.findByRole('dialog',{name:'Replace text'}));
-  expect(reopened.getByLabelText('Page range')).toHaveValue('1,2');
-  expect(reopened.getByLabelText('Replace with')).toHaveValue('New text');
   api.planWorkspaceReplacement.mockImplementationOnce(async(_session:string,intent:any)=>({
    planId:'next',query:intent.query,replacement:intent.replacement,options:intent.options,
    pages:[{pageId:pages[0].id,matches:[{...match,blocker:null}]},{pageId:pages[1].id,matches:[{...match,selected:false,blocker:null}]}],
    selectedCount:1,blockedCount:0,affectedPageIds:[pages[0].id],batchBlocker:null,canApply:true,
   }));
-  const check=reopened.getByRole('button',{name:'Check matches'});
-  await waitFor(()=>expect(check).toBeEnabled());
-  fireEvent.click(check);
+  fireEvent.click(apply);
+  await waitFor(()=>expect(screen.queryByRole('textbox',{name:'Paragraph text'})).not.toBeInTheDocument());
+  if(!continueAfterApply)fireEvent.keyDown(window,{key:'h',ctrlKey:true});
+  const reopened=within(await screen.findByRole('dialog',{name:'Replace text'}));
+  expect(reopened.getByLabelText('Page range')).toHaveValue('1,2');
+  expect(reopened.getByLabelText('Replace with')).toHaveValue('New text');
+  if(!continueAfterApply){
+   const check=reopened.getByRole('button',{name:'Check matches'});
+   await waitFor(()=>expect(check).toBeEnabled());
+   fireEvent.click(check);
+  }
   expect(await reopened.findByRole('checkbox',{name:/Page 1, match 1/})).toBeChecked();
   expect(reopened.getByRole('spinbutton',{name:'Match page'})).toHaveValue(null);
   expect(reopened.getByRole('combobox',{name:'Show matches'})).toHaveValue('all');
   expect(reopened.getByRole('checkbox',{name:/Page 2, match 1/})).not.toBeChecked();
   expect(api.planWorkspaceReplacement.mock.lastCall?.[1]).toMatchObject({scopePageIds:before.map((page:PagePlan)=>page.id),selected:[{pageId:before[0].id,matchIndex:0}]});
+  expect(currentPages().every((page:PagePlan)=>page.sourceId==='replacement-candidate')).toBe(true);
   return;
  }
  if(back||scoped){

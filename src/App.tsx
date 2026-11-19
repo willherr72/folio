@@ -1079,17 +1079,18 @@ export function App({ initialDemo = new URLSearchParams(location.search).get("de
     operation.current=false;
     setBusy(null);
   };
-  const applyTextParagraph = (result: DocumentInfo,replacement?:PageContentReplacement): boolean => {
+  const applyTextParagraph = (result: DocumentInfo,replacement?:PageContentReplacement,checkRemaining=false): boolean => {
     const request=textParagraph;
     if (!request || operation.current || !mounted.current) return false;
     const session=workspaceCurrent.current.tabs.find(tab=>tab.id===request.tabId);
     if (!session) return false;
+    const resume=request.fromReplacement?replacementDrafts.current.get(request.tabId):undefined;
+    if(checkRemaining&&resume?.pages!==request.document.pages)return false;
     if(workspaceCurrent.current.tabs.some(tab=>tab.sourceIds.includes(result.id)))throw new Error("Paragraph preview must return a new source version.");
     const kind=paragraphEditorKind(request.adapter);
     if(kind&&supportsOccurrenceParagraph(request.adapter,kind)&&!replacement)throw new Error("Paragraph preview omitted its page mapping.");
     if(replacement&&replacement.document!==result)throw new Error("Paragraph preview changed before Apply.");
     const next=replacement?commitPageReplacement(session,request.document,request.page,replacement):commitTextReplacement(session,request.page,result);
-    const resume=request.fromReplacement?replacementDrafts.current.get(request.tabId):undefined;
     if(resume?.pages===request.document.pages){
       replacementDrafts.current.set(request.tabId,{
         ...resume,pages:next.history.present.pages,resultView:undefined,
@@ -1097,8 +1098,12 @@ export function App({ initialDemo = new URLSearchParams(location.search).get("de
         selected:resume.selected?.filter(match=>match.pageId!==request.page.id)??null,
       });
     }
-    setWorkspace(value=>updateSession(value,request.tabId,()=>next));
+    if(checkRemaining&&resume){
+      const updated=updateSession(workspaceCurrent.current,request.tabId,()=>next);
+      workspaceCurrent.current=updated;setWorkspace(updated);
+    }else setWorkspace(value=>updateSession(value,request.tabId,()=>next));
     setTextParagraph(null); setTextEdit(null); groupGeneration.current++;setTextGroup(null);setTextGroupError(null);setTool("edit"); setNotice("PDF paragraph updated");
+    if(checkRemaining&&resume)showWorkspaceReplacement(next,resume.query,resume.options,resume.scopePageId??request.page.id,true);
     return true;
   };
   const beginTextGroup = async (draft:ExistingTextDraft) => {
@@ -1397,7 +1402,7 @@ export function App({ initialDemo = new URLSearchParams(location.search).get("de
       const next=commitPageReplacement(session,request.document,request.page,result);
       setWorkspace(value=>updateSession(value,request.tabId,()=>next));setImageReplacement(null);setNotice("Image edited. Use Undo to restore it, or save a copy when finished.");return true;
     }}/>:renderImageViewport();
-  const paragraphWorkspace=imageReplacement?imageWorkspace:<ParagraphViewportHost key={activeTab?.id} session={textParagraph?{pageId:textParagraph.page.id,sessionKey:`${textParagraph.tabId}:${textParagraph.page.id}:${textParagraph.page.sourceId}`}:undefined} renderViewport={view=>renderImageViewport(undefined,view)}>{textParagraph ? (()=>{const ParagraphDialog=paragraphEditorKind(textParagraph.adapter)==="styled"?StyledParagraphDialog:TextParagraphDialog;return <ParagraphDialog key={`${textParagraph.tabId}:${textParagraph.page.id}:${textParagraph.page.sourceId}`} canvas={{pageId:textParagraph.page.id,sessionKey:`${textParagraph.tabId}:${textParagraph.page.id}:${textParagraph.page.sourceId}`,zoom,renderCanvas:view=>renderImageViewport(undefined,view),onLocate:()=>navigateReading(textParagraph.page.id,textParagraph.run.bounds),onModalChange:setParagraphModal}} occurrence={paragraphOccurrence} crop={textParagraph.page.crop} adapter={textParagraph.adapter} sourceId={textParagraph.page.sourceId} pageIndex={textParagraph.page.pageIndex} pageWidth={textParagraph.page.width} pageHeight={textParagraph.page.height} overlays={textParagraph.page.overlays} anchor={textParagraph.run} initialDraft={textParagraph.initialDraft} previewOnOpen={textParagraph.previewOnOpen} onBackToReplacement={textParagraph.fromReplacement?backToReplacement:undefined} onApply={applyTextParagraph} onCancel={()=>setTextParagraph(null)}/>;})():null}</ParagraphViewportHost>;
+  const paragraphWorkspace=imageReplacement?imageWorkspace:<ParagraphViewportHost key={activeTab?.id} session={textParagraph?{pageId:textParagraph.page.id,sessionKey:`${textParagraph.tabId}:${textParagraph.page.id}:${textParagraph.page.sourceId}`}:undefined} renderViewport={view=>renderImageViewport(undefined,view)}>{textParagraph ? (()=>{const ParagraphDialog=paragraphEditorKind(textParagraph.adapter)==="styled"?StyledParagraphDialog:TextParagraphDialog;return <ParagraphDialog key={`${textParagraph.tabId}:${textParagraph.page.id}:${textParagraph.page.sourceId}`} canvas={{pageId:textParagraph.page.id,sessionKey:`${textParagraph.tabId}:${textParagraph.page.id}:${textParagraph.page.sourceId}`,zoom,renderCanvas:view=>renderImageViewport(undefined,view),onLocate:()=>navigateReading(textParagraph.page.id,textParagraph.run.bounds),onModalChange:setParagraphModal}} occurrence={paragraphOccurrence} crop={textParagraph.page.crop} adapter={textParagraph.adapter} sourceId={textParagraph.page.sourceId} pageIndex={textParagraph.page.pageIndex} pageWidth={textParagraph.page.width} pageHeight={textParagraph.page.height} overlays={textParagraph.page.overlays} anchor={textParagraph.run} initialDraft={textParagraph.initialDraft} previewOnOpen={textParagraph.previewOnOpen} onBackToReplacement={textParagraph.fromReplacement?backToReplacement:undefined} onApplyAndContinue={textParagraph.fromReplacement?(result,replacement)=>applyTextParagraph(result,replacement,true):undefined} onApply={applyTextParagraph} onCancel={()=>setTextParagraph(null)}/>;})():null}</ParagraphViewportHost>;
   const dialogs = <>
     {ocr&&<OcrDialog document={ocr.document} adapter={ocr.adapter} knownSourceIds={()=>new Set(workspaceCurrent.current.tabs.flatMap(tab=>tab.sourceIds))} onAdopt={adoptOcr} onClose={()=>setOcr(null)}/>}
     {passwords.prompt&&<PasswordDialog {...passwords.prompt} onSubmit={passwords.submit} onCancel={passwords.cancel}/>}
@@ -1451,7 +1456,7 @@ export function App({ initialDemo = new URLSearchParams(location.search).get("de
       if(!isCurrent()||operation.current)return false;
       rememberReplacement(request.tabId,document.pages,draft,true);
       navigateReading(pageId,anchor.bounds);
-      setTextParagraph({tabId:request.tabId,document,page,run:anchor,adapter:request.adapter,initialDraft,fromReplacement:true});
+      setTextParagraph({tabId:request.tabId,document,page,run:anchor,adapter:request.adapter,initialDraft,previewOnOpen:true,fromReplacement:true});
       setReplacementRequest(null);
       return true;
     }:undefined} onApply={(result,draft,checkRemaining)=>{
