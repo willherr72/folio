@@ -1,8 +1,6 @@
 # Document Find and Replace
 
-This workflow is verified in the current source test build and is being integrated
-into the separate 0.53 development portable. The completed 0.52 portable and selected
-0.50 retain their own recorded features; packaging does not replace the launcher.
+These steps describe the Find and Replace workflow in the 0.67 Windows development portable.
 
 Open a PDF and choose **Find** (Ctrl+F). Enter literal text; Match case and Whole
 words control matching. Enter/F3 and Shift+Enter/Shift+F3 navigate matches. Search
@@ -12,13 +10,20 @@ For replacement:
 
 1. Choose **Replace text** from Find, or Ctrl+H in the document workspace.
 2. Enter Find text and Replace with, choose matching options and **Check matches**.
-3. Review the page/match list. A blocked selected match prevents the whole batch.
-   Choose a subset explicitly and check matches again after changing selection.
-4. Choose **Preview replacements**. Inspect the Before/After images; use Preview
-   page to view the affected pages. Apply becomes available after the shown pair
-   loads. Changing the query, options or selection invalidates the preview.
-5. Choose **Apply replacements** to commit one document Undo action. **Cancel**
-   discards the pending result. Undo/Redo retain the earlier and applied versions.
+3. Review the results and choose which matches to change. Use **Match page** to
+   narrow the list to a page. A blocked checked match prevents the batch.
+4. Choose **Preview replacements** to check the selected changes and compare
+   the results. Use **Next checked match** to review each change, or choose
+   **Before** or **After** in **Comparison view** for a full-width view.
+   Changing the text, options, or selection requires a new preview.
+5. Choose **Apply replacements** to commit one Undo action. To apply and keep
+   working, choose **Apply and check remaining matches**. The search runs again
+   in the same scope, and results start unchecked. **Cancel** discards the
+   pending preview.
+
+If a page image fails to load, choose **Retry page preview**. If Folio identifies
+a page where the replacement cannot be made, review that page's matches or skip
+the page and preview the remaining checked matches.
 
 Replacement includes imported and duplicate page occurrences and editable added
 text. Search considers the current visible page area. Local crop/rotation,

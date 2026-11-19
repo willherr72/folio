@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.67.0-dev.1 — Windows development candidate (2026-11-18)
+
+- Filter checked matches by PDF page and step through them in the preview.
+  Compare both images or switch between full-width Before and After views.
+- Keep the reviewed match when revising the replacement. Uncheck a match in
+  the preview, retry a failed page image, or skip a page that blocks the batch.
+- Apply a batch and immediately check the updated PDF in the same search
+  scope. New results start unchecked, and each applied batch has its own Undo.
+
 ## 0.66.0-dev.1 — Windows development candidate (2026-11-18)
 
 - Review a checked match in a synchronized close-up of the Before and After
