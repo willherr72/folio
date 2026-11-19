@@ -8,6 +8,47 @@ const document:EditorDocument={name:"Pages.pdf",pages:Array.from({length:5},(_,i
 function setup(){const props={document,adapter:createDemoAdapter(),onClose:vi.fn(),onApply:vi.fn(),onExtract:vi.fn().mockResolvedValue(null)};const view=render(<PageOrganizerDialog {...props}/>);return{...props,...view};}
 const option=(n:number)=>screen.getByRole("option",{name:`Page ${n} of 5`});
 afterEach(()=>{cleanup();vi.restoreAllMocks();});
+it("previews staged pages in draft order and restores the organizer selection",async()=>{
+ const pages=document.pages.map((page,index)=>index===0?{...page,crop:{x:20,y:10,width:200,height:300}}:page);
+ const onApply=vi.fn(),renderPagePlan=vi.fn().mockResolvedValue("data:image/png;base64,AA");
+ render(<PageOrganizerDialog document={{...document,pages}} adapter={{...createDemoAdapter(),renderPagePlan}}
+  onClose={vi.fn()} onApply={onApply} onExtract={vi.fn()}/>);
+ fireEvent.click(screen.getByRole("button",{name:"Rotate right"}));
+ fireEvent.click(screen.getByRole("button",{name:"Move to end"}));
+ fireEvent.click(screen.getByRole("button",{name:"Preview page"}));
+ const preview=screen.getByRole("dialog",{name:"Draft page preview"});
+ expect(screen.getAllByRole("dialog")).toHaveLength(1);
+ await screen.findByRole("img",{name:"Draft page 5 of 5"});
+ expect(renderPagePlan).toHaveBeenLastCalledWith({...pages[0],rotation:90},900);
+ expect(screen.getByRole("button",{name:"Next page"})).toBeDisabled();
+ fireEvent.change(screen.getByRole("combobox",{name:"Preview zoom"}),{target:{value:"2"}});
+ await waitFor(()=>expect(renderPagePlan).toHaveBeenLastCalledWith({...pages[0],rotation:90},1800));
+ fireEvent.click(screen.getByRole("button",{name:"Previous page"}));
+ await screen.findByRole("img",{name:"Draft page 4 of 5"});
+ expect(renderPagePlan).toHaveBeenLastCalledWith(pages[4],1800);
+ fireEvent.keyDown(preview,{key:"Escape"});
+ expect(screen.getAllByRole("dialog")).toHaveLength(1);
+ expect(option(5)).toHaveFocus();
+ expect(option(5)).toHaveAttribute("aria-selected","true");
+ expect(onApply).not.toHaveBeenCalled();
+ fireEvent.click(screen.getByRole("button",{name:"Undo page action"}));
+ fireEvent.click(screen.getByRole("button",{name:"Undo page action"}));
+ expect(screen.getByRole("button",{name:"Apply arrangement"})).toBeDisabled();
+});
+it("waits for a fresh raster when previewing another occurrence of the same source page",async()=>{
+ const pages=[document.pages[0],{...document.pages[0],id:"copy"}];
+ let finish!:(url:string)=>void;
+ const renderPagePlan=vi.fn().mockResolvedValueOnce("first.png").mockImplementationOnce(()=>new Promise(resolve=>{finish=resolve;}));
+ render(<PageOrganizerDialog document={{...document,pages}} adapter={{...createDemoAdapter(),renderPagePlan}}
+  onClose={vi.fn()} onApply={vi.fn()} onExtract={vi.fn()}/>);
+ fireEvent.click(screen.getByRole("button",{name:"Preview page"}));
+ expect(await screen.findByRole("img",{name:"Draft page 1 of 2"})).toHaveAttribute("src","first.png");
+ fireEvent.click(screen.getByRole("button",{name:"Next page"}));
+ expect(screen.queryByRole("img")).not.toBeInTheDocument();
+ await waitFor(()=>expect(renderPagePlan).toHaveBeenLastCalledWith(pages[1],900));
+ await act(async()=>finish("second.png"));
+ expect(await screen.findByRole("img",{name:"Draft page 2 of 2"})).toHaveAttribute("src","second.png");
+});
 it("previews a selected crop on different pages and stages it as one organizer action",async()=>{
  const pages=document.pages.map((page,index)=>index===2?{...page,width:100}:page);
  const onApply=vi.fn(),renderPagePlan=vi.fn().mockResolvedValue("data:image/png;base64,AA");

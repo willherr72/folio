@@ -37,7 +37,7 @@ export function useComposedPage(adapter:FolioAdapter,page:PagePlan,width:number,
     latest.current=request;
     if(request)pump();else {dispose(url.current);url.current=undefined;setState({});}
   },[request,pump]);
-  const samePage=request&&(request===state.request||(mode==="page"&&state.request?.mode==="page"&&state.request.source===request.source));
+  const samePage=request&&(request===state.request||(mode==="page"&&state.request?.mode==="page"&&state.request.source===request.source&&state.request.plan.id===request.plan.id));
   return {url:samePage?state.url:undefined,
     error:request===state.request?state.error:undefined,loading:!!request&&request!==state.request,retry};
 }
