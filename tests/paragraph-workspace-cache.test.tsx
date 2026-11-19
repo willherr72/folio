@@ -15,7 +15,7 @@ function options(adapter:FolioAdapter,marks:Overlay[]=overlays){return {
  onReady:vi.fn(),choosing:false,enabled:true,runs:[],selected:[],onToggle:vi.fn(),onChange:vi.fn(),onGestureActive:vi.fn(),
  canvas:{pageId:"cache-page",sessionKey:"session",zoom:100,onLocate:vi.fn(),onModalChange:vi.fn(),renderCanvas:(v:CanvasParagraphView)=><output data-testid="raster">{v.raster.url}</output>},
 };}
-const workspace=(props:ReturnType<typeof options>)=><ParagraphWorkspace {...props}><span>Controls</span></ParagraphWorkspace>;
+const workspace=(props:ReturnType<typeof options>)=><ParagraphWorkspace {...props} comparison="edited" onComparisonChange={vi.fn()}><span>Controls</span></ParagraphWorkspace>;
 afterEach(()=>{cleanup();clearRenderCache([source,source+"-other","workspace-cache-candidate"]);vi.restoreAllMocks();});
 
 it("reuses an unchanged original across paragraph sessions until source invalidation",async()=>{

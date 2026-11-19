@@ -160,7 +160,7 @@ describe("existing text dialog", () => {
     expect(candidate.release).toHaveBeenCalledOnce();
     expect(input).toHaveValue("Newer");
   });
-  it("keeps the Original view on automatic refresh, and honors switching back to Edited",async()=>{
+  it("keeps the Original view on automatic refresh and shows Edited on manual preview",async()=>{
     const first={url:"data:image/png;base64,AA",renderOriginal:vi.fn().mockResolvedValue("data:image/png;base64,BB"),apply:vi.fn(),release:vi.fn().mockResolvedValue(undefined)};
     const second={...first,url:"data:image/png;base64,CC",renderOriginal:vi.fn().mockResolvedValue("data:image/png;base64,DD"),release:vi.fn().mockResolvedValue(undefined)};
     const third={...first,url:"data:image/png;base64,EE",renderOriginal:vi.fn()};
@@ -182,10 +182,11 @@ describe("existing text dialog", () => {
     expect(original).toBeVisible();
     expect(second.renderOriginal).toHaveBeenCalledOnce();
     expect(first.release).toHaveBeenCalledOnce();
-    fireEvent.click(screen.getByRole("button",{name:"Show edited page"}));
     fireEvent.change(input,{target:{value:"Third draft"}});
+    fireEvent.click(screen.getByRole("button",{name:"Preview on page"}));
     expect(await screen.findByRole("img",{name:"Rendered PDF page with replacement text"})).toHaveAttribute("src","data:image/png;base64,EE");
     expect(third.renderOriginal).not.toHaveBeenCalled();
+    expect(screen.getByRole("button",{name:"Zoom to edited text"})).toHaveAttribute("aria-pressed","true");
   });
   it("returns to the edited image when the restored original cannot be displayed",async()=>{
     const first={url:"data:image/png;base64,AA",renderOriginal:vi.fn().mockResolvedValue("data:image/png;base64,BB"),apply:vi.fn(),release:vi.fn().mockResolvedValue(undefined)};
@@ -197,7 +198,8 @@ describe("existing text dialog", () => {
     await screen.findByAltText("Rendered PDF page with replacement text");
     fireEvent.click(screen.getByRole("button",{name:"Show original page"}));
     fireEvent.load(await screen.findByAltText("Original PDF page"));
-    fireEvent.change(input,{target:{value:"Second draft"}});preview();
+    fireEvent.click(screen.getByRole("checkbox",{name:"Preview as you edit"}));
+    fireEvent.change(input,{target:{value:"Second draft"}});
     fireEvent.error(await screen.findByAltText("Original PDF page"));
     expect(screen.getByRole("alert")).toHaveTextContent("The original page could not be displayed.");
     expect(screen.getByRole("img",{name:"Rendered PDF page with replacement text"})).toHaveAttribute("src","data:image/png;base64,CC");

@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.74.0-dev.2 — Windows development candidate (2026-11-19)
+
+- Manual Preview shows the edited page in single-line, grouped, and paragraph
+  editing. Automatic previews keep the selected comparison view.
+
 ## 0.74.0-dev.1 — Windows development candidate (2026-11-19)
 
 - Recover individual characters from single-line and grouped font refusals.

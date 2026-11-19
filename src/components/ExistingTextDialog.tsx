@@ -133,8 +133,9 @@ export function ExistingTextDialog({ run, busy, error, onApply, onPreview, previ
       onCancel();
     }
   };
-  const requestPreview=async()=>{
+  const requestPreview=async(manual=false)=>{
     if(!canPreview||!onPreview||applying.current)return;
+    if(manual)previewPosition.current.original=false;
     automaticPreview.consume();setPasteError(null);
     invalidatePreview();const token=previewGeneration.current;setPreviewing(true);setPendingPreviews(count=>count+1);onDraftChange?.();
     const releaseFont=font?holdCustomFont(font.id):null;let received:TextPagePreview|undefined;
@@ -269,7 +270,7 @@ export function ExistingTextDialog({ run, busy, error, onApply, onPreview, previ
       </div>
       <footer className="dialog-actions">
         {editable&&onPreview&&<label><input type="checkbox" checked={automaticPreview.automatic} disabled={busy||suspended} onChange={event=>automaticPreview.setAutomatic(event.target.checked)}/>Preview as you edit</label>}
-        {onPreview&&<button ref={previewButton} type="button" className="button" disabled={!canPreview} onClick={()=>void requestPreview()}>Preview on page</button>}
+        {onPreview&&<button ref={previewButton} type="button" className="button" disabled={!canPreview} onClick={()=>void requestPreview(true)}>Preview on page</button>}
         {onEditParagraph && !offerWrap && !offerCharacterFont && <button type="button" className="button" disabled={busy||paragraphSetupAtCapacity} onClick={()=>editParagraph(paragraphPaste?.prepared)}>{paragraphPaste?"Paste as paragraph":"Edit paragraph…"}</button>}
         {onEditTogether && !run.objectPath && <button type="button" className="button" disabled={busy||!!paragraphPaste||!!font} onClick={editTogether}>Edit together…</button>}
         <button type="button" className="button" disabled={busy&&!onCancelParagraphSetup} onClick={cancel}>{onCancelParagraphSetup?"Cancel paragraph setup":"Cancel"}</button>

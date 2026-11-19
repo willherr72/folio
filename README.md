@@ -18,6 +18,7 @@ are separate from published releases.
 
 | Local build | Status | Included work |
 | --- | --- | --- |
+| **0.74.0-dev.2 development candidate** | Separate Windows portable | Consistent manual and automatic text preview comparisons |
 | **0.74.0-dev.1 development candidate** | Separate Windows portable | Per-character font recovery, adjacent replacements, and Escape-safe paragraph adjustment |
 | **0.73.0-dev.1 development candidate** | Separate Windows portable | Paragraph Find and Replace and targeted font recovery |
 | **0.72.0-dev.1 development candidate** | Separate Windows portable | One-step wrapping and font recovery previews |

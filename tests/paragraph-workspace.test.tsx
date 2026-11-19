@@ -1,16 +1,21 @@
 import {act,cleanup,fireEvent,render,screen,waitFor} from "@testing-library/react";
+import {useState,type ComponentProps} from "react";
 import {afterEach,expect,it,vi} from "vitest";
 import {ParagraphWorkspace} from "../src/components/ParagraphWorkspace";
 import {clearRenderCache} from "../src/components/PageView";
 import {createDemoAdapter} from "../src/editor/adapter";
 import type {CanvasParagraphView} from "../src/editor/paragraph-canvas";
 afterEach(()=>{cleanup();clearRenderCache(["source"]);vi.restoreAllMocks();});
+function Workspace(props:Omit<ComponentProps<typeof ParagraphWorkspace>,"comparison"|"onComparisonChange">){
+ const [comparison,setComparison]=useState<"original"|"edited">("edited");
+ return <ParagraphWorkspace {...props} comparison={comparison} onComparisonChange={setComparison}/>;
+}
 it("renders source axes at zoom width, compares, and reports only completed candidates",async()=>{
  let resolve!:(url:string)=>void;const done=vi.fn().mockResolvedValue(undefined),candidate={document:{id:"candidate",name:"preview",pages:[]},pageIndex:2,release:vi.fn(),retain:vi.fn(()=>done)};
  const adapter={...createDemoAdapter(),renderPage:vi.fn().mockImplementation(id=>id==="source"?Promise.resolve("original"):new Promise(r=>resolve=r))};
  const ready=vi.fn(),modal=vi.fn();let view!:CanvasParagraphView;
  const props={adapter,sourceId:"source",pageIndex:1,pageWidth:800,pageHeight:900,overlays:[],candidate,onReady:ready,choosing:false,enabled:true,runs:[],selected:[],onToggle:vi.fn(),onChange:vi.fn(),onGestureActive:vi.fn(),canvas:{pageId:"p",sessionKey:"s",zoom:100,onLocate:vi.fn(),onModalChange:modal,renderCanvas:(v:CanvasParagraphView)=>{view=v;return <div data-testid="canvas">{v.raster.url}</div>;}}};
- const v=render(<ParagraphWorkspace {...props}><input aria-label="draft" defaultValue="retained"/></ParagraphWorkspace>);
+ const v=render(<Workspace {...props}><input aria-label="draft" defaultValue="retained"/></Workspace>);
  await waitFor(()=>expect(adapter.renderPage).toHaveBeenCalledWith("candidate",2,800));expect(view.enabled).toBe(false);expect(ready).not.toHaveBeenCalledWith(candidate,800);
  await waitFor(()=>expect(screen.getByTestId("canvas")).toHaveTextContent("original"));
  await act(async()=>resolve("edited"));
@@ -30,7 +35,7 @@ it("renders source axes at zoom width, compares, and reports only completed cand
  expect(ready).toHaveBeenCalledWith(candidate,800);
  expect(screen.getByTestId("canvas")).toHaveTextContent("edited");
  fireEvent.click(screen.getByRole("button",{name:"Original"}));expect(screen.getByTestId("canvas")).toHaveTextContent("original");
- v.rerender(<ParagraphWorkspace {...props} canvas={{...props.canvas,zoom:200}}><input aria-label="draft" defaultValue="retained"/></ParagraphWorkspace>);
+ v.rerender(<Workspace {...props} canvas={{...props.canvas,zoom:200}}><input aria-label="draft" defaultValue="retained"/></Workspace>);
  await waitFor(()=>expect(adapter.renderPage).toHaveBeenCalledWith("candidate",2,1600));expect(screen.getByLabelText("draft")).toHaveValue("retained");
  v.unmount();await act(async()=>resolve("late"));expect(done).toHaveBeenCalledTimes(3);
 });
@@ -47,12 +52,12 @@ it("keeps Original selected across edited results and can retry their raster wit
  const props={adapter,sourceId:"source",pageIndex:0,pageWidth:800,pageHeight:900,overlays:[],candidate:first,onReady:ready,
   choosing:false,enabled:true,runs:[],selected:[],onToggle:vi.fn(),onChange:vi.fn(),onGestureActive:vi.fn(),
   canvas:{pageId:"p",sessionKey:"s",zoom:100,onLocate:vi.fn(),onModalChange:vi.fn(),renderCanvas:({raster,editedRaster}:CanvasParagraphView)=><><output data-testid="canvas">{raster.url}</output>{editedRaster&&<img data-testid="edited-paragraph-raster" src={editedRaster.url} onLoad={editedRaster.onImageLoad}/>}</>}};
- const view=render(<ParagraphWorkspace {...props}><input aria-label="draft" defaultValue="Retained"/></ParagraphWorkspace>);
+ const view=render(<Workspace {...props}><input aria-label="draft" defaultValue="Retained"/></Workspace>);
  fireEvent.load(await screen.findByTestId("edited-paragraph-raster"));await screen.findByText(first.document.id);
  const original=screen.getByRole("button",{name:"Original"});
  original.focus();fireEvent.click(original);
- view.rerender(<ParagraphWorkspace {...props} candidate={null}><input aria-label="draft" defaultValue="Retained"/></ParagraphWorkspace>);
- view.rerender(<ParagraphWorkspace {...props} candidate={second}><input aria-label="draft" defaultValue="Retained"/></ParagraphWorkspace>);
+ view.rerender(<Workspace {...props} candidate={null}><input aria-label="draft" defaultValue="Retained"/></Workspace>);
+ view.rerender(<Workspace {...props} candidate={second}><input aria-label="draft" defaultValue="Retained"/></Workspace>);
  expect(await screen.findByRole("alert")).toHaveTextContent("Edited render failed");
  expect(original).toHaveFocus();
  expect(original).toHaveAttribute("aria-pressed","true");

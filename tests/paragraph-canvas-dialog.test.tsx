@@ -43,9 +43,24 @@ it.each(["styled","uniform"])("previews the latest %s draft only when automatic 
  const submitted=preview.mock.lastCall;
  expect(JSON.stringify(submitted)).toContain("final");
  expect(onApply).not.toHaveBeenCalled();
+ const original=screen.getByRole("button",{name:"Original"});
+ const edited=screen.getByRole("button",{name:"Edited"});
+ const apply=screen.getByRole("button",{name:"Apply paragraph"});
+ expect(edited).toHaveAttribute("aria-pressed","true");
+ fireEvent.click(original);
+ type("Another draft");
+ await waitFor(()=>expect(preview).toHaveBeenCalledTimes(2));
+ fireEvent.load(await screen.findByTestId("edited-paragraph-raster"));
+ await waitFor(()=>expect(apply).toBeEnabled());
+ expect(original).toHaveAttribute("aria-pressed","true");
+ fireEvent.click(screen.getByRole("button",{name:"Preview paragraph"}));
+ expect(apply).toBeDisabled();
+ fireEvent.load(await screen.findByTestId("edited-paragraph-raster"));
+ await waitFor(()=>expect(apply).toBeEnabled());
+ expect(edited).toHaveAttribute("aria-pressed","true");
  type("Do not render");fireEvent.click(automatic);
  await act(async()=>{await new Promise(resolve=>setTimeout(resolve,400));});
- expect(preview).toHaveBeenCalledOnce();
+ expect(preview).toHaveBeenCalledTimes(3);
  expect(screen.getByRole("button",{name:"Apply paragraph"})).toBeDisabled();
 });
 it.each([

@@ -42,29 +42,34 @@ it("coalesces grouped edits and cancels a queued preview when the group changes"
  expect(onPreview).toHaveBeenCalledOnce();
  expect(candidate.release).toHaveBeenCalledOnce();
 });
-it("keeps Original for the same group and opens Edited for a new group",async()=>{
+it("keeps Original on automatic group refresh and opens Edited on manual preview or a new group",async()=>{
  const props=options(),wider={...preview,objectIndices:[0,1,2],text:"Hello world!"};
  props.onInspect.mockResolvedValueOnce(preview).mockResolvedValueOnce(wider);
  const renderOriginal=vi.fn().mockResolvedValue("data:image/png;base64,BB");
  const onPreview=vi.fn().mockResolvedValue({url:"data:image/png;base64,AA",renderOriginal,apply:vi.fn(),release:vi.fn().mockResolvedValue(undefined)});
  render(<TextGroupDialog {...props} onPreview={onPreview}/>);
  fireEvent.click(screen.getByRole("checkbox",{name:"world"}));
- const edit=async(text:string)=>{
+ const edit=async(text:string,manual=true)=>{
   fireEvent.change(await screen.findByRole("textbox",{name:"Replacement text"}),{target:{value:text}});
-  fireEvent.click(screen.getByRole("button",{name:"Preview on page"}));
+  if(manual)fireEvent.click(screen.getByRole("button",{name:"Preview on page"}));
   return screen.findByAltText("Rendered PDF page with replacement text");
  };
  fireEvent.click(screen.getByRole("button",{name:"Check selection"}));
  await edit("Edited pair");
  fireEvent.click(screen.getByRole("button",{name:"Show original page"}));
  fireEvent.load(await screen.findByAltText("Original PDF page"));
- expect(await edit("Updated pair")).toHaveAttribute("aria-hidden","true");
+ fireEvent.click(screen.getByRole("checkbox",{name:"Preview as you edit"}));
+ expect(await edit("Updated pair",false)).toHaveAttribute("aria-hidden","true");
  fireEvent.load(await screen.findByAltText("Original PDF page"));
  expect(renderOriginal).toHaveBeenCalledTimes(2);
+ expect(await edit("Manually reviewed pair")).not.toHaveAttribute("aria-hidden");
+ expect(renderOriginal).toHaveBeenCalledTimes(2);
+ fireEvent.click(screen.getByRole("button",{name:"Show original page"}));
+ fireEvent.load(await screen.findByAltText("Original PDF page"));
  fireEvent.click(screen.getByRole("checkbox",{name:"!"}));
  fireEvent.click(screen.getByRole("button",{name:"Check selection"}));
- expect(await edit("Edited trio")).not.toHaveAttribute("aria-hidden");
- expect(renderOriginal).toHaveBeenCalledTimes(2);
+ expect(await edit("Edited trio",false)).not.toHaveAttribute("aria-hidden");
+ expect(renderOriginal).toHaveBeenCalledTimes(3);
 });
 it("keeps grouped Apply disabled for a broken preview and restores direct Apply after discarding it",async()=>{
  const props=options(),candidate={url:"data:image/png;base64,AA",apply:vi.fn(),release:vi.fn().mockResolvedValue(undefined)};

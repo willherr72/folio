@@ -207,9 +207,10 @@ export function StyledParagraphDialog({adapter:baseAdapter,occurrence,canvas,sou
   }catch(error){if(alive.current&&token===generation.current)setError(message(error));}
   finally{await Promise.all(held.map(done=>done()));if(alive.current&&token===generation.current){pending.current=false;setWorking(false);}}
  };
- const makePreview=async():Promise<void>=>{
+ const makePreview=async(manual=false):Promise<void>=>{
   if(picker||(canvas&&flight.current)||pending.current||dragging||!canPreview||!editor)return;
     canvasPreview.consume();
+    if(manual&&canvas)canvasPreview.setComparison("edited");
   let request=styledEditorRequest(editor);invalidate();const token=generation.current;pending.current=true;setWorking(true);if(canvas){flight.current=true;setNativeBusy(true);}
   const requestIds=new Set(request.styleChanges?.flatMap(style=>style.fontId?[style.fontId]:[])??[]);
   const held=[...requestIds].map(id=>holdCustomFont(id));let owned:ParagraphPreview|null=null,url:string|null=null;
@@ -298,12 +299,12 @@ export function StyledParagraphDialog({adapter:baseAdapter,occurrence,canvas,sou
     {canOfferFit&&<button className="button" aria-describedby={fitHelpId} disabled={!canPreview||working||dragging} onClick={()=>void fitArea()}>Fit area to text</button>}
     <div className="paragraph-commit-actions">
      {onBackToReplacement&&<button className="button" onClick={()=>leave(onBackToReplacement)}>Back to Replace</button>}
-     <button className="button" onClick={cancel}>Cancel</button><button className="button" disabled={!canPreview||working||dragging} onClick={()=>void makePreview()}>Preview paragraph</button><button className="button primary" disabled={!canPreview||!preview||working||dragging||!rasterReady} onClick={()=>apply()}>Apply paragraph</button>
+     <button className="button" onClick={cancel}>Cancel</button><button className="button" disabled={!canPreview||working||dragging} onClick={()=>void makePreview(true)}>Preview paragraph</button><button className="button primary" disabled={!canPreview||!preview||working||dragging||!rasterReady} onClick={()=>apply()}>Apply paragraph</button>
      {onApplyAndContinue&&<button className="button" disabled={!canPreview||!preview||working||dragging||!rasterReady} onClick={()=>apply(onApplyAndContinue)}>Apply and check remaining matches</button>}
     </div>
    </div>
   </footer>
  </>;
- if(canvas)return <ParagraphWorkspace canvas={canvas} adapter={adapter} sourceId={sourceId} pageIndex={pageIndex} pageWidth={pageWidth} pageHeight={pageHeight} overlays={overlays} candidate={preview} onReady={canvasPreview.onReady} runs={runs} selected={selected} bounds={!choosing?snapshot?.bounds:undefined} choosing={choosing} loading={loading} enabled={!loading&&!working&&(choosing||canPreview)} dragging={dragging} picker={pickerView} onToggle={toggle} onChange={bounds=>{transact({type:"area",bounds});canvasPreview.queue();}} onGestureActive={setDragging} onCancelAdjustment={adjusting&&editor?cancelAdjustment:undefined}>{content}</ParagraphWorkspace>;
+ if(canvas)return <ParagraphWorkspace canvas={canvas} adapter={adapter} sourceId={sourceId} pageIndex={pageIndex} pageWidth={pageWidth} pageHeight={pageHeight} overlays={overlays} candidate={preview} comparison={canvasPreview.comparison} onComparisonChange={canvasPreview.setComparison} onReady={canvasPreview.onReady} runs={runs} selected={selected} bounds={!choosing?snapshot?.bounds:undefined} choosing={choosing} loading={loading} enabled={!loading&&!working&&(choosing||canPreview)} dragging={dragging} picker={pickerView} onToggle={toggle} onChange={bounds=>{transact({type:"area",bounds});canvasPreview.queue();}} onGestureActive={setDragging} onCancelAdjustment={adjusting&&editor?cancelAdjustment:undefined}>{content}</ParagraphWorkspace>;
  return <><Modal active={!pickerView} title="Edit paragraph" className="existing-text-dialog paragraph-dialog" onClose={cancel} onEscape={adjusting&&editor?cancelAdjustment:cancel}>{content}</Modal>{pickerView}</>;
 }

@@ -167,8 +167,9 @@ export function TextGroupDialog({anchor,runs,busy,error,loading=false,onInspect,
     input.current?.focus({preventScroll:true});
     input.current?.setSelectionRange(before.start,before.end,before.direction);
   };
-  const renderPage=async()=>{
+  const renderPage=async(manual=false)=>{
     if(!canEdit || !preview || !onPreview || rendering.current || applying.current)return;
+    if(manual)previewPosition.current.original=false;
     automaticPreview.consume();clearPage();setPasteError(null);setCheckError(null);onDraftChange?.();
     const token=renderGeneration.current;
     rendering.current=true;setPendingRender(token);
@@ -255,7 +256,7 @@ export function TextGroupDialog({anchor,runs,busy,error,loading=false,onInspect,
         onImagePendingChange={delta=>{if(alive.current)setPendingImages(count=>count+delta);}}/>}
       </div>
       <footer className="dialog-actions">{onBack&&<button type="button" className="button" disabled={busy} onClick={back}>Back to Edit text</button>}<button type="button" className="button" disabled={busy&&!onCancelParagraphSetup} onClick={cancel}>{onCancelParagraphSetup?"Cancel paragraph setup":"Cancel"}</button>
-        {preview && onPreview && <button type="button" className="button" disabled={!canEdit || pendingRender!==null} onClick={()=>void renderPage()}>Preview on page</button>}
+        {preview && onPreview && <button type="button" className="button" disabled={!canEdit || pendingRender!==null} onClick={()=>void renderPage(true)}>Preview on page</button>}
         {preview&&onPreview&&<label><input type="checkbox" checked={automaticPreview.automatic} disabled={busy||suspended} onChange={event=>automaticPreview.setAutomatic(event.target.checked)}/>Preview as you edit</label>}
         {preview && onEditParagraph && !offerSubstitute && <button type="button" className="button" aria-describedby={offerWrap?errorId:undefined} disabled={!canEditParagraph} onClick={()=>editParagraph()}>{paragraphPaste?"Paste as paragraph":offerWrap?"Wrap in paragraph…":"Edit as paragraph…"}</button>}
         {preview && <button type="submit" className="button primary" disabled={!canApply}>{busy ? "Applying…" : "Apply changes"}</button>}

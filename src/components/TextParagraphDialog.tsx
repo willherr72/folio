@@ -170,9 +170,10 @@ export function TextParagraphDialog({adapter:baseAdapter,occurrence,canvas,sourc
   const spacingValid=lineSpacing.trim()!==""&&Number.isFinite(chosenSpacing)&&chosenSpacing>=0.6&&chosenSpacing<=3;
   const fontError=font?customTextError(font,text):null;
   const canPreview=!choosing && !composing && !!selection && dimensionsValid && sizeValid && spacingValid && !fontError && !!text.trim() && new TextEncoder().encode(text).length<=4096;
-  const makePreview=async():Promise<void>=>{
+  const makePreview=async(manual=false):Promise<void>=>{
     if(pickerOpen||(canvas&&flight.current)||pending.current || dragging || !canPreview || !selection)return;
     canvasPreview.consume();
+    if(manual&&canvas)canvasPreview.setComparison("edited");
     invalidate();const token=generation.current;pending.current=true;setWorking(true);if(canvas){flight.current=true;setNativeBusy(true);}
     let owned:ParagraphPreview|null=null;let url:string|null=null;
     // The request can outlive this dialog or font choice. Its own lease keeps
@@ -293,8 +294,8 @@ export function TextParagraphDialog({adapter:baseAdapter,occurrence,canvas,sourc
         onBoundsChange={selection&&!choosing&&dimensionsValid&&!working?bounds=>{if(bounds.x===area.x&&bounds.y===area.y)return;invalidate();setLeft(String(bounds.x));setTop(String(bounds.y));}:undefined}
         onDraggingChange={setDragging}/>}
     </div>
-    <footer className="dialog-actions">{canvas&&!choosing&&<label><input type="checkbox" checked={canvasPreview.automatic} onChange={event=>canvasPreview.setAutomatic(event.target.checked)}/>Preview as you edit</label>}<button className="button" onClick={cancel}>Cancel</button><button className="button" disabled={!canPreview || working || dragging} onClick={()=>void makePreview()}>Preview paragraph</button><button className="button primary" disabled={!canPreview || choosing || !preview || working || dragging || !rasterReady} onClick={apply}>Apply paragraph</button></footer>
+    <footer className="dialog-actions">{canvas&&!choosing&&<label><input type="checkbox" checked={canvasPreview.automatic} onChange={event=>canvasPreview.setAutomatic(event.target.checked)}/>Preview as you edit</label>}<button className="button" onClick={cancel}>Cancel</button><button className="button" disabled={!canPreview || working || dragging} onClick={()=>void makePreview(true)}>Preview paragraph</button><button className="button primary" disabled={!canPreview || choosing || !preview || working || dragging || !rasterReady} onClick={apply}>Apply paragraph</button></footer>
   </>;
-  if(canvas)return <ParagraphWorkspace canvas={canvas} adapter={adapter} sourceId={sourceId} pageIndex={pageIndex} pageWidth={pageWidth} pageHeight={pageHeight} overlays={overlays} candidate={preview} onReady={canvasPreview.onReady} runs={runs} selected={selected} bounds={selection&&!choosing?(dimensionsValid?area:selection.bounds):undefined} choosing={choosing} loading={loading} enabled={!loading&&!working&&(choosing||canPreview)} dragging={dragging} picker={pickerView} onToggle={toggle} onChange={bounds=>{invalidate();setLeft(String(bounds.x));setTop(String(bounds.y));setWidth(String(bounds.width));setHeight(String(bounds.height));canvasPreview.queue();}} onGestureActive={setDragging} onCancelAdjustment={adjusting&&selection?cancelAdjustment:undefined}>{content}</ParagraphWorkspace>;
+  if(canvas)return <ParagraphWorkspace canvas={canvas} adapter={adapter} sourceId={sourceId} pageIndex={pageIndex} pageWidth={pageWidth} pageHeight={pageHeight} overlays={overlays} candidate={preview} comparison={canvasPreview.comparison} onComparisonChange={canvasPreview.setComparison} onReady={canvasPreview.onReady} runs={runs} selected={selected} bounds={selection&&!choosing?(dimensionsValid?area:selection.bounds):undefined} choosing={choosing} loading={loading} enabled={!loading&&!working&&(choosing||canPreview)} dragging={dragging} picker={pickerView} onToggle={toggle} onChange={bounds=>{invalidate();setLeft(String(bounds.x));setTop(String(bounds.y));setWidth(String(bounds.width));setHeight(String(bounds.height));canvasPreview.queue();}} onGestureActive={setDragging} onCancelAdjustment={adjusting&&selection?cancelAdjustment:undefined}>{content}</ParagraphWorkspace>;
   return <><Modal active={!pickerOpen} title="Edit paragraph" className="existing-text-dialog paragraph-dialog" onClose={cancel} onEscape={adjusting&&selection?cancelAdjustment:cancel}>{content}</Modal>{pickerView}</>;
 }
