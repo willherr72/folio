@@ -471,6 +471,10 @@ it.each(['single','bad mapping','selected matches','selected matches then duplic
   fireEvent.click(within(dialog).getByRole('button',{name:'Check matches'}));
  }
  const handoff=scoped?'Edit checked matches in paragraph of match 2 on page 2':batch?'Edit selected in paragraph…':'Edit match 1 on page 2 in paragraph';
+ if(back||afterApply){
+  fireEvent.change(within(dialog).getByRole('spinbutton',{name:'Match page'}),{target:{value:'2'}});
+  fireEvent.change(within(dialog).getByRole('combobox',{name:'Show matches'}),{target:{value:'checked'}});
+ }
  if(previewRefused){
   const previewButton=within(dialog).getByRole('button',{name:'Preview replacements'});
   await waitFor(()=>expect(previewButton).toBeEnabled());
@@ -543,6 +547,8 @@ it.each(['single','bad mapping','selected matches','selected matches then duplic
   await waitFor(()=>expect(check).toBeEnabled());
   fireEvent.click(check);
   expect(await reopened.findByRole('checkbox',{name:/Page 1, match 1/})).toBeChecked();
+  expect(reopened.getByRole('spinbutton',{name:'Match page'})).toHaveValue(null);
+  expect(reopened.getByRole('combobox',{name:'Show matches'})).toHaveValue('all');
   expect(reopened.getByRole('checkbox',{name:/Page 2, match 1/})).not.toBeChecked();
   expect(api.planWorkspaceReplacement.mock.lastCall?.[1]).toMatchObject({scopePageIds:before.map((page:PagePlan)=>page.id),selected:[{pageId:before[0].id,matchIndex:0}]});
   return;
@@ -556,6 +562,14 @@ it.each(['single','bad mapping','selected matches','selected matches then duplic
   fireEvent.click(screen.getByRole('button',{name:'Back to Replace'}));
   const returned=await screen.findByRole('dialog',{name:'Replace text'});
   expect(await within(returned).findByRole('button',{name:handoff})).toBeEnabled();
+  if(back){
+   const results=within(returned);
+   expect(results.getByRole('spinbutton',{name:'Match page'})).toHaveValue(2);
+   const show=results.getByRole('combobox',{name:'Show matches'});
+   expect(show).toHaveValue('checked');
+   expect(results.queryByRole('checkbox',{name:/Page 2, match 3/})).not.toBeInTheDocument();
+   fireEvent.change(show,{target:{value:'all'}});
+  }
   expect(within(returned).getByRole('checkbox',{name:/Page 2, match 3/})).not.toBeChecked();
   expect(within(returned).getByLabelText('Replace with')).toHaveValue('New text');
   const chosen=api.planWorkspaceReplacement.mock.lastCall?.[1].selected;

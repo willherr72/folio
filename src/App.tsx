@@ -231,7 +231,7 @@ export function App({ initialDemo = new URLSearchParams(location.search).get("de
   const [formAuthor,setFormAuthor]=useState<(NonNullable<typeof formFill>&{sourceIds:string[]})|null>(null);
   const [pageReplacement,setPageReplacement]=useState<(NonNullable<typeof formFill>&{sourceIds:string[]})|null>(null);
   const [textRemoval,setTextRemoval]=useState<RemovalRequest|null>(null);
-  const [replacementRequest,setReplacementRequest]=useState<{request:WorkspaceReplacementRequest;query:string;initialReplacement?:string;initialSelection?:WorkspaceReplacementIntent['selected'];currentPageId?:string;initialScopePageId?:string;initialPageRange?:string;options:PageSearchOptions;recheckOnOpen?:boolean}|null>(null);
+  const [replacementRequest,setReplacementRequest]=useState<{request:WorkspaceReplacementRequest;query:string;initialReplacement?:string;initialSelection?:WorkspaceReplacementIntent['selected'];currentPageId?:string;initialScopePageId?:string;initialPageRange?:string;initialResultView?:WorkspaceReplacementDraft['resultView'];options:PageSearchOptions;recheckOnOpen?:boolean}|null>(null);
   const replacementDrafts=useRef(new Map<string,WorkspaceReplacementDraft&{pages:readonly PagePlan[]}>());
   const [imageReplacement,setImageReplacement]=useState<(NonNullable<typeof pageReplacement>&{image:ExistingImage})|null>(null);
   const [textExport,setTextExport]=useState<{pages:PagePlan[];currentPageId:string|null}|null>(null);
@@ -398,8 +398,9 @@ export function App({ initialDemo = new URLSearchParams(location.search).get("de
       const initialPageRange=samePages?resume?.pageRange:undefined;
       const sameScope=resume?.scopePageId===initialScopePageId&&resume?.pageRange===initialPageRange;
       const initialSelection=samePages&&sameScope?resume?.selected:undefined;
+      const initialResultView=samePages&&sameScope?resume?.resultView:undefined;
       replacementDrafts.current.delete(tab.id);
-      setReplacementRequest({request,query,initialReplacement:resume?.replacement,initialSelection,options,currentPageId,initialScopePageId,initialPageRange,recheckOnOpen:recheckOnOpen&&sameScope});setTool('select');setPendingSignature(null);
+      setReplacementRequest({request,query,initialReplacement:resume?.replacement,initialSelection,options,currentPageId,initialScopePageId,initialPageRange,initialResultView,recheckOnOpen:recheckOnOpen&&sameScope});setTool('select');setPendingSignature(null);
     }catch(error){setNotice(error instanceof Error?error.message:String(error));}
   },[]);
   const openWorkspaceReplacement=useCallback(()=>{
@@ -1009,7 +1010,7 @@ export function App({ initialDemo = new URLSearchParams(location.search).get("de
     const resume=request.fromReplacement?replacementDrafts.current.get(request.tabId):undefined;
     if(resume?.pages===request.document.pages){
       replacementDrafts.current.set(request.tabId,{
-        ...resume,pages:next.history.present.pages,
+        ...resume,pages:next.history.present.pages,resultView:undefined,
         // Publication preserves other page occurrences. The edited page needs new match indexes.
         selected:resume.selected?.filter(match=>match.pageId!==request.page.id)??null,
       });
@@ -1373,7 +1374,7 @@ export function App({ initialDemo = new URLSearchParams(location.search).get("de
       const value=workspaceCurrent.current,request=replacementRequest.request,session=value.tabs.find(tab=>tab.id===request.tabId);
       if(!mounted.current||operation.current||value.activeId!==request.tabId||!session)return false;
       const next=commitWorkspaceReplacement(session,request,result,value.tabs.flatMap(tab=>tab.sourceIds));
-      rememberReplacement(request.tabId,next.history.present.pages,{...draft,selected:null},false);
+      rememberReplacement(request.tabId,next.history.present.pages,{...draft,selected:null,resultView:undefined},false);
       const updated=updateSession(value,request.tabId,()=>next);workspaceCurrent.current=updated;setWorkspace(updated);setReplacementRequest(null);setTool('select');setNotice('Replacements applied. Use Undo to restore the previous text.');return true;
     }}/>}
     {pdfSave&&<PdfSaveProgressDialog view={pdfSave} onCancel={()=>void cancelPdfSave()}/>}
