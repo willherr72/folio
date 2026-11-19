@@ -102,7 +102,8 @@ when fitting is available. **Preview paragraph** asks for a safe area while
 keeping the current fonts, sizes and source baseline. The fitted area joins the
 text edit's local Undo/Redo step, including intervening future-typing formatting.
 Undoing only that formatting keeps the fitted area for the existing text.
-Uncheck the option to keep a fixed area; manual
+Uncheck the option to keep a fixed area. If an automatic fit is still rendering,
+Folio checks the current frame instead. Manual
 area changes and restored history retain their chosen geometry. Untouched
 previews and caret-only formatting do not request fitting. A refused or
 out-of-crop proposal keeps the draft and current area, then uses the ordinary

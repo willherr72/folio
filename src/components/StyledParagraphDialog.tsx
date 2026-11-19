@@ -368,7 +368,11 @@ export function StyledParagraphDialog({adapter:baseAdapter,occurrence,canvas,sou
     {canvas&&!choosing&&<label><input type="checkbox" checked={canvasPreview.automatic} onChange={event=>canvasPreview.setAutomatic(event.target.checked)}/>Preview as you edit</label>}
     {canOfferFit&&<label><input type="checkbox" checked={automaticFit} disabled={working||dragging} onChange={event=>{
      const enabled=event.target.checked;automaticFitEnabled.current=enabled;setAutomaticFit(enabled);
-     if(enabled&&editor?.present.needsFit)invalidate();
+     const awaitingFit=pendingFitPreview.current?.fit;
+     if(!enabled&&awaitingFit?.mode==="automatic"){
+      invalidate();
+      canvasPreview.queue();
+     }else if(enabled&&!awaitingFit&&editor?.present.needsFit)invalidate();
     }}/>Automatically fit edited text</label>}
     {canOfferFit&&<button className="button" aria-describedby={fitHelpId} disabled={!canPreview||working||dragging} onClick={()=>void fitArea()}>Fit area to text</button>}
     <div className="paragraph-commit-actions">

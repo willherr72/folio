@@ -321,6 +321,53 @@ it.each(["typed","transferred"] as const)("keeps Apply disabled until the fitted
 it("discards an automatic fit when the paragraph is reset",async()=>{
  let finish!:(b:AnnotationRect)=>void;const h=setup({fitStyledParagraph:vi.fn().mockImplementation(()=>new Promise(resolve=>finish=resolve))});await edit();click("Preview paragraph");expect(h.adapter.fitStyledParagraph).toHaveBeenCalledOnce();click("Reset paragraph");await act(async()=>finish(fitted));expect(input()).toHaveTextContent("one two");expect(field("Area width (pt)")).toHaveValue(200);expect(h.adapter.previewStyledParagraph).not.toHaveBeenCalled();
 });
+it.each(["typed","transferred"] as const)("rechecks %s text in the fixed frame when automatic fitting is turned off during image load",async entry=>{
+ let view!:CanvasParagraphView;
+ const canvas={pageId:"p",sessionKey:"s",zoom:100,onLocate:vi.fn(),onModalChange:vi.fn(),renderCanvas:(next:CanvasParagraphView)=>{view=next;return null;}};
+ const beforeFit=editStyledEditor(createStyledEditor(original),{type:"replace",start:4,end:7,text:"longer"});
+ const initialDraft:PreparedParagraphDraft|undefined=entry==="transferred"
+  ?{kind:"styled",editor:applyAutomaticParagraphFit(beforeFit,fitted),beforeFit,font:null}
+  :undefined;
+ const previewStyledParagraph=vi.fn().mockResolvedValueOnce(doc).mockResolvedValue({...doc,id:"fixed-candidate"});
+ const h=setup({previewStyledParagraph},undefined,canvas,initialDraft);
+ if(entry==="typed"){await edit();click("Preview paragraph");}
+ await waitFor(()=>expect(view.editedRaster).toBeDefined());
+ const previousRaster=view.editedRaster!;
+ const apply=screen.getByRole("button",{name:"Apply paragraph"});
+ fireEvent.click(screen.getByRole("checkbox",{name:"Automatically fit edited text"}));
+ act(()=>previousRaster.onImageLoad());
+ expect(view.bounds).toEqual(original.bounds);
+ expect(apply).toBeDisabled();
+ await waitFor(()=>expect(h.adapter.closeDocument).toHaveBeenCalledWith(doc.id));
+ await waitFor(()=>expect(previewStyledParagraph).toHaveBeenLastCalledWith("source",0,expect.objectContaining({bounds:original.bounds})));
+ await waitFor(()=>expect(view.editedRaster).toBeDefined());
+ act(()=>view.editedRaster!.onImageLoad());
+ await waitFor(()=>expect(apply).toBeEnabled());
+ expect(view.bounds).toEqual(original.bounds);
+ expect(input()).toHaveTextContent("one longer");
+ expect(h.adapter.fitStyledParagraph).toHaveBeenCalledTimes(entry==="typed"?1:0);
+});
+it("keeps an explicit Fit and Preview when automatic fitting is enabled during image load",async()=>{
+ let view!:CanvasParagraphView;
+ const canvas={pageId:"p",sessionKey:"s",zoom:100,onLocate:vi.fn(),onModalChange:vi.fn(),renderCanvas:(next:CanvasParagraphView)=>{view=next;return null;}};
+ const previewStyledParagraph=vi.fn()
+  .mockRejectedValueOnce(new Error("The text does not fit in the paragraph area."))
+  .mockResolvedValue(doc);
+ const h=setup({previewStyledParagraph},undefined,canvas);
+ await edit();
+ const automatic=screen.getByRole("checkbox",{name:"Automatically fit edited text"});
+ fireEvent.click(automatic);
+ click("Preview paragraph");
+ fireEvent.click(await screen.findByRole("button",{name:"Fit and preview paragraph"}));
+ await waitFor(()=>expect(view.editedRaster).toBeDefined());
+ fireEvent.click(automatic);
+ expect(automatic).toBeChecked();
+ act(()=>view.editedRaster!.onImageLoad());
+ await waitFor(()=>expect(screen.getByRole("button",{name:"Apply paragraph"})).toBeEnabled());
+ expect(view.bounds).toEqual(fitted);
+ expect(previewStyledParagraph).toHaveBeenCalledTimes(2);
+ expect(h.adapter.fitStyledParagraph).toHaveBeenCalledOnce();
+});
 it("preserves the draft and reports native preview refusal after fitting also fails",async()=>{
  setup({fitStyledParagraph:vi.fn().mockRejectedValue(new Error("No safe area.")),previewStyledParagraph:vi.fn().mockRejectedValue(new Error("Text does not fit the checked area."))});await edit();click("Preview paragraph");await waitFor(()=>expect(screen.getByRole("alert")).toHaveTextContent("Text does not fit the checked area."));expect(input()).toHaveTextContent("one longer");expect(field("Area width (pt)")).toHaveValue(200);expect(screen.getByText(/Your edited text is preserved/)).toBeVisible();expect(screen.getByRole("button",{name:"Apply paragraph"})).toBeDisabled();
 });
