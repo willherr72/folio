@@ -362,7 +362,7 @@ export function StyledParagraphDialog({adapter:baseAdapter,occurrence,canvas,sou
      ? <button className="button" disabled={working||dragging} onClick={selectUnsupportedCharacter}>Select unsupported character</button>
      : <p>Select the characters you want to change, then choose a substitute font.</p>}</div>}
     {working&&<p role="status">Checking the PDF…</p>}{fitNotice&&<p role="status">{fitNotice}</p>}
-    {canOfferFit&&<p id={fitHelpId}>Preview can automatically fit edited text. Fit area to text also adjusts the area without changing fonts or sizes.</p>}
+    {canOfferFit&&<p id={fitHelpId} className="paragraph-fit-help">Preview can automatically fit edited text. Fit area to text also adjusts the area without changing fonts or sizes.</p>}
    </div>}
    <div className="paragraph-footer-actions">
     {canvas&&!choosing&&<label><input type="checkbox" checked={canvasPreview.automatic} onChange={event=>canvasPreview.setAutomatic(event.target.checked)}/>Preview as you edit</label>}

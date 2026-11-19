@@ -25,8 +25,8 @@
 @media(max-width:1100px){
  .paragraph-workspace {grid-template-rows:minmax(210px,55%) minmax(0,1fr);}
  .paragraph-workspace-panel>header h2 {display:none;}
- .paragraph-workspace-panel .paragraph-feedback p[id] {display:none;}
- .paragraph-workspace-panel .paragraph-feedback:has(>p[id]:only-child) {display:none;}
+ .paragraph-workspace-panel .paragraph-fit-help {display:none;}
+ .paragraph-workspace-panel .paragraph-feedback:has(>.paragraph-fit-help:only-child) {display:none;}
  .paragraph-workspace-panel .dialog-actions {padding:6px 10px;}
  .paragraph-workspace-panel .button {padding:6px 8px;font-size:11px;}
  .paragraph-workspace-panel .paragraph-footer-actions {gap:4px;}
