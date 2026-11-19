@@ -198,8 +198,8 @@ impl ParagraphEdit {
     // Run partitioning is representational; character/style pairs express intent.
     // Call only after schema and source palette validation. Unknown source layout
     // cannot authorize an explicit override as unchanged.
-    fn preserves_source(&self, source: &StyledParagraphSelection) -> bool {
-        self.font_overrides.is_empty() && self.style_overrides.is_empty() && !self.fit
+    fn matches_source(&self, source: &StyledParagraphSelection) -> bool {
+        self.font_overrides.is_empty() && self.style_overrides.is_empty()
             && self.baseline_anchor.as_ref().is_none_or(|anchor| source.baseline_anchor == Some(anchor.native()))
             && self.bounds.as_ref().is_none_or(|bounds| bounds.native() == source.bounds)
             && self.alignment.is_none_or(|alignment| source.alignment == Some(alignment))
@@ -351,7 +351,7 @@ pub(super) fn preview(
             "A requested style is not in the inspected paragraph palette.",
         ));
     }
-    let unchanged = edit.preserves_source(&source);
+    let matches_source = edit.matches_source(&source);
     let mut used_fonts=BTreeMap::new();
     let mut style_changes: BTreeMap<_, _> = edit.style_overrides.iter().map(|change| (change.style_id,
         StyledParagraphStyleChange {
@@ -398,7 +398,7 @@ pub(super) fn preview(
             .bounds
             .as_ref()
             .map(Bounds::native)
-            .unwrap_or(source.bounds),
+            .unwrap_or_else(|| source.bounds.clone()),
         alignment: edit
             .alignment
             .or(source.alignment)
@@ -411,6 +411,7 @@ pub(super) fn preview(
             ParagraphContext::Nested { path } => engine.fit_form_styled_paragraph(&info.id, index, path, &request)?,
         };
     }
+    let unchanged = matches_source && request.bounds == source.bounds;
     let order = (0..info.pages.len()).collect::<Vec<_>>();
     let changed = match &context {
         ParagraphContext::Page => engine.preview_styled_paragraph_occurrence(&info.id, &order, index, &request)?,
@@ -482,9 +483,9 @@ mod no_op_tests {
     #[test]
     fn explicit_font_override_is_never_a_no_op() {
         let source=source();let mut edit=request(&source);
-        assert!(edit.preserves_source(&source));
+        assert!(edit.matches_source(&source));
         edit.font_overrides.push(FontOverride {style_id:0,font_id:"c".repeat(64)});
-        assert!(!edit.preserves_source(&source));
+        assert!(!edit.matches_source(&source));
         assert!(edit.validate().is_ok());
         edit.font_overrides.push(edit.font_overrides[0].clone());assert!(edit.validate().is_err());
         edit.font_overrides.truncate(1);edit.font_overrides[0].style_id=63;assert!(edit.validate().is_err());
@@ -494,18 +495,18 @@ mod no_op_tests {
     fn unicode_run_partitioning_and_empty_runs_are_not_edits() {
         let source = source();
         let mut edit = request(&source);
-        assert!(edit.preserves_source(&source));
+        assert!(edit.matches_source(&source));
         edit.runs = source.runs.iter().flat_map(|run| {
             run.text.chars().map(move |ch| Run { text: ch.to_string(), style_id: run.style_id })
         }).collect();
         edit.runs.insert(0, Run { text: String::new(), style_id: 0 });
         edit.runs.push(Run { text: String::new(), style_id: 1 });
-        assert!(edit.preserves_source(&source));
+        assert!(edit.matches_source(&source));
         edit.runs.iter_mut().find(|run| run.text == "🙂").unwrap().style_id = 1;
-        assert!(!edit.preserves_source(&source), "Same text with changed style remains an edit");
+        assert!(!edit.matches_source(&source), "Same text with changed style remains an edit");
         let mut edit = request(&source);
         edit.runs[0].text.push(' ');
-        assert!(!edit.preserves_source(&source), "Whitespace changes are edits");
+        assert!(!edit.matches_source(&source), "Whitespace changes are edits");
     }
 
     #[test]
@@ -513,25 +514,25 @@ mod no_op_tests {
         let mut source = source();
         let mut edit = request(&source);
         edit.bounds = Some(Bounds::from(&source.bounds));
-        assert!(edit.preserves_source(&source));
+        assert!(edit.matches_source(&source));
         edit.bounds.as_mut().unwrap().width = f32::from_bits(source.bounds.width.to_bits() + 1);
-        assert!(!edit.preserves_source(&source), "Even a small intentional resize is an edit");
+        assert!(!edit.matches_source(&source), "Even a small intentional resize is an edit");
         edit.bounds = None;
         edit.alignment = Some(ParagraphAlignment::Left);
-        assert!(!edit.preserves_source(&source), "Unknown alignment is not an implicit Left match");
+        assert!(!edit.matches_source(&source), "Unknown alignment is not an implicit Left match");
         source.alignment = Some(ParagraphAlignment::Left);
-        assert!(edit.preserves_source(&source));
+        assert!(edit.matches_source(&source));
         edit.alignment = Some(ParagraphAlignment::Right);
-        assert!(!edit.preserves_source(&source));
+        assert!(!edit.matches_source(&source));
         edit.alignment = None;
         edit.line_spacing = Some(1.2);
-        assert!(!edit.preserves_source(&source), "Unknown spacing is not an implicit 1.2 match");
+        assert!(!edit.matches_source(&source), "Unknown spacing is not an implicit 1.2 match");
         source.line_spacing = Some(1.2);
-        assert!(edit.preserves_source(&source));
+        assert!(edit.matches_source(&source));
         edit.line_spacing = Some(f32::from_bits(1.2f32.to_bits() + 1));
-        assert!(!edit.preserves_source(&source));
+        assert!(!edit.matches_source(&source));
         edit.line_spacing = None;
         edit.fit = true;
-        assert!(!edit.preserves_source(&source), "Fit is an explicit layout operation");
+        assert!(edit.matches_source(&source), "Fit is checked against the resulting frame separately");
     }
 }

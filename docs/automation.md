@@ -761,7 +761,8 @@ quarter-turned pages the baseline coordinate is displayed `x` rather than `y`.
 To reuse exact fitted placement, copy both `paragraph.bounds` and
 `paragraph.baselineAnchor` from the preview. To deliberately move the paragraph,
 translate both by the same displayed offset. Preview reports its resolved baseline
-when available. An exact unchanged source request preserves the original PDF bytes.
+when available. An exact unchanged source request preserves the original PDF bytes,
+including when `fit: true` validates the request and returns the inspected frame.
 
 Anchor coordinates must be finite, with absolute values at most 1,000,000.
 Null, missing coordinates and extra members are rejected. The native editor still

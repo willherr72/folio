@@ -528,7 +528,7 @@ fn unchanged_paragraph_runs_and_echoed_bounds_retain_exact_input_identity() {
         let password = protected.then_some("reader\n");
         let original = fs::read(&source).unwrap();
         let selected = inspect(&source, password);
-        for variant in 0..4 {
+        for variant in 0..5 {
             let mut request = json!({"page":1,"seedSelectionId":selected["seedSelectionId"],
                 "paragraphId":selected["paragraphId"],"runs":selected["paragraph"]["runs"]});
             match variant {
@@ -540,15 +540,27 @@ fn unchanged_paragraph_runs_and_echoed_bounds_retain_exact_input_identity() {
                 }
                 2 => request["runs"].as_array_mut().unwrap().push(json!({"text":"","styleId":selected["paragraph"]["styles"][0]["styleId"]})),
                 3 => request["bounds"] = selected["paragraph"]["bounds"].clone(),
+                4 => request["fit"] = json!(true),
                 _ => {},
             }
             let bundle = ok(preview(&source, dir.path(), &request, password));
             let saved = dir.path().join(format!("saved-{variant}.pdf"));
             ok(save(&bundle, &saved));
-            assert_eq!(fs::read(&saved).unwrap(), original, "No-op variant {variant}, protected={protected}");
+            assert!(fs::read(&saved).unwrap() == original, "No-op variant {variant}, protected={protected}");
             assert_eq!(inspect(&saved, password), selected);
             assert_eq!(fs::read(bundle["before"].as_str().unwrap()).unwrap(), fs::read(bundle["after"].as_str().unwrap()).unwrap());
         }
+        let mut moved = edit(&selected, selected["paragraph"]["text"].as_str().unwrap());
+        let mut bounds = selected["paragraph"]["bounds"].clone();
+        bounds["y"] = json!(bounds["y"].as_f64().unwrap() + 5.);
+        moved["bounds"] = bounds;
+        moved["fit"] = json!(true);
+        let bundle = ok(preview(&source, dir.path(), &moved, password));
+        let saved = dir.path().join("moved.pdf");
+        ok(save(&bundle, &saved));
+        let anchor = selected["paragraph"]["baselineAnchor"]["y"].as_f64().unwrap();
+        assert_eq!(inspect(&saved, password)["paragraph"]["baselineAnchor"]["y"], anchor + 5.);
+        assert!(fs::read(saved).unwrap() != original);
         assert_eq!(fs::read(source).unwrap(), original);
     }
 }
@@ -562,10 +574,13 @@ fn unchanged_paragraph_does_not_bypass_reader_permissions_with_owner_metadata() 
     let bytes = protected_fixture::encrypt(&fs::read(&source).unwrap(), Permissions::COPYABLE);
     fs::write(&source, &bytes).unwrap();
     let selected = inspect(&source, Some("owner\n"));
-    let request = edit(&selected, selected["paragraph"]["text"].as_str().unwrap());
-    let denied = preview(&source, dir.path(), &request, Some("reader\n"));
-    assert!(!denied.status.success());
-    assert_eq!(serde_json::from_slice::<Value>(&denied.stderr).unwrap()["error"]["code"], "permission_denied");
+    let mut request = edit(&selected, selected["paragraph"]["text"].as_str().unwrap());
+    for fit in [false, true] {
+        request["fit"] = json!(fit);
+        let denied = preview(&source, dir.path(), &request, Some("reader\n"));
+        assert!(!denied.status.success());
+        assert_eq!(serde_json::from_slice::<Value>(&denied.stderr).unwrap()["error"]["code"], "permission_denied");
+    }
     assert_eq!(fs::read(source).unwrap(), bytes);
 }
 
