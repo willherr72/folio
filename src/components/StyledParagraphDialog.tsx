@@ -65,6 +65,7 @@ export function StyledParagraphDialog({adapter:baseAdapter,occurrence,canvas,sou
  const [positionReset,setPositionReset]=useState(0);
  const [fontSizeReset,setFontSizeReset]=useState(0);
  const current=useRef(editor),candidate=useRef<Candidate|null>(null),generation=useRef(0),alive=useRef(false),pending=useRef(false);
+ const pendingFitPreview=useRef<{candidate:Candidate;bounds:AnnotationRect}|null>(null);
  const leases=useRef(new Map<string,()=>Promise<void>>()),fonts=useRef(new Map<string,FontInfo>());
  const inputContainer=useRef<HTMLDivElement>(null),pieceGroup=useRef<HTMLFieldSetElement>(null);
  const working=operationWorking||nativeBusy;
@@ -76,7 +77,7 @@ export function StyledParagraphDialog({adapter:baseAdapter,occurrence,canvas,sou
  };
  const store=(next:StyledEditorState|null)=>{syncFonts(next);current.current=next;setEditor(next);};
  const stop=()=>{generation.current++;pending.current=false;setWorking(false);setError(null);setFitNotice(null);setFitRecovery(null);};
- const invalidate=()=>{stop();const owned=candidate.current;candidate.current=null;setPreview(null);release(owned);};
+ const invalidate=()=>{stop();const owned=candidate.current;candidate.current=null;pendingFitPreview.current=null;setPreview(null);release(owned);};
  const change=(next:StyledEditorState,reason:"edit"|"other"="other")=>{
   const previous=current.current;if(next===previous)return;
   // Merely moving the selection changes controls, but not the PDF candidate.
@@ -125,7 +126,7 @@ export function StyledParagraphDialog({adapter:baseAdapter,occurrence,canvas,sou
    }else setError(message(suggested.reason));
    setLoading(false);
   });
-  return ()=>{active=false;alive.current=false;generation.current++;pending.current=false;const owned=candidate.current;candidate.current=null;release(owned);syncFonts(null);current.current=null;};
+  return ()=>{active=false;alive.current=false;generation.current++;pending.current=false;const owned=candidate.current;candidate.current=null;pendingFitPreview.current=null;release(owned);syncFonts(null);current.current=null;};
  },[adapter,sourceId,pageIndex,pageWidth,pageHeight,anchor.objectIndex,anchor.text,initialDraft,previewOnOpen]);
  // A new overlay list invalidates a comparison rendered with the old overlays.
  const previousOverlays=useRef(overlays);
@@ -224,6 +225,12 @@ export function StyledParagraphDialog({adapter:baseAdapter,occurrence,canvas,sou
   }
   finally{await Promise.all(held.map(done=>done()));if(alive.current&&token===generation.current){pending.current=false;setWorking(false);}}
  };
+ const adoptPreviewFit=(bounds:AnnotationRect)=>{
+  const latest=current.current;
+  if(!latest)return;
+  const settled=applyAutomaticParagraphFit(latest,latest.present.bounds);
+  store(editStyledEditor(settled,{type:"area",bounds,intent:"fit"}));
+ };
  const makePreview=async(manual=false,retryFit=false):Promise<void>=>{
   if(picker||(canvas&&flight.current)||pending.current||dragging||!canPreview||!editor)return;
     canvasPreview.consume();
@@ -231,15 +238,14 @@ export function StyledParagraphDialog({adapter:baseAdapter,occurrence,canvas,sou
   let request=styledEditorRequest(editor);invalidate();const token=generation.current;pending.current=true;setWorking(true);if(canvas){flight.current=true;setNativeBusy(true);}
   const requestIds=new Set(request.styleChanges?.flatMap(style=>style.fontId?[style.fontId]:[])??[]);
   const held=[...requestIds].map(id=>holdCustomFont(id));let owned:ParagraphPreview|null=null,url:string|null=null;
+  let proposedBounds:AnnotationRect|null=null;
   let fittedAlready=retryFit,checkingFrame=false;
   try{
    if(retryFit&&adapter.fitStyledParagraph){
     const result=await (crop?adapter.fitStyledParagraph(sourceId,pageIndex,request,crop):adapter.fitStyledParagraph(sourceId,pageIndex,request));
     if(!alive.current||token!==generation.current||!current.current)return;
-    const bounds=checkedParagraphFitBounds(result,{width:pageWidth,height:pageHeight,crop});
-    const latest=current.current;
-    const fitted=editStyledEditor(applyAutomaticParagraphFit(latest,latest.present.bounds),{type:"area",bounds,intent:"fit"});
-    store(fitted);request=styledEditorRequest(fitted);
+    proposedBounds=checkedParagraphFitBounds(result,{width:pageWidth,height:pageHeight,crop});
+    request={...request,bounds:proposedBounds};
    }else if(automaticFitEnabled.current&&editor.present.needsFit&&adapter.fitStyledParagraph){
     fittedAlready=true;
     const fitted=await fitEditedParagraphDraft(adapter,sourceId,pageIndex,editor,{width:pageWidth,height:pageHeight,crop,
@@ -255,7 +261,14 @@ export function StyledParagraphDialog({adapter:baseAdapter,occurrence,canvas,sou
    owned=await previewStyledParagraph(baseAdapter,occurrence,sourceId,pageIndex,request);if(!alive.current||token!==generation.current)return;
    checkingFrame=false;
    url=canvas?"":await renderParagraphPage(adapter,owned.document.id,owned.pageIndex,pageWidth,pageHeight,overlays);if(!alive.current||token!==generation.current)return;
-   const value={...owned,url};candidate.current=value;setPreview(value);owned=null;url=null;
+   const value={...owned,url};
+   if(proposedBounds){
+    // Canvas renders and decodes the candidate separately. Keep the proposal
+    // outside history until that image is ready, including after a render retry.
+    if(canvas)pendingFitPreview.current={candidate:value,bounds:proposedBounds};
+    else adoptPreviewFit(proposedBounds);
+   }
+   candidate.current=value;setPreview(value);owned=null;url=null;
   }catch(error){if(alive.current&&token===generation.current){
    const detail=message(error);setError(detail);
    setFitRecovery(checkingFrame&&!fittedAlready&&isParagraphFrameRefusal(detail)?detail:null);
@@ -263,6 +276,14 @@ export function StyledParagraphDialog({adapter:baseAdapter,occurrence,canvas,sou
   finally{if(canvas){flight.current=false;if(alive.current)setNativeBusy(false);}for(const done of held)void done();if(url)revoke(url);if(owned)void owned.release();if(alive.current&&token===generation.current){pending.current=false;setWorking(false);}}
  };
  const canvasPreview=useParagraphCanvasPreview(canvas,preview,canPreview,working||dragging||!!picker,makePreview,true);
+ const onCanvasReady=(ready:ParagraphPreview|null,pixels:number)=>{
+  const fitted=pendingFitPreview.current;
+  if(fitted&&ready===fitted.candidate&&ready===candidate.current){
+   pendingFitPreview.current=null;
+   adoptPreviewFit(fitted.bounds);
+  }
+  canvasPreview.onReady(ready,pixels);
+ };
  const rasterReady=canvasPreview.ready(paragraphRasterWidth(pageWidth,canvas?.zoom??100));
  const apply=(commit=onApply)=>{
   const owned=candidate.current;if(!owned||pending.current||dragging||choosing||!canPreview||!rasterReady)return;
@@ -336,6 +357,6 @@ export function StyledParagraphDialog({adapter:baseAdapter,occurrence,canvas,sou
    </div>
   </footer>
  </>;
- if(canvas)return <ParagraphWorkspace canvas={canvas} adapter={adapter} sourceId={sourceId} pageIndex={pageIndex} pageWidth={pageWidth} pageHeight={pageHeight} overlays={overlays} candidate={preview} comparison={canvasPreview.comparison} onComparisonChange={canvasPreview.setComparison} onReady={canvasPreview.onReady} runs={runs} selected={selected} bounds={!choosing?snapshot?.bounds:undefined} choosing={choosing} loading={loading} enabled={!loading&&!working&&(choosing||canCheckDraft)} dragging={dragging} picker={pickerView} onToggle={toggle} onChange={bounds=>{transact({type:"area",bounds});canvasPreview.queue();}} onGestureActive={setDragging} onCancelAdjustment={adjusting&&editor?cancelAdjustment:undefined}>{content}</ParagraphWorkspace>;
+ if(canvas)return <ParagraphWorkspace canvas={canvas} adapter={adapter} sourceId={sourceId} pageIndex={pageIndex} pageWidth={pageWidth} pageHeight={pageHeight} overlays={overlays} candidate={preview} comparison={canvasPreview.comparison} onComparisonChange={canvasPreview.setComparison} onReady={onCanvasReady} runs={runs} selected={selected} bounds={!choosing?snapshot?.bounds:undefined} choosing={choosing} loading={loading} enabled={!loading&&!working&&(choosing||canCheckDraft)} dragging={dragging} picker={pickerView} onToggle={toggle} onChange={bounds=>{transact({type:"area",bounds});canvasPreview.queue();}} onGestureActive={setDragging} onCancelAdjustment={adjusting&&editor?cancelAdjustment:undefined}>{content}</ParagraphWorkspace>;
  return <><Modal active={!pickerView} title="Edit paragraph" className="existing-text-dialog paragraph-dialog" onClose={cancel} onEscape={adjusting&&editor?cancelAdjustment:cancel}>{content}</Modal>{pickerView}</>;
 }
