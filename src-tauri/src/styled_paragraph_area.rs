@@ -200,14 +200,24 @@ fn fit_anchored_area(original:[f32;4],page:[f32;4],obstacles:&[[f32;4]],anchor:i
   let mut result=target;result[axis]=good;
   safe(result).filter(|bounds|fits(*bounds)).map(|_|result)
  };
- // Widen, extend downward, then combine. Keep the widest safe endpoint even
- // when it still needs height. Every returned rectangle passes both checks;
- // mixed-height wrapping is not assumed to have globally monotone fit behavior.
- let wider=safe_endpoint(initial,[page[2]-page[0],initial[1]],0)?;
+ let max_width=page[2]-page[0];
+ let min_bottom=page[1];
+ let wider=safe_endpoint(initial,[max_width,initial[1]],0)?;
  if let Some(result)=refine(initial,wider,0){return safe(result);}
- if let Some(result)=refine(initial,[initial[0],page[1]],1){return safe(result);}
- let combined=refine(wider,[wider[0],page[1]],1)?;
- refine([initial[0],combined[1]],combined,0).and_then(safe)
+ let taller=safe_endpoint(initial,[initial[0],min_bottom],1)?;
+ if let Some(result)=refine(initial,taller,1){return safe(result);}
+
+ // A lower side obstacle can stop the widest trial before it has enough
+ // height. Try both orders and keep a validated fit if tightening it fails.
+ let combine=|first:[f32;2],target:[f32;2],second_axis|{
+  let combined=refine(first,target,second_axis)?;
+  let mut base=combined;
+  let first_axis=1-second_axis;
+  base[first_axis]=initial[first_axis];
+  safe(refine(base,combined,first_axis).unwrap_or(combined))
+ };
+ combine(wider,[wider[0],min_bottom],1)
+  .or_else(||combine(taller,[max_width,taller[1]],0))
 }
 
 impl WorkerRuntime {
