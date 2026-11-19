@@ -239,15 +239,15 @@ impl WorkerRuntime{
                     reason = match self.workspace_overlay_characters(&candidate, page) {
                         Ok(layout) if layout.iter().filter(|c| !c.text.chars().all(whitespace))
                             .all(|c| character_fits(c, &bounds)) => {
-                            if let Some(crop) = &page.crop {
-                                match self.added_text_fits_crop(
-                                    text, &characters, &layout, &offsets, &edits, intent.replacement.len(), crop, standard,
-                                ) {
-                                    Ok(true) => None,
-                                    Ok(false) => Some("The replacement would extend outside the visible page."),
-                                    Err(_) => Some("The replacement's printed bounds could not be verified at the visible page crop."),
-                                }
-                            } else { None }
+                            // The source dimensions already reflect the PDF's saved crop.
+                            let visible = page.crop.as_ref().unwrap_or(&bounds);
+                            match self.added_text_fits_crop(
+                                text, &characters, &layout, &offsets, &edits, intent.replacement.len(), visible, standard,
+                            ) {
+                                Ok(true) => None,
+                                Ok(false) => Some("The replacement would extend outside the visible page."),
+                                Err(_) => Some("The replacement's printed bounds could not be verified at the visible page crop."),
+                            }
                         }
                         _ => Some(does_not_fit),
                     };

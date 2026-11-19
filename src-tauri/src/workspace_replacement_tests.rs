@@ -119,6 +119,44 @@ fn workspace_replacement_blocks_added_text_overflow_and_allows_a_checked_subset(
 }
 
 #[test]
+fn workspace_replacement_checks_italic_ink_against_a_saved_pdf_crop() {
+    let mut rt = runtime();
+    for (width, blocked) in [(136, true), (145, false)] {
+        let mut pdf = Document::load_mem(&fixture("Alpha", 1.)).unwrap();
+        let page_id = pdf.get_pages()[&1];
+        pdf.get_dictionary_mut(page_id).unwrap().set("CropBox", vec![
+            Object::Integer(0), Object::Integer(354), Object::Integer(width), Object::Integer(500),
+        ]);
+        let info = rt.register_generated_document(crate::pdf_output::save(&mut pdf).unwrap(), "Saved crop.pdf").unwrap();
+        assert_eq!((info.pages[0].width, info.pages[0].height), (width as f32, 146.));
+        let mut page = page(&info.id, "saved-crop", 1.);
+        page.crop = None;
+        page.width = info.pages[0].width;
+        page.height = info.pages[0].height;
+        let Overlay::Text(mut text) = added("i") else { unreachable!() };
+        text.font_name = TextFont::HelveticaOblique;
+        text.font_size = 48.;
+        text.x = 120.;
+        text.y = 48.;
+        page.overlays.push(Overlay::Text(text));
+        let pages = [page];
+        let mut request = intent("i", "f");
+        request.options.whole_words = true;
+        let planned = plan(&mut rt, &pages, &request).unwrap();
+        assert_eq!(planned.selected_count, 1);
+        assert_eq!(planned.blocked_count, usize::from(blocked));
+        assert_eq!(planned.can_apply, !blocked);
+        let preview = rt.preview_workspace_replacement(&pages, &planned, &Default::default());
+        if blocked {
+            assert_eq!(planned.pages[0].matches[0].blocker.as_deref(), Some("The replacement would extend outside the visible page."));
+            assert!(preview.is_err());
+        } else {
+            assert_eq!(preview.unwrap().overlays[0].text.as_deref(), Some("f"));
+        }
+    }
+}
+
+#[test]
 fn workspace_replacement_crop_measures_italic_ink_past_the_advance() {
     let mut rt = runtime();
     let info = source(&mut rt, 1.);
