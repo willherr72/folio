@@ -1,4 +1,5 @@
 .modal-dialog.workspace-replacement-dialog { width: min(1100px, 100%); }
+.workspace-replacement-dialog > .dialog-actions { flex-wrap: wrap; }
 .replacement-fields { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 12px; }
 .replacement-fields label { display: grid; align-content: start; gap: 6px; }
 .replacement-fields input, .replacement-fields textarea { width: 100%; min-width: 0; }

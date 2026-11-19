@@ -543,6 +543,31 @@ it('reuses the draft after Apply and discards match indexes from the old content
  await waitFor(()=>expect(api.planWorkspaceReplacement.mock.lastCall?.[1]).toMatchObject({selected:null,replacement:'New'}));
  expect(api.beginWorkspaceReplacement.mock.lastCall?.[0]).toEqual(currentPages());
 });
+it('applies one batch and checks the updated pages with every new match unchecked',async()=>{
+ await open();
+ const previous=await preview();
+ const dialog=within(previous);
+ const originalPlan=api.planWorkspaceReplacement.getMockImplementation()!;
+ api.planWorkspaceReplacement.mockImplementationOnce(async(session:string,intent:WorkspaceReplacementIntent)=>{
+  const response:WorkspaceReplacementPlan=await originalPlan(session,intent);
+  response.pages.forEach(page=>page.matches.forEach(match=>{match.selected=false;}));
+  return {...response,planId:'unchecked-fresh-plan',selectedCount:0,affectedPageIds:[],canApply:false};
+ });
+ fireEvent.click(dialog.getByRole('button',{name:'Apply and check remaining matches'}));
+ await waitFor(()=>expect(previous).not.toBeInTheDocument());
+ const next=within(await screen.findByRole('dialog',{name:'Replace text'}));
+ expect(await next.findByText('2 matches · 0 selected · 0 blocked')).toBeVisible();
+ expect(api.beginWorkspaceReplacement).toHaveBeenCalledTimes(2);
+ expect(api.beginWorkspaceReplacement.mock.lastCall?.[0]).toEqual(currentPages());
+ expect(currentPages().every((page:PagePlan)=>page.sourceId==='replacement-candidate')).toBe(true);
+ expect(api.planWorkspaceReplacement.mock.lastCall?.[1]).toMatchObject({query:'Alpha',replacement:'New',selected:[]});
+ expect(next.getByRole('checkbox',{name:/Page 1, match 1/})).not.toBeChecked();
+ expect(next.getByRole('checkbox',{name:/Page 2, match 1/})).not.toBeChecked();
+ expect(next.getByRole('button',{name:'Preview replacements'})).toBeDisabled();
+ expect(next.getByRole('button',{name:'Apply replacements'})).toBeDisabled();
+ expect(api.previewWorkspaceReplacement).toHaveBeenCalledTimes(1);
+ expect(api.applyWorkspaceReplacement).toHaveBeenCalledTimes(1);
+});
 it('limits a new check to the current page occurrence and clears the old checks',async()=>{
  await open();
  fireEvent.click(screen.getByRole('button',{name:'Duplicate'}));

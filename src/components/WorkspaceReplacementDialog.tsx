@@ -10,7 +10,7 @@ import {pageVisibleRect} from '../editor/geometry';
 import type {PagePlan} from '../editor/types';
 import './workspace-replacement.css';
 
-interface Props {request:WorkspaceReplacementRequest;query:string;initialReplacement?:string;initialSelection?:WorkspaceReplacementIntent['selected'];currentPageId?:string;initialScopePageId?:string;initialPageRange?:string;initialResultView?:ReplacementResultView;recheckOnOpen?:boolean;options:WorkspaceReplacementIntent['options'];isCurrent():boolean;borrowedIds():Iterable<string>;onApply(result:WorkspaceReplacementResult,draft:WorkspaceReplacementDraft):boolean;onCancel(draft?:WorkspaceReplacementDraft):void;onLocate?(pageId:string,rect:SearchRect,draft:WorkspaceReplacementDraft):boolean;onEditParagraph?(pageId:string,matches:readonly (readonly ReplacementParagraphSpan[])[],draft:WorkspaceReplacementDraft,isCurrent:()=>boolean,scope?:'anchor-paragraph'):Promise<boolean>}
+interface Props {request:WorkspaceReplacementRequest;query:string;initialReplacement?:string;initialSelection?:WorkspaceReplacementIntent['selected'];currentPageId?:string;initialScopePageId?:string;initialPageRange?:string;initialResultView?:ReplacementResultView;recheckOnOpen?:boolean;options:WorkspaceReplacementIntent['options'];isCurrent():boolean;borrowedIds():Iterable<string>;onApply(result:WorkspaceReplacementResult,draft:WorkspaceReplacementDraft,checkRemaining:boolean):boolean;onCancel(draft?:WorkspaceReplacementDraft):void;onLocate?(pageId:string,rect:SearchRect,draft:WorkspaceReplacementDraft):boolean;onEditParagraph?(pageId:string,matches:readonly (readonly ReplacementParagraphSpan[])[],draft:WorkspaceReplacementDraft,isCurrent:()=>boolean,scope?:'anchor-paragraph'):Promise<boolean>}
 const message=(error:unknown)=>error instanceof Error?error.message:String(error);
 const revoke=(url:string)=>{if(url.startsWith('blob:'))URL.revokeObjectURL(url);};
 const visibleMatchRect=(page:PagePlan,match:Parameters<typeof searchNavigationRect>[1])=>
@@ -234,9 +234,9 @@ export function WorkspaceReplacementDialog(props:Props){
  const rasterError=raster.key===rasterKey?raster.error:null;
  const imagesLoaded=raster.key===rasterKey&&raster.beforeLoaded&&raster.afterLoaded&&!rasterError;
  const imagesReady=!!preview&&!expired&&imagesLoaded;
- async function apply(){
+ async function apply(checkRemaining=false){
   const value=flow.current;if(!value||!preview||!imagesReady||busy)return;const current=++version.current;setBusy('Applying replacements…');setError(null);
-  try{await value.apply(preview,result=>latest.current.onApply(result,draft()));}
+  try{await value.apply(preview,result=>latest.current.onApply(result,draft(),checkRemaining));}
   catch(cause){if(flow.current===value&&version.current===current){setError(message(cause));setReady(!value.disposed);setPreview(null);}}
   finally{if(flow.current===value)setBusy(null);}
  }
@@ -499,6 +499,7 @@ export function WorkspaceReplacementDialog(props:Props){
    {previewing&&<button type="button" onClick={stopPreview}>Stop preview</button>}
    {busy==='Preparing paragraph…'&&<button type="button" onClick={stopParagraphSetup}>Stop paragraph setup</button>}
    <button onClick={()=>void prepare(true)} disabled={!ready||!!busy||!canPreview}>Preview replacements</button>
+   {preview&&<button type="button" onClick={()=>void apply(true)} disabled={!ready||!!busy||!imagesReady}>Apply and check remaining matches</button>}
    <button className="primary" onClick={()=>void apply()} disabled={!ready||!!busy||!imagesReady}>Apply replacements</button>
   </div>
  </Modal>;
