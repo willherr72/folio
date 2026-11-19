@@ -60,10 +60,23 @@ fn fit_anchored_area(original:[f32;4],page:[f32;4],obstacles:&[[f32;4]],anchor:i
 }
 
 impl WorkerRuntime {
- pub(in crate::engine) fn fit_styled_paragraph(&self,source_id:&str,page_index:usize,request:&StyledParagraphLayoutRequest)->EngineResult<AnnotationRect>{
+ pub(in crate::engine) fn fit_styled_paragraph(&self,source_id:&str,page_index:usize,request:&StyledParagraphLayoutRequest,crop:Option<&AnnotationRect>)->EngineResult<AnnotationRect>{
   let measured=self.measure_styled_paragraph(source_id,page_index,request)?;let prepared=&measured.prepared;
-  let geometry=prepared.geometry;let page=[geometry.left,geometry.bottom,geometry.right,geometry.top];
-  let original=pdf_bounds(geometry,&request.bounds);let obstacles=self.styled_area_obstacles(source_id,page_index,prepared)?;
+  let geometry=prepared.geometry;
+  let mut page=[geometry.left,geometry.bottom,geometry.right,geometry.top];
+  let original=pdf_bounds(geometry,&request.bounds);
+  if let Some(crop)=crop {
+   if ![crop.x,crop.y,crop.x+crop.width,crop.y+crop.height].iter().all(|v|v.is_finite())
+    ||crop.x<0.||crop.y<0.||crop.width<=0.||crop.height<=0.{
+    return Err(invalid("The visible page crop is invalid."));
+   }
+   let raw=pdf_bounds(geometry,crop);
+   page=[page[0].max(raw[0]),page[1].max(raw[1]),page[2].min(raw[2]),page[3].min(raw[3])];
+   if !clear_area(original,page,&[]){
+    return Err(invalid("Keep the current paragraph area inside the visible crop before fitting."));
+   }
+  }
+  let obstacles=self.styled_area_obstacles(source_id,page_index,prepared)?;
   if !clear_area(original,page,&obstacles){return Err(invalid("The current paragraph area overlaps neighboring content. Adjust the selection or position first."));}
   let fits=|bounds|measured.layout(request,bounds).is_ok();
   if fits(original){return Ok(request.bounds.clone());}
@@ -72,7 +85,8 @@ impl WorkerRuntime {
   let anchor=|trial|measured.anchored_fit_bounds(request,aligned_bounds(trial,original,request.alignment)).ok()
    .filter(|bounds|prepared.check_context_area(*bounds).is_ok());
   fit_anchored_area(original,page,&obstacles,anchor,fits).filter(|bounds|*bounds!=original).map(|bounds|displayed_bounds(geometry,bounds))
-   .ok_or_else(||invalid("No clear area on this page can fit the paragraph at its current font sizes."))
+   .ok_or_else(||invalid(if crop.is_some(){"No clear area inside the visible crop can fit the paragraph at its current font sizes."}
+    else{"No clear area on this page can fit the paragraph at its current font sizes."}))
  }
  pub(super) fn initial_styled_area(&self,source_id:&str,page_index:usize,prepared:&Prepared)->EngineResult<Option<AnnotationRect>>{
   if prepared.remembered{return Ok(None);}

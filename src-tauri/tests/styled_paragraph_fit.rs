@@ -21,6 +21,53 @@ fn longer_drafts_fit_at_all_rotations_without_changing_the_text_anchor_or_source
  }
 }
 #[test]
+fn crop_constrained_fit_reflows_inside_rotated_physical_pages() {
+    use folio_engine::AnnotationRect;
+
+    let _registry = REGISTRY.lock().unwrap_or_else(|error| error.into_inner());
+    let engine = engine();
+    let directory = tempfile::tempdir().unwrap();
+    for (rotation, unit, [x, y, width, height]) in [
+        (0, 1.0, [30., 55., 78., 75.]),
+        (90, 1.7, [630., 30., 75., 78.]),
+        (180, 1.0, [472., 630., 78., 75.]),
+        (270, 1.7, [55., 472., 75., 78.]),
+    ] {
+        let path = directory.path().join(format!("crop-{rotation}.pdf"));
+        fixture(&path, rotation, false, false);
+        let mut pdf = Document::load(&path).unwrap();
+        let page = pdf.get_pages()[&1];
+        pdf.get_dictionary_mut(page).unwrap().set("UserUnit", lopdf::Object::Real(unit));
+        pdf.save(&path).unwrap();
+        let source = engine.open_document(&path).unwrap();
+        let bytes = std::fs::read(&path).unwrap();
+        let mut draft = request(&engine, &source.id, 0);
+        draft.baseline_anchor = engine.inspect_occurrence_styled_paragraph(&source.id, 0, &[0])
+            .unwrap().baseline_anchor;
+        assert!(draft.baseline_anchor.is_some());
+        let original = engine.layout_occurrence_styled_paragraph(&source.id, 0, &draft).unwrap();
+        let crop = AnnotationRect { x:x*unit, y:y*unit, width:width*unit, height:height*unit };
+        let contained = |bounds: &AnnotationRect| bounds.x >= crop.x && bounds.y >= crop.y
+            && bounds.x + bounds.width <= crop.x + crop.width
+            && bounds.y + bounds.height <= crop.y + crop.height;
+        assert!(contained(&draft.bounds));
+        draft.runs[0].text = "AA BB CC DD EE FF".into();
+        let unrestricted = engine.fit_occurrence_styled_paragraph(&source.id, 0, &draft).unwrap();
+        assert!(!contained(&unrestricted));
+        assert!(engine.fit_occurrence_styled_paragraph_within(&source.id, 0, &draft, Some(&draft.bounds)).is_err());
+        draft.bounds = engine.fit_occurrence_styled_paragraph_within(&source.id, 0, &draft, Some(&crop)).unwrap();
+        assert!(contained(&draft.bounds));
+        let layout = engine.layout_occurrence_styled_paragraph(&source.id, 0, &draft).unwrap();
+        assert_eq!(layout.lines.len(), 2);
+        assert!((layout.lines[0].baseline - original.lines[0].baseline).abs() < 0.002);
+        let preview = engine.preview_styled_paragraph_occurrence(&source.id, &[0], 0, &draft).unwrap();
+        engine.close_document(&preview.document.id).unwrap();
+        assert_eq!(engine.source_bytes(&source.id).unwrap().as_ref(), bytes);
+        assert_eq!(std::fs::read(&path).unwrap(), bytes);
+        engine.close_document(&source.id).unwrap();
+    }
+}
+#[test]
 fn fitting_current_substitution_size_and_highlight_uses_the_current_draft(){
  let _registry=REGISTRY.lock().unwrap_or_else(|error|error.into_inner());
  let e=engine();let dir=tempfile::tempdir().unwrap();let path=dir.path().join("marked.pdf");for rotation in [0,90,180,270]{fixture(&path,rotation,true,false);let source=e.open_document(&path).unwrap();let bytes=e.source_bytes(&source.id).unwrap();let font=e.fonts().register(std::fs::read(root().join("../tests/fixtures/corpus/fonts/DejaVuSerif.ttf")).unwrap()).unwrap();let mut draft=request(&e,&source.id,1);

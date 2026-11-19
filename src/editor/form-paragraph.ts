@@ -29,7 +29,9 @@ export async function prepareFormParagraph(adapter:FolioAdapter,sourceId:string,
   listOccurrenceTextRuns:async(source,page)=>{check(source,page);return {runs:runs.map(copyRun)};},
   inspectOccurrenceStyledParagraph:async(source,page,indices)=>{check(source,page);return adapter.inspectFormStyledParagraph!(source,page,[...path],indices);},
   suggestOccurrenceStyledParagraph:async(source,page,index,text)=>{check(source,page);return adapter.suggestFormStyledParagraph!(source,page,[...path],index,text);},
-  fitOccurrenceStyledParagraph:async(source,page,request)=>{check(source,page);return adapter.fitFormStyledParagraph!(source,page,[...path],request);},
+  fitOccurrenceStyledParagraph:async(source,page,request,crop)=>{check(source,page);return crop
+   ?adapter.fitFormStyledParagraph!(source,page,[...path],request,crop)
+   :adapter.fitFormStyledParagraph!(source,page,[...path],request);},
   previewStyledParagraphOccurrence:async(source,occurrences,selected,request)=>{
    check(source,Number.isSafeInteger(selected)&&selected>=0?occurrences[selected]:NaN);
    return adapter.previewFormStyledParagraphOccurrence!(source,[...occurrences],selected,[...path],request);

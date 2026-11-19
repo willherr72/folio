@@ -322,8 +322,12 @@ impl PdfEngine {
     }
     /// Suggest a measured area for the current draft without changing its source.
     pub fn fit_styled_paragraph(&self,source_id:&str,page_index:usize,request:&StyledParagraphLayoutRequest)->EngineResult<AnnotationRect>{
+        self.fit_styled_paragraph_within(source_id,page_index,request,None)
+    }
+    pub(crate) fn fit_styled_paragraph_within(&self,source_id:&str,page_index:usize,request:&StyledParagraphLayoutRequest,crop:Option<&AnnotationRect>)->EngineResult<AnnotationRect>{
         let (reply,receive)=mpsc::channel();
-        self.send(WorkerRequest::FitStyledParagraph{source_id:source_id.into(),page_index,request:self.styled_in_raw(source_id,page_index,request)?,reply})?;
+        let crop=crop.map(|rect|self.in_raw(source_id,page_index,rect)).transpose()?;
+        self.send(WorkerRequest::FitStyledParagraph{source_id:source_id.into(),page_index,request:self.styled_in_raw(source_id,page_index,request)?,crop,reply})?;
         self.in_points(source_id,page_index,receive.recv().map_err(|_|EngineError::WorkerStopped)?)
     }
     /// Publish an independently checked immutable mixed-paragraph preview.
@@ -874,7 +878,7 @@ enum WorkerRequest {
         reply:mpsc::Sender<EngineResult<DocumentInfo>>,
     },
     FitStyledParagraph {
-        source_id:String,page_index:usize,request:StyledParagraphLayoutRequest,
+        source_id:String,page_index:usize,request:StyledParagraphLayoutRequest,crop:Option<AnnotationRect>,
         reply:mpsc::Sender<EngineResult<AnnotationRect>>,
     },
     PreviewTextParagraph {
@@ -1371,8 +1375,8 @@ impl WorkerRuntime {
                 WorkerRequest::PreviewStyledParagraph {source_id,page_index,request,reply} => {
                     let _=reply.send(self.preview_styled_paragraph(&source_id,page_index,&request));
                 }
-                WorkerRequest::FitStyledParagraph {source_id,page_index,request,reply} => {
-                    let _=reply.send(self.fit_styled_paragraph(&source_id,page_index,&request));
+                WorkerRequest::FitStyledParagraph {source_id,page_index,request,crop,reply} => {
+                    let _=reply.send(self.fit_styled_paragraph(&source_id,page_index,&request,crop.as_ref()));
                 }
                 WorkerRequest::PreviewTextParagraph {
                     source_id,

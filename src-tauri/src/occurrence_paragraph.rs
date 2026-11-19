@@ -8,7 +8,7 @@ pub(super) enum Request {
     InspectStyled{source:String,page:usize,indices:Vec<usize>,reply:mpsc::Sender<EngineResult<StyledParagraphSelection>>},
     SuggestStyled{source:String,page:usize,index:usize,expected:String,reply:mpsc::Sender<EngineResult<StyledParagraphSelection>>},
     Layout{source:String,page:usize,request:StyledParagraphLayoutRequest,reply:mpsc::Sender<EngineResult<StyledParagraphLayout>>},
-    Fit{source:String,page:usize,request:StyledParagraphLayoutRequest,reply:mpsc::Sender<EngineResult<AnnotationRect>>},
+    Fit{source:String,page:usize,request:StyledParagraphLayoutRequest,crop:Option<AnnotationRect>,reply:mpsc::Sender<EngineResult<AnnotationRect>>},
     PreviewText{source:String,occurrences:Vec<usize>,selected:usize,indices:Vec<usize>,expected:String,replacement:String,bounds:AnnotationRect,formatting:ParagraphFormatting,reply:mpsc::Sender<EngineResult<PageContentReplacement>>},
     PreviewStyled{source:String,occurrences:Vec<usize>,selected:usize,request:StyledParagraphLayoutRequest,reply:mpsc::Sender<EngineResult<PageContentReplacement>>},
 }
@@ -53,8 +53,13 @@ impl PdfEngine {
         self.paragraph_request(|reply|Request::Layout{source:source_id.into(),page:page_index,request,reply})
     }
     pub fn fit_occurrence_styled_paragraph(&self,source_id:&str,page_index:usize,request:&StyledParagraphLayoutRequest)->EngineResult<AnnotationRect>{
+        self.fit_occurrence_styled_paragraph_within(source_id,page_index,request,None)
+    }
+    /// Limit fitting to the workspace crop in displayed physical points.
+    pub fn fit_occurrence_styled_paragraph_within(&self,source_id:&str,page_index:usize,request:&StyledParagraphLayoutRequest,crop:Option<&AnnotationRect>)->EngineResult<AnnotationRect>{
         let request=self.styled_in_raw_mode(source_id,page_index,request,true)?;
-        self.in_points(source_id,page_index,self.paragraph_request(|reply|Request::Fit{source:source_id.into(),page:page_index,request,reply}))
+        let crop=crop.map(|rect|self.in_raw(source_id,page_index,rect)).transpose()?;
+        self.in_points(source_id,page_index,self.paragraph_request(|reply|Request::Fit{source:source_id.into(),page:page_index,request,crop,reply}))
     }
     pub fn preview_text_paragraph_occurrence(&self,source_id:&str,occurrences:&[usize],selected:usize,indices:&[usize],expected:&str,replacement:&str,bounds:&AnnotationRect,formatting:&ParagraphFormatting)->EngineResult<PageContentReplacement>{
         let page=selected_page(occurrences,selected)?;
@@ -99,7 +104,7 @@ impl WorkerRuntime {
             Request::InspectStyled{source,page,indices,reply}=>{let _=reply.send(self.with_paragraph_projection(&source,page,|rt,id|rt.inspect_styled_paragraph(id,0,&indices)));}
             Request::SuggestStyled{source,page,index,expected,reply}=>{let _=reply.send(self.with_paragraph_projection(&source,page,|rt,id|rt.suggest_styled_paragraph(id,0,index,&expected)));}
             Request::Layout{source,page,request,reply}=>{let _=reply.send(self.with_paragraph_projection(&source,page,|rt,id|rt.layout_styled_paragraph(id,0,&request)));}
-            Request::Fit{source,page,request,reply}=>{let _=reply.send(self.with_paragraph_projection(&source,page,|rt,id|rt.fit_styled_paragraph(id,0,&request)));}
+            Request::Fit{source,page,request,crop,reply}=>{let _=reply.send(self.with_paragraph_projection(&source,page,|rt,id|rt.fit_styled_paragraph(id,0,&request,crop.as_ref())));}
             Request::PreviewText{source,occurrences,selected,indices,expected,replacement,bounds,formatting,reply}=>{
                 let result=(|| {
                     let proof=self.paragraph_text_context(&source,selected_page(&occurrences,selected)?,&indices,false)?;

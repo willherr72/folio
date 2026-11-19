@@ -9,7 +9,7 @@ pub(super) enum Request {
  List{source:String,page:usize,path:Vec<usize>,expected:String,reply:mpsc::Sender<EngineResult<FormParagraphRuns>>},
  Inspect{source:String,page:usize,path:Vec<usize>,indices:Vec<usize>,reply:mpsc::Sender<EngineResult<StyledParagraphSelection>>},
  Suggest{source:String,page:usize,path:Vec<usize>,index:usize,expected:String,reply:mpsc::Sender<EngineResult<StyledParagraphSelection>>},
- Fit{source:String,page:usize,path:Vec<usize>,request:StyledParagraphLayoutRequest,reply:mpsc::Sender<EngineResult<AnnotationRect>>},
+ Fit{source:String,page:usize,path:Vec<usize>,request:StyledParagraphLayoutRequest,crop:Option<AnnotationRect>,reply:mpsc::Sender<EngineResult<AnnotationRect>>},
  Preview{source:String,occurrences:Vec<usize>,selected:usize,path:Vec<usize>,request:StyledParagraphLayoutRequest,reply:mpsc::Sender<EngineResult<PageContentReplacement>>},
 }
 fn bad(text:&str)->EngineError{EngineError::InvalidRequest(text.into())}
@@ -74,8 +74,12 @@ impl PdfEngine {
   Ok(raw)
  }
  pub fn fit_form_styled_paragraph(&self,source_id:&str,page:usize,path:&[usize],request:&StyledParagraphLayoutRequest)->EngineResult<AnnotationRect>{
+  self.fit_form_styled_paragraph_within(source_id,page,path,request,None)
+ }
+ pub(crate) fn fit_form_styled_paragraph_within(&self,source_id:&str,page:usize,path:&[usize],request:&StyledParagraphLayoutRequest,crop:Option<&AnnotationRect>)->EngineResult<AnnotationRect>{
   let path=checked_path(path)?;let request=self.form_styled_in_raw(source_id,page,&path,request)?;
-  self.in_points(source_id,page,self.form_paragraph_request(|reply|Request::Fit{source:source_id.into(),page,path,request,reply}))
+  let crop=crop.map(|rect|self.in_raw(source_id,page,rect)).transpose()?;
+  self.in_points(source_id,page,self.form_paragraph_request(|reply|Request::Fit{source:source_id.into(),page,path,request,crop,reply}))
  }
  pub fn preview_form_styled_paragraph_occurrence(&self,source_id:&str,occurrences:&[usize],selected:usize,path:&[usize],request:&StyledParagraphLayoutRequest)->EngineResult<PageContentReplacement>{
   if occurrences.is_empty()||occurrences.len()>100_000||selected>=occurrences.len(){return Err(bad("Invalid form paragraph page occurrence selection."));}
@@ -111,8 +115,8 @@ impl WorkerRuntime {
     check_scope(&indices,&scope.object_indices)?;rt.inspect_styled_paragraph(id,0,&indices)
    });let _=reply.send(result);
   }
-  Request::Fit{source,page,path,request,reply}=>{
-   let result=self.with_form_paragraph_projection(&source,page,&path,|rt,id,scope|{check_scope(&request.object_indices,&scope.object_indices)?;rt.fit_styled_paragraph(id,0,&request)});let _=reply.send(result);
+  Request::Fit{source,page,path,request,crop,reply}=>{
+   let result=self.with_form_paragraph_projection(&source,page,&path,|rt,id,scope|{check_scope(&request.object_indices,&scope.object_indices)?;rt.fit_styled_paragraph(id,0,&request,crop.as_ref())});let _=reply.send(result);
   }
   Request::Preview{source,occurrences,selected,path,request,reply}=>{
    let result=self.publish_text_occurrence(&source,&occurrences,selected,|rt,page|rt.with_form_paragraph_projection(&source,page,&path,|rt,id,scope|{check_scope(&request.object_indices,&scope.object_indices)?;rt.preview_styled_paragraph(id,0,&request)}));

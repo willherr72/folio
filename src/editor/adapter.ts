@@ -24,7 +24,7 @@ export interface FolioAdapter extends Partial<TextRemovalAdapter>,Partial<Conten
   listFormParagraphRuns?(sourceId:string,pageIndex:number,objectPath:number[],expectedText:string):Promise<FormParagraphRuns>;
   inspectFormStyledParagraph?(sourceId:string,pageIndex:number,objectPath:number[],objectIndices:number[]):Promise<StyledParagraphSelection>;
   suggestFormStyledParagraph?(sourceId:string,pageIndex:number,objectPath:number[],objectIndex:number,expectedText:string):Promise<StyledParagraphSelection>;
-  fitFormStyledParagraph?(sourceId:string,pageIndex:number,objectPath:number[],request:StyledParagraphLayoutRequest):Promise<AnnotationRect>;
+  fitFormStyledParagraph?(sourceId:string,pageIndex:number,objectPath:number[],request:StyledParagraphLayoutRequest,crop?:Readonly<AnnotationRect>):Promise<AnnotationRect>;
   previewFormStyledParagraphOccurrence?(sourceId:string,occurrences:number[],selectedOccurrence:number,objectPath:number[],request:StyledParagraphLayoutRequest):Promise<PageContentReplacement>;
   kind: "native" | "demo";
   listNativeComments?(sourceId:string):Promise<NativeComment[]>;
@@ -70,14 +70,14 @@ export interface FolioAdapter extends Partial<TextRemovalAdapter>,Partial<Conten
   suggestOccurrenceTextParagraph?(sourceId:string,pageIndex:number,objectIndex:number,expectedText:string):Promise<TextParagraphSelection>;
   inspectOccurrenceStyledParagraph?(sourceId:string,pageIndex:number,objectIndices:number[]):Promise<StyledParagraphSelection>;
   suggestOccurrenceStyledParagraph?(sourceId:string,pageIndex:number,objectIndex:number,expectedText:string):Promise<StyledParagraphSelection>;
-  fitOccurrenceStyledParagraph?(sourceId:string,pageIndex:number,request:StyledParagraphLayoutRequest):Promise<AnnotationRect>;
+  fitOccurrenceStyledParagraph?(sourceId:string,pageIndex:number,request:StyledParagraphLayoutRequest,crop?:Readonly<AnnotationRect>):Promise<AnnotationRect>;
   previewStyledParagraphOccurrence?(sourceId:string,occurrences:number[],selectedOccurrence:number,request:StyledParagraphLayoutRequest):Promise<PageContentReplacement>;
   previewTextParagraphOccurrence?(sourceId:string,occurrences:number[],selectedOccurrence:number,objectIndices:number[],expectedText:string,replacement:string,bounds:AnnotationRect,fontSize?:number,alignment?:"left"|"center"|"right"|"justify",lineSpacing?:number,fontId?:string,color?:string):Promise<PageContentReplacement>;
   inspectTextParagraph?(sourceId: string, pageIndex: number, objectIndices: number[]): Promise<TextParagraphSelection>;
   inspectStyledParagraph?(sourceId:string,pageIndex:number,objectIndices:number[]):Promise<StyledParagraphSelection>;
   suggestStyledParagraph?(sourceId:string,pageIndex:number,objectIndex:number,expectedText:string):Promise<StyledParagraphSelection>;
   previewStyledParagraph?(sourceId:string,pageIndex:number,request:StyledParagraphLayoutRequest):Promise<DocumentInfo>;
-  fitStyledParagraph?(sourceId:string,pageIndex:number,request:StyledParagraphLayoutRequest):Promise<AnnotationRect>;
+  fitStyledParagraph?(sourceId:string,pageIndex:number,request:StyledParagraphLayoutRequest,crop?:Readonly<AnnotationRect>):Promise<AnnotationRect>;
   suggestTextParagraph?(sourceId: string, pageIndex: number, objectIndex: number, expectedText: string): Promise<TextParagraphSelection>;
   previewTextParagraph?(sourceId: string, pageIndex: number, objectIndices: number[], expectedText: string, replacement: string, bounds: AnnotationRect, fontSize?: number, alignment?: "left"|"center"|"right"|"justify", lineSpacing?: number, fontId?: string, color?: string): Promise<DocumentInfo>;
   inspectOccurrenceTextGroup?(sourceId:string,pageIndex:number,objectIndices:number[]):Promise<TextGroupPreview>;
@@ -114,7 +114,7 @@ export const nativeAdapter: FolioAdapter = {
   listFormParagraphRuns:(sourceId,pageIndex,objectPath,expectedText)=>invoke("list_form_paragraph_runs",{sourceId,pageIndex,objectPath,expectedText}),
   inspectFormStyledParagraph:(sourceId,pageIndex,objectPath,objectIndices)=>invoke("inspect_form_styled_paragraph",{sourceId,pageIndex,objectPath,objectIndices}),
   suggestFormStyledParagraph:(sourceId,pageIndex,objectPath,objectIndex,expectedText)=>invoke("suggest_form_styled_paragraph",{sourceId,pageIndex,objectPath,objectIndex,expectedText}),
-  fitFormStyledParagraph:(sourceId,pageIndex,objectPath,request)=>invoke("fit_form_styled_paragraph",{sourceId,pageIndex,objectPath,request}),
+  fitFormStyledParagraph:(sourceId,pageIndex,objectPath,request,crop)=>invoke("fit_form_styled_paragraph",{sourceId,pageIndex,objectPath,request,crop}),
   previewFormStyledParagraphOccurrence:(sourceId,occurrences,selectedOccurrence,objectPath,request)=>invoke("preview_form_styled_paragraph_occurrence",{sourceId,occurrences,selectedOccurrence,objectPath,request}),
   kind: "native",
   listNativeComments:sourceId=>invoke<NativeComment[]>("list_native_comments",{sourceId}),
@@ -180,10 +180,10 @@ export const nativeAdapter: FolioAdapter = {
   suggestOccurrenceTextParagraph:(sourceId,pageIndex,objectIndex,expectedText)=>invoke("suggest_occurrence_text_paragraph",{sourceId,pageIndex,objectIndex,expectedText}),
   inspectOccurrenceStyledParagraph:(sourceId,pageIndex,objectIndices)=>invoke("inspect_occurrence_styled_paragraph",{sourceId,pageIndex,objectIndices}),
   suggestOccurrenceStyledParagraph:(sourceId,pageIndex,objectIndex,expectedText)=>invoke("suggest_occurrence_styled_paragraph",{sourceId,pageIndex,objectIndex,expectedText}),
-  fitOccurrenceStyledParagraph:(sourceId,pageIndex,request)=>invoke("fit_occurrence_styled_paragraph",{sourceId,pageIndex,request}),
+  fitOccurrenceStyledParagraph:(sourceId,pageIndex,request,crop)=>invoke("fit_occurrence_styled_paragraph",{sourceId,pageIndex,request,crop}),
   previewStyledParagraphOccurrence:(sourceId,occurrences,selectedOccurrence,request)=>invoke("preview_styled_paragraph_occurrence",{sourceId,occurrences,selectedOccurrence,request}),
   previewTextParagraphOccurrence:(sourceId,occurrences,selectedOccurrence,objectIndices,expectedText,replacement,bounds,fontSize,alignment,lineSpacing,fontId,color)=>invoke("preview_text_paragraph_occurrence",{sourceId,occurrences,selectedOccurrence,objectIndices,expectedText,replacement,bounds,...(fontSize===undefined?{}:{fontSize}),...(alignment===undefined?{}:{alignment}),...(lineSpacing===undefined?{}:{lineSpacing}),...(fontId===undefined?{}:{fontId}),...(color===undefined?{}:{color})}),
-  fitStyledParagraph:(sourceId,pageIndex,request)=>invoke<AnnotationRect>("fit_styled_paragraph",{sourceId,pageIndex,request}),
+  fitStyledParagraph:(sourceId,pageIndex,request,crop)=>invoke<AnnotationRect>("fit_styled_paragraph",{sourceId,pageIndex,request,crop}),
   suggestTextParagraph: (sourceId, pageIndex, objectIndex, expectedText) => invoke<TextParagraphSelection>("suggest_text_paragraph", {sourceId,pageIndex,objectIndex,expectedText}),
   previewTextParagraph: (sourceId, pageIndex, objectIndices, expectedText, replacement, bounds, fontSize, alignment, lineSpacing, fontId, color) => invoke<DocumentInfo>("preview_text_paragraph", {sourceId,pageIndex,objectIndices,expectedText,replacement,bounds,...(fontSize===undefined?{}:{fontSize}),...(alignment===undefined?{}:{alignment}),...(lineSpacing===undefined?{}:{lineSpacing}),...(fontId===undefined?{}:{fontId}),...(color===undefined?{}:{color})}),
   inspectTextGroup: (sourceId, pageIndex, objectIndices) => invoke<TextGroupPreview>("inspect_text_group", {sourceId,pageIndex,objectIndices}),

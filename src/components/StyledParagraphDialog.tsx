@@ -201,7 +201,7 @@ export function StyledParagraphDialog({adapter:baseAdapter,occurrence,canvas,sou
   const request=styledEditorRequest(editor);stop();const token=generation.current;pending.current=true;setWorking(true);
   const held=[...new Set(request.styleChanges?.flatMap(style=>style.fontId?[style.fontId]:[])??[])].map(id=>holdCustomFont(id));
   try{
-   const result=await adapter.fitStyledParagraph(sourceId,pageIndex,request);
+   const result=await (crop?adapter.fitStyledParagraph(sourceId,pageIndex,request,crop):adapter.fitStyledParagraph(sourceId,pageIndex,request));
    if(!alive.current||token!==generation.current||!current.current)return;
    const bounds=checkedParagraphFitBounds(result,{width:pageWidth,height:pageHeight,crop});
    const latest=current.current;

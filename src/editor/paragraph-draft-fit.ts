@@ -60,7 +60,8 @@ async function fitAutomaticParagraphDraft(adapter:FolioAdapter,sourceId:string,p
  try{
   if(![owned.width,owned.height].every(value=>Number.isFinite(value)&&value>0)
    ||(owned.crop&&!validParagraphBounds(owned.crop,owned.width,owned.height)))throw new Error("The visible page geometry could not be verified.");
-  const result=await fit(sourceId,pageIndex,styledEditorRequest(editor));
+  const request=styledEditorRequest(editor);
+  const result=await (owned.crop?fit(sourceId,pageIndex,request,owned.crop):fit(sourceId,pageIndex,request));
   if(owned.isCurrent?.()===false)return Object.freeze({editor});
   const bounds=checkedParagraphFitBounds(result,owned);
   const next=applyAutomaticParagraphFit(editor,bounds);

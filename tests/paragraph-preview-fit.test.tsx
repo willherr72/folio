@@ -93,7 +93,8 @@ it.each(["refused","invalid","crop"])("retains the edited draft and native previ
 it("preserves the draft and allows a retry when manual fitting crosses the crop",async()=>{
  const insideCrop={...fitted,width:190};
  const fit=vi.fn().mockResolvedValueOnce(fitted).mockResolvedValueOnce(insideCrop);
- const h=setup({fitStyledParagraph:fit},{x:0,y:0,width:220,height:500});
+ const crop={x:0,y:0,width:220,height:500};
+ const h=setup({fitStyledParagraph:fit},crop);
  await edit();
  click("Fit area to text");
  await waitFor(()=>expect(screen.getByRole("alert")).toHaveTextContent("The fitted area would extend outside the visible page."));
@@ -106,6 +107,17 @@ it("preserves the draft and allows a retry when manual fitting crosses the crop"
  await preview();
  expect(h.adapter.previewStyledParagraph).toHaveBeenLastCalledWith("source",0,expect.objectContaining({bounds:insideCrop}));
  expect(fit).toHaveBeenCalledTimes(2);
+ expect(fit).toHaveBeenNthCalledWith(1,"source",0,expect.objectContaining({bounds:original.bounds}),crop);
+ expect(fit).toHaveBeenNthCalledWith(2,"source",0,expect.objectContaining({bounds:original.bounds}),crop);
+});
+it("uses the visible crop when fitting automatically before preview",async()=>{
+ const crop={x:0,y:0,width:220,height:500};
+ const insideCrop={...fitted,width:190};
+ const fit=vi.fn().mockResolvedValue(insideCrop);
+ const h=setup({fitStyledParagraph:fit},crop);
+ await edit();await preview();
+ expect(fit).toHaveBeenCalledWith("source",0,expect.objectContaining({bounds:original.bounds}),crop);
+ expect(h.adapter.previewStyledParagraph).toHaveBeenCalledWith("source",0,expect.objectContaining({bounds:insideCrop}));
 });
 it("discards a delayed fit after another edit and fits the newer draft on demand",async()=>{
  let finish!:(b:AnnotationRect)=>void;const fit=vi.fn().mockResolvedValue(fitted).mockImplementationOnce(()=>new Promise(resolve=>finish=resolve));const h=setup({fitStyledParagraph:fit});await edit();click("Preview paragraph");expect(fit).toHaveBeenCalledTimes(1);select(4,10);type("new");await act(async()=>finish(fitted));expect(h.adapter.previewStyledParagraph).not.toHaveBeenCalled();expect(input()).toHaveTextContent("one new");expect(field("Area width (pt)")).toHaveValue(200);await preview();expect(fit).toHaveBeenCalledTimes(2);expect(h.adapter.previewStyledParagraph).toHaveBeenLastCalledWith("source",0,expect.objectContaining({runs:[{text:"one ",styleId:0},{text:"new",styleId:1}]}));

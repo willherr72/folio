@@ -409,8 +409,8 @@ async fn suggest_form_styled_paragraph(engine:State<'_,PdfEngine>,source_id:Stri
     let engine=engine.inner().clone();on_worker(move||engine.suggest_form_styled_paragraph(&source_id,page_index,&object_path,object_index,&expected_text)).await
 }
 #[tauri::command]
-async fn fit_form_styled_paragraph(engine:State<'_,PdfEngine>,source_id:String,page_index:usize,object_path:Vec<usize>,request:crate::StyledParagraphLayoutRequest)->Result<crate::AnnotationRect,String>{
-    let engine=engine.inner().clone();on_worker(move||engine.fit_form_styled_paragraph(&source_id,page_index,&object_path,&request)).await
+async fn fit_form_styled_paragraph(engine:State<'_,PdfEngine>,source_id:String,page_index:usize,object_path:Vec<usize>,request:crate::StyledParagraphLayoutRequest,crop:Option<crate::AnnotationRect>)->Result<crate::AnnotationRect,String>{
+    let engine=engine.inner().clone();on_worker(move||engine.fit_form_styled_paragraph_within(&source_id,page_index,&object_path,&request,crop.as_ref())).await
 }
 #[tauri::command]
 async fn preview_form_styled_paragraph_occurrence(engine:State<'_,PdfEngine>,source_id:String,occurrences:Vec<usize>,selected_occurrence:usize,object_path:Vec<usize>,request:crate::StyledParagraphLayoutRequest)->Result<crate::PageContentReplacement,String>{
@@ -421,8 +421,8 @@ async fn suggest_occurrence_styled_paragraph(engine:State<'_,PdfEngine>,source_i
     let engine=engine.inner().clone();on_worker(move||engine.suggest_occurrence_styled_paragraph(&source_id,page_index,object_index,&expected_text)).await
 }
 #[tauri::command]
-async fn fit_occurrence_styled_paragraph(engine:State<'_,PdfEngine>,source_id:String,page_index:usize,request:crate::StyledParagraphLayoutRequest)->Result<crate::AnnotationRect,String>{
-    let engine=engine.inner().clone();on_worker(move||engine.fit_occurrence_styled_paragraph(&source_id,page_index,&request)).await
+async fn fit_occurrence_styled_paragraph(engine:State<'_,PdfEngine>,source_id:String,page_index:usize,request:crate::StyledParagraphLayoutRequest,crop:Option<crate::AnnotationRect>)->Result<crate::AnnotationRect,String>{
+    let engine=engine.inner().clone();on_worker(move||engine.fit_occurrence_styled_paragraph_within(&source_id,page_index,&request,crop.as_ref())).await
 }
 #[tauri::command]
 async fn preview_styled_paragraph_occurrence(engine:State<'_,PdfEngine>,source_id:String,occurrences:Vec<usize>,selected_occurrence:usize,request:crate::StyledParagraphLayoutRequest)->Result<crate::PageContentReplacement,String>{
@@ -463,8 +463,8 @@ async fn preview_styled_paragraph(engine:State<'_,PdfEngine>,source_id:String,pa
     let engine=engine.inner().clone();on_worker(move||engine.preview_styled_paragraph(&source_id,page_index,&request)).await
 }
 #[tauri::command]
-async fn fit_styled_paragraph(engine:State<'_,PdfEngine>,source_id:String,page_index:usize,request:crate::StyledParagraphLayoutRequest)->Result<crate::AnnotationRect,String>{
-    let engine=engine.inner().clone();on_worker(move||engine.fit_styled_paragraph(&source_id,page_index,&request)).await
+async fn fit_styled_paragraph(engine:State<'_,PdfEngine>,source_id:String,page_index:usize,request:crate::StyledParagraphLayoutRequest,crop:Option<crate::AnnotationRect>)->Result<crate::AnnotationRect,String>{
+    let engine=engine.inner().clone();on_worker(move||engine.fit_styled_paragraph_within(&source_id,page_index,&request,crop.as_ref())).await
 }
 #[tauri::command]
 async fn preview_text_paragraph(
