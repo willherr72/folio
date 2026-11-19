@@ -24,7 +24,8 @@ export function ParagraphCanvasControls({view,page,zoom}:{view:CanvasParagraphVi
  const change=(active:Gesture,event:PointerEvent)=>{
   const p=point(event);if(!p)return active.area;
   active.moved ||= Math.hypot(event.clientX-active.client.x,event.clientY-active.client.y)>=3;
-  return active.moved?changeParagraphArea(active.area,active.handle,{x:p.x-active.start.x,y:p.y-active.start.y},latest.current.page.width,latest.current.page.height):active.area;
+  const {width,height,crop}=latest.current.page;
+  return active.moved?changeParagraphArea(active.area,active.handle,{x:p.x-active.start.x,y:p.y-active.start.y},width,height,crop):active.area;
  };
  const begin=(event:PointerEvent,handle:ParagraphHandle)=>{
   if(!view.enabled||view.choosing||!view.bounds||gesture.current||event.button!==0||event.isPrimary===false)return;
@@ -42,7 +43,7 @@ export function ParagraphCanvasControls({view,page,zoom}:{view:CanvasParagraphVi
  const keyboard=(event:React.KeyboardEvent,handle:ParagraphHandle)=>{
   if(!view.enabled||!view.bounds||gesture.current||event.ctrlKey||event.metaKey||event.altKey)return;
   const delta=screenArrowDelta(event.key,event.shiftKey,page.rotation);if(!delta)return;
-  event.preventDefault();event.stopPropagation();const next=changeParagraphArea(view.bounds,handle,delta,page.width,page.height);if(next!==view.bounds)view.onChange(next);
+  event.preventDefault();event.stopPropagation();const next=changeParagraphArea(view.bounds,handle,delta,page.width,page.height,page.crop);if(next!==view.bounds)view.onChange(next);
  };
  const crop=page.crop??{x:0,y:0,width:page.width,height:page.height};
  const visible=(p:InkPoint)=>p.x>=Math.max(0,crop.x)&&p.y>=Math.max(0,crop.y)&&p.x<=Math.min(page.width,crop.x+crop.width)&&p.y<=Math.min(page.height,crop.y+crop.height);

@@ -26,6 +26,17 @@ it("maps rotated keyboard movement and omits hidden handles",()=>{
  const v=setup(view(),{...page,rotation:90});fireEvent.keyDown(v.getByRole("button",{name:"Move paragraph area"}),{key:"ArrowRight",shiftKey:true});expect(v.value.onChange).toHaveBeenCalledWith({x:50,y:40,width:100,height:80});
  v.rerender(<svg><ParagraphCanvasControls view={v.value} page={{...page,crop:{x:80,y:70,width:20,height:20}}} zoom={100}/></svg>);expect(v.queryAllByRole("button",{name:/Resize paragraph/})).toHaveLength(0);
 });
+it("stops keyboard resize and pointer movement at the crop edge",()=>{
+ const crop={x:30,y:40,width:120,height:100};
+ const v=setup(view(),{...page,crop});
+ vi.mocked(v.container.querySelector("svg")!.getBoundingClientRect).mockReturnValue({left:0,top:0,width:120,height:100} as DOMRect);
+ fireEvent.keyDown(v.getByRole("button",{name:"Resize paragraph east"}),{key:"ArrowRight"});
+ expect(v.value.onChange).not.toHaveBeenCalled();
+ fireEvent.pointerDown(v.getByRole("button",{name:"Move paragraph area"}),at(40,40));
+ fireEvent.pointerMove(v.root,at(95,90));fireEvent.pointerUp(v.root,at(95,90));
+ expect(v.value.onChange).toHaveBeenCalledOnce();
+ expect(v.value.onChange).toHaveBeenCalledWith({x:50,y:60,width:100,height:80});
+});
 
 it("retains focused handles while native preview temporarily disables gestures",()=>{
  const v=setup(),handle=v.getByRole("button",{name:"Resize paragraph east"});handle.focus();expect(handle).toHaveFocus();

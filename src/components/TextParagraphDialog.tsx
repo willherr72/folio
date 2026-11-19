@@ -164,12 +164,14 @@ export function TextParagraphDialog({adapter:baseAdapter,occurrence,canvas,sourc
   };
   const area={x:Number(left),y:Number(top),width:Number(width),height:Number(height)};
   const dimensionsValid=[left,top,width,height].every(value=>value.trim()!=="")&&validParagraphBounds(area,pageWidth,pageHeight);
+  const areaVisible=validParagraphBounds(area,pageWidth,pageHeight,crop);
   const chosenSize=Number(fontSize);
   const sizeValid=fontSize.trim()!==""&&Number.isFinite(chosenSize)&&chosenSize>=1&&chosenSize<=300;
   const chosenSpacing=Number(lineSpacing);
   const spacingValid=lineSpacing.trim()!==""&&Number.isFinite(chosenSpacing)&&chosenSpacing>=0.6&&chosenSpacing<=3;
   const fontError=font?customTextError(font,text):null;
-  const canPreview=!choosing && !composing && !!selection && dimensionsValid && sizeValid && spacingValid && !fontError && !!text.trim() && new TextEncoder().encode(text).length<=4096;
+  const canCheckDraft=!choosing && !composing && !!selection && dimensionsValid && sizeValid && spacingValid && !fontError && !!text.trim() && new TextEncoder().encode(text).length<=4096;
+  const canPreview=canCheckDraft&&areaVisible;
   const makePreview=async(manual=false):Promise<void>=>{
     if(pickerOpen||(canvas&&flight.current)||pending.current || dragging || !canPreview || !selection)return;
     canvasPreview.consume();
@@ -284,6 +286,7 @@ export function TextParagraphDialog({adapter:baseAdapter,occurrence,canvas,sourc
           <button className="button text-group-check" disabled={dragging||(left===String(selection.bounds.x)&&top===String(selection.bounds.y))} onClick={()=>{revise();setLeft(String(selection.bounds.x));setTop(String(selection.bounds.y));}}>Reset position</button>
           <p>Left and Top use the page shown in this preview, including rotation saved in the PDF. Extra workspace rotation is excluded. Text keeps its direction; the original font and color are used unless you change them. Size changes reflow within the area; newlines create hard breaks.</p>
           {!dimensionsValid&&<p className="existing-text-error">Keep the entire paragraph area inside the page.</p>}
+          {dimensionsValid&&!areaVisible&&<p className="existing-text-error" role="alert">Keep the entire paragraph area inside the visible crop.</p>}
         </div>}
         {working && <p role="status">Checking the PDF…</p>}
         {error && <p className="existing-text-error" role="alert">{error}</p>}
@@ -296,6 +299,6 @@ export function TextParagraphDialog({adapter:baseAdapter,occurrence,canvas,sourc
     </div>
     <footer className="dialog-actions">{canvas&&!choosing&&<label><input type="checkbox" checked={canvasPreview.automatic} onChange={event=>canvasPreview.setAutomatic(event.target.checked)}/>Preview as you edit</label>}<button className="button" onClick={cancel}>Cancel</button><button className="button" disabled={!canPreview || working || dragging} onClick={()=>void makePreview(true)}>Preview paragraph</button><button className="button primary" disabled={!canPreview || choosing || !preview || working || dragging || !rasterReady} onClick={apply}>Apply paragraph</button></footer>
   </>;
-  if(canvas)return <ParagraphWorkspace canvas={canvas} adapter={adapter} sourceId={sourceId} pageIndex={pageIndex} pageWidth={pageWidth} pageHeight={pageHeight} overlays={overlays} candidate={preview} comparison={canvasPreview.comparison} onComparisonChange={canvasPreview.setComparison} onReady={canvasPreview.onReady} runs={runs} selected={selected} bounds={selection&&!choosing?(dimensionsValid?area:selection.bounds):undefined} choosing={choosing} loading={loading} enabled={!loading&&!working&&(choosing||canPreview)} dragging={dragging} picker={pickerView} onToggle={toggle} onChange={bounds=>{invalidate();setLeft(String(bounds.x));setTop(String(bounds.y));setWidth(String(bounds.width));setHeight(String(bounds.height));canvasPreview.queue();}} onGestureActive={setDragging} onCancelAdjustment={adjusting&&selection?cancelAdjustment:undefined}>{content}</ParagraphWorkspace>;
+  if(canvas)return <ParagraphWorkspace canvas={canvas} adapter={adapter} sourceId={sourceId} pageIndex={pageIndex} pageWidth={pageWidth} pageHeight={pageHeight} overlays={overlays} candidate={preview} comparison={canvasPreview.comparison} onComparisonChange={canvasPreview.setComparison} onReady={canvasPreview.onReady} runs={runs} selected={selected} bounds={selection&&!choosing?(dimensionsValid?area:selection.bounds):undefined} choosing={choosing} loading={loading} enabled={!loading&&!working&&(choosing||canCheckDraft)} dragging={dragging} picker={pickerView} onToggle={toggle} onChange={bounds=>{invalidate();setLeft(String(bounds.x));setTop(String(bounds.y));setWidth(String(bounds.width));setHeight(String(bounds.height));canvasPreview.queue();}} onGestureActive={setDragging} onCancelAdjustment={adjusting&&selection?cancelAdjustment:undefined}>{content}</ParagraphWorkspace>;
   return <><Modal active={!pickerOpen} title="Edit paragraph" className="existing-text-dialog paragraph-dialog" onClose={cancel} onEscape={adjusting&&selection?cancelAdjustment:cancel}>{content}</Modal>{pickerView}</>;
 }

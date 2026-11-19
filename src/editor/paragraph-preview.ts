@@ -3,14 +3,21 @@ import type {AnnotationRect,Overlay} from "./types";
 
 export const NO_PARAGRAPH_OVERLAYS:Overlay[]=[];
 export const MAX_PARAGRAPH_PIECES=64;
-export function validParagraphBounds(bounds:AnnotationRect,pageWidth:number,pageHeight:number):boolean {
+export function validParagraphBounds(bounds:AnnotationRect,pageWidth:number,pageHeight:number,crop?:Readonly<AnnotationRect>):boolean {
  return [bounds.x,bounds.y,bounds.width,bounds.height,pageWidth,pageHeight].every(Number.isFinite)
   && pageWidth>0&&pageHeight>0&&bounds.x>=0&&bounds.y>=0&&bounds.width>0&&bounds.height>0
-  && bounds.x+bounds.width<=pageWidth&&bounds.y+bounds.height<=pageHeight;
+  && bounds.x+bounds.width<=pageWidth&&bounds.y+bounds.height<=pageHeight
+  && (!crop||(validParagraphBounds(crop,pageWidth,pageHeight)&&bounds.x>=crop.x&&bounds.y>=crop.y
+   &&bounds.x+bounds.width<=crop.x+crop.width&&bounds.y+bounds.height<=crop.y+crop.height));
 }
-export function moveParagraphBounds(bounds:AnnotationRect,x:number,y:number,pageWidth:number,pageHeight:number):AnnotationRect|null {
+export function paragraphMovementFrame(bounds:AnnotationRect,pageWidth:number,pageHeight:number,crop?:Readonly<AnnotationRect>):Readonly<AnnotationRect> {
+ // Keep a previously clipped area movable so the user can bring it back into view.
+ return crop&&validParagraphBounds(bounds,pageWidth,pageHeight,crop)?crop:{x:0,y:0,width:pageWidth,height:pageHeight};
+}
+export function moveParagraphBounds(bounds:AnnotationRect,x:number,y:number,pageWidth:number,pageHeight:number,crop?:Readonly<AnnotationRect>):AnnotationRect|null {
  if(!validParagraphBounds(bounds,pageWidth,pageHeight)||![x,y].every(Number.isFinite))return null;
- return {...bounds,x:Math.max(0,Math.min(x,pageWidth-bounds.width)),y:Math.max(0,Math.min(y,pageHeight-bounds.height))};
+ const frame=paragraphMovementFrame(bounds,pageWidth,pageHeight,crop);
+ return {...bounds,x:Math.max(frame.x,Math.min(x,frame.x+frame.width-bounds.width)),y:Math.max(frame.y,Math.min(y,frame.y+frame.height-bounds.height))};
 }
 /** Preview in source axes so text bounds and selection targets remain aligned. */
 export function renderParagraphPage(adapter:FolioAdapter,sourceId:string,pageIndex:number,width:number,height:number,overlays:Overlay[],pixelWidth=1600):Promise<string> {

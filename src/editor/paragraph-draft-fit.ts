@@ -18,10 +18,7 @@ export function ownParagraphFitContext(context:ParagraphDraftFitContext):Paragra
 }
 export function checkedParagraphFitBounds(result:AnnotationRect,context:ParagraphDraftFitContext):AnnotationRect {
  const bounds={x:result?.x,y:result?.y,width:result?.width,height:result?.height};
- const crop=context.crop;
- if(!validParagraphBounds(bounds,context.width,context.height)
-  ||(crop&&(!validParagraphBounds(crop,context.width,context.height)||bounds.x<crop.x||bounds.y<crop.y
-   ||bounds.x+bounds.width>crop.x+crop.width||bounds.y+bounds.height>crop.y+crop.height))){
+ if(!validParagraphBounds(bounds,context.width,context.height,context.crop)){
   throw new Error("The fitted area would extend outside the visible page.");
  }
  return bounds;

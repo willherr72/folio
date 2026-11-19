@@ -2,21 +2,36 @@ import {cleanup, fireEvent, render, screen, waitFor, act} from "@testing-library
 import {afterEach,describe,it,expect,vi} from "vitest";
 import {TextParagraphDialog} from "../src/components/TextParagraphDialog";
 import type {FolioAdapter} from "../src/editor/adapter";
-import type {DocumentInfo,EditableTextRun,TextParagraphSelection,Overlay} from "../src/editor/types";
+import type {AnnotationRect,DocumentInfo,EditableTextRun,TextParagraphSelection,Overlay} from "../src/editor/types";
 
 afterEach(()=>{cleanup();vi.restoreAllMocks();vi.unstubAllGlobals();});
 const anchor:EditableTextRun={objectIndex:0,text:"First line.",fontName:"Helvetica",fontSize:12,bounds:{x:60,y:88,width:90,height:12},supported:true};
 const selection:TextParagraphSelection={objectIndices:[0],text:anchor.text,fontName:"Helvetica",fontSize:12,bounds:{x:60,y:88,width:180,height:50}};
-function setup(overrides:Partial<FolioAdapter>={},overlays:Overlay[]=[]) {
+function setup(overrides:Partial<FolioAdapter>={},overlays:Overlay[]=[],crop?:AnnotationRect) {
     const adapter:FolioAdapter={kind:"native",openPdf:vi.fn(),exportPdf:vi.fn(),engineStatus:vi.fn(),closeDocument:vi.fn().mockResolvedValue(undefined),
         listTextRuns:vi.fn().mockResolvedValue({runs:[anchor]}),inspectTextParagraph:vi.fn().mockResolvedValue(selection),
         previewTextParagraph:vi.fn().mockResolvedValue({id:"preview",name:"page.pdf",pages:[{width:400,height:500}]}),
         renderPage:vi.fn().mockResolvedValue("data:image/png;base64,AA"),...overrides};
     const onApply=vi.fn().mockReturnValue(true); const onCancel=vi.fn();
-    const view=render(<TextParagraphDialog adapter={adapter} sourceId="source" pageIndex={0} pageWidth={400} pageHeight={500} overlays={overlays} anchor={anchor} onApply={onApply} onCancel={onCancel}/>);
+    const view=render(<TextParagraphDialog adapter={adapter} sourceId="source" pageIndex={0} pageWidth={400} pageHeight={500} overlays={overlays} crop={crop} anchor={anchor} onApply={onApply} onCancel={onCancel}/>);
     return {adapter,onApply,onCancel,...view};
 }
 async function check() { await waitFor(()=>expect(screen.getByRole("button",{name:"Check selection"})).toBeEnabled()); fireEvent.click(screen.getByRole("button",{name:"Check selection"})); await screen.findByRole("textbox",{name:"Paragraph text"}); }
+it("keeps a uniform draft when numeric placement moves it outside the crop",async()=>{
+ const {adapter}=setup({suggestTextParagraph:vi.fn().mockResolvedValue(selection)},[],{x:30,y:30,width:220,height:160});
+ const draft=await screen.findByRole("textbox",{name:"Paragraph text"});
+ fireEvent.change(draft,{target:{value:"Edited line."}});
+ const left=screen.getByRole("spinbutton",{name:"Left (pt)"});
+ fireEvent.change(left,{target:{value:"71"}});
+ expect(screen.getByRole("alert")).toHaveTextContent("Keep the entire paragraph area inside the visible crop.");
+ expect(screen.getByRole("button",{name:"Preview paragraph"})).toBeDisabled();
+ expect(screen.getByRole("button",{name:"Apply paragraph"})).toBeDisabled();
+ expect(draft).toHaveValue("Edited line.");
+ expect(adapter.previewTextParagraph).not.toHaveBeenCalled();
+ fireEvent.change(left,{target:{value:"70"}});
+ fireEvent.click(screen.getByRole("button",{name:"Preview paragraph"}));
+ await waitFor(()=>expect(adapter.previewTextParagraph).toHaveBeenCalledWith("source",0,[0],selection.text,"Edited line.",{...selection.bounds,x:70}));
+});
 it("keeps a checked uniform paragraph preview when Escape cancels adjustment",async()=>{
  const h=setup({suggestTextParagraph:vi.fn().mockResolvedValue(selection)});
  const draft=await screen.findByRole("textbox",{name:"Paragraph text"});

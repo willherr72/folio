@@ -3,7 +3,7 @@ import type {AnnotationRect,InkPoint} from '../editor/types';
 import {moveParagraphBounds,validParagraphBounds} from '../editor/paragraph-preview';
 
 interface Props {
- bounds:AnnotationRect;pageWidth:number;pageHeight:number;
+ bounds:AnnotationRect;pageWidth:number;pageHeight:number;crop?:AnnotationRect;
  onChange(bounds:AnnotationRect):void;onDraggingChange(dragging:boolean):void;
 }
 type Gesture={pointer:number;target:SVGRectElement;start:InkPoint;bounds:AnnotationRect};
@@ -16,7 +16,7 @@ export function ParagraphAreaMove(props:Props){
   try{active.target.releasePointerCapture(active.pointer);}catch{/* Capture may already be lost. */}
   latest.current.onDraggingChange(false);
  };
- useLayoutEffect(()=>{end();},[props.bounds.x,props.bounds.y,props.bounds.width,props.bounds.height,props.pageWidth,props.pageHeight]);
+ useLayoutEffect(()=>{end();},[props.bounds.x,props.bounds.y,props.bounds.width,props.bounds.height,props.pageWidth,props.pageHeight,props.crop?.x,props.crop?.y,props.crop?.width,props.crop?.height]);
  useEffect(()=>{
   const escape=(event:KeyboardEvent)=>{if(event.key==='Escape'&&gesture.current){event.preventDefault();event.stopPropagation();end();}};
   window.addEventListener('keydown',escape,true);
@@ -35,7 +35,7 @@ export function ParagraphAreaMove(props:Props){
   // Keep pointer-derived fields readable while retaining exact clamping at page edges.
   const x=active.bounds.x+Math.round((position.x-active.start.x)*100)/100;
   const y=active.bounds.y+Math.round((position.y-active.start.y)*100)/100;
-  return moveParagraphBounds(active.bounds,x,y,latest.current.pageWidth,latest.current.pageHeight);
+  return moveParagraphBounds(active.bounds,x,y,latest.current.pageWidth,latest.current.pageHeight,latest.current.crop);
  };
  return <rect {...(draft??props.bounds)} className={`paragraph-area-target paragraph-area-move${draft?' dragging':''}`} aria-hidden="true"
   onPointerDown={event=>{

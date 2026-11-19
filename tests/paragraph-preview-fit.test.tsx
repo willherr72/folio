@@ -119,6 +119,19 @@ it("uses the visible crop when fitting automatically before preview",async()=>{
  expect(fit).toHaveBeenCalledWith("source",0,expect.objectContaining({bounds:original.bounds}),crop);
  expect(h.adapter.previewStyledParagraph).toHaveBeenCalledWith("source",0,expect.objectContaining({bounds:insideCrop}));
 });
+it("keeps a styled draft when numeric placement moves it outside the crop",async()=>{
+ const h=setup({fitStyledParagraph:undefined},{x:15,y:15,width:230,height:200});
+ await edit();await preview();
+ fireEvent.change(field("Left (pt)"),{target:{value:"46"}});
+ expect(screen.getByRole("alert")).toHaveTextContent("Keep the entire paragraph area inside the visible crop.");
+ expect(screen.getByRole("button",{name:"Preview paragraph"})).toBeDisabled();
+ expect(screen.getByRole("button",{name:"Apply paragraph"})).toBeDisabled();
+ expect(input()).toHaveTextContent("one longer");
+ expect(h.adapter.previewStyledParagraph).toHaveBeenCalledOnce();
+ fireEvent.change(field("Left (pt)"),{target:{value:"45"}});
+ await preview();
+ expect(h.adapter.previewStyledParagraph).toHaveBeenLastCalledWith("source",0,expect.objectContaining({bounds:{...original.bounds,x:45}}));
+});
 it("discards a delayed fit after another edit and fits the newer draft on demand",async()=>{
  let finish!:(b:AnnotationRect)=>void;const fit=vi.fn().mockResolvedValue(fitted).mockImplementationOnce(()=>new Promise(resolve=>finish=resolve));const h=setup({fitStyledParagraph:fit});await edit();click("Preview paragraph");expect(fit).toHaveBeenCalledTimes(1);select(4,10);type("new");await act(async()=>finish(fitted));expect(h.adapter.previewStyledParagraph).not.toHaveBeenCalled();expect(input()).toHaveTextContent("one new");expect(field("Area width (pt)")).toHaveValue(200);await preview();expect(fit).toHaveBeenCalledTimes(2);expect(h.adapter.previewStyledParagraph).toHaveBeenLastCalledWith("source",0,expect.objectContaining({runs:[{text:"one ",styleId:0},{text:"new",styleId:1}]}));
 });

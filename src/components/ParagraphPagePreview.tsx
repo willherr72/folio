@@ -74,7 +74,7 @@ export function ParagraphPagePreview({adapter,sourceId,pageIndex,pageWidth,pageH
               onClick={()=>{if(!disabled)onToggle(run.objectIndex);}} onKeyDown={event=>{if(event.key==="Enter" || event.key===" "){event.preventDefault();if(!disabled)onToggle(run.objectIndex);}}}/>;
           })}
           {bounds && validRect(bounds) && (onBoundsChange&&!edited
-            ?<ParagraphAreaMove bounds={bounds} pageWidth={pageWidth} pageHeight={pageHeight} onChange={onBoundsChange} onDraggingChange={value=>{setDragging(value);onDraggingChange?.(value);}}/>
+            ?<ParagraphAreaMove bounds={bounds} pageWidth={pageWidth} pageHeight={pageHeight} crop={crop} onChange={onBoundsChange} onDraggingChange={value=>{setDragging(value);onDraggingChange?.(value);}}/>
             :<rect {...bounds} className="paragraph-area-target" aria-label="Paragraph area"/>)}
         </svg>
       </div>
