@@ -53,6 +53,40 @@ it('cancels a displayed preview without dirtying the document and releases nativ
  await waitFor(()=>expect(screen.queryByRole('dialog',{name:'Replace text'})).not.toBeInTheDocument());expect(currentPages()).toEqual(before);expect(screen.queryByLabelText('Unsaved changes')).not.toBeInTheDocument();
  await waitFor(()=>expect(api.releaseWorkspaceReplacement).toHaveBeenCalledWith('replacement-session'));expect(api.applyWorkspaceReplacement).not.toHaveBeenCalled();
 });
+it('opens only checked matches on the page identified by a preview refusal',async()=>{
+ await open();
+ const dialog=within(await enter());
+ fireEvent.change(dialog.getByLabelText('Replace with'),{target:{value:'Longer text'}});
+ fireEvent.click(dialog.getByRole('button',{name:'Check matches'}));
+ const preview=dialog.getByRole('button',{name:'Preview replacements'});
+ await waitFor(()=>expect(preview).toBeEnabled());
+ api.previewWorkspaceReplacement.mockRejectedValueOnce('invalid request: Could not replace text on page 2. The replacement would extend outside the visible page.');
+ fireEvent.click(preview);
+ expect(await dialog.findByRole('alert')).toHaveTextContent('The replacement would extend outside the visible page.');
+ expect(dialog.getByRole('button',{name:'Apply replacements'})).toBeDisabled();
+ fireEvent.click(dialog.getByRole('button',{name:'Review checked matches on page 2'}));
+ const page=dialog.getByRole('spinbutton',{name:'Match page'});
+ expect(page).toHaveValue(2);
+ expect(page).toHaveFocus();
+ expect(dialog.getByRole('combobox',{name:'Show matches'})).toHaveValue('checked');
+ expect(dialog.queryByRole('checkbox',{name:/Page 1, match 1/})).not.toBeInTheDocument();
+ expect(dialog.getByRole('checkbox',{name:/Page 2, match 1/})).toBeChecked();
+ expect(dialog.getByText('2 matches · 2 selected · 0 blocked')).toBeVisible();
+ fireEvent.click(dialog.getByRole('button',{name:'Uncheck all on page 2'}));
+ expect(dialog.queryByRole('button',{name:'Review checked matches on page 2'})).not.toBeInTheDocument();
+ fireEvent.change(page,{target:{value:''}});
+ expect(dialog.getByRole('checkbox',{name:/Page 1, match 1/})).toBeChecked();
+ const originalPlan=api.planWorkspaceReplacement.getMockImplementation()!;
+ api.planWorkspaceReplacement.mockImplementationOnce(async(...args:any[])=>{
+  const response=await originalPlan(...args);
+  response.pages[1].matches[0].selected=false;
+  return {...response,selectedCount:1,affectedPageIds:[pages[0].id]};
+ });
+ api.previewWorkspaceReplacement.mockRejectedValueOnce('invalid request: Could not replace text on page 2. The page is outside this batch.');
+ fireEvent.click(preview);
+ expect(await dialog.findByRole('alert')).toHaveTextContent('The page is outside this batch.');
+ expect(dialog.queryByRole('button',{name:/Review checked matches on page/})).not.toBeInTheDocument();
+});
 it('rechecks a changed selection and opens its comparison in one action',async()=>{
  await open();
  const dialog=within(await enter());
