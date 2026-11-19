@@ -1343,7 +1343,7 @@ export function App({ initialDemo = new URLSearchParams(location.search).get("de
       onBack={()=>{if(!operation.current){groupGeneration.current++;setTextGroup(null);setTextGroupError(null);}}}
       onCancel={()=>{if(!operation.current){groupGeneration.current++;setTextGroup(null);setTextGroupError(null);setTextEdit(null);setTextEditError(null);}}}/>}
     {(recovery.pending||recovery.error)&&<RecoveryDialog count={recovery.pending?.tabs.length??0} error={recovery.error} busy={recovery.working} onRestore={()=>void recovery.restore()} onDiscard={()=>void recovery.discard()} onSkip={recovery.skip}/>}
-    {organizer&&<PageOrganizerDialog document={organizer.document} adapter={organizer.adapter} onApply={applyOrganization} onExtract={extractOrganizedPages} onClose={()=>{if(!operation.current)setOrganizer(null);}}/>}
+    {organizer&&<PageOrganizerDialog document={organizer.document} adapter={organizer.adapter} onApply={applyOrganization} onExtract={extractOrganizedPages} onSplitBusyChange={value=>{operation.current=value;}} onClose={()=>{if(!operation.current)setOrganizer(null);}}/>}
     {extraction&&<ExtractPagesDialog pages={extraction.pages} currentPageId={extraction.currentPageId} onClose={()=>setExtraction(null)} onExport={extractPages}/>}
     {securityCopy&&<ProtectedCopyDialog {...securityCopy} adapter={adapter} onBusyChange={value=>{operation.current=value;}} onClose={()=>{if(!operation.current)setSecurityCopy(null);}} onComplete={path=>{setNotice(`Saved a copy with new security settings to ${path}`);setSecurityCopy(null);}}/>}
     {textRemoval&&<TextRemovalDialog request={textRemoval} isCurrent={()=>{

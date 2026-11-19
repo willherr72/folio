@@ -1,6 +1,7 @@
 import {useId,useMemo,useLayoutEffect,useEffect,useRef,useState,type KeyboardEvent,type DragEvent} from "react";
 import {Modal} from "./Modal";
 import {CropPageDialog} from "./CropPageDialog";
+import {SplitPdfDialog} from "./SplitPdfDialog";
 import {usePageWindow} from "./usePageWindow";
 import {Thumbnail} from "./PageView";
 import {createHistory,undo,redo,planDigest,uniqueId} from "../editor/model";
@@ -8,15 +9,17 @@ import {createOrganizer,selectOrganizer,selectAllOrganizer,organizerKeyTarget,co
 import {canArrangePages,pageAllows} from "../editor/protection";
 import type {CropTarget} from "../editor/page-crop";
 import {PAGE_RANGE_EXAMPLE,selectPages} from "../editor/page-selection";
+import {filterBookmarks} from "../editor/bookmarks";
 import type {FolioAdapter} from "../editor/adapter";
 import type {EditorDocument,History,PagePlan} from "../editor/types";
 import "./page-organizer.css";
-interface Props{document:EditorDocument;adapter:FolioAdapter;onClose():void;onApply(draft:EditorDocument):void;onExtract(draft:EditorDocument,pages:PagePlan[]):Promise<string|null>}
-export function PageOrganizerDialog({document,adapter,onClose,onApply,onExtract}:Props){
+interface Props{document:EditorDocument;adapter:FolioAdapter;onClose():void;onApply(draft:EditorDocument):void;onExtract(draft:EditorDocument,pages:PagePlan[]):Promise<string|null>;onSplitBusyChange?(busy:boolean):void}
+export function PageOrganizerDialog({document,adapter,onClose,onApply,onExtract,onSplitBusyChange}:Props){
  const[history,setHistory]=useState(()=>createHistory(createOrganizer(document))),[busy,setBusy]=useState(false),[failure,setFailure]=useState<string|null>(null),[notice,setNotice]=useState<string|null>(null),[moveBefore,setMoveBefore]=useState("1");
  const[dragged,setDragged]=useState<string[]>([]),[dragOrigin,setDragOrigin]=useState<string|null>(null),[dropTarget,setDropTarget]=useState<{id:string;side:"before"|"after"}|null>(null);
  const[range,setRange]=useState(""),[rangeError,setRangeError]=useState<string|null>(null);
  const[cropTargets,setCropTargets]=useState<CropTarget[]|null>(null);
+ const[splitDraft,setSplitDraft]=useState<{document:EditorDocument;pages:PagePlan[];draftPageNumbers:number[]}|null>(null);
  const state=useRef(history);state.current=history;
  const historyFocus=useRef<HTMLElement|null>(null);
  const grid=useRef<HTMLDivElement>(null),initialFocus=useRef<HTMLButtonElement>(null),focusRequested=useRef(false),revealRequested=useRef(false),pending=useRef(false),alive=useRef(true);
@@ -61,6 +64,13 @@ export function PageOrganizerDialog({document,adapter,onClose,onApply,onExtract}
   catch(e){if(alive.current)setFailure(e instanceof Error?e.message:String(e));}
   finally{pending.current=false;if(alive.current)setBusy(false);}
  };
+ const split=()=>{
+  if(pending.current||!allowed||!count||adapter.kind!=="native")return;
+  cancelDrag();setFailure(null);setNotice(null);
+  const pages:PagePlan[]=[],draftPageNumbers:number[]=[];
+  frame.document.pages.forEach((page,index)=>{if(selected.has(page.id)){pages.push(page);draftPageNumbers.push(index+1);}});
+  setSplitDraft({document:frame.document,pages,draftPageNumbers});
+ };
  const apply=()=>{if(pending.current||!changed||!allowed)return;try{onApply({...state.current.present.document,selectedPageId:state.current.present.selection.focusId});}catch(e){setFailure(e instanceof Error?e.message:String(e));}};
 
  const key=(e:KeyboardEvent<HTMLButtonElement>,id:string)=>{
@@ -78,7 +88,7 @@ export function PageOrganizerDialog({document,adapter,onClose,onApply,onExtract}
    const typing=e.target instanceof HTMLElement&&e.target.matches("input,textarea,[contenteditable=true]");
    if((e.ctrlKey||e.metaKey)&&!typing&&["z","y"].includes(e.key.toLowerCase())){e.preventDefault();e.stopPropagation();travel(e.key.toLowerCase()==="y"||e.shiftKey?"redo":"undo",!!grid.current?.contains(e.target as Node),e.target);}
  };
- return <><Modal active={!cropTargets} className="page-organizer-dialog" title="Organize pages" description="Arrange a draft here, then Apply it as one document Undo step. Cancel leaves the document unchanged." onClose={close} initialFocusRef={initialFocus}>
+ return <><Modal active={!cropTargets&&!splitDraft} className="page-organizer-dialog" title="Organize pages" description="Arrange a draft here, then Apply it as one document Undo step. Cancel leaves the document unchanged." onClose={close} initialFocusRef={initialFocus}>
   <div className="organizer-body" onKeyDownCapture={localKey}>
    <div className="organizer-actions" role="group" aria-label="Page arrangement actions">
     <button className="button" disabled={disabled||!history.past.length} onClick={event=>travel("undo",false,event.currentTarget)}>Undo page action</button><button className="button" disabled={disabled||!history.future.length} onClick={event=>travel("redo",false,event.currentTarget)}>Redo page action</button>
@@ -115,10 +125,18 @@ export function PageOrganizerDialog({document,adapter,onClose,onApply,onExtract}
    </div>
   </div>
   <div className="organizer-feedback">{failure&&<p className="error-note" role="alert">{failure}</p>}{notice&&<p role="status">{notice}</p>}{busy&&<p role="status">Saving selected pages… Finish or cancel the native Save dialog to continue.</p>}</div>
-  <div className="dialog-actions" onKeyDownCapture={localKey}><button className="button" disabled={disabled||!count||adapter.kind!=="native"} onClick={()=>void extract()}>Extract selected…</button><span className="organizer-footer-spacer"/><button className="button" disabled={busy} onClick={close}>Cancel</button><button className="button primary" disabled={disabled||!changed} onClick={apply}>Apply arrangement</button></div>
+  <div className="dialog-actions" onKeyDownCapture={localKey}><button className="button" disabled={disabled||!count||adapter.kind!=="native"} onClick={()=>void extract()}>Extract selected…</button>{adapter.kind==="native"&&<button className="button" disabled={disabled||!count} onClick={split}>Split selected pages…</button>}<span className="organizer-footer-spacer"/><button className="button" disabled={busy} onClick={close}>Cancel</button><button className="button primary" disabled={disabled||!changed} onClick={apply}>Apply arrangement</button></div>
  </Modal>
  {cropTargets&&<CropPageDialog adapter={adapter} batch={cropTargets}
   page={(cropTargets.find(target=>target.page.id===frame.selection.focusId)??cropTargets[0]).page}
   onCancel={()=>setCropTargets(null)} onApply={margins=>{run({type:"crop",margins});setCropTargets(null);}}/>}
+ {splitDraft&&<SplitPdfDialog pages={splitDraft.pages} draftPageNumbers={splitDraft.draftPageNumbers}
+  bookmarks={splitDraft.document.bookmarks&&filterBookmarks(splitDraft.document.bookmarks,splitDraft.pages)}
+  bookmarkError={splitDraft.document.bookmarkError} metadata={splitDraft.document.metadata}
+  onBusyChange={value=>{pending.current=value;onSplitBusyChange?.(value);}} onClose={()=>setSplitDraft(null)}
+  onComplete={result=>{
+   setSplitDraft(null);
+   setNotice(`Split ${splitDraft.pages.length} selected ${splitDraft.pages.length===1?"page":"pages"} into ${result.count} PDF${result.count===1?"":"s"} in ${result.folder}. The arrangement has not been applied.`);
+  }}/>}
  </>;
 }
