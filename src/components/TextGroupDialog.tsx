@@ -5,7 +5,7 @@ import {FontPicker} from "./FontPicker";
 import type {FontInfo} from "../editor/custom-fonts";
 import {ownGroupPreview,transferGroupDraft,type GroupDraft} from "../editor/group-draft";
 import {isTextEditFontRefusal,isTextEditLayoutRefusal,type ExistingTextDraft} from "../editor/paragraph-draft";
-import {MAX_SINGLE_LINE_LENGTH,SINGLE_LINE_LENGTH_ERROR,prepareParagraphPaste,singleLinePasteExceedsLimit,type ParagraphPaste} from "../editor/paragraph-paste";
+import {MAX_SINGLE_LINE_LENGTH,SINGLE_LINE_LENGTH_ERROR,isParagraphBreakShortcut,prepareParagraphPaste,singleLinePasteExceedsLimit,type ParagraphPaste} from "../editor/paragraph-paste";
 import {TextPageComparison,type TextPagePreview,type TextPreviewPosition} from "./TextPageComparison";
 import {usePreviewQueue} from "./usePreviewQueue";
 import "./existing-text.css";
@@ -37,7 +37,7 @@ export function TextGroupDialog({anchor,runs,busy,error,loading=false,onInspect,
   const [checking,setChecking]=useState(false);
   const [checkError,setCheckError]=useState<string|null>(null);
   const [pasteError,setPasteError]=useState<string|null>(null);
-  const [paragraphPaste,setParagraphPaste]=useState<{prepared:ParagraphPaste;before:GroupDraft["selection"]}|null>(null);
+  const [paragraphInsertion,setParagraphInsertion]=useState<{prepared:ParagraphPaste;before:GroupDraft["selection"];lineBreak:boolean}|null>(null);
   const [pickerOpen,setPickerOpen]=useState(false);
   const request=useRef(0);
   const renderGeneration=useRef(0);
@@ -99,11 +99,12 @@ export function TextGroupDialog({anchor,runs,busy,error,loading=false,onInspect,
     : replacement.length>MAX_SINGLE_LINE_LENGTH ? SINGLE_LINE_LENGTH_ERROR : null;
   const message=pasteError ?? checkError ?? error ?? (preview && replacement!==preview.text ? invalid : null);
   const renderingCurrent=pendingRender===renderGeneration.current;
-  const canEdit=!!preview && !busy && !suspended && !renderingCurrent && !composing && !paragraphPaste && !invalid && replacement!==preview.text;
+  const canEdit=!!preview && !busy && !suspended && !renderingCurrent && !composing && !paragraphInsertion && !invalid && replacement!==preview.text;
   const canApply=canEdit&&(!checkedPage.current||pageReady);
-  const canEditParagraph=!!preview && !busy && !suspended && !paragraphSetupAtCapacity && (!!paragraphPaste || canEdit);
-  const offerWrap=!!preview&&!!onEditParagraph&&!paragraphPaste&&!invalid&&replacement!==preview.text&&isTextEditLayoutRefusal(message);
-  const offerSubstitute=!!preview&&!!onEditParagraph&&!paragraphPaste&&!invalid&&replacement!==preview.text&&isTextEditFontRefusal(message);
+  const paragraphSetupAvailable=!busy&&!suspended&&!paragraphSetupAtCapacity;
+  const canEditParagraph=!!preview&&paragraphSetupAvailable&&(!!paragraphInsertion||canEdit);
+  const offerWrap=!!preview&&!!onEditParagraph&&!paragraphInsertion&&!invalid&&replacement!==preview.text&&isTextEditLayoutRefusal(message);
+  const offerSubstitute=!!preview&&!!onEditParagraph&&!paragraphInsertion&&!invalid&&replacement!==preview.text&&isTextEditFontRefusal(message);
   const toggle=(index:number)=>{
     if(busy || applying.current || index===anchor.objectIndex)return;
     if(!selected.includes(index) && selected.length>=8)return;
@@ -111,7 +112,7 @@ export function TextGroupDialog({anchor,runs,busy,error,loading=false,onInspect,
     previewPosition.current={zoomed:false};
     automaticPreview.consume();setComposing(false);
     clearPage();
-    setParagraphPaste(null);
+    setParagraphInsertion(null);
     request.current++;setChecking(false);setPreview(null);setCheckError(null);setPasteError(null);onDraftChange?.();
     setSelected(value=>value.includes(index) ? value.filter(item=>item!==index) : [...value,index].sort((a,b)=>a-b));
   };
@@ -142,8 +143,8 @@ export function TextGroupDialog({anchor,runs,busy,error,loading=false,onInspect,
     automaticPreview.consume();request.current++;setChecking(false);onCancel();
   };
   const back=()=>{if(busy||applying.current)return;automaticPreview.consume();request.current++;setChecking(false);onBack?.();};
-  const editParagraph=(font:FontInfo|null=null)=>{
-    if(!canEditParagraph||!preview||!onEditParagraph||applying.current){
+  const editParagraph=(font:FontInfo|null=null,prepared=paragraphInsertion?.prepared)=>{
+    if(!preview||!paragraphSetupAvailable||(!prepared&&!canEdit)||!onEditParagraph||applying.current){
       if(font)throw new Error("The group changed. Check the selection before choosing a font again.");
       return;
     }
@@ -151,8 +152,8 @@ export function TextGroupDialog({anchor,runs,busy,error,loading=false,onInspect,
     const draft=checkedDraft.current!.draft;
     desiredSelection.current=draft.selection;
     automaticPreview.consume();clearPage();setPasteError(null);setCheckError(null);
-    const transfer={...(paragraphPaste?.prepared??draft),originalText:preview.text,font};
-    if(offerWrap||offerSubstitute||font)onEditParagraph(preview,transfer,true);
+    const transfer={...(prepared??draft),originalText:preview.text,font};
+    if(font||(!prepared&&(offerWrap||offerSubstitute)))onEditParagraph(preview,transfer,true);
     else onEditParagraph(preview,transfer);
   };
   const openFontPicker=()=>{
@@ -160,12 +161,21 @@ export function TextGroupDialog({anchor,runs,busy,error,loading=false,onInspect,
     remember();desiredSelection.current=checkedDraft.current!.draft.selection;
     automaticPreview.consume();setPickerOpen(true);
   };
-  const discardPaste=()=>{
-    if(busy||suspended||!paragraphPaste)return;
-    const {before}=paragraphPaste;
-    setParagraphPaste(null);setPasteError(null);
+  const discardInsertion=()=>{
+    if(busy||suspended||!paragraphInsertion)return;
+    const {before}=paragraphInsertion;
+    setParagraphInsertion(null);setPasteError(null);
     input.current?.focus({preventScroll:true});
     input.current?.setSelectionRange(before.start,before.end,before.direction);
+  };
+  const stageParagraphInsertion=(text:string,lineBreak=false)=>{
+    const before=currentSelection();
+    try{
+      const prepared=prepareParagraphPaste(replacement,before,text);
+      setParagraphInsertion({prepared,before,lineBreak});onDraftChange?.();
+      if(lineBreak)editParagraph(null,prepared);
+      else{automaticPreview.consume();clearPage();setPasteError(null);setCheckError(null);}
+    }catch(error){setPasteError(error instanceof Error?error.message:String(error));}
   };
   const renderPage=async(manual=false)=>{
     if(!canEdit || !preview || !onPreview || rendering.current || applying.current)return;
@@ -214,34 +224,39 @@ export function TextGroupDialog({anchor,runs,busy,error,loading=false,onInspect,
         {preview && <>
           <p className="existing-text-font">{preview.fontDisplayName??preview.fontName} · {Number((preview.displayFontSize??preview.fontSize).toFixed(2))} pt</p>
           <p className="existing-text-original" aria-label="Original text">{preview.text}</p>
-          <label>Replacement text<input ref={input} value={replacement} maxLength={MAX_SINGLE_LINE_LENGTH} readOnly={busy||suspended} aria-describedby={`${hintId}${paragraphPaste ? ` ${pasteHintId}` : ""}${message ? ` ${errorId}` : ""}`} aria-invalid={!!message}
+          <label>Replacement text<input ref={input} value={replacement} maxLength={MAX_SINGLE_LINE_LENGTH} readOnly={busy||suspended} aria-describedby={`${hintId}${paragraphInsertion ? ` ${pasteHintId}` : ""}${message ? ` ${errorId}` : ""}`} aria-invalid={!!message}
             onCompositionStart={()=>setComposing(true)} onCompositionEnd={()=>setComposing(false)}
-            onChange={event=>{if(!busy&&!suspended){clearPage();setReplacement(event.target.value);setParagraphPaste(null);setPasteError(null);setCheckError(null);automaticPreview.queueDraft();onDraftChange?.();}}}
+            onKeyDown={event=>{
+              if(composing||!isParagraphBreakShortcut(event.nativeEvent))return;
+              event.preventDefault();
+              if(onEditParagraph&&!event.repeat&&paragraphSetupAvailable&&!pickerOpen&&!paragraphInsertion&&!applying.current){
+                stageParagraphInsertion("\n",true);
+              }
+            }}
+            onChange={event=>{if(!busy&&!suspended){clearPage();setReplacement(event.target.value);setParagraphInsertion(null);setPasteError(null);setCheckError(null);automaticPreview.queueDraft();onDraftChange?.();}}}
             onPaste={event=>{
               if(busy||suspended){event.preventDefault();return;}
               const text=event.clipboardData.getData("text/plain");
               const tooLong=singleLinePasteExceedsLimit(event.currentTarget,text);
               if(onEditParagraph&&(/[\r\n]/.test(text)||tooLong)){
                 event.preventDefault();
-                const before=currentSelection();
-                try {
-                  const prepared=prepareParagraphPaste(replacement,before,text);
-                  clearPage();setParagraphPaste({prepared,before});setPasteError(null);setCheckError(null);onDraftChange?.();
-                } catch(error) {setPasteError(error instanceof Error ? error.message : String(error));}
+                stageParagraphInsertion(text);
                 return;
               }
               const problem=/[\u0000-\u001f\u007f-\u009f]/.test(text) ? "Use a single line without control characters."
                 : tooLong ? SINGLE_LINE_LENGTH_ERROR : null;
               if(problem)event.preventDefault();
-              else if(text)setParagraphPaste(null);
+              else if(text)setParagraphInsertion(null);
               setPasteError(problem);
             }}/></label>
-          <p id={hintId}>The replacement uses the original font, size and starting position. Longer text can use available space; the page does not reflow.</p>
-          {paragraphPaste&&<div>
-            <p id={pasteHintId} role="status">{paragraphPaste.prepared.replacement.includes("\n")
+          <p id={hintId}>The replacement uses the original font, size and starting position. Longer text can use available space; the page does not reflow.{onEditParagraph&&" Press Shift+Enter to add a line break in the paragraph editor."}</p>
+          {paragraphInsertion&&<div>
+            <p id={pasteHintId} role="status">{paragraphInsertion.lineBreak
+              ? "The line break is ready to open in the paragraph editor."
+              : paragraphInsertion.prepared.replacement.includes("\n")
               ? "The pasted text has line breaks. Use Paste as paragraph to keep them."
               : "This paste exceeds the single-line limit. Use Paste as paragraph to keep the full text."}</p>
-            <button type="button" className="existing-text-original-button" disabled={busy} onClick={discardPaste}>Discard paste</button>
+            <button type="button" className="existing-text-original-button" disabled={busy} onClick={discardInsertion}>{paragraphInsertion.lineBreak?"Discard line break":"Discard paste"}</button>
           </div>}
         </>}
         {message && <p id={errorId} className="existing-text-error" role="alert">{message}</p>}
@@ -258,7 +273,7 @@ export function TextGroupDialog({anchor,runs,busy,error,loading=false,onInspect,
       <footer className="dialog-actions">{onBack&&<button type="button" className="button" disabled={busy} onClick={back}>Back to Edit text</button>}<button type="button" className="button" disabled={busy&&!onCancelParagraphSetup} onClick={cancel}>{onCancelParagraphSetup?"Cancel paragraph setup":"Cancel"}</button>
         {preview && onPreview && <button type="button" className="button" disabled={!canEdit || pendingRender!==null} onClick={()=>void renderPage(true)}>Preview on page</button>}
         {preview&&onPreview&&<label><input type="checkbox" checked={automaticPreview.automatic} disabled={busy||suspended} onChange={event=>automaticPreview.setAutomatic(event.target.checked)}/>Preview as you edit</label>}
-        {preview && onEditParagraph && !offerSubstitute && <button type="button" className="button" aria-describedby={offerWrap?errorId:undefined} disabled={!canEditParagraph} onClick={()=>editParagraph()}>{paragraphPaste?"Paste as paragraph":offerWrap?"Wrap in paragraph…":"Edit as paragraph…"}</button>}
+        {preview && onEditParagraph && !offerSubstitute && <button type="button" className="button" aria-describedby={offerWrap?errorId:undefined} disabled={!canEditParagraph} onClick={()=>editParagraph()}>{paragraphInsertion?.lineBreak?"Continue in paragraph…":paragraphInsertion?"Paste as paragraph":offerWrap?"Wrap in paragraph…":"Edit as paragraph…"}</button>}
         {preview && <button type="submit" className="button primary" disabled={!canApply}>{busy ? "Applying…" : "Apply changes"}</button>}
       </footer>
     </form>

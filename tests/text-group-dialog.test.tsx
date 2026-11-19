@@ -155,6 +155,35 @@ it("rejects a paste that would silently truncate the checked group draft",async(
  expect(paste(995)).toBe(true);
  expect(screen.queryByRole("alert")).not.toBeInTheDocument();
 });
+it("uses Shift+Enter on an unchanged checked group and preserves its single-line draft",async()=>{
+ const props=options(),onEditParagraph=vi.fn();
+ render(<TextGroupDialog {...props} onEditParagraph={onEditParagraph}/>);
+ fireEvent.click(screen.getByRole("checkbox",{name:"world"}));
+ fireEvent.click(screen.getByRole("button",{name:"Check selection"}));
+ const input=await screen.findByRole<HTMLInputElement>("textbox",{name:"Replacement text"});
+ input.setSelectionRange(6,6);
+ expect(fireEvent.keyDown(input,{key:"Enter",shiftKey:true})).toBe(false);
+ expect(onEditParagraph).toHaveBeenCalledWith(preview,{
+   originalText:"Hello world",replacement:"Hello \nworld",selection:{start:7,end:7,direction:"forward"},font:null,
+ });
+ expect(input).toHaveValue("Hello world");
+ expect(screen.getByRole("button",{name:"Continue in paragraph…"})).toBeEnabled();
+ fireEvent.keyDown(input,{key:"Enter",shiftKey:true,repeat:true});
+ expect(onEditParagraph).toHaveBeenCalledOnce();
+ expect(props.onApply).not.toHaveBeenCalled();
+});
+it("prevents Shift+Enter from submitting a group when paragraph editing is unavailable",async()=>{
+ const props=options();
+ render(<TextGroupDialog {...props}/>);
+ fireEvent.click(screen.getByRole("checkbox",{name:"world"}));
+ fireEvent.click(screen.getByRole("button",{name:"Check selection"}));
+ const input=await screen.findByRole("textbox",{name:"Replacement text"});
+ fireEvent.change(input,{target:{value:"Updated pair"}});
+ expect(screen.getByRole("button",{name:"Apply changes"})).toBeEnabled();
+ expect(fireEvent.keyDown(input,{key:"Enter",shiftKey:true})).toBe(false);
+ expect(props.onApply).not.toHaveBeenCalled();
+ expect(input).toHaveValue("Updated pair");
+});
 it("preserves the edited group and caret across a refused recheck and retry",async()=>{
  const props=options();render(<TextGroupDialog {...props}/>);
  fireEvent.click(screen.getByRole("checkbox",{name:"world"}));fireEvent.click(screen.getByRole("button",{name:"Check selection"}));

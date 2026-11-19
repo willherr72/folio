@@ -179,6 +179,12 @@ combined text, edit it, and adjust the area's width and height as needed. Choose
 Changing the text or area, or accepting a different selection, invalidates the preview. Overflow preserves
 the draft; Cancel leaves the page unchanged. Apply is one undo step.
 
+In **Edit text** or **Edit text together**, press **Shift+Enter** in the
+replacement field to open the checked paragraph editor with a line break at
+the caret. A selected range is replaced by the line break. If the paragraph
+cannot be opened, the single-line draft stays available and you can discard
+the pending line break.
+
 Current source builds also support **Left (pt)** and **Top (pt)**, or dragging the
 paragraph area in **Original** view. Positions use the source page as shown in the
 preview, including rotation saved in the PDF but excluding additional workspace

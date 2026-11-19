@@ -33,8 +33,8 @@ async function open(){render(<App initialDemo={false}/>);fireEvent.click(screen.
 async function enterDraft(){fireEvent.click(screen.getByRole("button",{name:"Choose text"}));fireEvent.click(screen.getByRole("button",{name:"Edit together…"}));fireEvent.click(await screen.findByRole("checkbox",{name:"words"}));fireEvent.click(screen.getByRole("button",{name:"Check selection"}));fireEvent.change(await screen.findByRole("textbox",{name:"Replacement text"}),{target:{value:"New text"}});}
 async function edit(){await enterDraft();fireEvent.click(screen.getByRole("button",{name:"Apply changes"}));}
 
-it.each(["manual","mismatch","preview overflow","apply overflow","font recovery","individual character recovery"])("transfers only a verified group and preserves its draft on return (%s)",async mode=>{
- const mismatched=mode==="mismatch",wrap=mode.endsWith("overflow"),recoverFont=mode==="font recovery";
+it.each(["manual","mismatch","preview overflow","apply overflow","font recovery","individual character recovery","keyboard line break","keyboard line break mismatch"])("transfers only a verified group and preserves its draft on return (%s)",async mode=>{
+ const keyboard=mode.startsWith("keyboard"),mismatched=mode.endsWith("mismatch"),wrap=mode.endsWith("overflow"),recoverFont=mode==="font recovery";
  const selectiveFont=mode==="individual character recovery",missingGlyph=recoverFont||selectiveFont;
  const replacement=missingGlyph?"New café":"New text";
  const font={id:"7".repeat(64),name:"Full Serif",weight:400,italic:false,coverage:[[32,126],[233,233]] as [number,number][]};
@@ -49,7 +49,8 @@ it.each(["manual","mismatch","preview overflow","apply overflow","font recovery"
  await open();const before=plans();await enterDraft();
  const field=screen.getByRole<HTMLInputElement>("textbox",{name:"Replacement text"});
  if(missingGlyph)fireEvent.change(field,{target:{value:replacement}});
- field.setSelectionRange(2,6,"backward");
+ const selectionStart=keyboard?3:2,selectionEnd=keyboard?4:6;
+ field.setSelectionRange(selectionStart,selectionEnd,"backward");
  if(wrap||missingGlyph){
   const refusal=missingGlyph?"The embedded font has no verified glyph for U+00E9 (é). Choose an explicit substitute font to use this character.":"The replacement would extend outside the visible page.";
   vi.mocked((nativeAdapter as any).replaceTextGroupOccurrence).mockRejectedValueOnce(new Error(refusal));
@@ -71,7 +72,8 @@ it.each(["manual","mismatch","preview overflow","apply overflow","font recovery"
    fireEvent.click(await screen.findByRole("button",{name:font.name}));
    const applyFont=screen.getByRole("button",{name:"Apply font"});await waitFor(()=>expect(applyFont).toBeEnabled());fireEvent.click(applyFont);
   }else fireEvent.click(await screen.findByRole("button",{name:selectiveFont?"Change font for individual characters…":"Wrap in paragraph…"}));
- }else fireEvent.click(screen.getByRole("button",{name:"Edit as paragraph…"}));
+ }else if(keyboard)fireEvent.keyDown(field,{key:"Enter",shiftKey:true});
+ else fireEvent.click(screen.getByRole("button",{name:"Edit as paragraph…"}));
  if(mismatched){
   expect(await screen.findByRole("alert")).toHaveTextContent("could not be matched");
  }else{
@@ -98,7 +100,7 @@ it.each(["manual","mismatch","preview overflow","apply overflow","font recovery"
  expect(screen.getByRole("textbox",{name:"Replacement text"})).toBe(field);
  if(!mismatched)expect(field).toHaveFocus();
  expect(field).toHaveValue(replacement);
- expect([field.selectionStart,field.selectionEnd,field.selectionDirection]).toEqual([2,6,"backward"]);
+ expect([field.selectionStart,field.selectionEnd,field.selectionDirection]).toEqual([selectionStart,selectionEnd,"backward"]);
  expect(plans()).toEqual(before);
 });
 

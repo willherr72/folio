@@ -4,6 +4,11 @@ import type {StyledEditorRange} from "./styled-paragraph-editor";
 export const MAX_SINGLE_LINE_LENGTH = 1000;
 export const SINGLE_LINE_LENGTH_ERROR = "Use at most 1,000 characters.";
 
+export function isParagraphBreakShortcut(event:KeyboardEvent):boolean {
+ return event.key==="Enter"&&event.shiftKey&&!event.altKey&&!event.ctrlKey&&!event.metaKey
+  &&!event.isComposing&&event.keyCode!==229;
+}
+
 export function singleLinePasteExceedsLimit(
  input:Pick<HTMLInputElement,"value"|"selectionStart"|"selectionEnd">,
  clipboard:string,

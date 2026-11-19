@@ -571,6 +571,41 @@ it("stages a multiline paste without changing or applying the single-line draft"
  expect(onEditParagraph).toHaveBeenCalledWith({originalText:run.text,replacement:"keep first\nsecond tail",selection:{start:17,end:17,direction:"forward"},font:null});
  expect(Object.isFrozen(onEditParagraph.mock.calls[0][0])).toBe(true);
 });
+it("uses Shift+Enter to open a checked paragraph with a line break and retains the uncommitted input",()=>{
+ const props=options(),onEditParagraph=vi.fn();
+ const view=render(<ExistingTextDialog {...props} onEditParagraph={onEditParagraph}/>);
+ const input=screen.getByRole<HTMLInputElement>("textbox",{name:"Replacement text"});
+ fireEvent.change(input,{target:{value:"keep THIS tail"}});input.setSelectionRange(5,10,"backward");
+ expect(fireEvent.keyDown(input,{key:"Enter",shiftKey:true})).toBe(false);
+ expect(onEditParagraph).toHaveBeenCalledWith({originalText:run.text,replacement:"keep \ntail",selection:{start:6,end:6,direction:"forward"},font:null});
+ expect(input).toHaveValue("keep THIS tail");
+ fireEvent.submit(input.closest("form")!);expect(props.onApply).not.toHaveBeenCalled();
+ view.rerender(<ExistingTextDialog {...props} onEditParagraph={onEditParagraph} error="Paragraph mapping refused."/>);
+ expect(screen.getByRole("alert")).toHaveTextContent("mapping refused");
+ fireEvent.click(screen.getByRole("button",{name:"Discard line break"}));
+ expect([input.selectionStart,input.selectionEnd,input.selectionDirection]).toEqual([5,10,"backward"]);
+ expect(screen.getByRole("button",{name:"Apply changes"})).toBeEnabled();
+});
+it("leaves Shift+Enter to the IME during a composition",()=>{
+ const props=options(),onEditParagraph=vi.fn();
+ render(<ExistingTextDialog {...props} onEditParagraph={onEditParagraph}/>);
+ const input=screen.getByRole("textbox",{name:"Replacement text"});
+ fireEvent.compositionStart(input);
+ expect(fireEvent.keyDown(input,{key:"Enter",shiftKey:true,isComposing:true})).toBe(true);
+ fireEvent.submit(input.closest("form")!);
+ expect(onEditParagraph).not.toHaveBeenCalled();
+ expect(props.onApply).not.toHaveBeenCalled();
+});
+it("prevents Shift+Enter from submitting when paragraph editing is unavailable",()=>{
+ const props=options();
+ render(<ExistingTextDialog {...props}/>);
+ const input=screen.getByRole("textbox",{name:"Replacement text"});
+ fireEvent.change(input,{target:{value:"Updated line"}});
+ expect(screen.getByRole("button",{name:"Apply changes"})).toBeEnabled();
+ expect(fireEvent.keyDown(input,{key:"Enter",shiftKey:true})).toBe(false);
+ expect(props.onApply).not.toHaveBeenCalled();
+ expect(input).toHaveValue("Updated line");
+});
 it("discards the staged paste and restores its input selection without losing typed text",()=>{
  const props=options();render(<ExistingTextDialog {...props} onEditParagraph={vi.fn()}/>);const input=screen.getByRole("textbox",{name:"Replacement text"}) as HTMLInputElement;
  fireEvent.change(input,{target:{value:"keep THIS tail"}});input.setSelectionRange(5,9,"backward");pasteLines(input);
