@@ -15,6 +15,9 @@ export interface ExistingTextDraft {
 export function isTextEditLayoutRefusal(message:string|null|undefined):boolean {
  return /^(?:invalid request: )?The replacement would (?:overlap neighboring text|extend outside the visible page)\./.test(message??"");
 }
+export function isTextEditFontRefusal(message:string|null|undefined):boolean {
+ return /^(?:invalid request: )?The (?:embedded font has no verified glyph for U\+|standard font cannot encode this character\.)/.test(message??"");
+}
 export interface ParagraphDraftMapping {
  sourceId:string;pageIndex:number;objectIndices:number[];anchorIndex:number;
  paragraphText:string;sourceText:string;

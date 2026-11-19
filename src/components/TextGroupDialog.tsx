@@ -1,8 +1,10 @@
 import {useEffect, useId, useMemo, useRef, useState} from "react";
 import type {EditableTextRun, PagePlan, TextGroupPreview} from "../editor/types";
 import {Modal} from "./Modal";
+import {FontPicker} from "./FontPicker";
+import type {FontInfo} from "../editor/custom-fonts";
 import {ownGroupPreview,transferGroupDraft,type GroupDraft} from "../editor/group-draft";
-import {isTextEditLayoutRefusal,type ExistingTextDraft} from "../editor/paragraph-draft";
+import {isTextEditFontRefusal,isTextEditLayoutRefusal,type ExistingTextDraft} from "../editor/paragraph-draft";
 import {MAX_SINGLE_LINE_LENGTH,SINGLE_LINE_LENGTH_ERROR,prepareParagraphPaste,singleLinePasteExceedsLimit,type ParagraphPaste} from "../editor/paragraph-paste";
 import {TextPageComparison,type TextPagePreview,type TextPreviewPosition} from "./TextPageComparison";
 import {usePreviewQueue} from "./usePreviewQueue";
@@ -36,6 +38,7 @@ export function TextGroupDialog({anchor,runs,busy,error,loading=false,onInspect,
   const [checkError,setCheckError]=useState<string|null>(null);
   const [pasteError,setPasteError]=useState<string|null>(null);
   const [paragraphPaste,setParagraphPaste]=useState<{prepared:ParagraphPaste;before:GroupDraft["selection"]}|null>(null);
+  const [pickerOpen,setPickerOpen]=useState(false);
   const request=useRef(0);
   const renderGeneration=useRef(0);
   const rendering=useRef(false);
@@ -71,12 +74,12 @@ export function TextGroupDialog({anchor,runs,busy,error,loading=false,onInspect,
   const clearPage=()=>{releasePage();setPageUrl(null);setPageReady(false);};
   useEffect(()=>{alive.current=true;return ()=>{alive.current=false;request.current++;releasePage();};},[]);
   useEffect(()=>{
-    if(!preview||suspended)return;
+    if(!preview||suspended||pickerOpen)return;
     const range=desiredSelection.current;
     input.current?.focus({preventScroll:true});
     if(range)input.current?.setSelectionRange(range.start,range.end,range.direction);
     else input.current?.select();
-  },[preview,suspended]);
+  },[preview,suspended,pickerOpen]);
   const currentSelection=():GroupDraft["selection"]=>({
     start:input.current?.selectionStart??0,
     end:input.current?.selectionEnd??0,
@@ -100,6 +103,7 @@ export function TextGroupDialog({anchor,runs,busy,error,loading=false,onInspect,
   const canApply=canEdit&&(!checkedPage.current||pageReady);
   const canEditParagraph=!!preview && !busy && !suspended && !paragraphSetupAtCapacity && (!!paragraphPaste || canEdit);
   const offerWrap=!!preview&&!!onEditParagraph&&!paragraphPaste&&!invalid&&replacement!==preview.text&&isTextEditLayoutRefusal(message);
+  const offerSubstitute=!!preview&&!!onEditParagraph&&!paragraphPaste&&!invalid&&replacement!==preview.text&&isTextEditFontRefusal(message);
   const toggle=(index:number)=>{
     if(busy || applying.current || index===anchor.objectIndex)return;
     if(!selected.includes(index) && selected.length>=8)return;
@@ -138,15 +142,23 @@ export function TextGroupDialog({anchor,runs,busy,error,loading=false,onInspect,
     automaticPreview.consume();request.current++;setChecking(false);onCancel();
   };
   const back=()=>{if(busy||applying.current)return;automaticPreview.consume();request.current++;setChecking(false);onBack?.();};
-  const editParagraph=()=>{
-    if(!canEditParagraph||!preview||!onEditParagraph||applying.current)return;
-    remember();
+  const editParagraph=(font:FontInfo|null=null)=>{
+    if(!canEditParagraph||!preview||!onEditParagraph||applying.current){
+      if(font)throw new Error("The group changed. Check the selection before choosing a font again.");
+      return;
+    }
+    if(!font)remember();
     const draft=checkedDraft.current!.draft;
     desiredSelection.current=draft.selection;
     automaticPreview.consume();clearPage();setPasteError(null);setCheckError(null);
-    const transfer={...(paragraphPaste?.prepared??draft),originalText:preview.text,font:null};
-    if(offerWrap)onEditParagraph(preview,transfer,true);
+    const transfer={...(paragraphPaste?.prepared??draft),originalText:preview.text,font};
+    if(offerWrap||font)onEditParagraph(preview,transfer,true);
     else onEditParagraph(preview,transfer);
+  };
+  const openFontPicker=()=>{
+    if(!canEditParagraph||applying.current)return;
+    remember();desiredSelection.current=checkedDraft.current!.draft.selection;
+    automaticPreview.consume();setPickerOpen(true);
   };
   const discardPaste=()=>{
     if(busy||suspended||!paragraphPaste)return;
@@ -174,7 +186,7 @@ export function TextGroupDialog({anchor,runs,busy,error,loading=false,onInspect,
       if(alive.current)setPendingRender(null);
     }
   };
-  const automaticPreview=usePreviewQueue(!!onPreview,canEdit&&pendingRender===null,renderPage);
+  const automaticPreview=usePreviewQueue(!!onPreview,canEdit&&!pickerOpen&&pendingRender===null,renderPage);
   const submit=async()=>{
     if(!canApply || !preview || applying.current)return;
     applying.current=true;automaticPreview.consume();
@@ -183,7 +195,7 @@ export function TextGroupDialog({anchor,runs,busy,error,loading=false,onInspect,
     catch(error) {if(alive.current)setCheckError(error instanceof Error ? error.message : String(error));}
     finally {applying.current=false;}
   };
-  return <Modal active={!suspended} title="Edit text together" className={`existing-text-dialog${pageUrl?" has-page-preview":""}`} onClose={cancel}>
+  return <><Modal active={!suspended&&!pickerOpen} title="Edit text together" className={`existing-text-dialog${pageUrl?" has-page-preview":""}`} onClose={cancel}>
     <form aria-busy={busy || checking || loading || renderingCurrent} onSubmit={event=>{event.preventDefault();void submit();}}>
       <div className="existing-text-preview-body">
       <div className="existing-text-fields">
@@ -232,6 +244,7 @@ export function TextGroupDialog({anchor,runs,busy,error,loading=false,onInspect,
           </div>}
         </>}
         {message && <p id={errorId} className="existing-text-error" role="alert">{message}</p>}
+        {offerSubstitute&&<div><button type="button" className="button" aria-describedby={errorId} disabled={!canEditParagraph} onClick={openFontPicker}>Choose substitute font…</button></div>}
         {renderingCurrent&&<p role="status">Rendering page preview… You can keep editing or cancel.</p>}
       </div>
       {pageUrl&&checkedPage.current&&<TextPageComparison key={renderGeneration.current}
@@ -243,9 +256,12 @@ export function TextGroupDialog({anchor,runs,busy,error,loading=false,onInspect,
       <footer className="dialog-actions">{onBack&&<button type="button" className="button" disabled={busy} onClick={back}>Back to Edit text</button>}<button type="button" className="button" disabled={busy&&!onCancelParagraphSetup} onClick={cancel}>{onCancelParagraphSetup?"Cancel paragraph setup":"Cancel"}</button>
         {preview && onPreview && <button type="button" className="button" disabled={!canEdit || pendingRender!==null} onClick={()=>void renderPage()}>Preview on page</button>}
         {preview&&onPreview&&<label><input type="checkbox" checked={automaticPreview.automatic} disabled={busy||suspended} onChange={event=>automaticPreview.setAutomatic(event.target.checked)}/>Preview as you edit</label>}
-        {preview && onEditParagraph && <button type="button" className="button" aria-describedby={offerWrap?errorId:undefined} disabled={!canEditParagraph} onClick={editParagraph}>{paragraphPaste?"Paste as paragraph":offerWrap?"Wrap in paragraph…":"Edit as paragraph…"}</button>}
+        {preview && onEditParagraph && <button type="button" className="button" aria-describedby={offerWrap?errorId:undefined} disabled={!canEditParagraph} onClick={()=>editParagraph()}>{paragraphPaste?"Paste as paragraph":offerWrap?"Wrap in paragraph…":"Edit as paragraph…"}</button>}
         {preview && <button type="submit" className="button primary" disabled={!canApply}>{busy ? "Applying…" : "Apply changes"}</button>}
       </footer>
     </form>
-  </Modal>;
+  </Modal>{pickerOpen&&!suspended&&preview&&<FontPicker title="Choose a substitute font" text={replacement}
+    sourceFontName={preview.fontDisplayName??preview.fontName}
+    description="Choose a font for the grouped text. Folio will preview it in the paragraph editor before you apply the change."
+    onClose={()=>setPickerOpen(false)} onChoose={font=>{editParagraph(font);setPickerOpen(false);}}/>}</>;
 }

@@ -4,6 +4,7 @@ import {App} from "../src/App";
 import {nativeAdapter} from "../src/editor/adapter";
 import {clearSearchTextCache} from "../src/editor/search";
 import {styledEditorFixture} from "./fixtures/styled-editor-data";
+import {fontApi,flushFontReleases} from "../src/editor/custom-fonts";
 const size={width:300,height:400};
 const run={objectIndex:0,text:"Old",fontName:"Helvetica",fontSize:18,bounds:{x:40,y:145,width:100,height:20},supported:true};
 vi.mock("../src/editor/useWorkspaceRecovery",()=>({useWorkspaceRecovery:()=>({ready:true,checkpoint:vi.fn().mockResolvedValue(undefined)})}));
@@ -12,6 +13,7 @@ vi.mock("../src/components/DocumentViewport",()=>({DocumentViewport:(props:any)=
  return <div>{raster&&<img data-testid="paragraph-raster" src={raster.url} onLoad={raster.onImageLoad}/>}<output data-testid="plans">{JSON.stringify(props.pages)}</output><button onClick={()=>props.onEditText(props.selectedPageId,run)}>Choose text</button></div>;
 }}));
 const savedMethods={inspect:(nativeAdapter as any).inspectOccurrenceTextGroup,replace:(nativeAdapter as any).replaceTextGroupOccurrence};
+const originalDocumentFonts=Object.getOwnPropertyDescriptor(document,"fonts");
 const candidate=()=>({document:{id:"edited",name:"Edited.pdf",pages:[size,size,size]},pageIndices:[0,2,1]});
 beforeEach(()=>{
  localStorage.clear();Object.defineProperty(window,"__TAURI_INTERNALS__",{value:{invoke:vi.fn().mockResolvedValue(0),transformCallback:()=>0},configurable:true});
@@ -25,14 +27,16 @@ beforeEach(()=>{
  vi.spyOn(nativeAdapter as Required<typeof nativeAdapter>,"listTextRuns").mockRejectedValue(new Error("legacy listing"));
  vi.spyOn(nativeAdapter as Required<typeof nativeAdapter>,"replaceTextGroup").mockRejectedValue(new Error("legacy isolation must not run"));
 });
-afterEach(()=>{cleanup();clearSearchTextCache(["source","edited","borrowed"]);vi.restoreAllMocks();(nativeAdapter as any).inspectOccurrenceTextGroup=savedMethods.inspect;(nativeAdapter as any).replaceTextGroupOccurrence=savedMethods.replace;delete (window as any).__TAURI_INTERNALS__;});
+afterEach(async()=>{cleanup();await flushFontReleases();clearSearchTextCache(["source","edited","borrowed"]);vi.restoreAllMocks();vi.unstubAllGlobals();if(originalDocumentFonts)Object.defineProperty(document,"fonts",originalDocumentFonts);else Reflect.deleteProperty(document,"fonts");(nativeAdapter as any).inspectOccurrenceTextGroup=savedMethods.inspect;(nativeAdapter as any).replaceTextGroupOccurrence=savedMethods.replace;delete (window as any).__TAURI_INTERNALS__;});
 const plans=()=>JSON.parse(screen.getByTestId("plans").textContent!);
 async function open(){render(<App initialDemo={false}/>);fireEvent.click(screen.getByRole("button",{name:"Open a PDF"}));await screen.findByRole("tab",{name:"Shared.pdf"});fireEvent.click(screen.getByRole("button",{name:"Rotate"}));fireEvent.click(screen.getByRole("button",{name:"Duplicate"}));}
 async function enterDraft(){fireEvent.click(screen.getByRole("button",{name:"Choose text"}));fireEvent.click(screen.getByRole("button",{name:"Edit together…"}));fireEvent.click(await screen.findByRole("checkbox",{name:"words"}));fireEvent.click(screen.getByRole("button",{name:"Check selection"}));fireEvent.change(await screen.findByRole("textbox",{name:"Replacement text"}),{target:{value:"New text"}});}
 async function edit(){await enterDraft();fireEvent.click(screen.getByRole("button",{name:"Apply changes"}));}
 
-it.each(["manual","mismatch","preview overflow","apply overflow"])("transfers only a verified group and preserves its draft on return (%s)",async mode=>{
- const mismatched=mode==="mismatch",wrap=mode.endsWith("overflow");
+it.each(["manual","mismatch","preview overflow","apply overflow","font recovery"])("transfers only a verified group and preserves its draft on return (%s)",async mode=>{
+ const mismatched=mode==="mismatch",wrap=mode.endsWith("overflow"),recoverFont=mode==="font recovery";
+ const replacement=recoverFont?"New café":"New text";
+ const font={id:"7".repeat(64),name:"Full Serif",weight:400,italic:false,coverage:[[32,126],[233,233]] as [number,number][]};
  const text=mismatched?"Old words words":"Old words\nNext line.";
  const style=styledEditorFixture().styles[0];
  const selection={...styledEditorFixture(),text,objectIndices:[0,1,2],runs:[{text,styleId:0}],styles:[{...style,objectIndices:[0,1,2]}]};
@@ -43,22 +47,38 @@ it.each(["manual","mismatch","preview overflow","apply overflow"])("transfers on
  }));
  await open();const before=plans();await enterDraft();
  const field=screen.getByRole<HTMLInputElement>("textbox",{name:"Replacement text"});
+ if(recoverFont)fireEvent.change(field,{target:{value:replacement}});
  field.setSelectionRange(2,6,"backward");
- if(wrap){
-  vi.mocked((nativeAdapter as any).replaceTextGroupOccurrence).mockRejectedValueOnce(new Error("The replacement would extend outside the visible page."));
+ if(wrap||recoverFont){
+  const refusal=recoverFont?"The embedded font has no verified glyph for U+00E9 (é). Choose an explicit substitute font to use this character.":"The replacement would extend outside the visible page.";
+  vi.mocked((nativeAdapter as any).replaceTextGroupOccurrence).mockRejectedValueOnce(new Error(refusal));
   vi.spyOn(nativeAdapter as Required<typeof nativeAdapter>,"renderPagePlan").mockResolvedValue("data:image/png;base64,AA");
   vi.spyOn(nativeAdapter as Required<typeof nativeAdapter>,"previewStyledParagraphOccurrence").mockResolvedValue(candidate());
-  fireEvent.click(screen.getByRole("button",{name:mode==="preview overflow"?"Preview on page":"Apply changes"}));
-  fireEvent.click(await screen.findByRole("button",{name:"Wrap in paragraph…"}));
+  fireEvent.click(screen.getByRole("button",{name:mode==="apply overflow"?"Apply changes":"Preview on page"}));
+  if(recoverFont){
+   vi.stubGlobal("FontFace",class{load(){return Promise.resolve(this);}});
+   Object.defineProperty(document,"fonts",{configurable:true,value:{add:vi.fn(),delete:vi.fn()}});
+   vi.spyOn(fontApi,"listInstalled").mockResolvedValue([{id:"installed",name:font.name,supported:true}]);
+   vi.spyOn(fontApi,"loadInstalled").mockResolvedValue(font);vi.spyOn(fontApi,"info").mockResolvedValue(font);
+   vi.spyOn(fontApi,"bytes").mockResolvedValue(new Uint8Array([1,2]).buffer);vi.spyOn(fontApi,"release").mockResolvedValue();
+   const choose=await screen.findByRole("button",{name:"Choose substitute font…"});
+   fireEvent.click(choose);expect(screen.getAllByRole("dialog")).toHaveLength(1);
+   fireEvent.click(screen.getByRole("button",{name:"Cancel"}));
+   expect(field).toHaveFocus();expect([field.selectionStart,field.selectionEnd,field.selectionDirection]).toEqual([2,6,"backward"]);
+   fireEvent.click(screen.getByRole("button",{name:"Choose substitute font…"}));
+   fireEvent.click(await screen.findByRole("button",{name:font.name}));
+   const applyFont=screen.getByRole("button",{name:"Apply font"});await waitFor(()=>expect(applyFont).toBeEnabled());fireEvent.click(applyFont);
+  }else fireEvent.click(await screen.findByRole("button",{name:"Wrap in paragraph…"}));
  }else fireEvent.click(screen.getByRole("button",{name:"Edit as paragraph…"}));
  if(mismatched){
   expect(await screen.findByRole("alert")).toHaveTextContent("could not be matched");
  }else{
-  expect(await screen.findByRole("textbox",{name:"Paragraph text"})).toHaveTextContent(/New text\s+Next line\./);
+  expect(await screen.findByRole("textbox",{name:"Paragraph text"})).toHaveTextContent(new RegExp(`${replacement}\\s+Next line\\.`));
   expect(screen.queryByRole("dialog",{name:"Edit text together"})).not.toBeInTheDocument();
-  if(wrap){
+  if(wrap||recoverFont){
    const raster=await screen.findByTestId("paragraph-raster");
    expect(nativeAdapter.previewStyledParagraphOccurrence).toHaveBeenCalledOnce();
+   if(recoverFont)expect(nativeAdapter.previewStyledParagraphOccurrence).toHaveBeenCalledWith("source",[0,0,1],1,expect.objectContaining({styleChanges:expect.arrayContaining([expect.objectContaining({fontId:font.id})])}));
    expect(screen.getByRole("button",{name:"Apply paragraph"})).toBeDisabled();
    fireEvent.load(raster);
    expect(screen.getByRole("button",{name:"Apply paragraph"})).toBeEnabled();
@@ -69,7 +89,7 @@ it.each(["manual","mismatch","preview overflow","apply overflow"])("transfers on
  expect(map.mock.calls.map(call=>call[4])).toEqual([0,1]);
  expect(screen.getByRole("textbox",{name:"Replacement text"})).toBe(field);
  if(!mismatched)expect(field).toHaveFocus();
- expect(field).toHaveValue("New text");
+ expect(field).toHaveValue(replacement);
  expect([field.selectionStart,field.selectionEnd,field.selectionDirection]).toEqual([2,6,"backward"]);
  expect(plans()).toEqual(before);
 });
