@@ -389,6 +389,25 @@ it("keeps fitted geometry when Undo removes only future-typing formatting",async
 it("binds fitted geometry to the text edit across caret formatting during the native wait",async()=>{
  let finish!:(b:AnnotationRect)=>void;setup({fitStyledParagraph:vi.fn().mockImplementation(()=>new Promise(resolve=>finish=resolve))});await edit();click("Preview paragraph");select(10);fireEvent.change(field("Font size (pt)"),{target:{value:"24"}});await act(async()=>finish(fitted));await waitFor(()=>expect(field("Area width (pt)")).toHaveValue(240));click("Undo");expect(input()).toHaveTextContent("one longer");expect(field("Area width (pt)")).toHaveValue(240);click("Undo");expect(input()).toHaveTextContent("one two");expect(field("Area width (pt)")).toHaveValue(200);
 });
+it.each(["button","keyboard"])("cancels a fitted raster after request-equivalent Undo from the %s",async method=>{
+ let view!:CanvasParagraphView;
+ const canvas={pageId:"p",sessionKey:"s",zoom:100,onLocate:vi.fn(),onModalChange:vi.fn(),renderCanvas:(next:CanvasParagraphView)=>{view=next;return null;}};
+ const h=setup({},undefined,canvas);
+ await edit();
+ select(10);
+ fireEvent.change(field("Font size (pt)"),{target:{value:"24"}});
+ click("Preview paragraph");
+ await waitFor(()=>expect(view.editedRaster).toBeDefined());
+ const lateRaster=view.editedRaster!;
+ if(method==="button")click("Undo");
+ else fireEvent.keyDown(input(),{key:"z",ctrlKey:true});
+ expect(input()).toHaveTextContent("one longer");
+ expect(field("Font size (pt)")).toHaveValue(20);
+ act(()=>lateRaster.onImageLoad());
+ expect(view.bounds).toEqual(original.bounds);
+ expect(screen.getByRole("button",{name:"Apply paragraph"})).toBeDisabled();
+ await waitFor(()=>expect(h.adapter.closeDocument).toHaveBeenCalledWith(doc.id));
+});
 it("cancels a pending fit for request-equivalent history navigation",async()=>{
  let finish!:(b:AnnotationRect)=>void;const h=setup({fitStyledParagraph:vi.fn().mockImplementation(()=>new Promise(resolve=>finish=resolve))});await edit();select(10);fireEvent.change(field("Font size (pt)"),{target:{value:"24"}});click("Preview paragraph");expect(h.adapter.fitStyledParagraph).toHaveBeenCalledOnce();click("Undo");await act(async()=>finish(fitted));expect(input()).toHaveTextContent("one longer");expect(field("Area width (pt)")).toHaveValue(200);expect(h.adapter.previewStyledParagraph).not.toHaveBeenCalled();click("Redo");expect(field("Area width (pt)")).toHaveValue(200);
 });

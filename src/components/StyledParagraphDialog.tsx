@@ -91,11 +91,13 @@ export function StyledParagraphDialog({adapter:baseAdapter,occurrence,canvas,sou
   // Keyboard history comes through the text input too. Reused snapshots must
   // retain their recorded geometry, just like the explicit Undo/Redo buttons.
   const history=!!previous&&(previous.past.includes(next.present)||previous.future.includes(next.present));
-  if(history&&pending.current)stop();
   if(!previous||JSON.stringify(styledEditorRequest(next))!==JSON.stringify(styledEditorRequest(previous))){
    invalidate();canvasPreview.queueDraft();
    const needsFit=reason==="edit";
    if(!history&&next.present.needsFit!==needsFit)next=Object.freeze({...next,present:Object.freeze({...next.present,needsFit})});
+  }else if(history){
+   if(pendingFitPreview.current)invalidate();
+   else if(pending.current)stop();
   }
   store(next);
  };
