@@ -23,6 +23,7 @@
 .organizer-feedback {padding:0 24px;font-size:12px;flex-shrink:0;max-height:90px;overflow:auto;}
 .page-organizer-dialog>.dialog-actions {flex-shrink:0;display:flex;gap:8px;padding:12px 24px 20px;flex-wrap:wrap;}
 .organizer-footer-spacer {flex:1;}
+.organizer-import-name {margin:0;overflow-wrap:anywhere;}
 .modal-dialog.organizer-preview-dialog {width:min(1080px,100%);height:min(850px,calc(100dvh - 48px));display:flex;flex-direction:column;overflow:hidden;}
 .organizer-preview-dialog>.modal-heading {flex-shrink:0;padding-bottom:12px;}
 .organizer-preview-controls {display:flex;flex-wrap:wrap;align-items:center;gap:8px;padding:0 24px 12px;}

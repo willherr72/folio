@@ -5,21 +5,22 @@ import {BlankPageDialog,type BlankPagePosition} from "./BlankPageDialog";
 import {ImagePagesDialog} from "./ImagePagesDialog";
 import {SplitPdfDialog} from "./SplitPdfDialog";
 import {OrganizerPagePreview} from "./OrganizerPagePreview";
+import {OrganizerInsertPdfDialog} from "./OrganizerInsertPdfDialog";
 import {usePageWindow} from "./usePageWindow";
 import {Thumbnail} from "./PageView";
 import {createHistory,undo,redo,planDigest,uniqueId} from "../editor/model";
-import {createOrganizer,selectOrganizer,selectAllOrganizer,organizerKeyTarget,commitOrganizer,type OrganizerAction,type OrganizerFrame,type OrganizerImport} from "../editor/page-organizer";
+import {createOrganizer,selectOrganizer,selectAllOrganizer,organizerKeyTarget,commitOrganizer,type OrganizerAction,type OrganizerFrame,type OrganizerImport,type OrganizerPdfImport} from "../editor/page-organizer";
 import {canArrangePages,pageAllows} from "../editor/protection";
 import type {CropTarget} from "../editor/page-crop";
 import {PAGE_RANGE_EXAMPLE,selectPages} from "../editor/page-selection";
-import {filterBookmarks} from "../editor/bookmarks";
+import {filterBookmarks,MAX_BOOKMARKS} from "../editor/bookmarks";
 import type {FolioAdapter} from "../editor/adapter";
 import type {DocumentInfo,EditorDocument,History,PagePlan} from "../editor/types";
 import "./page-organizer.css";
 interface Props{
  document:EditorDocument;adapter:FolioAdapter;onClose():void;onApply(draft:EditorDocument):void;
  onExtract(draft:EditorDocument,pages:PagePlan[]):Promise<string|null>;onSplitBusyChange?(busy:boolean):void;
- onImport?(draft:EditorDocument):Promise<OrganizerImport|null>;onRetainImports?(ids:ReadonlySet<string>):void;suspended?:boolean;
+ onImport?(draft:EditorDocument):Promise<OrganizerPdfImport|null>;onRetainImports?(ids:ReadonlySet<string>):void;suspended?:boolean;
  onCreatePages?(draft:EditorDocument,create:(adapter:FolioAdapter)=>Promise<DocumentInfo>,pageCount:number):Promise<OrganizerImport|null>;
 }
 export function PageOrganizerDialog({document,adapter,onClose,onApply,onExtract,onSplitBusyChange,onImport,onCreatePages,onRetainImports,suspended}:Props){
@@ -28,6 +29,7 @@ export function PageOrganizerDialog({document,adapter,onClose,onApply,onExtract,
  const[range,setRange]=useState(""),[rangeError,setRangeError]=useState<string|null>(null);
  const[cropTargets,setCropTargets]=useState<CropTarget[]|null>(null);
  const[creation,setCreation]=useState<"blank"|"images"|null>(null);
+ const[pdfSource,setPdfSource]=useState<OrganizerPdfImport|null>(null);
  const[previewIndex,setPreviewIndex]=useState<number|null>(null);
  const[splitDraft,setSplitDraft]=useState<{document:EditorDocument;pages:PagePlan[];draftPageNumbers:number[]}|null>(null);
  const state=useRef(history);state.current=history;
@@ -40,13 +42,16 @@ export function PageOrganizerDialog({document,adapter,onClose,onApply,onExtract,
  const changed=useMemo(()=>planDigest(frame.document)!==planDigest(document),[frame.document,document]),moveTarget=moveBefore.trim()?Number(moveBefore):NaN,validMove=Number.isInteger(moveTarget)&&moveTarget>=1&&moveTarget<=frame.document.pages.length+1;
  const windowed=usePageWindow(grid,{count:frame.document.pages.length,initialIndex:frame.document.pages.findIndex(p=>p.id===document.selectedPageId),retained:[frame.document.pages.findIndex(p=>p.id===frame.selection.focusId),frame.document.pages.findIndex(p=>p.id===dragOrigin)]});
  const install=(next:History<OrganizerFrame>)=>{state.current=next;setHistory(next);};
+ const retainImports=(value:History<OrganizerFrame>)=>{
+  if(!onRetainImports)return;
+  const sources=new Set<string>();
+  for(const frame of [...value.past,value.present,...value.future])
+   for(const page of frame.document.pages)sources.add(page.sourceId);
+  onRetainImports(sources);
+ };
  const commitAction=(action:OrganizerAction)=>{
   const before=state.current,next=commitOrganizer(before,action);
-  if(next!==before&&onRetainImports&&(before.future.length||next.past.length===before.past.length)){
-   const sources=new Set<string>();
-   for(const frame of [...next.past,next.present])for(const page of frame.document.pages)sources.add(page.sourceId);
-   onRetainImports(sources);
-  }
+  if(next!==before&&(before.future.length||next.past.length===before.past.length))retainImports(next);
   install(next);
  };
  const cancelDrag=()=>{drag.current=null;setDragged([]);setDragOrigin(null);setDropTarget(null);};
@@ -58,7 +63,7 @@ export function PageOrganizerDialog({document,adapter,onClose,onApply,onExtract,
   // Recover only the control that initiated history, and never steal new focus.
   const active=window.document.activeElement;
   if(owner&&(!owner.isConnected||owner.matches(":disabled"))&&(active===owner||active===window.document.body))focusRequested.current=true;
-  if(busy||creation||previewIndex!==null||(!focusRequested.current&&!revealRequested.current))return;revealRequested.current=false;windowed.reveal(frame.document.pages.findIndex(p=>p.id===frame.selection.focusId));if(!focusRequested.current)return;focusRequested.current=false;const target=Array.from(grid.current?.querySelectorAll<HTMLButtonElement>('[role="option"]')??[]).find(e=>e.dataset.pageId===frame.selection.focusId);target?.focus({preventScroll:true});target?.scrollIntoView?.({block:"nearest",inline:"nearest"});},[frame,busy,creation,previewIndex,windowed.reveal]);
+  if(busy||creation||pdfSource||previewIndex!==null||(!focusRequested.current&&!revealRequested.current))return;revealRequested.current=false;windowed.reveal(frame.document.pages.findIndex(p=>p.id===frame.selection.focusId));if(!focusRequested.current)return;focusRequested.current=false;const target=Array.from(grid.current?.querySelectorAll<HTMLButtonElement>('[role="option"]')??[]).find(e=>e.dataset.pageId===frame.selection.focusId);target?.focus({preventScroll:true});target?.scrollIntoView?.({block:"nearest",inline:"nearest"});},[frame,busy,creation,pdfSource,previewIndex,windowed.reveal]);
  const choose=(id:string,options:Parameters<typeof selectOrganizer>[2],focus=false)=>{if(pending.current)return;focusRequested.current=focus;if(focus)windowed.reveal(state.current.present.document.pages.findIndex(p=>p.id===id));const h=state.current;install({...h,present:selectOrganizer(h.present,id,options)});};
  const run=(action:OrganizerAction,focus=false)=>{if(pending.current||!allowed)return;try{focusRequested.current=focus;revealRequested.current=true;commitAction(action);setFailure(null);setNotice(null);}catch(e){setFailure(e instanceof Error?e.message:String(e));}};
  const travel=(direction:"undo"|"redo",focus=false,origin?:EventTarget|null)=>{if(pending.current)return;const active=window.document.activeElement;historyFocus.current=origin===active&&active instanceof HTMLElement?active:null;cancelDrag();focusRequested.current=focus;revealRequested.current=true;install(direction==="undo"?undo(state.current):redo(state.current));setFailure(null);setNotice(null);};
@@ -87,11 +92,12 @@ export function PageOrganizerDialog({document,adapter,onClose,onApply,onExtract,
   if(pending.current||!onImport||!allowed||adapter.kind!=="native")return;
   pending.current=true;setActivity("import");setFailure(null);setNotice(null);cancelDrag();
   try{
-   const insertion=await onImport(state.current.present.document);
-   if(alive.current&&insertion)commitAction({type:"insert",insertion});
+   const source=await onImport(state.current.present.document);
+   if(alive.current&&source)setPdfSource(source);
   }catch(error){if(alive.current)setFailure(error instanceof Error?error.message:String(error));}
   finally{pending.current=false;if(alive.current){focusRequested.current=true;setActivity(null);}}
  };
+ const closePdf=()=>{focusRequested.current=true;setPdfSource(null);};
  const openCreation=(kind:NonNullable<typeof creation>)=>{
   if(pending.current||!allowed||!onCreatePages)return;
   cancelDrag();setFailure(null);setNotice(null);setCreation(kind);
@@ -130,7 +136,7 @@ export function PageOrganizerDialog({document,adapter,onClose,onApply,onExtract,
    const typing=e.target instanceof HTMLElement&&e.target.matches("input,textarea,[contenteditable=true]");
    if((e.ctrlKey||e.metaKey)&&!typing&&["z","y"].includes(e.key.toLowerCase())){e.preventDefault();e.stopPropagation();travel(e.key.toLowerCase()==="y"||e.shiftKey?"redo":"undo",!!grid.current?.contains(e.target as Node),e.target);}
  };
- return <><Modal active={!suspended&&!cropTargets&&!splitDraft&&!creation&&previewIndex===null} className="page-organizer-dialog" title="Organize pages" description="Arrange a draft here, then Apply it as one document Undo step. Cancel leaves the document unchanged." onClose={close} initialFocusRef={initialFocus}>
+ return <><Modal active={!suspended&&!cropTargets&&!splitDraft&&!creation&&!pdfSource&&previewIndex===null} className="page-organizer-dialog" title="Organize pages" description="Arrange a draft here, then Apply it as one document Undo step. Cancel leaves the document unchanged." onClose={close} initialFocusRef={initialFocus}>
   <div className="organizer-body" onKeyDownCapture={localKey}>
    <div className="organizer-actions" role="group" aria-label="Page arrangement actions">
     <button className="button" disabled={disabled||!history.past.length} onClick={event=>travel("undo",false,event.currentTarget)}>Undo page action</button><button className="button" disabled={disabled||!history.future.length} onClick={event=>travel("redo",false,event.currentTarget)}>Redo page action</button>
@@ -160,7 +166,7 @@ export function PageOrganizerDialog({document,adapter,onClose,onApply,onExtract,
     }}>Preview page</button>}
     {rangeError&&<p className="error-note organizer-range-error" id={rangeErrorId} role="alert">{rangeError}</p>}
    </div>
-   <p className="organizer-help" id={helpId}>Ctrl-click toggles pages. Shift-click selects a range. Arrow keys move through the grid. Shift extends selection. Drag selected pages to reorder. Move before page {frame.document.pages.length+1} places them at the end.{onImport&&adapter.kind==="native"&&" Insert PDF adds pages after the focused page."}</p>
+   <p className="organizer-help" id={helpId}>Ctrl-click toggles pages. Shift-click selects a range. Arrow keys move through the grid. Shift extends selection. Drag selected pages to reorder. Move before page {frame.document.pages.length+1} places them at the end.</p>
    <div ref={grid} className="organizer-grid" role="listbox" aria-label="Pages to organize" aria-multiselectable="true" aria-describedby={helpId} onDragOver={e=>{if(disabled||!drag.current)return;e.preventDefault();e.dataTransfer.dropEffect="move";const box=e.currentTarget.getBoundingClientRect();if(e.clientY<box.top+28)e.currentTarget.scrollTop-=16;else if(e.clientY>box.bottom-28)e.currentTarget.scrollTop+=16;}}>
     <div className="organizer-grid-content" style={{position:"relative",height:windowed.totalHeight}}>
     {windowed.indices.map(index=>{const page=frame.document.pages[index];return <button key={page.id} style={windowed.style(index)} aria-posinset={index+1} aria-setsize={frame.document.pages.length} ref={page.id===document.selectedPageId?initialFocus:undefined} type="button" role="option" aria-selected={selected.has(page.id)} aria-label={`Page ${index+1} of ${frame.document.pages.length}`} data-page-id={page.id} data-page-index={page.pageIndex} tabIndex={page.id===frame.selection.focusId?0:-1} disabled={busy} draggable={!disabled} className={`organizer-page${selected.has(page.id)?" selected":""}${dragged.includes(page.id)?" dragging":""}${dropTarget?.id===page.id?` drop-${dropTarget.side}`:""}`}
@@ -177,6 +183,10 @@ export function PageOrganizerDialog({document,adapter,onClose,onApply,onExtract,
   <div className="organizer-feedback">{failure&&<p className="error-note" role="alert">{failure}</p>}{notice&&<p role="status">{notice}</p>}{activity&&<p role="status">{activity==="import"?"Opening PDF…":"Saving selected pages… Finish or cancel the native Save dialog to continue."}</p>}</div>
   <div className="dialog-actions" onKeyDownCapture={localKey}><button className="button" disabled={disabled||!count||adapter.kind!=="native"} onClick={()=>void extract()}>Extract selected…</button>{adapter.kind==="native"&&<button className="button" disabled={disabled||!count} onClick={split}>Split selected pages…</button>}<span className="organizer-footer-spacer"/><button className="button" disabled={busy} onClick={close}>Cancel</button><button className="button primary" disabled={disabled||!changed} onClick={apply}>Apply arrangement</button></div>
  </Modal>
+ {pdfSource&&<OrganizerInsertPdfDialog source={pdfSource} pageCapacity={10000-frame.document.pages.length}
+  bookmarkCapacity={MAX_BOOKMARKS-(frame.document.bookmarks?.length??0)}
+  onClose={()=>{retainImports(state.current);closePdf();}}
+  onInsert={(insertion,position)=>{commitAction({type:"insert",insertion,position});closePdf();}}/>}
  {previewIndex!==null&&<OrganizerPagePreview adapter={adapter} pages={frame.document.pages} initialIndex={previewIndex}
   onClose={()=>{focusRequested.current=true;setPreviewIndex(null);}}/>}
  {creation==="blank"&&<BlankPageDialog inserting organizing onClose={closeCreation}

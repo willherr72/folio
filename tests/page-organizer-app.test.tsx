@@ -9,6 +9,69 @@ vi.mock("../src/components/DocumentViewport",()=>({DocumentViewport:(p:any)=><ou
 beforeEach(()=>{localStorage.clear();Object.defineProperty(window,"__TAURI_INTERNALS__",{value:{invoke:vi.fn().mockResolvedValue(0),transformCallback:()=>0},configurable:true});vi.spyOn(nativeAdapter,"openPdf").mockResolvedValue({id:"organizer-source",name:"Pages.pdf",pages:[{width:300,height:400},{width:300,height:400},{width:300,height:400}],bookmarks:[{id:"b",title:"Second",level:0,destination:{kind:"array",value:[{kind:"page",value:"1"},{kind:"name",value:[70,105,116]}]}}]});vi.spyOn(nativeAdapter,"renderPage").mockResolvedValue("data:image/png;base64,AA");vi.spyOn(nativeAdapter as Required<Pick<typeof nativeAdapter,"renderPagePlan">>,"renderPagePlan").mockImplementation(async()=>"data:image/png;base64,AA");vi.spyOn(nativeAdapter,"closeDocument").mockResolvedValue();vi.spyOn(nativeAdapter,"exportPdf").mockResolvedValue("Selected.pdf");});
 afterEach(()=>{cleanup();clearRenderCache(["organizer-source"]);vi.restoreAllMocks();delete(window as any).__TAURI_INTERNALS__;});
 async function open(){render(<App initialDemo={false}/>);fireEvent.click(screen.getByRole("button",{name:"Open a PDF"}));await screen.findByRole("tab",{name:"Pages.pdf"});fireEvent.click(screen.getByRole("button",{name:"Organize pages"}));return screen.getByRole("dialog",{name:"Organize pages"});}
+it("stages only the chosen donor pages and their bookmarks in source order",async()=>{
+ const organizer=within(await open());
+ const bookmark=(id:string,title:string,index:number)=>({id,title,level:0,destination:{kind:"array" as const,value:[{kind:"page" as const,value:String(index)},{kind:"name" as const,value:[70,105,116]}]}});
+ vi.mocked(nativeAdapter.openPdf).mockResolvedValueOnce({id:"donor-source",name:"Donor.pdf",
+  pages:Array.from({length:5},()=>({width:300,height:400})),bookmarks:[bookmark("keep","Page 2 retained",1),bookmark("skip","Page 1 omitted",0)]});
+ fireEvent.click(organizer.getByRole("option",{name:"Page 2 of 3"}));
+ fireEvent.click(organizer.getByRole("button",{name:"Insert PDF…"}));
+ const dialog=within(await screen.findByRole("dialog",{name:"Insert PDF pages"}));
+ expect(screen.getAllByRole("dialog")).toHaveLength(1);
+ expect(dialog.getByText("Donor.pdf")).toBeVisible();
+ fireEvent.change(dialog.getByRole("combobox",{name:"Pages"}),{target:{value:"range"}});
+ const range=dialog.getByRole("textbox",{name:"Page range"});
+ fireEvent.change(range,{target:{value:"6"}});
+ expect(dialog.getByRole("button",{name:"Insert pages"})).toBeDisabled();
+ fireEvent.change(range,{target:{value:"5, 2–3, 3"}});
+ fireEvent.change(dialog.getByRole("combobox",{name:"Insert"}),{target:{value:"before"}});
+ fireEvent.click(dialog.getByRole("button",{name:"Insert pages"}));
+ expect(await organizer.findByRole("option",{name:"Page 2 of 6",selected:true})).toHaveFocus();
+ fireEvent.click(organizer.getByRole("button",{name:"Apply arrangement"}));
+ fireEvent.click(screen.getByRole("button",{name:"Bookmarks"}));
+ expect(screen.getByText("Page 2 retained")).toBeVisible();
+ expect(screen.queryByText("Page 1 omitted")).not.toBeInTheDocument();
+ const pages=JSON.parse(screen.getByTestId("draft-pages").textContent!) as {sourceId:string;pageIndex:number}[];
+ expect(pages.map(page=>[page.sourceId,page.pageIndex])).toEqual([
+  ["organizer-source",0],["donor-source",1],["donor-source",2],["donor-source",4],["organizer-source",1],["organizer-source",2],
+ ]);
+});
+it("discards an unconfirmed PDF without clearing the organizer's redo history",async()=>{
+ const organizer=within(await open());
+ vi.mocked(nativeAdapter.openPdf)
+  .mockResolvedValueOnce({id:"redo-source",name:"Redo.pdf",pages:[{width:300,height:400}]})
+  .mockResolvedValueOnce({id:"donor-source",name:"Donor.pdf",pages:[{width:300,height:400}]});
+ fireEvent.click(organizer.getByRole("button",{name:"Insert PDF…"}));
+ fireEvent.click(within(await screen.findByRole("dialog",{name:"Insert PDF pages"})).getByRole("button",{name:"Insert pages"}));
+ await organizer.findByRole("option",{name:"Page 2 of 4",selected:true});
+ fireEvent.click(organizer.getByRole("button",{name:"Undo page action"}));
+ fireEvent.click(organizer.getByRole("button",{name:"Insert PDF…"}));
+ const dialog=within(await screen.findByRole("dialog",{name:"Insert PDF pages"}));
+ fireEvent.click(dialog.getByRole("button",{name:"Cancel"}));
+ await waitFor(()=>expect(nativeAdapter.closeDocument).toHaveBeenCalledWith("donor-source"));
+ expect(organizer.getByRole("option",{name:"Page 1 of 3",selected:true})).toHaveFocus();
+ expect(organizer.getByRole("button",{name:"Redo page action"})).toBeEnabled();
+ expect(organizer.getByRole("button",{name:"Apply arrangement"})).toBeDisabled();
+ expect(nativeAdapter.closeDocument).not.toHaveBeenCalledWith("redo-source");
+ fireEvent.click(organizer.getByRole("button",{name:"Redo page action"}));
+ expect(organizer.getByRole("option",{name:"Page 2 of 4",selected:true})).toBeVisible();
+});
+it("accepts a fitting range from a PDF that is too large to insert whole",async()=>{
+ const organizer=within(await open());
+ vi.mocked(nativeAdapter.openPdf).mockResolvedValueOnce({id:"large-source",name:"Large.pdf",pages:Array(9999).fill({width:300,height:400})});
+ fireEvent.click(organizer.getByRole("button",{name:"Insert PDF…"}));
+ const dialog=within(await screen.findByRole("dialog",{name:"Insert PDF pages"}));
+ expect(dialog.getByRole("alert")).toHaveTextContent("room for 9997 more pages");
+ expect(dialog.getByRole("button",{name:"Insert pages"})).toBeDisabled();
+ fireEvent.change(dialog.getByRole("combobox",{name:"Pages"}),{target:{value:"range"}});
+ fireEvent.change(dialog.getByRole("textbox",{name:"Page range"}),{target:{value:"9998–"}});
+ fireEvent.change(dialog.getByRole("combobox",{name:"Insert"}),{target:{value:"end"}});
+ fireEvent.click(dialog.getByRole("button",{name:"Insert pages"}));
+ expect(await organizer.findByRole("option",{name:"Page 4 of 5",selected:true})).toBeVisible();
+ fireEvent.click(organizer.getByRole("button",{name:"Apply arrangement"}));
+ const pages=JSON.parse(screen.getByTestId("draft-pages").textContent!) as {sourceId:string;pageIndex:number}[];
+ expect(pages.slice(-2).map(page=>[page.sourceId,page.pageIndex])).toEqual([["large-source",9997],["large-source",9998]]);
+});
 it("stages blank and image pages at the chosen positions and applies them together",async()=>{
  const desktop=nativeAdapter as Required<Pick<typeof nativeAdapter,"createBlankDocument"|"createImageDocument"|"pickImages">>;
  const blank=vi.spyOn(desktop,"createBlankDocument").mockResolvedValue({id:"blank-source",name:"Blank.pdf",pages:[{width:1008,height:612}]});
@@ -52,6 +115,7 @@ it.each(["apply","cancel"])("stages an imported PDF and retains only adopted sou
  vi.mocked(nativeAdapter.openPdf).mockResolvedValueOnce({id:"donor-source",name:"Other.pdf",pages:[{width:300,height:400}]});
  fireEvent.click(organizer.getByRole("option",{name:"Page 2 of 3"}));
  fireEvent.click(organizer.getByRole("button",{name:"Insert PDF…"}));
+ fireEvent.click(within(await screen.findByRole("dialog",{name:"Insert PDF pages"})).getByRole("button",{name:"Insert pages"}));
  await organizer.findByRole("option",{name:"Page 3 of 4",selected:true});
  const current=()=>JSON.parse(screen.getByTestId("draft-pages").textContent!) as {sourceId:string;pageIndex:number}[];
  expect(current().map(page=>page.sourceId)).toEqual(Array(3).fill("organizer-source"));
@@ -78,6 +142,7 @@ it("releases imports when a new action discards their redo branch",async()=>{
  const organizer=within(await open());
  vi.mocked(nativeAdapter.openPdf).mockResolvedValueOnce({id:"donor-source",name:"Other.pdf",pages:[{width:300,height:400}]});
  fireEvent.click(organizer.getByRole("button",{name:"Insert PDF…"}));
+ fireEvent.click(within(await screen.findByRole("dialog",{name:"Insert PDF pages"})).getByRole("button",{name:"Insert pages"}));
  await organizer.findByRole("option",{name:"Page 2 of 4",selected:true});
  fireEvent.click(organizer.getByRole("button",{name:"Undo page action"}));
  expect(nativeAdapter.closeDocument).not.toHaveBeenCalledWith("donor-source");

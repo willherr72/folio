@@ -8,6 +8,7 @@ import type {DocumentSession} from "./workspace";
 export interface OrganizerSelection{ids:string[];anchorId:string;focusId:string}
 export interface OrganizerFrame{document:EditorDocument;selection:OrganizerSelection}
 export interface OrganizerImport{pages:PagePlan[];bookmarks:DocumentBookmark[];bookmarkError?:string}
+export interface OrganizerPdfImport extends OrganizerImport{name:string}
 export type OrganizerAction={type:"rotate";direction:-1|1}|{type:"crop";margins:CropMargins}|{type:"duplicate";ids:string[]}|{type:"delete"}|{type:"move";boundary:number}|{type:"insert";insertion:OrganizerImport;position?:"before"|"after"|"end"};
 export function createOrganizer(document:EditorDocument):OrganizerFrame{
  const id=document.pages.find(p=>p.id===document.selectedPageId)?.id??document.pages[0]?.id;

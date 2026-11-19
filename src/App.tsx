@@ -37,7 +37,7 @@ import {PageJumpDialog} from "./components/PageJumpDialog";
 import {addBookmark,editBookmark,removeBookmark,moveBookmark,importBookmarks,filterBookmarks,MAX_BOOKMARKS} from "./editor/bookmarks";
 import {SplitPdfDialog} from "./components/SplitPdfDialog";
 import {PageOrganizerDialog} from "./components/PageOrganizerDialog";
-import {applyOrganizerDocument,type OrganizerImport} from "./editor/page-organizer";
+import {applyOrganizerDocument,type OrganizerImport,type OrganizerPdfImport} from "./editor/page-organizer";
 import {ExportImagesDialog} from "./components/ExportImagesDialog";
 import {ExtractPagesDialog} from "./components/ExtractPagesDialog";
 import {CropPageDialog} from "./components/CropPageDialog";
@@ -720,7 +720,7 @@ export function App({ initialDemo = new URLSearchParams(location.search).get("de
   };
   const stageOrganizerPages = async (
     draft:EditorDocument,acquire:(adapter:FolioAdapter)=>Promise<DocumentInfo|null>,expectedCount?:number
-  ):Promise<OrganizerImport|null> => {
+  ):Promise<OrganizerPdfImport|null> => {
     const request=organizer;
     if(operation.current||!request||request.adapter.kind!=="native")return null;
     operation.current=true;
@@ -736,7 +736,6 @@ export function App({ initialDemo = new URLSearchParams(location.search).get("de
       }
       if(!incoming.pages.length)throw new Error("The inserted PDF has no pages.");
       if(expectedCount!==undefined&&incoming.pages.length!==expectedCount)throw new Error("Page creation returned an unexpected number of pages.");
-      if(draft.pages.length+incoming.pages.length>10000)throw new Error("A document can contain at most 10,000 pages.");
       if(incoming.protection?.permissions.assemble===false)throw new Error("This PDF does not allow combining pages.");
       if(incoming.protection||draft.pages.some(page=>page.protection)){
         if(!request.adapter.checkSourceCombination)throw new Error("Protected PDF combination requires the desktop service.");
@@ -746,10 +745,9 @@ export function App({ initialDemo = new URLSearchParams(location.search).get("de
       if(!mounted.current||organizerCurrent.current!==request||live.activeId!==request.tabId||live.tabs.find(tab=>tab.id===request.tabId)?.history.present.pages!==request.document.pages)
         throw new Error("The document changed while inserting this PDF. Open the organizer again.");
       const pages=documentToPages(incoming),bookmarks=importBookmarks(incoming.bookmarks,pages);
-      if((draft.bookmarks?.length??0)+bookmarks.length>MAX_BOOKMARKS)throw new Error("Inserting this PDF would exceed the 4000-bookmark limit.");
       const fontIds=new Set(pages.flatMap(page=>page.overlays.flatMap(overlay=>overlay.type==="text"&&overlay.fontId?[overlay.fontId]:[])));
       const leases=[...fontIds].map(holdCustomFont);
-      const insertion={pages,bookmarks,bookmarkError:incoming.bookmarkError};
+      const insertion={name:incoming.name,pages,bookmarks,bookmarkError:incoming.bookmarkError};
       request.imports.set(id,{document:incoming,insertion,releaseFonts:()=>{for(const release of leases)void release().catch(()=>{});}});
       incoming=null;
       return insertion;
