@@ -267,7 +267,25 @@ impl WorkerRuntime {
   let anchor=|trial|measured.anchored_fit_bounds(request,aligned_bounds(trial,original,request.alignment)).ok()
    .filter(|bounds|prepared.check_context_area(*bounds).is_ok());
   let search = |obstacles: &[[f32; 4]]| {
-      fit_around_obstacles(original, page, obstacles, request.alignment, anchor, fits)
+      fit_around_obstacles(original, page, obstacles, request.alignment, anchor, fits).or_else(|| {
+          if request.baseline_anchor.is_none()
+              || anchor(original).is_some_and(|bounds| clear_area(bounds, page, obstacles))
+          {
+              return None;
+          }
+          // A taller later word can make the anchored first row cross the
+          // crop or source clip. Begin with one word on that row, then widen
+          // within the clear area. Layout still requires every word to fit.
+          let insets = if prepared.text_alignment { prepared.text_insets.iter().sum() } else { 0. };
+          let coordinate = original[0].abs().max(original[2].abs());
+          let narrow_width = insets + EPSILON.max(2. * coordinate * f32::EPSILON);
+          if narrow_width >= original[2] - original[0] { return None; }
+          let narrow = aligned_bounds(
+              [original[0], original[1], original[0] + narrow_width, original[3]],
+              original, request.alignment,
+          );
+          fit_anchored_area(narrow, page, obstacles, anchor, fits)
+      })
   };
   let fitted = search(&obstacles).or_else(|| {
       let clearance = clearance.as_ref()?;

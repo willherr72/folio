@@ -307,6 +307,60 @@ fn combined_fit_can_grow_down_before_widening() {
 }
 
 #[test]
+fn fit_wraps_a_tall_run_below_the_source_baseline_headroom() {
+    use folio_engine::StyledParagraphStyleChange;
+
+    let engine = engine();
+    let temp = tempfile::tempdir().unwrap();
+    let path = temp.path().join("small-first-line-near-crop.pdf");
+    let (mut pdf, _) = paragraph_next_to_link(&path);
+    let page = pdf.get_pages()[&1];
+    let page = pdf.get_dictionary_mut(page).unwrap();
+    page.set("CropBox", vec![10.into(), 390.into(), 210.into(), 512.into()]);
+    page.remove(b"Annots");
+    pdf.save(&path).unwrap();
+    let original = std::fs::read(&path).unwrap();
+
+    let source = engine.open_document(&path).unwrap();
+    let selection = engine.inspect_occurrence_styled_paragraph(&source.id, 0, &[0]).unwrap();
+    let mut draft = StyledParagraphLayoutRequest {
+        object_indices: selection.object_indices,
+        expected_text: selection.text,
+        runs: vec![run("Old ", 0), run("big", 1)],
+        style_changes: vec![StyledParagraphStyleChange {
+            style_id: 1, source_style_id: 0, font_size: Some(28.), color: None, font_id: None,
+        }],
+        bounds: AnnotationRect { width: 105., height: 20., ..selection.bounds },
+        alignment: ParagraphAlignment::Left,
+        line_spacing: 1.2,
+        baseline_anchor: selection.baseline_anchor,
+    };
+    let mut manual = draft.clone();
+    manual.bounds.width = 58.;
+    manual.bounds.height = 85.;
+    let known_fit = engine.preview_styled_paragraph_occurrence(&source.id, &[0], 0, &manual).unwrap();
+    engine.close_document(&known_fit.document.id).unwrap();
+
+    let fitted = engine.fit_occurrence_styled_paragraph(&source.id, 0, &draft).unwrap();
+    assert_eq!(fitted.x, draft.bounds.x);
+    assert!(fitted.width < draft.bounds.width && fitted.height > draft.bounds.height);
+    draft.bounds = fitted;
+    let layout = engine.layout_occurrence_styled_paragraph(&source.id, 0, &draft).unwrap();
+    assert_eq!(layout.lines.len(), 2);
+    assert_eq!(layout.lines[0].baseline, 500.);
+    let preview = engine.preview_styled_paragraph_occurrence(&source.id, &[0], 0, &draft).unwrap();
+    let saved = temp.path().join("mixed-size.pdf");
+    export(&engine, &preview.document, &saved);
+    let reopened = engine.open_document(&saved).unwrap();
+    let runs = engine.list_occurrence_text_runs(&reopened.id, 0).unwrap().runs;
+    let styles = runs.iter().map(|run| (run.text.trim(), run.font_size)).collect::<Vec<_>>();
+    assert_eq!(styles, [("Old", 12.), ("big", 28.)]);
+    assert_eq!(engine.render_page(&preview.document.id, 0, 600).unwrap(), engine.render_page(&reopened.id, 0, 600).unwrap());
+    assert_eq!(std::fs::read(&path).unwrap(), original);
+    for id in [&reopened.id, &preview.document.id, &source.id] { engine.close_document(id).unwrap(); }
+}
+
+#[test]
 fn styled_fit_preserves_a_link_on_the_original_label_while_avoiding_the_next_link() {
     let engine = engine();
     let temp = tempfile::tempdir().unwrap();
