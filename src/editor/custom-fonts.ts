@@ -89,9 +89,12 @@ export function retainCustomFonts(ids: Set<string>) {
   for (const id of previous) if (!retained.has(id)) void releaseUnownedFont(id);
 }
 
-export function customTextError(info: FontInfo, text: string, shaped = false): string | null {
+export function customTextProblem(info: FontInfo, text: string, shaped = false): {message:string;start:number;end:number} | null {
   const coverage = shaped ? info.shapedCoverage ?? info.coverage : info.coverage;
+  let offset = 0;
   for (const character of text) {
+    const start = offset;
+    offset += character.length;
     if (character === "\n") continue;
     const value = character.codePointAt(0)!;
     let low = 0, high = coverage.length - 1, found = false;
@@ -101,9 +104,13 @@ export function customTextError(info: FontInfo, text: string, shaped = false): s
       else if (value > end) low = middle + 1;
       else { found = true; break; }
     }
-    if (!found) return `Folio cannot use “${character}” (U+${value.toString(16).toUpperCase().padStart(4,"0")}) with ${info.name}. Choose another font or change this character.`;
+    if (!found) return {start,end:offset,message:`Folio cannot use “${character}” (U+${value.toString(16).toUpperCase().padStart(4,"0")}) with ${info.name}. Choose another font or change this character.`};
   }
   return null;
+}
+
+export function customTextError(info: FontInfo, text: string, shaped = false): string | null {
+  return customTextProblem(info,text,shaped)?.message??null;
 }
 
 /** Keep a dialog preview alive independently of committed workspace history. */

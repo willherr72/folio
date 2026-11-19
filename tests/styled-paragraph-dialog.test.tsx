@@ -7,7 +7,8 @@ import type {DocumentInfo,EditableTextRun,StyledParagraphSelection} from "../src
 import {styledEditorFixture} from "./fixtures/styled-editor-data";
 import {flushSync} from "react-dom";
 const font=vi.hoisted(()=>({id:"a".repeat(64),name:"Test Serif",weight:400,italic:false,coverage:[[32,255]]}));
-vi.mock("../src/components/FontPicker",()=>({FontPicker:({text,onChoose,onClose}:{text:string;onChoose:(f:FontInfo)=>void;onClose:()=>void})=><div><p data-testid="font-sample">{text}</p><button onClick={()=>onChoose(font as FontInfo)}>Choose test font</button><button onClick={onClose}>Cancel font picker</button></div>}));
+const symbolFont=vi.hoisted(()=>({id:"e".repeat(64),name:"Symbol Serif",weight:400,italic:false,coverage:[[32,255],[937,937],[0x1F642,0x1F642]]}));
+vi.mock("../src/components/FontPicker",()=>({FontPicker:({text,onChoose,onClose}:{text:string;onChoose:(f:FontInfo)=>void;onClose:()=>void})=><div><p data-testid="font-sample">{text}</p><button onClick={()=>onChoose(font as FontInfo)}>Choose test font</button><button onClick={()=>onChoose(symbolFont as FontInfo)}>Choose symbol font</button><button onClick={onClose}>Cancel font picker</button></div>}));
 beforeEach(()=>{vi.spyOn(fontApi,"release").mockResolvedValue(undefined);vi.stubGlobal("URL",class extends URL {static revokeObjectURL=vi.fn();});});
 afterEach(async()=>{cleanup();await flushFontReleases();vi.restoreAllMocks();vi.unstubAllGlobals();});
 const selection=styledEditorFixture();
@@ -162,6 +163,19 @@ it("keeps font leases for undo, redo and outstanding requests after resetting th
 });
 it("checks font coverage only where a substitute is used and keeps the draft on unsupported insertion",async()=>{
  const {adapter}=setup();await ready();select(4,7);await choose();select(0);type("Ω");await preview();expect(adapter.previewStyledParagraph).toHaveBeenCalledOnce();select(6);type("Ω");expect(screen.getByRole("button",{name:"Preview paragraph"})).toBeDisabled();expect(screen.getByRole("alert")).toHaveTextContent("U+03A9");
+});
+it("selects the first unsupported grapheme in a substitute and previews a corrected font",async()=>{
+ const {adapter}=setup();await ready();select(4,7);await choose();select(5);type("🙂");
+ expect(screen.getByRole("alert")).toHaveTextContent("U+1F642");
+ expect(screen.getByRole("button",{name:"Choose substitute font…"})).toBeDisabled();
+ click("Select unsupported character");click("Choose substitute font…");
+ expect(screen.getByTestId("font-sample")).toHaveTextContent(/^🙂$/u);
+ click("Choose symbol font");
+ await waitFor(()=>expect(screen.getByRole("button",{name:"Apply paragraph"})).toBeEnabled());
+ const request=vi.mocked(adapter.previewStyledParagraph!).mock.lastCall![2];
+ const corrected=request.styleChanges!.find(style=>style.fontId===symbolFont.id)!;
+ expect(request.runs.filter(run=>run.styleId===corrected.styleId)).toEqual([{styleId:corrected.styleId,text:"🙂"}]);
+ expect(request.styleChanges!.some(style=>style.fontId===font.id)).toBe(true);
 });
 it("shows selection failures without hidden draft font warnings and restores them on cancel",async()=>{
  const h=setup({fitStyledParagraph:vi.fn(),inspectStyledParagraph:vi.fn().mockRejectedValue(new Error("Overlap."))});await ready();select(4,7);await choose();select(5);type("Ω");

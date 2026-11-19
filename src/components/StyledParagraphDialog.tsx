@@ -8,8 +8,8 @@ import {applyAutomaticParagraphFit,fitEditedParagraphDraft} from "../editor/para
 import {isTextEditFontRefusal,type PreparedParagraphDraft} from "../editor/paragraph-draft";
 import type {AnnotationRect,DocumentInfo,PageContentReplacement,EditableTextRun,Overlay,ParagraphAlignment,StyledParagraphSelection} from "../editor/types";
 import {createStyledEditor,editStyledEditor,redoStyledEditor,styledEditorFontIds,styledEditorRequest,undoStyledEditor,type StyledEditorState,type StyledEditorTransaction} from "../editor/styled-paragraph-editor";
-import {styledRangeStyle,styledText} from "../editor/styled-paragraph";
-import {customTextError,holdCustomFont,type FontInfo} from "../editor/custom-fonts";
+import {snapStyledCaret,styledRangeStyle,styledText} from "../editor/styled-paragraph";
+import {customTextProblem,holdCustomFont,type FontInfo} from "../editor/custom-fonts";
 import {MAX_PARAGRAPH_PIECES,NO_PARAGRAPH_OVERLAYS,renderParagraphPage,validParagraphBounds} from "../editor/paragraph-preview";
 import {Modal} from "./Modal";
 import {ParagraphPagePreview} from "./ParagraphPagePreview";
@@ -152,7 +152,18 @@ export function StyledParagraphDialog({adapter:baseAdapter,occurrence,canvas,sou
  const names=activeStyles.map(style=>style.fontId?fonts.current.get(style.fontId)?.name??"Substitute font":editor!.original.styles[style.sourceStyleId].fontDisplayName??editor!.original.styles[style.sourceStyleId].fontName);
  const common=<T,>(values:T[]):T|null=>values.length&&values.every(value=>value===values[0])?values[0]:null;
  let fontError:string|null=null;
- if(snapshot)for(const run of snapshot.draft.runs){const style=snapshot.styles.find(s=>s.id===run.styleId)!;if(style.fontId){const info=fonts.current.get(style.fontId);fontError=info?customTextError(info,run.text):"The substitute font is unavailable. Choose the font again.";if(fontError)break;}}
+ let unsupportedCharacter:{start:number;end:number}|null=null;
+ let offset=0;
+ if(snapshot)for(const run of snapshot.draft.runs){
+  const style=snapshot.styles.find(s=>s.id===run.styleId)!;
+  if(style.fontId){
+   const info=fonts.current.get(style.fontId);
+   if(!info){fontError="The substitute font is unavailable. Choose the font again.";break;}
+   const problem=customTextProblem(info,run.text);
+   if(problem){fontError=problem.message;unsupportedCharacter={start:offset+problem.start,end:offset+problem.end};break;}
+  }
+  offset+=run.text.length;
+ }
  const dimensionsValid=!!snapshot&&validParagraphBounds(snapshot.bounds,pageWidth,pageHeight);
  const canPreview=!!editor&&!choosing&&!provisionalInput&&dimensionsValid&&!invalid.size&&!fontError&&!!text.trim();
  const canOfferFit=!!adapter.fitStyledParagraph&&!!editor&&!choosing;
@@ -160,7 +171,12 @@ export function StyledParagraphDialog({adapter:baseAdapter,occurrence,canvas,sou
  // A retained draft is hidden during selection adjustment. Report failures of
  // the active operation there; restore draft validation when editing resumes.
  const feedbackError=error||(!choosing?fontError:null)||fieldError;
- const fontRefusal=!choosing&&isTextEditFontRefusal(error);
+ const fontRefusal=!choosing&&(isTextEditFontRefusal(error)||(!error&&!!fontError));
+ const selectUnsupportedCharacter=()=>{
+  if(!snapshot||!unsupportedCharacter)return;
+  transact({type:"select",start:snapStyledCaret(snapshot.draft,unsupportedCharacter.start,"backward"),end:snapStyledCaret(snapshot.draft,unsupportedCharacter.end)});
+  focusText();
+ };
  const fitArea=async()=>{
   if(pending.current||dragging||!canPreview||!editor||!adapter.fitStyledParagraph)return;
   needsAutomaticFit.current=false;const request=styledEditorRequest(editor);stop();const token=generation.current;pending.current=true;setWorking(true);
@@ -251,7 +267,9 @@ export function StyledParagraphDialog({adapter:baseAdapter,occurrence,canvas,sou
   <footer className="dialog-actions paragraph-editor-footer">
    {(canOfferFit||working||fitNotice||feedbackError)&&<div className="paragraph-feedback" tabIndex={feedbackError?0:undefined}>
     {feedbackError&&<p role="alert" className="existing-text-error">{feedbackError}</p>}
-    {fontRefusal&&<p id={fontRecoveryHintId}>Select the characters you want to change, then choose a substitute font.</p>}
+    {fontRefusal&&<div id={fontRecoveryHintId}>{unsupportedCharacter
+     ? <button className="button" disabled={working||dragging} onClick={selectUnsupportedCharacter}>Select unsupported character</button>
+     : <p>Select the characters you want to change, then choose a substitute font.</p>}</div>}
     {working&&<p role="status">Checking the PDF…</p>}{fitNotice&&<p role="status">{fitNotice}</p>}
     {canOfferFit&&<p id={fitHelpId}>Preview can automatically fit edited text. Fit area to text also adjusts the area without changing fonts or sizes.</p>}
    </div>}
