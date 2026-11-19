@@ -22,7 +22,7 @@ it("replaces just the selected duplicate through preview and one undo step",asyn
  fireEvent.click(screen.getByRole("button",{name:"Replace page content…"}));
  expect(screen.getByRole("button",{name:"Undo"})).toBeDisabled();
  fireEvent.click(screen.getByRole("button",{name:"Choose PDF…"}));await screen.findByText("Incoming.pdf");
- fireEvent.click(screen.getByRole("button",{name:"Preview replacement"}));await waitFor(()=>expect(screen.getByRole("button",{name:"Apply replacement"})).toBeEnabled());
+ fireEvent.click(screen.getByRole("button",{name:"Preview replacement"}));fireEvent.load(await screen.findByAltText("Replacement page preview"));await waitFor(()=>expect(screen.getByRole("button",{name:"Apply replacement"})).toBeEnabled());
  expect(nativeAdapter.replacePageContent).toHaveBeenCalledWith("source",[0,0,1],1,"incoming",0);
  fireEvent.click(screen.getByRole("button",{name:"Apply replacement"}));await waitFor(()=>expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
  const after=JSON.parse(screen.getByTestId("plans").textContent!);

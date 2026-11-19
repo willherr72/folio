@@ -52,7 +52,7 @@ export function OrganizerPagePreview({adapter,pages,initialIndex,selection,onClo
   </div>}
   <div ref={viewport} className="organizer-preview-viewport" data-fit-page={zoom===0} tabIndex={0} role="region"
    aria-label={`Scrollable ${subject} page preview`} aria-busy={preview.loading}>
-   {preview.url&&<img src={preview.url} alt={pageLabel} draggable={false} style={zoom?{width:`${zoom*100}%`}:undefined}/>}
+   {preview.url&&<img key={preview.imageId} src={preview.url} alt={pageLabel} draggable={false} style={zoom?{width:`${zoom*100}%`}:undefined} onError={preview.onImageError}/>}
    {!preview.url&&preview.loading&&<p role="status">Rendering {subject} page…</p>}
    {preview.error&&<p role="alert" className="error-note">Couldn’t render this {subject} page. <button className="button" onClick={preview.retry}>Try again</button></p>}
   </div>

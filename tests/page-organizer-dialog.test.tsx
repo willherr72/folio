@@ -20,6 +20,7 @@ it("numbers sparse selections by draft position and uses the whole-draft total",
  await waitFor(()=>expect(renderPagePlan).toHaveBeenLastCalledWith(expect.objectContaining({id:"p4",overlays:[
   expect.objectContaining({text:"Page 5 of 5"}),
  ]}),900));
+ fireEvent.load(await screen.findByAltText("Page number preview"));
  await waitFor(()=>expect(screen.getByRole("button",{name:"Add to draft"})).toBeEnabled());
  fireEvent.click(screen.getByRole("button",{name:"Add to draft"}));
  fireEvent.click(screen.getByRole("button",{name:"Apply arrangement"}));
@@ -38,6 +39,7 @@ it("updates or removes Folio page numbers while keeping ordinary text in the dra
  edit();
  expect(screen.getByRole("dialog",{name:"Update page numbers"})).toBeVisible();
  fireEvent.change(screen.getByRole("spinbutton",{name:"Start at"}),{target:{value:"8"}});
+ fireEvent.load(await screen.findByAltText("Page number preview"));
  await waitFor(()=>expect(screen.getByRole("button",{name:"Update in draft"})).toBeEnabled());
  fireEvent.click(screen.getByRole("button",{name:"Update in draft"}));
  fireEvent.click(screen.getByRole("button",{name:"Apply arrangement"}));
@@ -65,6 +67,7 @@ it("numbers selected draft pages in draft order, counter-rotates the text, and s
  await waitFor(()=>expect(renderPagePlan).toHaveBeenLastCalledWith(expect.objectContaining({id:"p2",overlays:[
   expect.objectContaining({text:"Page 8",rotation:270}),
  ]}),900));
+ fireEvent.load(await screen.findByAltText("Page number preview"));
  await waitFor(()=>expect(screen.getByRole("button",{name:"Add to draft"})).toBeEnabled());
  fireEvent.click(screen.getByRole("button",{name:"Add to draft"}));
  expect(onApply).not.toHaveBeenCalled();
@@ -101,6 +104,23 @@ it("previews staged pages in draft order and restores the organizer selection",a
  fireEvent.click(screen.getByRole("button",{name:"Undo page action"}));
  expect(screen.getByRole("button",{name:"Apply arrangement"})).toBeDisabled();
 });
+it("requires a readable current page number preview and retries a failed image",async()=>{
+ render(<PageOrganizerDialog document={document}
+  adapter={{...createDemoAdapter(),renderPagePlan:vi.fn().mockResolvedValue("data:image/png;base64,AA")}}
+  onClose={vi.fn()} onApply={vi.fn()} onExtract={vi.fn()}/>);
+ fireEvent.click(screen.getByRole("button",{name:"Add page numbers…"}));
+ const apply=screen.getByRole("button",{name:"Add to draft"});
+ const first=await screen.findByAltText("Page number preview");
+ expect(apply).toBeDisabled();
+ fireEvent.load(first);expect(apply).toBeEnabled();
+ fireEvent.change(screen.getByRole("spinbutton",{name:"Start at"}),{target:{value:"9"}});
+ expect(apply).toBeDisabled();fireEvent.load(first);expect(apply).toBeDisabled();
+ await waitFor(()=>expect(screen.getByAltText("Page number preview")).not.toBe(first));
+ const latest=screen.getByAltText("Page number preview");
+ fireEvent.error(latest);expect(apply).toBeDisabled();
+ fireEvent.click(screen.getByRole("button",{name:"Try again"}));
+ fireEvent.load(await screen.findByAltText("Page number preview"));expect(apply).toBeEnabled();
+});
 it("waits for a fresh raster when previewing another occurrence of the same source page",async()=>{
  const pages=[document.pages[0],{...document.pages[0],id:"copy"}];
  let finish!:(url:string)=>void;
@@ -130,6 +150,7 @@ it("previews a selected crop on different pages and stages it as one organizer a
  fireEvent.change(left,{target:{value:"20"}});
  fireEvent.change(screen.getByRole("combobox",{name:"Preview page"}),{target:{value:pages[0].id}});
  fireEvent.click(screen.getByRole("button",{name:"Preview crop"}));
+ fireEvent.load(await screen.findByAltText("Cropped page preview"));
  await waitFor(()=>expect(screen.getByRole("button",{name:"Apply crop"})).toBeEnabled());
  fireEvent.click(screen.getByRole("button",{name:"Apply crop"}));
  expect(onApply).not.toHaveBeenCalled();

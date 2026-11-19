@@ -295,6 +295,7 @@ it('marks only the visible original location on a cropped and rotated page',asyn
  fireEvent.change(crop.getByLabelText('Left margin (pt)'),{target:{value:'20'}});
  fireEvent.change(crop.getByLabelText('Top margin (pt)'),{target:{value:'40'}});
  fireEvent.click(crop.getByRole('button',{name:'Preview crop'}));
+ fireEvent.load(await crop.findByAltText('Cropped page preview'));
  const applyCrop=crop.getByRole('button',{name:'Apply crop'});
  await waitFor(()=>expect(applyCrop).toBeEnabled());
  fireEvent.click(applyCrop);

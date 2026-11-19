@@ -40,7 +40,7 @@ export function CropPageDialog(props:Props) {
   const preview=useComposedPage(adapter,previewPlan??base,900,!!previewPlan,true);
   const allowed=pageAllows(page,"editContent")&&!!adapter.renderPagePlan;
   const error=!allowed?"This PDF does not permit cropping pages.":batchError??(!draft?"Use nonnegative margins that leave at least 1 pt of width and height.":null);
-  const ready=!!previewPlan&&!!preview.url&&!preview.loading&&!preview.error&&!error&&!applied;
+  const ready=!!previewPlan&&preview.loaded&&!error&&!applied;
   const change=(next:Fields)=>{setValues(next);setPreviewPlan(null);};
   const position=(event:PointerEvent<SVGSVGElement>)=>{const r=event.currentTarget.getBoundingClientRect();return {x:(event.clientX-r.left)*full.width/r.width,y:(event.clientY-r.top)*full.height/r.height};};
   const move=(event:PointerEvent<SVGSVGElement>)=>{
@@ -69,8 +69,8 @@ export function CropPageDialog(props:Props) {
       <div className="crop-source-panel">
         <p>Original visible area · drag an edge or corner</p>
         <div className="crop-source-frame" style={{aspectRatio:`${full.width}/${full.height}`,maxWidth:Math.min(600,420*full.width/full.height)}}>
-          {original.url&&<img src={original.url} alt="Original page with current edits"/>}
-          {!original.url&&<span role="status">Rendering original page…</span>}
+          {original.url&&<img key={original.imageId} src={original.url} alt="Original page with current edits" onError={original.onImageError}/>}
+          {original.loading&&!original.url&&<span role="status">Rendering original page…</span>}
           <svg aria-label="Crop area" viewBox={`0 0 ${full.width} ${full.height}`} onPointerMove={move} onPointerUp={event=>finish(event)} onPointerCancel={event=>finish(event,true)} onLostPointerCapture={event=>finish(event,true)}>
             {box&&<>
               <path className="crop-shade" fillRule="evenodd" d={`M0 0H${full.width}V${full.height}H0Z M${box.x} ${box.y}h${box.width}v${box.height}h${-box.width}Z`}/>
@@ -86,7 +86,7 @@ export function CropPageDialog(props:Props) {
             </>}
           </svg>
         </div>
-        {original.error&&<p role="alert" className="error-note">{original.error}</p>}
+        {original.error&&<><p role="alert" className="error-note">{original.error}</p><button className="button" onClick={original.retry}>Retry original preview</button></>}
       </div>
       <div className="crop-settings">
         {batch&&<>
@@ -104,8 +104,8 @@ export function CropPageDialog(props:Props) {
         {error&&<p role="alert" className="error-note">{error}</p>}
         <button className="button" disabled={!!error||applied||preview.loading} onClick={()=>{if(draft)setPreviewPlan({...page,crop:{...draft}});}}>Preview crop</button>
         {preview.loading&&<p role="status">Rendering cropped page…</p>}
-        {preview.error&&<p role="alert" className="error-note">{preview.error}</p>}
-        {ready&&<figure className="crop-result"><img src={preview.url} alt="Cropped page preview"/><figcaption>Saved and printed visible area</figcaption></figure>}
+        {preview.error&&<><p role="alert" className="error-note">{preview.error}</p><button className="button" onClick={preview.retry}>Retry cropped preview</button></>}
+        {preview.url&&!error&&!applied&&<figure className="crop-result"><img key={preview.imageId} src={preview.url} alt="Cropped page preview" onLoad={preview.onImageLoad} onError={preview.onImageError}/><figcaption>Saved and printed visible area</figcaption></figure>}
       </div>
     </div>
     <div className="dialog-actions"><button className="button" onClick={onCancel}>Cancel</button><button className="button primary" disabled={!ready} onClick={apply}>Apply crop</button></div>

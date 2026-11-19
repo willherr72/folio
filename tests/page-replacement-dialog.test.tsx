@@ -18,6 +18,7 @@ it("requires rendered preview, keeps workspace transforms, and transfers ownersh
  expect(v.getByRole("button",{name:"Apply replacement"})).toBeDisabled();await choose(v);
  fireEvent.change(v.getByLabelText("Incoming page"),{target:{value:"2"}});
  fireEvent.click(v.getByRole("button",{name:"Preview replacement"}));
+ fireEvent.load(await v.findByAltText("Replacement page preview"));
  await waitFor(()=>expect(v.getByRole("button",{name:"Apply replacement"})).toBeEnabled());
  expect(props.adapter.replacePageContent).toHaveBeenCalledWith("source",[0,0],0,"incoming",1);
  expect(props.adapter.renderPagePlan).toHaveBeenCalledWith(expect.objectContaining({sourceId:"candidate",pageIndex:0,crop:page.crop,rotation:90,overlays:page.overlays}),900);
@@ -32,6 +33,23 @@ it("changing incoming page discards the candidate and requires another preview",
  fireEvent.change(v.getByLabelText("Incoming page"),{target:{value:"2"}});
  expect(v.getByRole("button",{name:"Apply replacement"})).toBeDisabled();await waitFor(()=>expect(props.adapter.closeDocument).toHaveBeenCalledWith("candidate"));
  for(const value of ["","0","3","1.5"]){fireEvent.change(v.getByLabelText("Incoming page"),{target:{value}});expect(v.getByRole("button",{name:"Preview replacement"})).toBeDisabled();}
+});
+it("waits for a readable replacement image and retries it without rebuilding the candidate",async()=>{
+ const props=setup(),v=render(<PageReplacementDialog {...props}/>);await choose(v);
+ const apply=v.getByRole("button",{name:"Apply replacement"});
+ fireEvent.click(v.getByRole("button",{name:"Preview replacement"}));
+ const bad=await v.findByAltText("Replacement page preview");
+ expect(apply).toBeDisabled();
+ fireEvent.error(bad);
+ expect(v.getByRole("alert")).toHaveTextContent("The preview image could not be displayed.");
+ expect(apply).toBeDisabled();
+ fireEvent.click(v.getByRole("button",{name:"Retry replacement preview"}));
+ const fresh=await v.findByAltText("Replacement page preview");
+ expect(fresh).not.toBe(bad);expect(apply).toBeDisabled();
+ expect(props.adapter.replacePageContent).toHaveBeenCalledOnce();
+ expect(props.adapter.closeDocument).not.toHaveBeenCalledWith("candidate");
+ fireEvent.load(fresh);expect(apply).toBeEnabled();
+ fireEvent.click(apply);expect(props.onApply).toHaveBeenCalledOnce();
 });
 it("cancel and late native completion release the candidate without applying",async()=>{
  const props=setup();let done!:(value:PageContentReplacement)=>void;
@@ -65,6 +83,7 @@ it("changing the draft while native work runs cannot adopt its late result",asyn
 it("a rejected Apply keeps ownership until the dialog closes",async()=>{
  const props=setup();props.onApply.mockReturnValue(false);
  const v=render(<PageReplacementDialog {...props}/>);await choose(v);fireEvent.click(v.getByRole("button",{name:"Preview replacement"}));
+ fireEvent.load(await v.findByAltText("Replacement page preview"));
  await waitFor(()=>expect(v.getByRole("button",{name:"Apply replacement"})).toBeEnabled());fireEvent.click(v.getByRole("button",{name:"Apply replacement"}));
  expect(await v.findByRole("alert")).toHaveTextContent("document changed");expect(props.adapter.closeDocument).not.toHaveBeenCalledWith("candidate");
  v.unmount();await waitFor(()=>expect(props.adapter.closeDocument).toHaveBeenCalledWith("candidate"));

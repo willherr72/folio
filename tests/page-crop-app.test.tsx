@@ -17,7 +17,7 @@ afterEach(()=>{cleanup();clearSearchTextCache(["crop-source"]);clearRenderCache(
 it("crops as one undo step and passes the crop to ordinary save",async()=>{
   render(<App initialDemo={false}/>);fireEvent.click(screen.getByRole("button",{name:"Open a PDF"}));await screen.findByRole("tab",{name:"Crop.pdf"});
   fireEvent.click(screen.getByRole("button",{name:"Crop page…"}));fireEvent.change(screen.getByLabelText("Left margin (pt)"),{target:{value:"20"}});
-  fireEvent.click(screen.getByRole("button",{name:"Preview crop"}));await waitFor(()=>expect(screen.getByRole("button",{name:"Apply crop"})).toBeEnabled());
+  fireEvent.click(screen.getByRole("button",{name:"Preview crop"}));fireEvent.load(await screen.findByAltText("Cropped page preview"));await waitFor(()=>expect(screen.getByRole("button",{name:"Apply crop"})).toBeEnabled());
   fireEvent.click(screen.getByRole("button",{name:"Apply crop"}));await waitFor(()=>expect(screen.queryByRole("dialog")).toBeNull());
   expect(screen.getByTestId("crop-state")).toHaveTextContent('"x":20');
   fireEvent.click(screen.getByRole("button",{name:"Undo"}));expect(screen.getByTestId("crop-state")).toHaveTextContent("null");expect(screen.getByRole("button",{name:"Undo"})).toBeDisabled();
@@ -31,7 +31,7 @@ it("searches a partially visible phrase and navigates to its visible second line
  render(<App initialDemo={false}/>);fireEvent.click(screen.getByRole("button",{name:"Open a PDF"}));await screen.findByRole("tab",{name:"Crop.pdf"});
  fireEvent.click(screen.getByRole("button",{name:"Crop page…"}));
  for(const side of ["Left","Top"])fireEvent.change(screen.getByLabelText(`${side} margin (pt)`),{target:{value:"100"}});
- fireEvent.click(screen.getByRole("button",{name:"Preview crop"}));await waitFor(()=>expect(screen.getByRole("button",{name:"Apply crop"})).toBeEnabled());
+ fireEvent.click(screen.getByRole("button",{name:"Preview crop"}));fireEvent.load(await screen.findByAltText("Cropped page preview"));await waitFor(()=>expect(screen.getByRole("button",{name:"Apply crop"})).toBeEnabled());
  fireEvent.click(screen.getByRole("button",{name:"Apply crop"}));await waitFor(()=>expect(screen.queryByRole("dialog")).toBeNull());
  fireEvent.click(screen.getByRole("button",{name:"Find"}));fireEvent.change(screen.getByRole("searchbox"),{target:{value:"alpha beta"}});
  await screen.findByText("1 of 1");await waitFor(()=>expect(JSON.parse(screen.getByTestId("navigation").textContent!).rect).toEqual({x:100,y:300,width:50,height:12}));

@@ -29,7 +29,7 @@ export function PageReplacementDialog({adapter,document,page,sourceIds,onApply,o
  const validPage=!!incoming&&pageNumber.trim()!==""&&Number.isInteger(Number(pageNumber))&&Number(pageNumber)>=1&&Number(pageNumber)<=incoming.pages.length;
  let admission:string|null=null;
  try {pageReplacementRequest(document,page);if(!adapter.replacePageContent||!adapter.renderPagePlan)admission="Page replacement requires the desktop PDF service.";}catch(cause){admission=cause instanceof Error?cause.message:String(cause);}
- const ready=!!candidate&&!!preview.url&&!preview.loading&&!preview.error&&!busy&&!applied&&!admission&&validPage;
+ const ready=!!candidate&&preview.loaded&&!busy&&!applied&&!admission&&validPage;
  const invalidate=()=>{generation.current++;disposeCandidate();setCandidate(null);setError(null);};
  const close=()=>{closed.current=true;invalidate();disposeIncoming();onCancel();};
  const choose=async()=>{
@@ -91,8 +91,17 @@ export function PageReplacementDialog({adapter,document,page,sourceIds,onApply,o
   {incoming&&!validPage&&<p role="alert" className="error-note">Choose a whole page number from 1 to {incoming.pages.length}.</p>}
   {busy&&<p role="status">{busy==="choosing"?"Choosing incoming PDF…":"Preparing replacement…"}</p>}
   <div className="replacement-preview-grid">
-   <figure><figcaption>Current page</figcaption>{currentPreview.url?<img src={currentPreview.url} alt="Current page preview"/>:<p role="status">Rendering current page…</p>}{currentPreview.error&&<p role="alert" className="error-note">{currentPreview.error}</p>}</figure>
-   <figure><figcaption>Replacement</figcaption>{candidate&&preview.url&&<img src={preview.url} alt="Replacement page preview"/>}{preview.loading&&<p role="status">Rendering replacement…</p>}{preview.error&&<p role="alert" className="error-note">{preview.error}</p>}{!candidate&&<p>Choose a PDF and preview its content here.</p>}</figure>
+   <figure><figcaption>Current page</figcaption>
+    {currentPreview.url&&<img key={currentPreview.imageId} src={currentPreview.url} alt="Current page preview" onError={currentPreview.onImageError}/>}
+    {currentPreview.loading&&<p role="status">Rendering current page…</p>}
+    {currentPreview.error&&<><p role="alert" className="error-note">{currentPreview.error}</p><button className="button" onClick={currentPreview.retry}>Retry current page preview</button></>}
+   </figure>
+   <figure><figcaption>Replacement</figcaption>
+    {candidate&&preview.url&&<img key={preview.imageId} src={preview.url} alt="Replacement page preview" onLoad={preview.onImageLoad} onError={preview.onImageError}/>}
+    {preview.loading&&<p role="status">Rendering replacement…</p>}
+    {preview.error&&<><p role="alert" className="error-note">{preview.error}</p><button className="button" onClick={preview.retry}>Retry replacement preview</button></>}
+    {!candidate&&<p>Choose a PDF and preview its content here.</p>}
+   </figure>
   </div>
   <div className="dialog-actions"><button className="button" onClick={close}>Cancel</button><button className="button" disabled={!validPage||!!busy||applied||!!admission} onClick={()=>void prepare()}>Preview replacement</button><button className="button primary" disabled={!ready} onClick={apply}>Apply replacement</button></div>
  </Modal>;

@@ -52,7 +52,7 @@ it("creates a keyboard text area within a crop away from the original origin",as
  vi.spyOn(nativeAdapter as Required<typeof nativeAdapter>,"renderPagePlan").mockResolvedValue("data:image/png;base64,AA");
  await open();fireEvent.click(screen.getByRole("button",{name:"Select"}));fireEvent.click(screen.getByRole("button",{name:"Crop page…"}));
  for(const [side,value] of [["Left",100],["Top",400],["Right",200],["Bottom",100]])fireEvent.change(screen.getByLabelText(`${side} margin (pt)`),{target:{value:String(value)}});
- fireEvent.click(screen.getByRole("button",{name:"Preview crop"}));await waitFor(()=>expect(screen.getByRole("button",{name:"Apply crop"})).toBeEnabled());
+ fireEvent.click(screen.getByRole("button",{name:"Preview crop"}));fireEvent.load(await screen.findByAltText("Cropped page preview"));await waitFor(()=>expect(screen.getByRole("button",{name:"Apply crop"})).toBeEnabled());
  fireEvent.click(screen.getByRole("button",{name:"Apply crop"}));await waitFor(()=>expect(screen.queryByRole("dialog")).toBeNull());
  fireEvent.click(screen.getByRole("button",{name:"Text area"}));fireEvent.click(screen.getByRole("button",{name:"Add text area"}));await choose();
  expect(overlays()[0]).toMatchObject({x:124,y:424,area:{width:152,height:52}});

@@ -74,12 +74,12 @@ export function PageNumberDialog({adapter,targets,pageCount,focusedPageId,onClos
    {preview.error&&<p role="alert" className="error-note">Couldn’t render the numbered page. <button className="button" onClick={preview.retry}>Try again</button></p>}
    {preview.loading&&<p role="status">{preview.url?"Updating preview…":"Rendering page number preview…"}</p>}
    {preview.url&&<div className="page-number-preview" aria-busy={preview.loading}>
-    <img src={preview.url} alt="Page number preview"/>
+    <img key={preview.imageId} src={preview.url} alt="Page number preview" onLoad={preview.onImageLoad} onError={preview.onImageError}/>
    </div>}
   </div>
   <div className="dialog-actions"><button className="button" onClick={onClose}>Cancel</button>
    {updating&&<button className="button" disabled={!canRemove} onClick={onRemove}>Remove existing numbers</button>}
-   <button className="button primary" disabled={!plan.pages||!preview.url||preview.loading} onClick={()=>onApply(options,batchId)}>{updating?"Update in draft":"Add to draft"}</button>
+   <button className="button primary" disabled={!plan.pages||!preview.loaded} onClick={()=>onApply(options,batchId)}>{updating?"Update in draft":"Add to draft"}</button>
   </div>
  </Modal>;
 }

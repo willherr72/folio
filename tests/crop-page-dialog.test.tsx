@@ -12,6 +12,7 @@ it("requires an exact current preview and applies one crop",async()=>{
   fireEvent.change(v.getByLabelText("Left margin (pt)"),{target:{value:"20"}});
   fireEvent.change(v.getByLabelText("Top margin (pt)"),{target:{value:"30"}});
   fireEvent.click(v.getByRole("button",{name:"Preview crop"}));
+  fireEvent.load(await v.findByAltText("Cropped page preview"));
   await waitFor(()=>expect(v.getByRole("button",{name:"Apply crop"})).toBeEnabled());
   fireEvent.click(v.getByRole("button",{name:"Apply crop"}));fireEvent.click(v.getByRole("button",{name:"Apply crop"}));
   expect(p.onApply).toHaveBeenCalledTimes(1);expect(p.onApply).toHaveBeenCalledWith({x:20,y:30,width:280,height:370});
@@ -36,4 +37,16 @@ it("reports native preview failure and keeps apply disabled",async()=>{
   const p=setup();p.adapter.renderPagePlan.mockImplementation(async plan=>{if(plan.crop)throw new Error("Crop could not render");return "data:image/png;base64,AA";});
   const v=render(<CropPageDialog {...p}/>);fireEvent.change(v.getByLabelText("Left margin (pt)"),{target:{value:"20"}});fireEvent.click(v.getByRole("button",{name:"Preview crop"}));
   expect(await v.findByText("Crop could not render")).toBeTruthy();expect(v.getByRole("button",{name:"Apply crop"})).toBeDisabled();
+});
+it("waits for a readable crop preview and retries the same margins after an image error",async()=>{
+ const p=setup(),v=render(<CropPageDialog {...p}/>);
+ fireEvent.change(v.getByLabelText("Left margin (pt)"),{target:{value:"20"}});
+ const apply=v.getByRole("button",{name:"Apply crop"});
+ fireEvent.click(v.getByRole("button",{name:"Preview crop"}));
+ const image=await v.findByAltText("Cropped page preview");
+ expect(apply).toBeDisabled();
+ fireEvent.error(image);expect(apply).toBeDisabled();
+ fireEvent.click(v.getByRole("button",{name:"Retry cropped preview"}));
+ fireEvent.load(await v.findByAltText("Cropped page preview"));expect(apply).toBeEnabled();
+ fireEvent.click(apply);expect(p.onApply).toHaveBeenCalledWith({x:20,y:0,width:280,height:400});
 });
