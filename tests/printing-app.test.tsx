@@ -106,3 +106,57 @@ it("keeps the print range and orientation available when Windows cancels the job
   );
   expect(screen.queryByRole("dialog", { name: "Print document" })).not.toBeInTheDocument();
 });
+
+it.each(["native render", "image decode"])("retries a failed print preview after %s without changing the print settings", async (failure) => {
+  const pages = documentToPages({
+    id: "retry-print-preview", name: "Retry.pdf",
+    pages: [{ width: 300, height: 400 }, { width: 300, height: 400 }],
+  });
+  const renderPrintPage = vi.fn().mockResolvedValue("blob:preview");
+  if (failure === "native render") renderPrintPage.mockRejectedValueOnce(new Error("Could not render this print page."));
+  const revoke = vi.fn();
+  vi.stubGlobal("URL", class extends URL { static revokeObjectURL = revoke; });
+  const onPrint = vi.fn();
+  render(<PrintDialog pages={pages} currentPageId={pages[0].id}
+    adapter={{ ...nativeAdapter, renderPrintPage }} onClose={vi.fn()} onPrint={onPrint}/>);
+  fireEvent.click(screen.getByLabelText("Reverse page order"));
+  fireEvent.change(screen.getByLabelText("Orientation"), { target: { value: "landscape" } });
+  fireEvent.click(screen.getByRole("button", { name: "Preview pages" }));
+  if (failure === "image decode") fireEvent.error(await screen.findByRole("img", { name: "Print preview of page 2" }));
+  const retry = await screen.findByRole("button", { name: "Retry print preview" });
+  expect(screen.getByRole("alert")).toBeVisible();
+  expect(screen.queryByRole("img", { name: "Print preview of page 2" })).toBeNull();
+  expect(screen.getByRole("button", { name: "Choose printer…" })).toBeEnabled();
+  fireEvent.click(retry);
+  expect(screen.getByRole("region", { name: "Print preview image" })).toHaveFocus();
+  expect(await screen.findByRole("img", { name: "Print preview of page 2" })).toHaveAttribute("src", "blob:preview");
+  expect(screen.queryByRole("alert")).toBeNull();
+  expect(renderPrintPage.mock.calls).toEqual([[pages[1], 640], [pages[1], 640]]);
+  if (failure === "image decode") expect(revoke).toHaveBeenCalledWith("blob:preview");
+  expect(screen.getByLabelText("Reverse page order")).toBeChecked();
+  expect(screen.getByLabelText("Orientation")).toHaveValue("landscape");
+  expect(onPrint).not.toHaveBeenCalled();
+});
+
+it("returns to the same print preview page when shown again or when a range is repaired", async () => {
+  const pages = documentToPages({
+    id: "retained-print-preview", name: "Retained.pdf",
+    pages: Array.from({ length: 3 }, () => ({ width: 300, height: 400 })),
+  });
+  const renderPrintPage = vi.fn().mockResolvedValue("data:image/png;base64,AA");
+  render(<PrintDialog pages={pages} currentPageId={pages[0].id}
+    adapter={{ ...nativeAdapter, renderPrintPage }} onClose={vi.fn()} onPrint={vi.fn()}/>);
+  fireEvent.click(screen.getByRole("button", { name: "Preview pages" }));
+  await screen.findByRole("img", { name: "Print preview of page 1" });
+  fireEvent.click(screen.getByRole("button", { name: "Next print page" }));
+  await screen.findByRole("img", { name: "Print preview of page 2" });
+  fireEvent.click(screen.getByRole("button", { name: "Hide preview" }));
+  fireEvent.click(screen.getByRole("button", { name: "Preview pages" }));
+  await screen.findByRole("img", { name: "Print preview of page 2" });
+  fireEvent.change(screen.getByLabelText("Pages"), { target: { value: "range" } });
+  fireEvent.change(screen.getByLabelText("Page range"), { target: { value: "2-3" } });
+  await screen.findByRole("img", { name: "Print preview of page 2" });
+  fireEvent.change(screen.getByLabelText("Page range"), { target: { value: "3" } });
+  await screen.findByRole("img", { name: "Print preview of page 3" });
+  expect(renderPrintPage).toHaveBeenLastCalledWith(pages[2], 640);
+});

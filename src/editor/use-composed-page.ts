@@ -38,6 +38,12 @@ export function useComposedPage(adapter:FolioAdapter,page:PagePlan,width:number,
     if(request)pump();else {dispose(url.current);url.current=undefined;setState({});}
   },[request,pump]);
   const samePage=request&&(request===state.request||(mode==="page"&&state.request?.mode==="page"&&state.request.source===request.source&&state.request.plan.id===request.plan.id));
+  const onImageError=()=>{
+    if(!request||request!==latest.current||request!==state.request||!state.url||state.url!==url.current)return;
+    dispose(state.url);
+    url.current=undefined;
+    setState({request,error:"The preview image could not be displayed."});
+  };
   return {url:samePage?state.url:undefined,
-    error:request===state.request?state.error:undefined,loading:!!request&&request!==state.request,retry};
+    error:request===state.request?state.error:undefined,loading:!!request&&request!==state.request,retry,onImageError};
 }

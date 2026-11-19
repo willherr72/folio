@@ -1,5 +1,5 @@
 import {PAGE_RANGE_EXAMPLE} from "../editor/page-selection";
-import {useState} from "react";
+import {useRef,useState} from "react";
 import {Modal} from "./Modal";
 import {selectPrintPages,type PrintOptions,type PrintPageSubset} from "../editor/printing";
 import type {FolioAdapter} from "../editor/adapter";
@@ -14,20 +14,24 @@ function describePages(numbers: readonly number[]): string {
   `Pages ${shown}${numbers.length>8?` and ${numbers.length-8} more`:""}`;
 }
 
-function PrintPagePreview({adapter,pages,numbers,enabled}:{adapter:FolioAdapter;pages:PagePlan[];numbers:Map<PagePlan,number>;enabled:boolean}){
- const [pageId,setPageId]=useState<string>();
+function PrintPagePreview({adapter,pages,numbers,enabled,pageId,onPageChange}:{adapter:FolioAdapter;pages:PagePlan[];numbers:Map<PagePlan,number>;enabled:boolean;pageId?:string;onPageChange(pageId:string):void}){
+ const surface=useRef<HTMLDivElement>(null);
  const index=Math.max(0,pages.findIndex(page=>page.id===pageId));
  const page=pages[index],number=numbers.get(page);
  const preview=useComposedPage(adapter,page,640,enabled,true,"print");
  return <section className="print-page-preview" aria-label="Selected print pages">
   <div className="print-preview-navigation">
-   <button type="button" className="button" disabled={index===0} onClick={()=>setPageId(pages[index-1].id)}>Previous print page</button>
+   <button type="button" className="button" disabled={index===0} onClick={()=>onPageChange(pages[index-1].id)}>Previous print page</button>
    <span>Page {number} · {index+1} of {pages.length}</span>
-   <button type="button" className="button" disabled={index===pages.length-1} onClick={()=>setPageId(pages[index+1].id)}>Next print page</button>
+   <button type="button" className="button" disabled={index===pages.length-1} onClick={()=>onPageChange(pages[index+1].id)}>Next print page</button>
   </div>
-  <div className="print-preview-surface" aria-busy={preview.loading}>
-   {preview.url?<img src={preview.url} alt={`Print preview of page ${number}`}/>:
-    <p role={preview.error?"alert":"status"}>{preview.error??"Rendering print preview…"}</p>}
+  <div ref={surface} className="print-preview-surface" role="region" aria-label="Print preview image" aria-busy={preview.loading} tabIndex={-1}>
+   {preview.url&&<img key={preview.url} src={preview.url} alt={`Print preview of page ${number}`} onError={preview.onImageError}/>}
+   {preview.loading&&<p role="status">Rendering print preview…</p>}
+   {preview.error&&<div>
+    <p role="alert">{preview.error}</p>
+    <button type="button" className="button" onClick={()=>{surface.current?.focus({preventScroll:true});preview.retry();}}>Retry print preview</button>
+   </div>}
   </div>
   <p>Paper and margins are set in the Windows printer dialog.</p>
  </section>;
@@ -37,6 +41,7 @@ export function PrintDialog({pages,currentPageId,active=true,adapter,onClose,onP
  const [mode,setMode]=useState<"all"|"current"|"range">("all"),[range,setRange]=useState("");
  const [subset,setSubset]=useState<PrintPageSubset>("all"),[reverse,setReverse]=useState(false);
  const [showPreview,setShowPreview]=useState(false);
+ const [previewPageId,setPreviewPageId]=useState<string>();
  const [scale,setScale]=useState<PrintOptions["scale"]>("fit"),[orientation,setOrientation]=useState<PrintOptions["orientation"]>("portrait");
  let selected:PagePlan[]=[];let error:string|null=null;
  try{selected=selectPrintPages(pages,mode,currentPageId,range,{subset,reverse});}catch(value){error=String(value instanceof Error?value.message:value);}
@@ -70,7 +75,7 @@ export function PrintDialog({pages,currentPageId,active=true,adapter,onClose,onP
  <p><span role="status">{selected.length} page{selected.length===1?"":"s"} selected.{order&&` Print order: ${order}.`}</span> Printer properties can override orientation.</p>
  {adapter?.renderPrintPage&&<button type="button" className="button print-preview-toggle" disabled={!canPreview} aria-expanded={previewOpen} onClick={()=>setShowPreview(value=>!value)}>{previewOpen?"Hide preview":"Preview pages"}</button>}
  </div>
- {previewOpen&&adapter&&<PrintPagePreview adapter={adapter} pages={selected} numbers={pageNumbers} enabled={active}/>}
+ {previewOpen&&adapter&&<PrintPagePreview adapter={adapter} pages={selected} numbers={pageNumbers} enabled={active} pageId={previewPageId} onPageChange={setPreviewPageId}/>}
  <div className="dialog-actions">
   <button className="button" onClick={onClose}>Cancel</button><button className="button primary" disabled={!!error} onClick={()=>onPrint(selected,{scale,orientation})}>Choose printer…</button>
  </div>
