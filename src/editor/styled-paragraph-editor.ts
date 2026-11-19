@@ -9,6 +9,7 @@ export interface StyledEditorSnapshot {
  readonly draft:StyledParagraph;readonly selection:StyledEditorRange;readonly typingStyleId:number|null;
  readonly styles:readonly StyledEditorStyle[];readonly bounds:Readonly<AnnotationRect>;
  readonly alignment:ParagraphAlignment;readonly lineSpacing:number;
+ readonly needsFit:boolean;
  readonly baselineAnchor?:Readonly<ParagraphBaselineAnchor>;
 }
 export interface StyledEditorState {
@@ -60,7 +61,7 @@ export function createStyledEditor(selection:StyledParagraphSelection):StyledEdi
  const draft=createStyledParagraph(selection.runs,selection.styles.map(s=>s.styleId));
  if(styledText(draft)!==selection.text)fail("The checked paragraph text does not match its runs.");
  const styles=selection.styles.map(s=>({id:s.styleId,sourceStyleId:s.styleId}));
- const present=snapshot({selection:{start:0,end:0,direction:"forward"},typingStyleId:null,bounds:selection.bounds,alignment:selection.alignment??"left",lineSpacing:selection.lineSpacing??1.2,...(selection.baselineAnchor?{baselineAnchor:selection.baselineAnchor}:{})},draft.runs,styles);
+ const present=snapshot({selection:{start:0,end:0,direction:"forward"},typingStyleId:null,bounds:selection.bounds,alignment:selection.alignment??"left",lineSpacing:selection.lineSpacing??1.2,needsFit:false,...(selection.baselineAnchor?{baselineAnchor:selection.baselineAnchor}:{})},draft.runs,styles);
  return freeze({original:selection,present,past:[],future:[],nextStyleId:styles.length,historyGroup:null});
 }
 function commit(state:StyledEditorState,present:StyledEditorSnapshot,nextStyleId=state.nextStyleId,historyGroup:string|null=null):StyledEditorState {

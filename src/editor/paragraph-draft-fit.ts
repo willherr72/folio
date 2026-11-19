@@ -2,7 +2,7 @@
 import type {FolioAdapter} from "./adapter";
 import type {AnnotationRect} from "./types";
 import {validParagraphBounds} from "./paragraph-preview";
-import {editStyledEditor,styledEditorRequest,type StyledEditorState} from "./styled-paragraph-editor";
+import {editStyledEditor,styledEditorRequest,type StyledEditorSnapshot,type StyledEditorState} from "./styled-paragraph-editor";
 
 export interface ParagraphDraftFitContext {
  readonly width:number;readonly height:number;readonly crop?:Readonly<AnnotationRect>;
@@ -25,15 +25,23 @@ function inside(bounds:AnnotationRect,context:ParagraphDraftFitContext):boolean 
 /** A native proposal is part of the current edit, not an extra history step. */
 export function applyAutomaticParagraphFit(editor:StyledEditorState,bounds:AnnotationRect):StyledEditorState {
  const fitted=editStyledEditor(editor,{type:"area",bounds,intent:"fit"});
- if(fitted===editor)return editor;
- // Caret-only formatting has its own Undo step but the same PDF request.
- // Bind the proposal to that whole trailing equivalence chain, so undoing a
- // future-typing style cannot restore the edited text's pre-fit rectangle.
- const request=JSON.stringify(styledEditorRequest(editor));let start=editor.past.length;
- while(start>0&&JSON.stringify(styledEditorRequest({...editor,present:editor.past[start-1]}))===request)start--;
- const past=start===editor.past.length?editor.past:Object.freeze(editor.past.map((entry,index)=>index<start?entry
-  :editStyledEditor({...editor,present:entry},{type:"area",bounds,intent:"fit"}).present));
- return Object.freeze({...fitted,past,future:editor.future,historyGroup:editor.historyGroup});
+ const geometryChanged=fitted!==editor;
+ const settle=(entry:StyledEditorSnapshot)=>geometryChanged||entry.needsFit
+  ?Object.freeze({...entry,bounds:geometryChanged?fitted.present.bounds:entry.bounds,needsFit:false})
+  :entry;
+ // Caret-only formatting creates a history step without changing the PDF
+ // request. Keep fitted geometry and fit status on both sides of that step.
+ const request=JSON.stringify(styledEditorRequest(editor));
+ const sameRequest=(present:StyledEditorSnapshot)=>JSON.stringify(styledEditorRequest({...editor,present}))===request;
+ let start=editor.past.length,end=0;
+ while(start>0&&sameRequest(editor.past[start-1]))start--;
+ while(end<editor.future.length&&sameRequest(editor.future[end]))end++;
+ const past=start<editor.past.length?editor.past.map((entry,index)=>index>=start?settle(entry):entry):editor.past;
+ const future=end>0?editor.future.map((entry,index)=>index<end?settle(entry):entry):editor.future;
+ const present=settle(editor.present);
+ if(present===editor.present&&past.every((entry,index)=>entry===editor.past[index])
+  &&future.every((entry,index)=>entry===editor.future[index]))return editor;
+ return Object.freeze({...editor,present,past:Object.freeze(past),future:Object.freeze(future)});
 }
 export function fitTransferredParagraphDraft(adapter:FolioAdapter,sourceId:string,pageIndex:number,editor:StyledEditorState,context:ParagraphDraftFitContext):Promise<FittedParagraphDraft> {
  return fitAutomaticParagraphDraft(adapter,sourceId,pageIndex,editor,context,"transferred");
@@ -53,9 +61,10 @@ async function fitAutomaticParagraphDraft(adapter:FolioAdapter,sourceId:string,p
   const bounds={x:result?.x,y:result?.y,width:result?.width,height:result?.height};
   if(!inside(bounds,owned))throw new Error("The fitted area would extend outside the visible page.");
   const next=applyAutomaticParagraphFit(editor,bounds);
-  return Object.freeze({editor:next,fitFeedback:Object.freeze({kind:next===editor?"unchanged":"fitted",
-   message:kind==="transferred"?(next===editor?"The existing area fits the transferred text. Preview before applying.":"Area fitted to the transferred text. Preview before applying.")
-    :(next===editor?"The current area fits the edited text.":"Area fitted to the edited text. Preview the paragraph before applying.")})});
+  const changed=next.present.bounds!==editor.present.bounds;
+  return Object.freeze({editor:next,fitFeedback:Object.freeze({kind:changed?"fitted":"unchanged",
+   message:kind==="transferred"?(changed?"Area fitted to the transferred text. Preview before applying.":"The existing area fits the transferred text. Preview before applying.")
+    :(changed?"Area fitted to the edited text. Preview the paragraph before applying.":"The current area fits the edited text.")})});
  }catch(error){
   if(owned.isCurrent?.()===false)return Object.freeze({editor});
   const detail=error instanceof Error?error.message:typeof error==="string"?error:"Automatic paragraph fitting is unavailable.";

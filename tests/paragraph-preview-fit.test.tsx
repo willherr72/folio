@@ -47,6 +47,45 @@ it("preserves a manual area until another content edit",async()=>{
 it("does not refit keyboard history navigation",async()=>{
  const h=setup();await edit();await preview();fireEvent.keyDown(input(),{key:"z",ctrlKey:true});expect(input()).toHaveTextContent("one two");expect(field("Area width (pt)")).toHaveValue(200);await preview();fireEvent.keyDown(input(),{key:"z",ctrlKey:true,shiftKey:true});expect(input()).toHaveTextContent("one longer");expect(field("Area width (pt)")).toHaveValue(240);await preview();expect(h.adapter.fitStyledParagraph).toHaveBeenCalledTimes(1);
 });
+it("fits a redone draft on its first preview and reuses the result on later previews",async()=>{
+ const h=setup();await edit();
+ fireEvent.keyDown(input(),{key:"z",ctrlKey:true});
+ expect(input()).toHaveTextContent("one two");
+ await preview();expect(h.adapter.fitStyledParagraph).not.toHaveBeenCalled();
+ fireEvent.keyDown(input(),{key:"z",ctrlKey:true,shiftKey:true});
+ expect(input()).toHaveTextContent("one longer");expect(field("Area width (pt)")).toHaveValue(200);
+ await preview();expect(h.adapter.fitStyledParagraph).toHaveBeenCalledOnce();
+ expect(field("Area width (pt)")).toHaveValue(240);
+ click("Undo");click("Redo");await preview();
+ expect(field("Area width (pt)")).toHaveValue(240);
+ expect(h.adapter.fitStyledParagraph).toHaveBeenCalledOnce();
+});
+it.each(["changed","unchanged","unavailable"])("shares the %s fit result with equivalent redo entries",async result=>{
+ const fit=vi.fn().mockResolvedValue(result==="changed"?fitted:original.bounds);
+ if(result==="unavailable")fit.mockRejectedValue(new Error("No safe area."));
+ const h=setup({fitStyledParagraph:fit});
+ await edit();select(10);fireEvent.change(field("Font size (pt)"),{target:{value:"24"}});
+ click("Undo");
+ expect(input()).toHaveTextContent("one longer");
+ await preview();expect(fit).toHaveBeenCalledOnce();
+ const width=result==="changed"?240:200;
+ expect(field("Area width (pt)")).toHaveValue(width);
+ click("Redo");
+ expect(field("Font size (pt)")).toHaveValue(24);
+ expect(field("Area width (pt)")).toHaveValue(width);
+ await preview();expect(fit).toHaveBeenCalledOnce();
+ expect(h.adapter.previewStyledParagraph).toHaveBeenCalledTimes(2);
+});
+it("fits an earlier content edit without changing a manually sized redo entry",async()=>{
+ const h=setup();await edit();
+ fireEvent.change(field("Area width (pt)"),{target:{value:"210"}});
+ click("Undo");await preview();
+ expect(h.adapter.fitStyledParagraph).toHaveBeenCalledOnce();
+ expect(field("Area width (pt)")).toHaveValue(240);
+ click("Redo");await preview();
+ expect(field("Area width (pt)")).toHaveValue(210);
+ expect(h.adapter.fitStyledParagraph).toHaveBeenCalledOnce();
+});
 it.each(["refused","invalid","crop"])("retains the edited draft and native preview path for a %s fit proposal",async kind=>{
  const fit=kind==="refused"?vi.fn().mockRejectedValue(new Error("No safe area.")):vi.fn().mockResolvedValue(kind==="invalid"?{...fitted,width:999}:fitted);
  const h=setup({fitStyledParagraph:fit},kind==="crop"?{x:0,y:0,width:220,height:500}:undefined);await edit();await preview();expect(h.adapter.fitStyledParagraph).toHaveBeenCalledTimes(1);expect(input()).toHaveTextContent("one longer");expect(field("Area width (pt)")).toHaveValue(200);expect(h.adapter.previewStyledParagraph).toHaveBeenLastCalledWith("source",0,expect.objectContaining({bounds:original.bounds}));expect(screen.getByText(/Your edited text is preserved/)).toBeVisible();

@@ -57,7 +57,7 @@ export function StyledParagraphDialog({adapter:baseAdapter,occurrence,canvas,sou
  const [operationWorking,setWorking]=useState(false),[dragging,setDragging]=useState(false),[error,setError]=useState<string|null>(null);
  const [fitNotice,setFitNotice]=useState<string|null>(null);
  const [provisionalInput,setProvisionalInput]=useState(false);
- const [automaticFit,setAutomaticFit]=useState(true),automaticFitEnabled=useRef(true),needsAutomaticFit=useRef(false);
+ const [automaticFit,setAutomaticFit]=useState(true),automaticFitEnabled=useRef(true);
  const [preview,setPreview]=useState<Candidate|null>(null),[picker,setPicker]=useState<{token:number;state:StyledEditorState;previewAfterChoice:boolean}|null>(null);
  const [invalid,setInvalid]=useState<ReadonlySet<string>>(new Set());
  const [positionReset,setPositionReset]=useState(0);
@@ -83,15 +83,17 @@ export function StyledParagraphDialog({adapter:baseAdapter,occurrence,canvas,sou
   const history=!!previous&&(previous.past.includes(next.present)||previous.future.includes(next.present));
   if(history&&pending.current)stop();
   if(!previous||JSON.stringify(styledEditorRequest(next))!==JSON.stringify(styledEditorRequest(previous))){
-   invalidate();canvasPreview.queueDraft();needsAutomaticFit.current=reason==="edit"&&!history;
-  }else if(reason!=="edit"||history)needsAutomaticFit.current=false;
+   invalidate();canvasPreview.queueDraft();
+   const needsFit=reason==="edit";
+   if(!history&&next.present.needsFit!==needsFit)next=Object.freeze({...next,present:Object.freeze({...next.present,needsFit})});
+  }
   store(next);
  };
  const transact=(transaction:StyledEditorTransaction)=>{if(!current.current)return;try{change(editStyledEditor(current.current,transaction),transaction.type==="format"||transaction.type==="paragraph"?"edit":"other");}catch(error){setError(message(error));}};
  const install=(selection:StyledParagraphSelection)=>{
   const next=createStyledEditor(selection);
   canvasPreview.consume();
-  setProvisionalInput(false);needsAutomaticFit.current=false;invalidate();store(next);setSelected([...selection.objectIndices]);setInvalid(new Set());setAdjusting(false);setPicker(null);
+  setProvisionalInput(false);invalidate();store(next);setSelected([...selection.objectIndices]);setInvalid(new Set());setAdjusting(false);setPicker(null);
  };
  const notePendingInput=(active:boolean)=>{
   if(!alive.current)return;
@@ -103,7 +105,7 @@ export function StyledParagraphDialog({adapter:baseAdapter,occurrence,canvas,sou
  const focusText=()=>requestAnimationFrame(()=>inputContainer.current?.querySelector<HTMLElement>('[role="textbox"]')?.focus());
  useEffect(()=>{
   alive.current=true;let active=true;const token=++generation.current;
-  pending.current=false;setProvisionalInput(false);needsAutomaticFit.current=false;automaticFitEnabled.current=true;setAutomaticFit(true);setWorking(false);setLoading(true);setRuns([]);setSelected([anchor.objectIndex]);store(null);setAdjusting(false);setPreview(null);setError(null);setFitNotice(null);setPicker(null);setInvalid(new Set());
+  pending.current=false;setProvisionalInput(false);automaticFitEnabled.current=true;setAutomaticFit(true);setWorking(false);setLoading(true);setRuns([]);setSelected([anchor.objectIndex]);store(null);setAdjusting(false);setPreview(null);setError(null);setFitNotice(null);setPicker(null);setInvalid(new Set());
   const prepared=initialDraft?.kind==="styled"?initialDraft:null;
   void Promise.allSettled([adapter.listTextRuns!(sourceId,pageIndex),prepared?Promise.resolve(prepared.editor.original as StyledParagraphSelection):adapter.suggestStyledParagraph!(sourceId,pageIndex,anchor.objectIndex,anchor.text)]).then(([listed,suggested])=>{
    if(!active||token!==generation.current)return;
@@ -196,16 +198,26 @@ export function StyledParagraphDialog({adapter:baseAdapter,occurrence,canvas,sou
  };
  const fitArea=async()=>{
   if(pending.current||dragging||!canPreview||!editor||!adapter.fitStyledParagraph)return;
-  needsAutomaticFit.current=false;const request=styledEditorRequest(editor);stop();const token=generation.current;pending.current=true;setWorking(true);
+  const request=styledEditorRequest(editor);stop();const token=generation.current;pending.current=true;setWorking(true);
   const held=[...new Set(request.styleChanges?.flatMap(style=>style.fontId?[style.fontId]:[])??[])].map(id=>holdCustomFont(id));
   try{
    const bounds=await adapter.fitStyledParagraph(sourceId,pageIndex,request);
    if(!alive.current||token!==generation.current||!current.current)return;
    if(!validParagraphBounds(bounds,pageWidth,pageHeight))throw new Error("The fitted area is outside the page.");
-   const changed=JSON.stringify(bounds)!==JSON.stringify(current.current.present.bounds);
-   change(editStyledEditor(current.current,{type:"area",bounds,intent:"fit"}));
+   const latest=current.current;
+   const settled=applyAutomaticParagraphFit(latest,latest.present.bounds);
+   const fitted=editStyledEditor(settled,{type:"area",bounds,intent:"fit"});
+   const changed=fitted!==settled;
+   if(settled!==latest)store(settled);
+   change(fitted);
    setFitNotice(changed?"Area adjusted. Preview the paragraph before applying.":"The current area already fits the text.");focusText();
-  }catch(error){if(alive.current&&token===generation.current)setError(message(error));}
+  }catch(error){
+   if(alive.current&&token===generation.current&&current.current){
+    const latest=current.current;
+    store(applyAutomaticParagraphFit(latest,latest.present.bounds));
+    setError(message(error));
+   }
+  }
   finally{await Promise.all(held.map(done=>done()));if(alive.current&&token===generation.current){pending.current=false;setWorking(false);}}
  };
  const makePreview=async(manual=false):Promise<void>=>{
@@ -216,11 +228,10 @@ export function StyledParagraphDialog({adapter:baseAdapter,occurrence,canvas,sou
   const requestIds=new Set(request.styleChanges?.flatMap(style=>style.fontId?[style.fontId]:[])??[]);
   const held=[...requestIds].map(id=>holdCustomFont(id));let owned:ParagraphPreview|null=null,url:string|null=null;
   try{
-   if(automaticFitEnabled.current&&needsAutomaticFit.current&&adapter.fitStyledParagraph){
+   if(automaticFitEnabled.current&&editor.present.needsFit&&adapter.fitStyledParagraph){
     const fitted=await fitEditedParagraphDraft(adapter,sourceId,pageIndex,editor,{width:pageWidth,height:pageHeight,crop,
      isCurrent:()=>alive.current&&token===generation.current});
     if(!alive.current||token!==generation.current||!current.current)return;
-    needsAutomaticFit.current=false;
     // Selection can change without changing the native request. Apply owned
     // geometry to the latest state so a late reply never restores an old caret.
     const next=applyAutomaticParagraphFit(current.current,fitted.editor.present.bounds);
@@ -295,7 +306,7 @@ export function StyledParagraphDialog({adapter:baseAdapter,occurrence,canvas,sou
     {canvas&&!choosing&&<label><input type="checkbox" checked={canvasPreview.automatic} onChange={event=>canvasPreview.setAutomatic(event.target.checked)}/>Preview as you edit</label>}
     {canOfferFit&&<label><input type="checkbox" checked={automaticFit} disabled={working||dragging} onChange={event=>{
      const enabled=event.target.checked;automaticFitEnabled.current=enabled;setAutomaticFit(enabled);
-     if(enabled&&needsAutomaticFit.current)invalidate();
+     if(enabled&&editor?.present.needsFit)invalidate();
     }}/>Automatically fit edited text</label>}
     {canOfferFit&&<button className="button" aria-describedby={fitHelpId} disabled={!canPreview||working||dragging} onClick={()=>void fitArea()}>Fit area to text</button>}
     <div className="paragraph-commit-actions">
