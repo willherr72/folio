@@ -3,6 +3,9 @@ import {afterEach,beforeEach,expect,it,vi} from "vitest";
 import {StyledParagraphDialog} from "../src/components/StyledParagraphDialog";
 import {fontApi,flushFontReleases,type FontInfo} from "../src/editor/custom-fonts";
 import {styledEditorFixture} from "./fixtures/styled-editor-data";
+import {applyAutomaticParagraphFit} from "../src/editor/paragraph-draft-fit";
+import {createStyledEditor,editStyledEditor} from "../src/editor/styled-paragraph-editor";
+import type {PreparedParagraphDraft} from "../src/editor/paragraph-draft";
 import type {CanvasParagraphView,ParagraphCanvasPresentation} from "../src/editor/paragraph-canvas";
 import type {FolioAdapter} from "../src/editor/adapter";
 import type {AnnotationRect,DocumentInfo,EditableTextRun} from "../src/editor/types";
@@ -14,9 +17,9 @@ const anchor:EditableTextRun={objectIndex:0,text:"one ",fontName:"Courier",fontS
 const doc:DocumentInfo={id:"candidate",name:"page.pdf",pages:[{width:400,height:500}]};
 beforeEach(()=>{vi.spyOn(fontApi,"release").mockResolvedValue(undefined);vi.stubGlobal("URL",class extends URL {static revokeObjectURL=vi.fn();});});
 afterEach(async()=>{cleanup();await flushFontReleases();vi.restoreAllMocks();vi.unstubAllGlobals();});
-function setup(overrides:Partial<FolioAdapter>={},crop?:AnnotationRect,canvas?:ParagraphCanvasPresentation){
+function setup(overrides:Partial<FolioAdapter>={},crop?:AnnotationRect,canvas?:ParagraphCanvasPresentation,initialDraft?:PreparedParagraphDraft){
  const adapter:FolioAdapter={kind:"native",openPdf:vi.fn(),exportPdf:vi.fn(),engineStatus:vi.fn(),closeDocument:vi.fn().mockResolvedValue(undefined),listTextRuns:vi.fn().mockResolvedValue({runs:[anchor]}),suggestStyledParagraph:vi.fn().mockResolvedValue(original),inspectStyledParagraph:vi.fn().mockResolvedValue(original),fitStyledParagraph:vi.fn().mockResolvedValue(fitted),previewStyledParagraph:vi.fn().mockResolvedValue(doc),renderPage:vi.fn().mockResolvedValue("data:image/png;base64,AA"),...overrides};
- const props={adapter,sourceId:"source",pageIndex:0,pageWidth:400,pageHeight:500,crop,canvas,anchor,onApply:vi.fn().mockReturnValue(true),onCancel:vi.fn()};
+ const props={adapter,sourceId:"source",pageIndex:0,pageWidth:400,pageHeight:500,crop,canvas,anchor,initialDraft,previewOnOpen:!!initialDraft,onApply:vi.fn().mockReturnValue(true),onCancel:vi.fn()};
  return {...render(<StyledParagraphDialog {...props}/>),adapter,props};
 }
 const click=(name:string)=>fireEvent.click(screen.getByRole("button",{name}));
@@ -27,6 +30,26 @@ function select(start:number,end=start){act(()=>{const root=input();root.focus()
 function type(text:string){act(()=>input().dispatchEvent(new InputEvent("beforeinput",{bubbles:true,cancelable:true,inputType:"insertText",data:text})));}
 async function edit(){await ready();select(4,7);type("longer");}
 async function preview(){click("Preview paragraph");await waitFor(()=>expect(screen.getByRole("button",{name:"Apply paragraph"})).toBeEnabled());}
+it("keeps a transferred frame provisional through a failed raster and adopts it on retry",async()=>{
+ const beforeFit=editStyledEditor(createStyledEditor(original),{type:"replace",start:4,end:7,text:"longer"});
+ const renderCandidate=vi.fn().mockRejectedValueOnce(new Error("Edited page could not render.")).mockResolvedValue("data:image/png;base64,AA");
+ const renderPage=vi.fn().mockImplementation(id=>id===doc.id?renderCandidate():Promise.resolve("data:image/png;base64,AA"));
+ const h=setup({renderPage},undefined,undefined,{
+  kind:"styled",editor:applyAutomaticParagraphFit(beforeFit,fitted),beforeFit,font:null,
+  fitFeedback:{kind:"fitted",message:"Area fitted to the transferred text. Preview before applying."},
+ });
+ expect(await screen.findByRole("alert")).toHaveTextContent("Edited page could not render");
+ expect(h.adapter.previewStyledParagraph).toHaveBeenCalledWith("source",0,expect.objectContaining({bounds:fitted}));
+ expect(field("Area width (pt)")).toHaveValue(200);
+ expect(input()).toHaveTextContent("one longer");
+ expect(screen.getByRole("button",{name:"Apply paragraph"})).toBeDisabled();
+ await preview();
+ expect(h.adapter.fitStyledParagraph).not.toHaveBeenCalled();
+ expect(field("Area width (pt)")).toHaveValue(240);
+ click("Undo");
+ expect(field("Area width (pt)")).toHaveValue(200);
+ expect(input()).toHaveTextContent("one two");
+});
 it("fits and previews a refused fixed frame without changing the automatic-fit preference",async()=>{
  const preview=vi.fn().mockRejectedValueOnce(new Error("invalid request: The paragraph area would overlap neighboring text.")).mockResolvedValue(doc);
  const h=setup({previewStyledParagraph:preview});await edit();
@@ -225,12 +248,25 @@ it("retains existing preview support when fitting is unavailable",async()=>{
  const h=setup({fitStyledParagraph:undefined});await edit();expect(screen.queryByRole("checkbox",{name:"Automatically fit edited text"})).toBeNull();await preview();expect(h.adapter.previewStyledParagraph).toHaveBeenCalledWith("source",0,expect.objectContaining({bounds:original.bounds}));
 });
 
-it("keeps Apply disabled until the fitted canvas candidate raster is ready",async()=>{
+it.each(["typed","transferred"] as const)("keeps Apply disabled until the fitted canvas candidate raster is ready for %s text",async entry=>{
  let view!:CanvasParagraphView,finish!:(url:string)=>void;
  const canvas={pageId:"p",sessionKey:"s",zoom:100,onLocate:vi.fn(),onModalChange:vi.fn(),renderCanvas:(next:CanvasParagraphView)=>{view=next;return <div data-testid="canvas"/>;}};
- const h=setup({renderPage:vi.fn().mockImplementation(id=>id==="source"?Promise.resolve("data:image/png;base64,AA"):new Promise(resolve=>finish=resolve))},undefined,canvas);
- await edit();click("Preview paragraph");await waitFor(()=>expect(h.adapter.renderPage).toHaveBeenCalledWith("candidate",0,600));expect(view.bounds).toEqual(original.bounds);expect(screen.getByRole("button",{name:"Apply paragraph"})).toBeDisabled();
- await act(async()=>finish("data:image/png;base64,AA"));expect(screen.getByRole("button",{name:"Apply paragraph"})).toBeDisabled();act(()=>view.editedRaster!.onImageLoad());await waitFor(()=>expect(screen.getByRole("button",{name:"Apply paragraph"})).toBeEnabled());expect(view.bounds).toEqual(fitted);expect(h.adapter.fitStyledParagraph).toHaveBeenCalledTimes(1);
+ const beforeFit=editStyledEditor(createStyledEditor(original),{type:"replace",start:4,end:7,text:"longer"});
+ const initialDraft:PreparedParagraphDraft|undefined=entry==="transferred"
+  ?{kind:"styled",editor:applyAutomaticParagraphFit(beforeFit,fitted),beforeFit,font:null}
+  :undefined;
+ const h=setup({renderPage:vi.fn().mockImplementation(id=>id==="source"?Promise.resolve("data:image/png;base64,AA"):new Promise(resolve=>finish=resolve))},undefined,canvas,initialDraft);
+ if(entry==="typed"){await edit();click("Preview paragraph");}
+ await waitFor(()=>expect(h.adapter.renderPage).toHaveBeenCalledWith("candidate",0,600));
+ expect(view.bounds).toEqual(original.bounds);
+ expect(screen.getByRole("button",{name:"Apply paragraph"})).toBeDisabled();
+ await act(async()=>finish("data:image/png;base64,AA"));
+ expect(view.bounds).toEqual(original.bounds);
+ expect(screen.getByRole("button",{name:"Apply paragraph"})).toBeDisabled();
+ act(()=>view.editedRaster!.onImageLoad());
+ await waitFor(()=>expect(screen.getByRole("button",{name:"Apply paragraph"})).toBeEnabled());
+ expect(view.bounds).toEqual(fitted);
+ expect(h.adapter.fitStyledParagraph).toHaveBeenCalledTimes(entry==="typed"?1:0);
 });
 it("discards an automatic fit when the paragraph is reset",async()=>{
  let finish!:(b:AnnotationRect)=>void;const h=setup({fitStyledParagraph:vi.fn().mockImplementation(()=>new Promise(resolve=>finish=resolve))});await edit();click("Preview paragraph");expect(h.adapter.fitStyledParagraph).toHaveBeenCalledOnce();click("Reset paragraph");await act(async()=>finish(fitted));expect(input()).toHaveTextContent("one two");expect(field("Area width (pt)")).toHaveValue(200);expect(h.adapter.previewStyledParagraph).not.toHaveBeenCalled();

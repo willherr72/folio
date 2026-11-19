@@ -67,6 +67,7 @@ export function StyledParagraphDialog({adapter:baseAdapter,occurrence,canvas,sou
  const [fontSizeReset,setFontSizeReset]=useState(0);
  const current=useRef(editor),candidate=useRef<Candidate|null>(null),generation=useRef(0),alive=useRef(false),pending=useRef(false);
  const pendingFitPreview=useRef<{candidate:Candidate;fit:PreviewFit}|null>(null);
+ const transferredFit=useRef<PreviewFit|null>(null);
  const leases=useRef(new Map<string,()=>Promise<void>>()),fonts=useRef(new Map<string,FontInfo>());
  const inputContainer=useRef<HTMLDivElement>(null),pieceGroup=useRef<HTMLFieldSetElement>(null);
  const working=operationWorking||nativeBusy;
@@ -78,7 +79,11 @@ export function StyledParagraphDialog({adapter:baseAdapter,occurrence,canvas,sou
  };
  const store=(next:StyledEditorState|null)=>{syncFonts(next);current.current=next;setEditor(next);};
  const stop=()=>{generation.current++;pending.current=false;setWorking(false);setError(null);setFitNotice(null);setFitRecovery(null);};
- const invalidate=()=>{stop();const owned=candidate.current;candidate.current=null;pendingFitPreview.current=null;setPreview(null);release(owned);};
+ const invalidate=(keepTransferredFit=false)=>{
+  stop();const owned=candidate.current;candidate.current=null;pendingFitPreview.current=null;
+  if(!keepTransferredFit)transferredFit.current=null;
+  setPreview(null);release(owned);
+ };
  const change=(next:StyledEditorState,reason:"edit"|"other"="other")=>{
   const previous=current.current;if(next===previous)return;
   // Merely moving the selection changes controls, but not the PDF candidate.
@@ -119,15 +124,17 @@ export function StyledParagraphDialog({adapter:baseAdapter,occurrence,canvas,sou
      if(prepared){
       canvasPreview.consume();
       if(prepared.font)fonts.current.set(prepared.font.id,prepared.font);
-      store(prepared.editor);setSelected([...prepared.editor.original.objectIndices]);
-      if(prepared.fitFeedback)setFitNotice(prepared.fitFeedback.message);
+      const beforeFit=previewOnOpen?prepared.beforeFit:undefined;
+      if(beforeFit)transferredFit.current={bounds:prepared.editor.present.bounds,mode:"automatic",notice:"Area fitted to the transferred text."};
+      store(beforeFit??prepared.editor);setSelected([...prepared.editor.original.objectIndices]);
+      if(!beforeFit&&prepared.fitFeedback)setFitNotice(prepared.fitFeedback.message);
       if(previewOnOpen)canvasPreview.queue();
      }else install(suggested.value);
     }catch(error){setError(message(error));}
    }else setError(message(suggested.reason));
    setLoading(false);
   });
-  return ()=>{active=false;alive.current=false;generation.current++;pending.current=false;const owned=candidate.current;candidate.current=null;pendingFitPreview.current=null;release(owned);syncFonts(null);current.current=null;};
+  return ()=>{active=false;alive.current=false;generation.current++;pending.current=false;const owned=candidate.current;candidate.current=null;pendingFitPreview.current=null;transferredFit.current=null;release(owned);syncFonts(null);current.current=null;};
  },[adapter,sourceId,pageIndex,pageWidth,pageHeight,anchor.objectIndex,anchor.text,initialDraft,previewOnOpen]);
  // A new overlay list invalidates a comparison rendered with the old overlays.
  const previousOverlays=useRef(overlays);
@@ -204,6 +211,7 @@ export function StyledParagraphDialog({adapter:baseAdapter,occurrence,canvas,sou
  };
  const fitArea=async()=>{
   if(pending.current||dragging||!canPreview||!editor||!adapter.fitStyledParagraph)return;
+  if(transferredFit.current)invalidate();
   const request=styledEditorRequest(editor);stop();const token=generation.current;pending.current=true;setWorking(true);
   const held=[...new Set(request.styleChanges?.flatMap(style=>style.fontId?[style.fontId]:[])??[])].map(id=>holdCustomFont(id));
   try{
@@ -229,6 +237,7 @@ export function StyledParagraphDialog({adapter:baseAdapter,occurrence,canvas,sou
  const adoptPreviewFit=({bounds,mode,notice}:PreviewFit)=>{
   const latest=current.current;
   if(!latest)return;
+  transferredFit.current=null;
   if(mode==="automatic")store(applyAutomaticParagraphFit(latest,bounds));
   else{
    const settled=applyAutomaticParagraphFit(latest,latest.present.bounds);
@@ -240,18 +249,18 @@ export function StyledParagraphDialog({adapter:baseAdapter,occurrence,canvas,sou
   if(picker||(canvas&&flight.current)||pending.current||dragging||!canPreview||!editor)return;
     canvasPreview.consume();
     if(manual&&canvas)canvasPreview.setComparison("edited");
-  let request=styledEditorRequest(editor);invalidate();const token=generation.current;pending.current=true;setWorking(true);if(canvas){flight.current=true;setNativeBusy(true);}
+  let proposedFit=automaticFitEnabled.current&&!retryFit?transferredFit.current:null;
+  let request=styledEditorRequest(editor);invalidate(!!proposedFit);const token=generation.current;pending.current=true;setWorking(true);if(canvas){flight.current=true;setNativeBusy(true);}
   const requestIds=new Set(request.styleChanges?.flatMap(style=>style.fontId?[style.fontId]:[])??[]);
   const held=[...requestIds].map(id=>holdCustomFont(id));let owned:ParagraphPreview|null=null,url:string|null=null;
-  let proposedFit:PreviewFit|null=null;
-  let fittedAlready=retryFit,checkingFrame=false;
+  let fittedAlready=retryFit||!!proposedFit,checkingFrame=false;
   try{
    if(retryFit&&adapter.fitStyledParagraph){
     const result=await (crop?adapter.fitStyledParagraph(sourceId,pageIndex,request,crop):adapter.fitStyledParagraph(sourceId,pageIndex,request));
     if(!alive.current||token!==generation.current||!current.current)return;
     const bounds=checkedParagraphFitBounds(result,{width:pageWidth,height:pageHeight,crop});
     proposedFit={bounds,mode:"explicit"};
-   }else if(automaticFitEnabled.current&&editor.present.needsFit&&adapter.fitStyledParagraph){
+   }else if(!proposedFit&&automaticFitEnabled.current&&editor.present.needsFit&&adapter.fitStyledParagraph){
     fittedAlready=true;
     const fitted=await fitEditedParagraphDraft(adapter,sourceId,pageIndex,editor,{width:pageWidth,height:pageHeight,crop,
      isCurrent:()=>alive.current&&token===generation.current});

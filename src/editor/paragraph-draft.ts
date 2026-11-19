@@ -33,7 +33,13 @@ export interface ParagraphDraftMapping {
  paragraphText:string;sourceText:string;
  sourceStart:number;sourceEnd:number;paragraphStart:number;paragraphEnd:number;
 }
-export interface PreparedParagraphDraft {readonly kind:"styled";readonly editor:StyledEditorState;readonly font:FontInfo|null;readonly fitFeedback?:ParagraphDraftFitFeedback}
+export interface PreparedParagraphDraft {
+ readonly kind:"styled";
+ readonly editor:StyledEditorState;
+ readonly beforeFit?:StyledEditorState;
+ readonly font:FontInfo|null;
+ readonly fitFeedback?:ParagraphDraftFitFeedback;
+}
 export interface GroupedParagraphSource {readonly group:TextGroupPreview;readonly runs:readonly EditableTextRun[]}
 type MappingOwner=Pick<ParagraphDraftMapping,"sourceId"|"pageIndex"|"objectIndices"|"anchorIndex"|"paragraphText"|"sourceText">;
 function fail():never{throw new Error("The paragraph draft could not be matched to the selected source text. Your replacement is still available.");}
@@ -150,7 +156,7 @@ export async function prepareParagraphDraft(adapter:FolioAdapter,sourceId:string
  map=validateParagraphMapping(map,owner);
  const editor=transferStyledDraft(selection,map,draft);
  const fitted=ownedFitContext?await fitTransferredParagraphDraft(adapter,sourceId,pageIndex,editor,ownedFitContext):{editor};
- return Object.freeze({kind,...fitted,font:draft.font});
+ return Object.freeze({kind,...fitted,beforeFit:fitted.fitFeedback?.kind==="fitted"?editor:undefined,font:draft.font});
 }
 
 export async function prepareReplacementParagraph(adapter:FolioAdapter,page:PagePlan,matches:readonly (readonly ReplacementParagraphSpan[])[],intent:Pick<WorkspaceReplacementIntent,"query"|"replacement"|"options">,isCurrent:()=>boolean,scope?:"anchor-paragraph"):Promise<{anchor:EditableTextRun;draft:PreparedParagraphDraft}>{
@@ -210,5 +216,5 @@ export async function prepareReplacementParagraph(adapter:FolioAdapter,page:Page
  const editor=editStyledEditor(original,{type:"replace-many",expectedText:selection.text,ranges,text:intent.replacement});
  const fitted=await fitTransferredParagraphDraft(adapter,sourceId,pageIndex,editor,{width:page.width,height:page.height,crop:page.crop,isCurrent});
  if(!isCurrent())return reject();
- return {anchor,draft:{kind:"styled",...fitted,font:null}};
+ return {anchor,draft:{kind:"styled",...fitted,beforeFit:fitted.fitFeedback?.kind==="fitted"?editor:undefined,font:null}};
 }
