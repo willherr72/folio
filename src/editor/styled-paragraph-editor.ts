@@ -137,7 +137,9 @@ export function editStyledEditor(state:StyledEditorState,transaction:StyledEdito
   const created={...next,id:nextStyleId++};definitions.push(created);return created.id;
  };
  if(start===end){
-  const id=derive(current.typingStyleId??styledRangeStyle(current.draft,start,end)!);
+  const activeStyleId=current.typingStyleId??styledRangeStyle(current.draft,start,end)!;
+  const id=derive(activeStyleId);
+  if(id===activeStyleId)return state;
   const runs=styledText(current.draft)?current.draft.runs:[{text:"",styleId:id}];
   return commit(state,snapshot({...current,typingStyleId:id},runs,definitions),nextStyleId);
  }

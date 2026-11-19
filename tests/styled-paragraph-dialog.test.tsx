@@ -263,7 +263,16 @@ it.each([false,true])("resets empty coordinate drafts without clearing other fie
  fireEvent.change(width,{target:{value:"200"}});await preview();expect(adapter.previewStyledParagraph).toHaveBeenLastCalledWith("source",0,expect.objectContaining({bounds:selection.bounds}));
  click("Undo");if(moved){expect(screen.getByRole("spinbutton",{name:"Top (pt)"})).toHaveValue(60);expect(await ready()).toHaveTextContent("one draft");}else expect(await ready()).toHaveTextContent("one two");
 });
-it("resets an empty font-size draft when its format is already original",async()=>{
- setup();await ready();select(4,7);type("draft");select(0);
- const size=screen.getByRole("spinbutton",{name:"Font size (pt)"});fireEvent.change(size,{target:{value:""}});click("Reset font size");expect(size).toHaveValue(12);expect(screen.getByRole("button",{name:"Preview paragraph"})).toBeEnabled();expect(await ready()).toHaveTextContent("one draft");
+it.each([["caret",0,undefined,12],["range",0,3,12],["mixed range",0,8,null]] as const)("resets an empty font-size field at a %s without adding an undo step",async(_kind,start,end,originalSize)=>{
+ setup();const draft=await ready();select(4,7);type("draft");select(start,end);
+ const size=screen.getByRole("spinbutton",{name:"Font size (pt)"});
+ if(originalSize===null)fireEvent.change(size,{target:{value:"301"}});
+ else fireEvent.change(size,{target:{value:""}});
+ expect(screen.getByRole("button",{name:"Preview paragraph"})).toBeDisabled();
+ click("Reset font size");
+ expect(size).toHaveValue(originalSize);
+ expect(screen.getByRole("button",{name:"Preview paragraph"})).toBeEnabled();
+ expect(draft).toHaveTextContent("one draft");
+ click("Undo");expect(draft).toHaveTextContent("one two");
+ click("Redo");expect(draft).toHaveTextContent("one draft");
 });

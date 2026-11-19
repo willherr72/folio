@@ -34,6 +34,19 @@ it("caret formatting affects new text and survives undo and redo including the t
  const undo=undoStyledEditor(state);expect(text(undo)).toBe("one two");expect(undo.present.selection.start).toBe(4);expect(undo.present.typingStyleId).not.toBeNull();expect(text(redoStyledEditor(undo))).toBe("one this two");
  const selected=editStyledEditor(undo,{type:"select",start:0,end:0});expect(selected.future.length).toBe(1);expect(selected.present.typingStyleId).toBeNull();expect(editStyledEditor(selected,{type:"replace",text:"x"}).future.length).toBe(0);
 });
+it("keeps redo when resetting an active caret style that already matches the original",()=>{
+ const initial=createStyledEditor(fixture());
+ const undone=undoStyledEditor(editStyledEditor(initial,{type:"replace",text:"new "}));
+ for(const patch of [{fontSize:null},{color:null},{fontId:null},{fontSize:12}]){
+  const next=editStyledEditor(undone,{type:"format",patch});
+  expect(next).toBe(undone);
+  expect(next.present.typingStyleId).toBeNull();
+  expect(text(redoStyledEditor(next))).toBe("new one two");
+ }
+ const changed=editStyledEditor(undone,{type:"format",patch:{fontSize:24}});
+ expect(editStyledEditor(changed,{type:"format",patch:{fontSize:24}})).toBe(changed);
+ expect(styledEditorRequest(editStyledEditor(changed,{type:"replace",text:"new "})).styleChanges?.[0].fontSize).toBe(24);
+});
 it("retains empty-draft typing style and blank-line formatting",()=>{
  let state=editStyledEditor(createStyledEditor(fixture()),{type:"replace",start:0,end:7,text:""});state=editStyledEditor(state,{type:"format",patch:{fontSize:30}});state=editStyledEditor(state,{type:"replace",text:"\n\n"});
  expect(text(state)).toBe("\n\n");expect(resolved(styledEditorRequest(state))[0].size).toBe(30);expect(text(undoStyledEditor(state))).toBe("");
