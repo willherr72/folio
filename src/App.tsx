@@ -37,7 +37,7 @@ import {PageJumpDialog} from "./components/PageJumpDialog";
 import {addBookmark,editBookmark,removeBookmark,moveBookmark,importBookmarks,filterBookmarks,MAX_BOOKMARKS} from "./editor/bookmarks";
 import {SplitPdfDialog} from "./components/SplitPdfDialog";
 import {PageOrganizerDialog} from "./components/PageOrganizerDialog";
-import {applyOrganizerDocument} from "./editor/page-organizer";
+import {applyOrganizerDocument,type OrganizerImport} from "./editor/page-organizer";
 import {ExportImagesDialog} from "./components/ExportImagesDialog";
 import {ExtractPagesDialog} from "./components/ExtractPagesDialog";
 import {CropPageDialog} from "./components/CropPageDialog";
@@ -241,7 +241,21 @@ export function App({ initialDemo = new URLSearchParams(location.search).get("de
   const pdfSaveTask=useRef<PdfSaveTask|null>(null),pdfSaveCancelPending=useRef(false);
   useEffect(()=>()=>{void pdfSaveTask.current?.cancel().catch(()=>{});},[]);
   const [pdfSplit,setPdfSplit]=useState<{pages:PagePlan[];bookmarks?:EditorDocument["bookmarks"];bookmarkError?:string;metadata?:EditorDocument["metadata"]}|null>(null);
-  const [organizer,setOrganizer]=useState<{tabId:string;document:EditorDocument;adapter:FolioAdapter}|null>(null);
+  const [organizer,setOrganizer]=useState<{tabId:string;document:EditorDocument;adapter:FolioAdapter;imports:Map<string,{
+    document:DocumentInfo;insertion:OrganizerImport;releaseFonts:()=>void;
+  }>}|null>(null);
+  const organizerCurrent=useRef(organizer);organizerCurrent.current=organizer;
+  const releaseOrganizerImports=useCallback((request:NonNullable<typeof organizer>,retained:ReadonlySet<string>)=>{
+    for(const [id,entry] of request.imports){
+      if(retained.has(id))continue;
+      request.imports.delete(id);
+      entry.releaseFonts();
+      if(workspaceCurrent.current.tabs.some(tab=>tab.sourceIds.includes(id)))continue;
+      clearRenderCache([id]);
+      void discardOpenedDocument(entry.document,sourceId=>request.adapter.closeDocument(sourceId)).catch(()=>{});
+    }
+  },[]);
+  useEffect(()=>()=>{if(organizer)releaseOrganizerImports(organizer,new Set());},[organizer,releaseOrganizerImports]);
   const [securityCopy,setSecurityCopy]=useState<{pages:PagePlan[];bookmarks?:DocumentBookmark[];metadata?:EditorDocument["metadata"]}|null>(null);
   const [imageExport,setImageExport]=useState<{pages:PagePlan[];currentPageId:string|null}|null>(null);
   const [ocr,setOcr]=useState<{tabId:string;document:EditorDocument;adapter:FolioAdapter}|null>(null);
@@ -691,16 +705,56 @@ export function App({ initialDemo = new URLSearchParams(location.search).get("de
   const openOrganizer = () => {
     if(blocked||!current||!canArrange||!activeTab)return;
     if(!current.pages.length||current.pages.length>10000){setFailure("Organizing supports documents with 1 to 10,000 pages.");return;}
-    updateSearch({open:false});setOrganizer({tabId:activeTab.id,document:current,adapter});
+    updateSearch({open:false});setOrganizer({tabId:activeTab.id,document:current,adapter,imports:new Map()});
   };
   const applyOrganization = (draft:EditorDocument) => {
     if(operation.current||!organizer)return;
-    const request=organizer,tab=workspaceCurrent.current.tabs.find(t=>t.id===request.tabId);
+    const request=organizer,workspace=workspaceCurrent.current,tab=workspace.tabs.find(t=>t.id===request.tabId);
     if(!tab)throw new Error("The document is no longer open.");
-    const next=applyOrganizerDocument(tab,request.document,draft);
-    setWorkspace(value=>updateSession(value,request.tabId,current=>current===tab?next:current));
+    const imported=[...request.imports.values()].flatMap(entry=>entry.insertion.pages);
+    const next=applyOrganizerDocument(tab,request.document,draft,imported);
+    const updated=updateSession(workspace,request.tabId,()=>next);
+    workspaceCurrent.current=updated;setWorkspace(updated);
     setOrganizer(null);setTool("select");setNotice("Page arrangement applied. Save a copy when finished.");
     if(draft.selectedPageId)setNavigationRequest(value=>({pageId:draft.selectedPageId!,revision:(value?.revision??0)+1}));
+  };
+  const importOrganizedPdf = async (draft:EditorDocument):Promise<OrganizerImport|null> => {
+    const request=organizer;
+    if(operation.current||!request||request.adapter.kind!=="native")return null;
+    operation.current=true;
+    let incoming:DocumentInfo|null=null;
+    try{
+      incoming=await passwords.open(request.adapter,async()=>{
+        await drainFontAcquisitions();await flushFontReleases();await drainImageAcquisitions();await flushImageReleases();
+      });
+      if(!incoming)return null;
+      const id=incoming.id;
+      if(!id||request.imports.has(id)||workspaceCurrent.current.tabs.some(tab=>tab.sourceIds.includes(id))){
+        incoming=null;
+        throw new Error("The inserted PDF must have a new source identity.");
+      }
+      if(!incoming.pages.length)throw new Error("The inserted PDF has no pages.");
+      if(draft.pages.length+incoming.pages.length>10000)throw new Error("A document can contain at most 10,000 pages.");
+      if(incoming.protection?.permissions.assemble===false)throw new Error("This PDF does not allow combining pages.");
+      if(incoming.protection||draft.pages.some(page=>page.protection)){
+        if(!request.adapter.checkSourceCombination)throw new Error("Protected PDF combination requires the desktop service.");
+        await request.adapter.checkSourceCombination([...new Set([...draft.pages.map(page=>page.sourceId),id])]);
+      }
+      const live=workspaceCurrent.current;
+      if(!mounted.current||organizerCurrent.current!==request||live.activeId!==request.tabId||live.tabs.find(tab=>tab.id===request.tabId)?.history.present.pages!==request.document.pages)
+        throw new Error("The document changed while inserting this PDF. Open the organizer again.");
+      const pages=documentToPages(incoming),bookmarks=importBookmarks(incoming.bookmarks,pages);
+      if((draft.bookmarks?.length??0)+bookmarks.length>MAX_BOOKMARKS)throw new Error("Inserting this PDF would exceed the 4000-bookmark limit.");
+      const fontIds=new Set(pages.flatMap(page=>page.overlays.flatMap(overlay=>overlay.type==="text"&&overlay.fontId?[overlay.fontId]:[])));
+      const leases=[...fontIds].map(holdCustomFont);
+      const insertion={pages,bookmarks,bookmarkError:incoming.bookmarkError};
+      request.imports.set(id,{document:incoming,insertion,releaseFonts:()=>{for(const release of leases)void release().catch(()=>{});}});
+      incoming=null;
+      return insertion;
+    }finally{
+      if(incoming)await discardOpenedDocument(incoming,id=>request.adapter.closeDocument(id)).catch(()=>{});
+      operation.current=false;
+    }
   };
   const extractOrganizedPages = async (draft:EditorDocument,pages:PagePlan[]) => {
     if(operation.current||!organizer)return null;
@@ -1343,7 +1397,9 @@ export function App({ initialDemo = new URLSearchParams(location.search).get("de
       onBack={()=>{if(!operation.current){groupGeneration.current++;setTextGroup(null);setTextGroupError(null);}}}
       onCancel={()=>{if(!operation.current){groupGeneration.current++;setTextGroup(null);setTextGroupError(null);setTextEdit(null);setTextEditError(null);}}}/>}
     {(recovery.pending||recovery.error)&&<RecoveryDialog count={recovery.pending?.tabs.length??0} error={recovery.error} busy={recovery.working} onRestore={()=>void recovery.restore()} onDiscard={()=>void recovery.discard()} onSkip={recovery.skip}/>}
-    {organizer&&<PageOrganizerDialog document={organizer.document} adapter={organizer.adapter} onApply={applyOrganization} onExtract={extractOrganizedPages} onSplitBusyChange={value=>{operation.current=value;}} onClose={()=>{if(!operation.current)setOrganizer(null);}}/>}
+    {organizer&&<PageOrganizerDialog document={organizer.document} adapter={organizer.adapter} onApply={applyOrganization} onImport={importOrganizedPdf}
+      onRetainImports={ids=>releaseOrganizerImports(organizer,ids)} suspended={!!passwords.prompt} onExtract={extractOrganizedPages}
+      onSplitBusyChange={value=>{operation.current=value;}} onClose={()=>{if(!operation.current)setOrganizer(null);}}/>}
     {extraction&&<ExtractPagesDialog pages={extraction.pages} currentPageId={extraction.currentPageId} onClose={()=>setExtraction(null)} onExport={extractPages}/>}
     {securityCopy&&<ProtectedCopyDialog {...securityCopy} adapter={adapter} onBusyChange={value=>{operation.current=value;}} onClose={()=>{if(!operation.current)setSecurityCopy(null);}} onComplete={path=>{setNotice(`Saved a copy with new security settings to ${path}`);setSecurityCopy(null);}}/>}
     {textRemoval&&<TextRemovalDialog request={textRemoval} isCurrent={()=>{

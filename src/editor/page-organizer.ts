@@ -1,13 +1,14 @@
-import {cloneOverlay,commit,planDigest} from "./model";
-import {filterBookmarks} from "./bookmarks";
+import {cloneOverlay,commit,insertPages,planDigest} from "./model";
+import {filterBookmarks,MAX_BOOKMARKS} from "./bookmarks";
 import {allowsWorkspaceEdit,canArrangePages,pageAllows} from "./protection";
 import {cropTargetsFromMargins,validPageCrop,type CropMargins} from "./page-crop";
-import type {EditorDocument,History,Rotation} from "./types";
+import type {DocumentBookmark,EditorDocument,History,PagePlan,Rotation} from "./types";
 import type {DocumentSession} from "./workspace";
 
 export interface OrganizerSelection{ids:string[];anchorId:string;focusId:string}
 export interface OrganizerFrame{document:EditorDocument;selection:OrganizerSelection}
-export type OrganizerAction={type:"rotate";direction:-1|1}|{type:"crop";margins:CropMargins}|{type:"duplicate";ids:string[]}|{type:"delete"}|{type:"move";boundary:number};
+export interface OrganizerImport{pages:PagePlan[];bookmarks:DocumentBookmark[];bookmarkError?:string}
+export type OrganizerAction={type:"rotate";direction:-1|1}|{type:"crop";margins:CropMargins}|{type:"duplicate";ids:string[]}|{type:"delete"}|{type:"move";boundary:number}|{type:"insert";insertion:OrganizerImport};
 export function createOrganizer(document:EditorDocument):OrganizerFrame{
  const id=document.pages.find(p=>p.id===document.selectedPageId)?.id??document.pages[0]?.id;
  if(!id||document.pages.length>10000)throw Error("Organizing requires 1 to 10,000 pages.");
@@ -33,6 +34,20 @@ export function organizePages(frame:OrganizerFrame,action:OrganizerAction):Organ
  const document=frame.document,original=document.pages,ids=new Set(frame.selection.ids),known=new Set(original.map(p=>p.id));
  if(!canArrangePages(original))throw Error("These pages do not permit document assembly.");
  if([...ids].some(id=>!known.has(id)))throw Error("The selected pages changed. Select them again.");
+ if(action.type==="insert"){
+  const incoming=action.insertion,incomingIds=incoming.pages.map(page=>page.id);
+  if(!incomingIds.length||new Set(incomingIds).size!==incomingIds.length||incomingIds.some(id=>!id||known.has(id)))throw Error("The inserted PDF has invalid page identities.");
+  if(original.length+incomingIds.length>10000)throw Error("A document can contain at most 10,000 pages.");
+  if(!canArrangePages(incoming.pages))throw Error("This PDF does not allow combining pages.");
+  const focus=original.findIndex(page=>page.id===frame.selection.focusId);
+  if(focus<0)throw Error("Choose a page to insert after.");
+  const bookmarks=[...(document.bookmarks??[]),...incoming.bookmarks];
+  if(bookmarks.length>MAX_BOOKMARKS)throw Error("Inserting this PDF would exceed the 4000-bookmark limit.");
+  const first=incomingIds[0],bookmarkError=document.bookmarkError??incoming.bookmarkError;
+  return {document:{...insertPages(document,incoming.pages,focus+1),selectedPageId:first,selectedOverlayId:null,
+   ...(document.bookmarks!==undefined||bookmarks.length?{bookmarks}:{}),...(bookmarkError?{bookmarkError}:{})},
+   selection:{ids:incomingIds,focusId:first,anchorId:first}};
+ }
  if(!ids.size)return frame;
  const selected=original.filter(p=>ids.has(p.id));let pages=original,selection=frame.selection;
  if(action.type==="rotate")pages=original.map(p=>ids.has(p.id)?{...p,rotation:((p.rotation+action.direction*90+360)%360) as Rotation}:p);
@@ -66,21 +81,24 @@ export function commitOrganizer(history:History<OrganizerFrame>,action:Organizer
  const next=organizePages(history.present,action);if(next===history.present)return history;
  return {past:[...history.past,history.present].slice(-100),present:next,future:[]};
 }
-/** Parent source ownership stays intact; only the frozen document can authorize Apply. */
-export function applyOrganizerDocument(session:DocumentSession,expected:EditorDocument,draft:EditorDocument):DocumentSession{
+/** The frozen document and its staged imports authorize the new arrangement. */
+export function applyOrganizerDocument(session:DocumentSession,expected:EditorDocument,draft:EditorDocument,imported:PagePlan[]=[]):DocumentSession{
  const current=session.history.present;
  if(current.pages!==expected.pages||current.bookmarks!==expected.bookmarks||current.bookmarkError!==expected.bookmarkError)throw Error("The document changed while organizing. Close this workspace and try again.");
  if(!draft.pages.length||draft.pages.length>10000||new Set(draft.pages.map(p=>p.id)).size!==draft.pages.length||!draft.pages.some(p=>p.id===draft.selectedPageId))throw Error("The organized page selection is invalid.");
- const originals=new Map(expected.pages.map(p=>[p.id,p])),sources=new Map<string,Set<number>>();
- for(const page of expected.pages){let indexes=sources.get(page.sourceId);if(!indexes){indexes=new Set();sources.set(page.sourceId,indexes);}indexes.add(page.pageIndex);}
+ const admitted=[...expected.pages,...imported];
+ const originals=new Map(admitted.map(p=>[p.id,p])),sources=new Map<string,Set<number>>();
+ for(const page of admitted){let indexes=sources.get(page.sourceId);if(!indexes){indexes=new Set();sources.set(page.sourceId,indexes);}indexes.add(page.pageIndex);}
  for(const page of draft.pages){const before=originals.get(page.id);if(!page.id||!sources.get(page.sourceId)?.has(page.pageIndex)||(before&&(before.sourceId!==page.sourceId||before.pageIndex!==page.pageIndex)))throw Error("An organized page has an unexpected source identity.");}
  if(draft.pages.some(page=>page.crop&&!validPageCrop(page,page.crop)))throw Error("An organized page has an invalid crop.");
- if(expected.pages.some(page=>{
+ if(admitted.some(page=>{
   if(pageAllows(page,"editContent"))return false;
   const next=draft.pages.find(item=>item.id===page.id);
   return next&&JSON.stringify(next.crop)!==JSON.stringify(page.crop);
  }))throw Error("This document does not permit cropping the edited pages.");
- if(!canArrangePages(current.pages)||!allowsWorkspaceEdit(current,draft))throw Error("This document does not permit page assembly.");
+ if(!canArrangePages(current.pages)||!canArrangePages(draft.pages)||!allowsWorkspaceEdit(current,draft))throw Error("This document does not permit page assembly.");
  if(planDigest(current)===planDigest(draft))return session;
- return {...session,history:commit(session.history,()=>draft)};
+ const addedSources=new Set(draft.pages.map(page=>page.sourceId));
+ const sourceIds=imported.length?[...new Set([...session.sourceIds,...imported.map(page=>page.sourceId).filter(id=>addedSources.has(id))])]:session.sourceIds;
+ return {...session,sourceIds,history:commit(session.history,()=>draft)};
 }
