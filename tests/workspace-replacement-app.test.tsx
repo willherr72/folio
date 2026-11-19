@@ -805,18 +805,23 @@ it.each(['single','bad mapping','selected matches','selected matches then duplic
   }
  }
 });
-it('keeps checked matches and the reviewed page when replacement text is revised',async()=>{
+it.each([true,false])('rechecks revised text and restores the reviewed match when visible (%s)',async visible=>{
  await open();fireEvent.keyDown(window,{key:'h',ctrlKey:true});const dialog=await screen.findByRole('dialog',{name:'Replace text'});expect(within(dialog).getByLabelText('Find text')).toHaveFocus();
  fireEvent.click(within(dialog).getByRole('button',{name:'Cancel'}));
  const next=within(await preview());
  fireEvent.click(next.getByRole('button',{name:'Review change for match 1 on page 2'}));
+ expect(next.getByRole('combobox',{name:'Preview area'})).toHaveValue('0');
  fireEvent.change(next.getByLabelText('Replace with'),{target:{value:'Another'}});
  expect(next.getByRole('checkbox',{name:/Page 2, match 1/})).toBeChecked();
  const apply=next.getByRole('button',{name:'Apply replacements'});
  expect(apply).toBeDisabled();
  expect(next.queryByAltText('Page after replacement')).not.toBeInTheDocument();
  const planResponse=api.planWorkspaceReplacement.getMockImplementation()!;
- api.planWorkspaceReplacement.mockImplementationOnce(async(...args:any[])=>({...await planResponse(...args),planId:'revised-text'}));
+ api.planWorkspaceReplacement.mockImplementationOnce(async(...args:any[])=>{
+  const checked=await planResponse(...args);
+  if(!visible)checked.pages[1].matches[0].rects=[];
+  return {...checked,planId:'revised-text'};
+ });
  const previewResponse=api.previewWorkspaceReplacement.getMockImplementation()!;
  api.previewWorkspaceReplacement.mockImplementationOnce(async()=>{
   const candidate=await previewResponse();
@@ -825,10 +830,18 @@ it('keeps checked matches and the reviewed page when replacement text is revised
  });
  fireEvent.click(next.getByRole('button',{name:'Preview replacements'}));
  fireEvent.load(await next.findByAltText('Page before replacement'));
+ expect(apply).toBeDisabled();
  fireEvent.load(await next.findByAltText('Page after replacement'));
  expect(api.planWorkspaceReplacement.mock.lastCall?.[1]).toMatchObject({replacement:'Another',selected:null});
  expect(api.previewWorkspaceReplacement).toHaveBeenLastCalledWith('replacement-session','revised-text',expect.any(Function));
  expect(next.getByRole('combobox',{name:'Preview page'})).toHaveValue(pages[1].id);
+ if(visible){
+  expect(next.getByRole('combobox',{name:'Preview area'})).toHaveValue('0');
+  expect(next.getByAltText('Page after replacement').style.width).toBe('200%');
+ }else{
+  expect(next.queryByRole('combobox',{name:'Preview area'})).not.toBeInTheDocument();
+  expect(next.getByAltText('Page after replacement').style.width).toBe('');
+ }
  expect(next.getByRole('checkbox',{name:/Page 1, match 1/})).toBeChecked();
  expect(apply).toBeEnabled();
  expect(api.applyWorkspaceReplacement).not.toHaveBeenCalled();
