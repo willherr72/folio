@@ -72,21 +72,25 @@ fn aligned_bounds(mut trial:[f32;4],original:[f32;4],alignment:ParagraphAlignmen
  trial[2]=trial[0]+width;trial
 }
 
+fn width_before_obstacle(
+    [left, _, right, _]: [f32; 4], [start, _, end, _]: [f32; 4], alignment: ParagraphAlignment,
+) -> f32 {
+    let center = (left + right) * 0.5;
+    match alignment {
+        ParagraphAlignment::Center if end <= center => 2. * (center - end),
+        ParagraphAlignment::Center => 2. * (start - center),
+        ParagraphAlignment::Right => right - end,
+        _ => start - left,
+    }
+}
+
 fn narrow_before_obstacles(
     original: [f32; 4], overlapping: &[[f32; 4]], alignment: ParagraphAlignment,
 ) -> Option<[f32; 4]> {
     let [left, bottom, right, top] = original;
-    let center = (left + right) * 0.5;
-    let mut width = right - left;
-    for &[start, _, end, _] in overlapping {
-        let limit = match alignment {
-            ParagraphAlignment::Center if end <= center => 2. * (center - end),
-            ParagraphAlignment::Center => 2. * (start - center),
-            ParagraphAlignment::Right => right - end,
-            _ => start - left,
-        };
-        width = width.min(limit);
-    }
+    let width = overlapping.iter()
+        .map(|&region| width_before_obstacle(original, region, alignment))
+        .fold(right - left, f32::min);
     (width > EPSILON && width < right - left)
         .then(|| aligned_bounds([left, bottom, left + width, top], original, alignment))
 }
@@ -113,23 +117,33 @@ fn fit_around_obstacles(
         return Some(fit);
     }
 
-    // Try clearing objects below the paragraph without moving its top. An
-    // object that reaches the top still needs horizontal clearance.
-    let mut shortened = original;
-    shortened[1] = intersecting.iter()
-        .map(|region| region[3])
-        .filter(|&top| top < original[3] - EPSILON)
-        .fold(original[1], f32::max);
-    if shortened[1] == original[1] {
-        return None;
-    }
-    let remaining = overlaps(shortened);
-    let seed = if remaining.is_empty() {
-        shortened
-    } else {
-        narrow_before_obstacles(shortened, &remaining, alignment)?
+    let bottom_limit = |anchor_only: bool| {
+        intersecting.iter()
+            .filter(|region| !anchor_only || width_before_obstacle(original, **region, alignment) <= EPSILON)
+            .map(|region| region[3])
+            .filter(|&top| top < original[3] - EPSILON)
+            .fold(original[1], f32::max)
     };
-    search(seed)
+    let fit_above = |bottom| {
+        if bottom == original[1] { return None; }
+        let mut shortened = original;
+        shortened[1] = bottom;
+        let remaining = overlaps(shortened);
+        let seed = if remaining.is_empty() {
+            shortened
+        } else {
+            narrow_before_obstacles(shortened, &remaining, alignment)?
+        };
+        search(seed)
+    };
+    // Clear objects spanning the fixed anchor vertically. Objects beside the
+    // anchor can still be cleared by narrowing and may need that extra height.
+    let above_anchor = bottom_limit(true);
+    fit_above(above_anchor).or_else(|| {
+        let above_all = bottom_limit(false);
+        if above_all == above_anchor { return None; }
+        fit_above(above_all)
+    })
 }
 #[cfg(test)]
 fn fit_area(original:[f32;4],page:[f32;4],obstacles:&[[f32;4]],alignment:ParagraphAlignment,fits:impl Fn([f32;4])->bool)->Option<[f32;4]>{

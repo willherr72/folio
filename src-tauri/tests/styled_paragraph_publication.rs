@@ -129,11 +129,16 @@ fn styled_paragraph_fits_around_a_saved_link_and_refuses_overlapping_ink() {
 fn fit_recovers_oversized_frames_beside_text_and_above_artwork() {
     let engine = engine();
     let temp = tempfile::tempdir().unwrap();
-    for (name, beside, below) in [("beside", true, false), ("above", false, true), ("corner", true, true)] {
+    for (name, beside, below) in [
+        ("beside", true, false), ("above", false, true), ("corner", true, true), ("floating-side", true, true),
+    ] {
+        let floating_side = name == "floating-side";
         let path = temp.path().join(format!("{name}.pdf"));
         let (mut pdf, _) = paragraph_next_to_link(&path);
         let mut content = b"BT /F1 12 Tf 60 500 Td (Old) Tj ET".to_vec();
-        if beside {
+        if floating_side {
+            content.extend_from_slice(b" BT /F1 12 Tf 115 482 Td (RIGHT) Tj ET");
+        } else if beside {
             content.extend_from_slice(b" BT /F1 30 Tf 115 499 Td (RIGHT) Tj ET");
         }
         if below {
@@ -144,15 +149,19 @@ fn fit_recovers_oversized_frames_beside_text_and_above_artwork() {
         let page = pdf.get_dictionary_mut(page).unwrap();
         page.set("Contents", content);
         page.remove(b"Annots");
+        if floating_side {
+            page.set("CropBox", vec![10.into(), 20.into(), 210.into(), 580.into()]);
+        }
         pdf.save(&path).unwrap();
         let original = std::fs::read(&path).unwrap();
         let source = engine.open_document(&path).unwrap();
         let selection = engine.inspect_occurrence_styled_paragraph(&source.id, 0, &[0]).unwrap();
         let original_bounds = selection.bounds.clone();
+        let edited = if floating_side { "Old Old Old Old Old Old Old" } else { "Old Old Old" };
         let mut request = StyledParagraphLayoutRequest {
             object_indices: selection.object_indices,
             expected_text: selection.text,
-            runs: vec![run("Old Old Old", 0)],
+            runs: vec![run(edited, 0)],
             style_changes: vec![],
             bounds: AnnotationRect { width: 150., height: 100., ..selection.bounds },
             alignment: ParagraphAlignment::Left,
@@ -162,6 +171,13 @@ fn fit_recovers_oversized_frames_beside_text_and_above_artwork() {
         let error = engine.preview_styled_paragraph_occurrence(&source.id, &[0], 0, &request).unwrap_err();
         let expected = if beside { "overlap neighboring text" } else { "overlaps graphics" };
         assert!(error.to_string().contains(expected), "{name}: {error}");
+        if floating_side {
+            let mut manual = request.clone();
+            manual.bounds.width = 54.;
+            manual.bounds.height = 70.;
+            let works = engine.preview_styled_paragraph_occurrence(&source.id, &[0], 0, &manual).unwrap();
+            engine.close_document(&works.document.id).unwrap();
+        }
         let wide = request.bounds.width;
         let tall = request.bounds.height;
         request.bounds = engine.fit_occurrence_styled_paragraph(&source.id, 0, &request).unwrap();
@@ -177,7 +193,7 @@ fn fit_recovers_oversized_frames_beside_text_and_above_artwork() {
         let reopened = engine.open_document(&saved).unwrap();
         let runs = engine.list_occurrence_text_runs(&reopened.id, 0).unwrap().runs;
         let text = runs.iter().map(|r| r.text.trim()).collect::<Vec<_>>().join(" ");
-        assert_eq!(text, if beside { "Old Old Old RIGHT" } else { "Old Old Old" });
+        assert_eq!(text, if beside { format!("{edited} RIGHT") } else { edited.into() });
         assert_eq!(std::fs::read(&path).unwrap(), original);
         for id in [&reopened.id, &fitted.document.id, &source.id] { engine.close_document(id).unwrap(); }
     }
