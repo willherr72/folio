@@ -84,6 +84,19 @@ pub(super) struct MeasuredPlan {
     padded:Option<Vec<StyleMetrics>>,
 }
 impl MeasuredPlan {
+    pub(super) fn minimum_frame_width(&self, request: &StyledParagraphLayoutRequest) -> EngineResult<f32> {
+        let insets = if self.prepared.text_alignment { self.prepared.text_insets.iter().sum() } else { 0. };
+        let styles = if self.occurrences.is_some() || self.prepared.text_alignment {
+            &self.metrics
+        } else {
+            self.padded.as_ref().unwrap_or(&self.metrics)
+        };
+        let width = styled_paragraph_layout::minimum_word_width(
+            &request.runs, self.occurrences.as_deref(), styles, self.prepared.unit,
+        )?;
+        Ok(width + insets)
+    }
+
     pub(super) fn anchored_fit_bounds(&self,request:&StyledParagraphLayoutRequest,mut bounds:[f32;4])->EngineResult<[f32;4]>{
         if let Some(baseline)=self.prepared.requested_baseline(request.baseline_anchor)?{
             let reservation=self.padded.as_deref().unwrap_or(&self.metrics);

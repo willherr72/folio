@@ -361,6 +361,58 @@ fn fit_wraps_a_tall_run_below_the_source_baseline_headroom() {
 }
 
 #[test]
+fn fit_can_wrap_new_words_below_the_link_on_the_original_label() {
+    let engine = engine();
+    let temp = tempfile::tempdir().unwrap();
+    let path = temp.path().join("wide-link-over-label.pdf");
+    let (mut pdf, link) = paragraph_next_to_link(&path);
+    let rect = vec![58.into(), 498.into(), 130.into(), 511.into()];
+    pdf.get_dictionary_mut(link).unwrap().set("Rect", rect.clone());
+    pdf.save(&path).unwrap();
+    let original = std::fs::read(&path).unwrap();
+
+    let source = engine.open_document(&path).unwrap();
+    let selection = engine.inspect_occurrence_styled_paragraph(&source.id, 0, &[0]).unwrap();
+    let mut draft = StyledParagraphLayoutRequest {
+        object_indices: selection.object_indices,
+        expected_text: selection.text,
+        runs: vec![run("Old New", 0)],
+        style_changes: vec![],
+        bounds: AnnotationRect { width: 150., height: 40., ..selection.bounds },
+        alignment: ParagraphAlignment::Left,
+        line_spacing: 1.2,
+        baseline_anchor: selection.baseline_anchor,
+    };
+    let error = engine.preview_styled_paragraph_occurrence(&source.id, &[0], 0, &draft).unwrap_err();
+    assert!(error.to_string().contains("neighboring annotation or form field"), "{error}");
+    let mut manual = draft.clone();
+    manual.bounds.width = 40.;
+    let control = engine.preview_styled_paragraph_occurrence(&source.id, &[0], 0, &manual).unwrap();
+    engine.close_document(&control.document.id).unwrap();
+
+    draft.bounds = engine.fit_occurrence_styled_paragraph(&source.id, 0, &draft).unwrap();
+    let layout = engine.layout_occurrence_styled_paragraph(&source.id, 0, &draft).unwrap();
+    assert_eq!(layout.lines.len(), 2);
+    assert_eq!(layout.lines[0].baseline, 500.);
+    let preview = engine.preview_styled_paragraph_occurrence(&source.id, &[0], 0, &draft).unwrap();
+    let saved = temp.path().join("linked-label.pdf");
+    export(&engine, &preview.document, &saved);
+    let reopened = engine.open_document(&saved).unwrap();
+    let text = engine.extract_text(&reopened.id, 0).unwrap();
+    assert_eq!(text.lines().map(str::trim).collect::<Vec<_>>(), ["Old", "New"]);
+    let result = Document::load(&saved).unwrap();
+    let page_id = result.get_pages()[&1];
+    let annotations = result.get_dictionary(page_id).unwrap().get(b"Annots").unwrap();
+    let annotations = result.dereference(annotations).unwrap().1.as_array().unwrap();
+    assert_eq!(annotations.len(), 1);
+    let saved_link = result.dereference(&annotations[0]).unwrap().1.as_dict().unwrap();
+    assert_eq!(saved_link.get(b"Rect").unwrap().as_array().unwrap(), &rect);
+    assert_eq!(saved_link.get(b"Dest").unwrap().as_array().unwrap()[0].as_reference().unwrap(), page_id);
+    assert_eq!(std::fs::read(&path).unwrap(), original);
+    for id in [&reopened.id, &preview.document.id, &source.id] { engine.close_document(id).unwrap(); }
+}
+
+#[test]
 fn styled_fit_preserves_a_link_on_the_original_label_while_avoiding_the_next_link() {
     let engine = engine();
     let temp = tempfile::tempdir().unwrap();

@@ -115,15 +115,22 @@ fn push_row(rows:&mut Vec<Row>,atoms:Vec<Atom>,blank_style:usize,soft:bool)->Eng
     rows.push(Row{atoms,blank_style,soft});Ok(())
 }
 
+fn word_end(atoms: &[Atom], start: usize) -> usize {
+    // Keep leading spaces with the first word and trailing spaces with the
+    // preceding word, including when the word spans multiple styles.
+    let mut end = start;
+    if start == 0 {
+        while end < atoms.len() && atoms[end].ch == ' ' { end += 1; }
+    }
+    while end < atoms.len() && atoms[end].ch != ' ' { end += 1; }
+    while end < atoms.len() && atoms[end].ch == ' ' { end += 1; }
+    end
+}
+
 fn wrap_hard_line(atoms:&[Atom],blank_style:usize,styles:MetricView<'_>,width:f32,rows:&mut Vec<Row>,allow_overwide_words:bool,first_only:bool)->EngineResult<()> {
     let mut current=Vec::new();let mut start=0;
     while start<atoms.len() {
-        // A word includes all of its style spans and its following space group.
-        // Leading spaces are kept with the first word, never discarded on wrap.
-        let mut end=start;
-        if start==0 {while end<atoms.len()&&atoms[end].ch==' ' {end+=1;}}
-        while end<atoms.len()&&atoms[end].ch!=' ' {end+=1;}
-        while end<atoms.len()&&atoms[end].ch==' ' {end+=1;}
+        let end=word_end(atoms,start);
         let word=&atoms[start..end];
         let word_bounds=extent(word,styles,word[0].style,&[],0.);
         if !allow_overwide_words&&word_bounds.right-word_bounds.left>width+EPSILON {
@@ -253,6 +260,31 @@ pub(super) fn first_line_ascent_with_text_metrics(runs:&[StyledParagraphRun],sty
     if !std::ptr::eq(styles,text_styles){checked_atoms(runs,styles,unit)?;}
     let first=rows.first().ok_or_else(||invalid("The paragraph has no first line."))?;
     Ok(row_extent(&first.atoms,MetricView::scalar(styles),first.blank_style,&[],0.,ink_vertical).ascent)
+}
+
+pub(super) fn minimum_word_width(
+    runs: &[StyledParagraphRun],
+    occurrences: Option<&[MeasuredOccurrence]>,
+    styles: &[StyleMetrics],
+    unit: f32,
+) -> EngineResult<f32> {
+    let (atoms, metrics) = if let Some(occurrences) = occurrences {
+        (checked_occurrences(occurrences, styles, unit)?, MetricView { styles, occurrences, reserved: false })
+    } else {
+        (checked_atoms(runs, styles, unit)?, MetricView::scalar(styles))
+    };
+    let mut width: f32 = 0.;
+    for line in atoms.split(|atom| atom.ch == '\n') {
+        let mut start = 0;
+        while start < line.len() {
+            let end = word_end(line, start);
+            let word = &line[start..end];
+            let bounds = extent(word, metrics, word[0].style, &[], 0.);
+            width = width.max(bounds.right - bounds.left);
+            start = end;
+        }
+    }
+    Ok(width)
 }
 
 pub(super) fn layout_in_units(runs:&[StyledParagraphRun],styles:&[StyleMetrics],bounds:[f32;4],alignment:ParagraphAlignment,spacing:f32,unit:f32)->EngineResult<StyledParagraphLayout> {

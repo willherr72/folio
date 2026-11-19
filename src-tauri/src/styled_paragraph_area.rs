@@ -301,9 +301,19 @@ impl WorkerRuntime {
       let neighboring: Vec<_> = intersecting.iter().copied()
           .filter(|region| !clearance.overlaps_original(region))
           .collect();
-      fit_narrower(&neighboring).or_else(|| {
-          if neighboring.len() == intersecting.len() { return None; }
-          fit_narrower(&intersecting)
+      if let Some(fit) = fit_narrower(&neighboring) { return Some(fit); }
+      if neighboring.len() == intersecting.len() { return None; }
+      fit_narrower(&intersecting).or_else(|| {
+          // A link on the original label can cover the anchor itself. A
+          // word-width frame lets later words wrap below that link, subject
+          // to the same glyph clearance and normal layout checks.
+          let width = measured.minimum_frame_width(request).ok()?;
+          if width <= 0. || width >= original[2] - original[0] { return None; }
+          let wrapped = aligned_bounds(
+              [original[0], original[1], original[0] + width, original[3]],
+              original, request.alignment,
+          );
+          fit_around_obstacles(wrapped, page, &obstacles, request.alignment, anchor, fits)
       })
   });
   fitted.filter(|bounds|*bounds!=original).map(|bounds|displayed_bounds(geometry,bounds))
