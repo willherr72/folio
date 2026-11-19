@@ -5,7 +5,7 @@ import {paragraphReadAdapter,previewStyledParagraph,type ParagraphOccurrence,typ
 import {useEffect,useMemo,useId,useRef,useState} from "react";
 import type {FolioAdapter} from "../editor/adapter";
 import {applyAutomaticParagraphFit,checkedParagraphFitBounds,fitEditedParagraphDraft} from "../editor/paragraph-draft-fit";
-import {isTextEditFontRefusal,textEditRefusedCharacter,type PreparedParagraphDraft} from "../editor/paragraph-draft";
+import {isParagraphFrameRefusal,isTextEditFontRefusal,textEditRefusedCharacter,type PreparedParagraphDraft} from "../editor/paragraph-draft";
 import type {AnnotationRect,DocumentInfo,PageContentReplacement,EditableTextRun,Overlay,ParagraphAlignment,StyledParagraphSelection} from "../editor/types";
 import {createStyledEditor,editStyledEditor,redoStyledEditor,styledEditorFontIds,styledEditorRequest,undoStyledEditor,type StyledEditorState,type StyledEditorTransaction} from "../editor/styled-paragraph-editor";
 import {snapStyledCaret,styledRangeStyle,styledText} from "../editor/styled-paragraph";
@@ -51,11 +51,13 @@ export function StyledParagraphDialog({adapter:baseAdapter,occurrence,canvas,sou
  const flight=useRef(false),[nativeBusy,setNativeBusy]=useState(false);
  const adapter=useMemo(()=>paragraphReadAdapter(baseAdapter,occurrence,"styled"),[baseAdapter,occurrence]);
  const fitHelpId=useId();
+ const frameErrorId=useId();
  const fontRecoveryHintId=useId();
  const [runs,setRuns]=useState<EditableTextRun[]>([]),[selected,setSelected]=useState([anchor.objectIndex]);
  const [editor,setEditor]=useState<StyledEditorState|null>(null),[loading,setLoading]=useState(true),[adjusting,setAdjusting]=useState(false);
  const [operationWorking,setWorking]=useState(false),[dragging,setDragging]=useState(false),[error,setError]=useState<string|null>(null);
  const [fitNotice,setFitNotice]=useState<string|null>(null);
+ const [fitRecovery,setFitRecovery]=useState<string|null>(null);
  const [provisionalInput,setProvisionalInput]=useState(false);
  const [automaticFit,setAutomaticFit]=useState(true),automaticFitEnabled=useRef(true);
  const [preview,setPreview]=useState<Candidate|null>(null),[picker,setPicker]=useState<{token:number;state:StyledEditorState;previewAfterChoice:boolean}|null>(null);
@@ -73,7 +75,7 @@ export function StyledParagraphDialog({adapter:baseAdapter,occurrence,canvas,sou
   for(const [id,done] of leases.current)if(!needed.has(id)){leases.current.delete(id);void done();fonts.current.delete(id);}
  };
  const store=(next:StyledEditorState|null)=>{syncFonts(next);current.current=next;setEditor(next);};
- const stop=()=>{generation.current++;pending.current=false;setWorking(false);setError(null);setFitNotice(null);};
+ const stop=()=>{generation.current++;pending.current=false;setWorking(false);setError(null);setFitNotice(null);setFitRecovery(null);};
  const invalidate=()=>{stop();const owned=candidate.current;candidate.current=null;setPreview(null);release(owned);};
  const change=(next:StyledEditorState,reason:"edit"|"other"="other")=>{
   const previous=current.current;if(next===previous)return;
@@ -105,7 +107,7 @@ export function StyledParagraphDialog({adapter:baseAdapter,occurrence,canvas,sou
  const focusText=()=>requestAnimationFrame(()=>inputContainer.current?.querySelector<HTMLElement>('[role="textbox"]')?.focus());
  useEffect(()=>{
   alive.current=true;let active=true;const token=++generation.current;
-  pending.current=false;setProvisionalInput(false);automaticFitEnabled.current=true;setAutomaticFit(true);setWorking(false);setLoading(true);setRuns([]);setSelected([anchor.objectIndex]);store(null);setAdjusting(false);setPreview(null);setError(null);setFitNotice(null);setPicker(null);setInvalid(new Set());
+  pending.current=false;setProvisionalInput(false);automaticFitEnabled.current=true;setAutomaticFit(true);setWorking(false);setLoading(true);setRuns([]);setSelected([anchor.objectIndex]);store(null);setAdjusting(false);setPreview(null);setError(null);setFitNotice(null);setFitRecovery(null);setPicker(null);setInvalid(new Set());
   const prepared=initialDraft?.kind==="styled"?initialDraft:null;
   void Promise.allSettled([adapter.listTextRuns!(sourceId,pageIndex),prepared?Promise.resolve(prepared.editor.original as StyledParagraphSelection):adapter.suggestStyledParagraph!(sourceId,pageIndex,anchor.objectIndex,anchor.text)]).then(([listed,suggested])=>{
    if(!active||token!==generation.current)return;
@@ -222,15 +224,24 @@ export function StyledParagraphDialog({adapter:baseAdapter,occurrence,canvas,sou
   }
   finally{await Promise.all(held.map(done=>done()));if(alive.current&&token===generation.current){pending.current=false;setWorking(false);}}
  };
- const makePreview=async(manual=false):Promise<void>=>{
+ const makePreview=async(manual=false,retryFit=false):Promise<void>=>{
   if(picker||(canvas&&flight.current)||pending.current||dragging||!canPreview||!editor)return;
     canvasPreview.consume();
     if(manual&&canvas)canvasPreview.setComparison("edited");
   let request=styledEditorRequest(editor);invalidate();const token=generation.current;pending.current=true;setWorking(true);if(canvas){flight.current=true;setNativeBusy(true);}
   const requestIds=new Set(request.styleChanges?.flatMap(style=>style.fontId?[style.fontId]:[])??[]);
   const held=[...requestIds].map(id=>holdCustomFont(id));let owned:ParagraphPreview|null=null,url:string|null=null;
+  let fittedAlready=retryFit,checkingFrame=false;
   try{
-   if(automaticFitEnabled.current&&editor.present.needsFit&&adapter.fitStyledParagraph){
+   if(retryFit&&adapter.fitStyledParagraph){
+    const result=await (crop?adapter.fitStyledParagraph(sourceId,pageIndex,request,crop):adapter.fitStyledParagraph(sourceId,pageIndex,request));
+    if(!alive.current||token!==generation.current||!current.current)return;
+    const bounds=checkedParagraphFitBounds(result,{width:pageWidth,height:pageHeight,crop});
+    const latest=current.current;
+    const fitted=editStyledEditor(applyAutomaticParagraphFit(latest,latest.present.bounds),{type:"area",bounds,intent:"fit"});
+    store(fitted);request=styledEditorRequest(fitted);
+   }else if(automaticFitEnabled.current&&editor.present.needsFit&&adapter.fitStyledParagraph){
+    fittedAlready=true;
     const fitted=await fitEditedParagraphDraft(adapter,sourceId,pageIndex,editor,{width:pageWidth,height:pageHeight,crop,
      isCurrent:()=>alive.current&&token===generation.current});
     if(!alive.current||token!==generation.current||!current.current)return;
@@ -240,10 +251,15 @@ export function StyledParagraphDialog({adapter:baseAdapter,occurrence,canvas,sou
     store(next);request=styledEditorRequest(next);
     if(fitted.fitFeedback)setFitNotice(fitted.fitFeedback.message);
    }
+   checkingFrame=true;
    owned=await previewStyledParagraph(baseAdapter,occurrence,sourceId,pageIndex,request);if(!alive.current||token!==generation.current)return;
+   checkingFrame=false;
    url=canvas?"":await renderParagraphPage(adapter,owned.document.id,owned.pageIndex,pageWidth,pageHeight,overlays);if(!alive.current||token!==generation.current)return;
    const value={...owned,url};candidate.current=value;setPreview(value);owned=null;url=null;
-  }catch(error){if(alive.current&&token===generation.current)setError(message(error));}
+  }catch(error){if(alive.current&&token===generation.current){
+   const detail=message(error);setError(detail);
+   setFitRecovery(checkingFrame&&!fittedAlready&&isParagraphFrameRefusal(detail)?detail:null);
+  }}
   finally{if(canvas){flight.current=false;if(alive.current)setNativeBusy(false);}for(const done of held)void done();if(url)revoke(url);if(owned)void owned.release();if(alive.current&&token===generation.current){pending.current=false;setWorking(false);}}
  };
  const canvasPreview=useParagraphCanvasPreview(canvas,preview,canPreview,working||dragging||!!picker,makePreview,true);
@@ -297,7 +313,8 @@ export function StyledParagraphDialog({adapter:baseAdapter,occurrence,canvas,sou
   </div>{!canvas&&<ParagraphPagePreview crop={crop} adapter={adapter} sourceId={sourceId} pageIndex={pageIndex} pageWidth={pageWidth} pageHeight={pageHeight} overlays={overlays} runs={runs} selected={selected} selectable={choosing&&!loading&&!working} forceOriginal={choosing} onToggle={toggle} bounds={!choosing?snapshot?.bounds:undefined} candidateUrl={preview?.url} onBoundsChange={!choosing&&dimensionsValid&&!working?bounds=>transact({type:"area",bounds}):undefined} onDraggingChange={setDragging}/>}</div>
   <footer className="dialog-actions paragraph-editor-footer">
    {(canOfferFit||working||fitNotice||feedbackError)&&<div className="paragraph-feedback" tabIndex={feedbackError?0:undefined}>
-    {feedbackError&&<p role="alert" className="existing-text-error">{feedbackError}</p>}
+    {feedbackError&&<p id={frameErrorId} role="alert" className="existing-text-error">{feedbackError}</p>}
+    {fitRecovery&&fitRecovery===feedbackError&&canOfferFit&&canPreview&&<button className="button" aria-describedby={frameErrorId} disabled={working||dragging} onClick={()=>{focusText();void makePreview(true,true);}}>Fit and preview paragraph</button>}
     {fontRefusal&&<div id={fontRecoveryHintId}>{unsupportedCharacter
      ? <button className="button" disabled={working||dragging} onClick={selectUnsupportedCharacter}>Select unsupported character</button>
      : <p>Select the characters you want to change, then choose a substitute font.</p>}</div>}

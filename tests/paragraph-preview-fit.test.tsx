@@ -27,6 +27,35 @@ function select(start:number,end=start){act(()=>{const root=input();root.focus()
 function type(text:string){act(()=>input().dispatchEvent(new InputEvent("beforeinput",{bubbles:true,cancelable:true,inputType:"insertText",data:text})));}
 async function edit(){await ready();select(4,7);type("longer");}
 async function preview(){click("Preview paragraph");await waitFor(()=>expect(screen.getByRole("button",{name:"Apply paragraph"})).toBeEnabled());}
+it("fits and previews a refused fixed frame without changing the automatic-fit preference",async()=>{
+ const preview=vi.fn().mockRejectedValueOnce(new Error("invalid request: The paragraph area would overlap neighboring text.")).mockResolvedValue(doc);
+ const h=setup({previewStyledParagraph:preview});await edit();
+ const toggle=screen.getByRole("checkbox",{name:"Automatically fit edited text"});fireEvent.click(toggle);
+ click("Preview paragraph");
+ expect(await screen.findByRole("alert")).toHaveTextContent("overlap neighboring text");
+ expect(screen.getByRole("button",{name:"Apply paragraph"})).toBeDisabled();
+ click("Fit and preview paragraph");
+ await waitFor(()=>expect(screen.getByRole("button",{name:"Apply paragraph"})).toBeEnabled());
+ expect(h.adapter.fitStyledParagraph).toHaveBeenCalledOnce();
+ expect(preview).toHaveBeenLastCalledWith("source",0,expect.objectContaining({bounds:fitted,baselineAnchor:original.baselineAnchor}));
+ expect(toggle).not.toBeChecked();expect(input()).toHaveTextContent("one longer");
+ expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+ click("Undo");expect(input()).toHaveTextContent("one longer");expect(field("Area width (pt)")).toHaveValue(200);
+ expect(screen.getByRole("button",{name:"Apply paragraph"})).toBeDisabled();
+});
+
+it("retains the draft and frame when a one-step retry cannot fit",async()=>{
+ const preview=vi.fn().mockRejectedValue(new Error("invalid request: The text does not fit in the paragraph area. Enlarge the area or shorten the text."));
+ const fit=vi.fn().mockRejectedValue(new Error("No clear area on this page can fit the paragraph."));
+ setup({previewStyledParagraph:preview,fitStyledParagraph:fit});await edit();
+ fireEvent.click(screen.getByRole("checkbox",{name:"Automatically fit edited text"}));
+ click("Preview paragraph");fireEvent.click(await screen.findByRole("button",{name:"Fit and preview paragraph"}));
+ await waitFor(()=>expect(screen.getByRole("alert")).toHaveTextContent("No clear area"));
+ expect(preview).toHaveBeenCalledOnce();expect(fit).toHaveBeenCalledOnce();
+ expect(input()).toHaveTextContent("one longer");expect(field("Area width (pt)")).toHaveValue(200);
+ expect(screen.getByRole("button",{name:"Apply paragraph"})).toBeDisabled();
+});
+
 it("fits edited text before preview with unchanged fonts and baseline",async()=>{
  let finish!:(b:AnnotationRect)=>void;const h=setup({fitStyledParagraph:vi.fn().mockImplementation(()=>new Promise(resolve=>finish=resolve))});await edit();click("Preview paragraph");
  expect(h.adapter.fitStyledParagraph).toHaveBeenCalledWith("source",0,expect.objectContaining({expectedText:"one two",bounds:original.bounds,baselineAnchor:original.baselineAnchor}));expect(h.adapter.previewStyledParagraph).not.toHaveBeenCalled();

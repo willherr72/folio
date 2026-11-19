@@ -15,6 +15,9 @@ export interface ExistingTextDraft {
 export function isTextEditLayoutRefusal(message:string|null|undefined):boolean {
  return /^(?:invalid request: )?The replacement would (?:overlap neighboring (?:text|graphics)|extend outside the visible page)\./.test(message??"");
 }
+export function isParagraphFrameRefusal(message:string|null|undefined):boolean {
+ return /^(?:invalid request: )?(?:A word does not fit in the paragraph area\.|The text does not fit in the paragraph area\.|The paragraph area would overlap neighboring text\.|The paragraph overlaps graphics or highlighting\.|The paragraph would overlap a neighboring annotation or form field\.)/.test(message??"");
+}
 export function isTextEditFontRefusal(message:string|null|undefined):boolean {
  return /^(?:invalid request: )?The (?:embedded font has no verified glyph for U\+|standard font cannot encode this character\.)/.test(message??"");
 }
