@@ -3,7 +3,7 @@ use super::*;
 
 pub(super) enum Request {
     Inspect{source:String,page:usize,indices:Vec<usize>,reply:mpsc::Sender<EngineResult<TextGroupPreview>>},
-    Replace{source:String,occurrences:Vec<usize>,selected:usize,indices:Vec<usize>,expected:String,replacement:String,reply:mpsc::Sender<EngineResult<PageContentReplacement>>},
+    Replace{source:String,occurrences:Vec<usize>,selected:usize,indices:Vec<usize>,expected:String,replacement:String,crop:Option<AnnotationRect>,reply:mpsc::Sender<EngineResult<PageContentReplacement>>},
 }
 
 impl PdfEngine {
@@ -13,9 +13,13 @@ impl PdfEngine {
         self.in_points(source_id,page_index,receive.recv().map_err(|_|EngineError::WorkerStopped)?)
     }
     pub fn replace_text_group_occurrence(&self,source_id:&str,occurrences:&[usize],selected:usize,indices:&[usize],expected:&str,replacement:&str)->EngineResult<PageContentReplacement>{
+        self.replace_text_group_occurrence_within(source_id,occurrences,selected,indices,expected,replacement,None)
+    }
+    pub fn replace_text_group_occurrence_within(&self,source_id:&str,occurrences:&[usize],selected:usize,indices:&[usize],expected:&str,replacement:&str,crop:Option<&AnnotationRect>)->EngineResult<PageContentReplacement>{
         if occurrences.is_empty()||occurrences.len()>100_000||selected>=occurrences.len(){return Err(EngineError::InvalidRequest("Invalid group page occurrence selection.".into()));}
         let (reply,receive)=mpsc::channel();
-        self.send(WorkerRequest::OccurrenceGroup(Request::Replace{source:source_id.into(),occurrences:occurrences.to_vec(),selected,indices:indices.to_vec(),expected:expected.into(),replacement:replacement.into(),reply}))?;
+        let crop=crop.map(|rect|self.in_raw(source_id,occurrences[selected],rect)).transpose()?;
+        self.send(WorkerRequest::OccurrenceGroup(Request::Replace{source:source_id.into(),occurrences:occurrences.to_vec(),selected,indices:indices.to_vec(),expected:expected.into(),replacement:replacement.into(),crop,reply}))?;
         let mut result=receive.recv().map_err(|_|EngineError::WorkerStopped)??;
         result.document=self.document_in_points(Ok(result.document))?;Ok(result)
     }
@@ -30,10 +34,10 @@ impl WorkerRuntime {
                     self.with_text_projection(&source,page,|rt,id|rt.inspect_text_group(id,0,&indices)));
                 let _=reply.send(result);
             }
-            Request::Replace{source,occurrences,selected,indices,expected,replacement,reply}=>{
+            Request::Replace{source,occurrences,selected,indices,expected,replacement,crop,reply}=>{
                 let result=self.group_source_admission(&source).and_then(|()|
                     self.publish_text_occurrence(&source,&occurrences,selected,|rt,page|
-                        rt.with_text_projection(&source,page,|rt,id|rt.replace_text_group(id,0,&indices,&expected,&replacement))));
+                        rt.with_text_projection(&source,page,|rt,id|rt.replace_text_group_within(id,0,&indices,&expected,&replacement,crop.as_ref()))));
                 if let Err(mpsc::SendError(Ok(result)))=reply.send(result){self.discard_unpublished_source(&result.document.id);}
             }
         }
@@ -60,7 +64,7 @@ mod tests {
         let before=rt.documents.len();
         for case in ["stale","publication","abandoned","success","noop"]{
             let (reply,receive)=mpsc::channel();let receive=if case=="abandoned"{drop(receive);None}else{Some(receive)};
-            rt.handle_occurrence_group(Request::Replace{source:if case=="publication"{guarded.id.clone()}else{source.id.clone()},occurrences:vec![0,0],selected:1,indices:vec![0,1],expected:if case=="stale"{"stale"}else{"Old words"}.into(),replacement:if case=="noop"{"Old words"}else{"New text"}.into(),reply});
+            rt.handle_occurrence_group(Request::Replace{source:if case=="publication"{guarded.id.clone()}else{source.id.clone()},occurrences:vec![0,0],selected:1,indices:vec![0,1],expected:if case=="stale"{"stale"}else{"Old words"}.into(),replacement:if case=="noop"{"Old words"}else{"New text"}.into(),crop:None,reply});
             if let Some(receive)=receive{
                 let result=receive.recv().unwrap();
                 if matches!(case,"success"|"noop"){let result=result.unwrap();assert_eq!(rt.documents.len(),before+1);rt.discard_unpublished_source(&result.document.id);}

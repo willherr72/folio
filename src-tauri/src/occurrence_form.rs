@@ -3,7 +3,7 @@ use super::*;
 
 pub(super) enum Request {
     List{source:String,page:usize,reply:mpsc::Sender<EngineResult<FormTextRuns>>},
-    Replace{source:String,occurrences:Vec<usize>,selected:usize,path:Vec<usize>,expected:String,replacement:String,font:Option<String>,reply:mpsc::Sender<EngineResult<PageContentReplacement>>},
+    Replace{source:String,occurrences:Vec<usize>,selected:usize,path:Vec<usize>,expected:String,replacement:String,font:Option<String>,crop:Option<AnnotationRect>,reply:mpsc::Sender<EngineResult<PageContentReplacement>>},
 }
 
 impl PdfEngine {
@@ -13,9 +13,13 @@ impl PdfEngine {
         self.in_points(source_id,page_index,receive.recv().map_err(|_|EngineError::WorkerStopped)?)
     }
     pub fn replace_form_text_occurrence(&self,source_id:&str,occurrences:&[usize],selected:usize,path:&[usize],expected:&str,replacement:&str,font_id:Option<&str>)->EngineResult<PageContentReplacement>{
+        self.replace_form_text_occurrence_within(source_id,occurrences,selected,path,expected,replacement,font_id,None)
+    }
+    pub fn replace_form_text_occurrence_within(&self,source_id:&str,occurrences:&[usize],selected:usize,path:&[usize],expected:&str,replacement:&str,font_id:Option<&str>,crop:Option<&AnnotationRect>)->EngineResult<PageContentReplacement>{
         if occurrences.is_empty()||occurrences.len()>100_000||selected>=occurrences.len(){return Err(EngineError::InvalidRequest("Invalid form page occurrence selection.".into()));}
         let (reply,receive)=mpsc::channel();
-        self.send(WorkerRequest::OccurrenceForm(Request::Replace{source:source_id.into(),occurrences:occurrences.to_vec(),selected,path:path.to_vec(),expected:expected.into(),replacement:replacement.into(),font:font_id.map(str::to_owned),reply}))?;
+        let crop=crop.map(|rect|self.in_raw(source_id,occurrences[selected],rect)).transpose()?;
+        self.send(WorkerRequest::OccurrenceForm(Request::Replace{source:source_id.into(),occurrences:occurrences.to_vec(),selected,path:path.to_vec(),expected:expected.into(),replacement:replacement.into(),font:font_id.map(str::to_owned),crop,reply}))?;
         let mut result=receive.recv().map_err(|_|EngineError::WorkerStopped)??;
         result.document=self.document_in_points(Ok(result.document))?;Ok(result)
     }
@@ -33,9 +37,12 @@ impl WorkerRuntime {
         match result {Err(EngineError::InvalidRequest(reason))=>Ok(FormTextRuns{runs:vec![],reason:Some(reason)}),other=>other}
     }
     pub(super) fn replace_complete_form_text_occurrence(&mut self,source:&str,occurrences:&[usize],selected:usize,path:&[usize],expected:&str,replacement:&str,font:Option<&str>)->EngineResult<PageContentReplacement>{
+        self.replace_complete_form_text_occurrence_within(source,occurrences,selected,path,expected,replacement,font,None)
+    }
+    fn replace_complete_form_text_occurrence_within(&mut self,source:&str,occurrences:&[usize],selected:usize,path:&[usize],expected:&str,replacement:&str,font:Option<&str>,crop:Option<&AnnotationRect>)->EngineResult<PageContentReplacement>{
         self.form_source_admission(source,true).and_then(|()|
             self.publish_text_occurrence(source,occurrences,selected,|rt,page|
-                rt.with_text_projection(source,page,|rt,id|rt.replace_transaction_form_text(id,0,path,expected,replacement,font,true))))
+                rt.with_text_projection(source,page,|rt,id|rt.replace_transaction_form_text(id,0,path,expected,replacement,font,true,crop))))
     }
     pub(super) fn handle_occurrence_form(&mut self,request:Request){
         match request {
@@ -43,8 +50,8 @@ impl WorkerRuntime {
                 let result=self.list_complete_form_text_runs(&source,page);
                 let _=reply.send(result);
             }
-            Request::Replace{source,occurrences,selected,path,expected,replacement,font,reply}=>{
-                let result=self.replace_complete_form_text_occurrence(&source,&occurrences,selected,&path,&expected,&replacement,font.as_deref());
+            Request::Replace{source,occurrences,selected,path,expected,replacement,font,crop,reply}=>{
+                let result=self.replace_complete_form_text_occurrence_within(&source,&occurrences,selected,&path,&expected,&replacement,font.as_deref(),crop.as_ref());
                 if let Err(mpsc::SendError(Ok(result)))=reply.send(result){self.discard_unpublished_source(&result.document.id);}
             }
         }
@@ -74,7 +81,7 @@ mod tests {
         let source=source(&mut rt,false);let guarded=tests::source(&mut rt,true);let before=rt.documents.len();
         for case in ["stale","publication","font","abandoned","success","noop"]{
             let (reply,receive)=mpsc::channel();let receive=if case=="abandoned"{drop(receive);None}else{Some(receive)};
-            rt.handle_occurrence_form(Request::Replace{source:if case=="publication"{guarded.id.clone()}else{source.id.clone()},occurrences:vec![0],selected:0,path:vec![0,0],expected:if case=="stale"{"stale"}else{"Old"}.into(),replacement:if case=="noop"{"Old"}else{"New"}.into(),font:(case=="font").then(||"missing".into()),reply});
+            rt.handle_occurrence_form(Request::Replace{source:if case=="publication"{guarded.id.clone()}else{source.id.clone()},occurrences:vec![0],selected:0,path:vec![0,0],expected:if case=="stale"{"stale"}else{"Old"}.into(),replacement:if case=="noop"{"Old"}else{"New"}.into(),font:(case=="font").then(||"missing".into()),crop:None,reply});
             if let Some(receive)=receive{let result=receive.recv().unwrap();if matches!(case,"success"|"noop"){let result=result.unwrap();assert_eq!(rt.documents.len(),before+1);rt.discard_unpublished_source(&result.document.id);}else{assert!(result.is_err(),"{case}");}}
             assert_eq!(rt.documents.len(),before,"{case}");
         }

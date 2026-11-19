@@ -348,9 +348,9 @@ async fn list_occurrence_text_runs(engine:State<'_,PdfEngine>,source_id:String,p
 }
 
 #[tauri::command]
-async fn replace_text_occurrence(engine:State<'_,PdfEngine>,source_id:String,occurrences:Vec<usize>,selected_occurrence:usize,object_index:usize,expected_text:String,replacement:String,font_id:Option<String>)->Result<crate::PageContentReplacement,String>{
+async fn replace_text_occurrence(engine:State<'_,PdfEngine>,source_id:String,occurrences:Vec<usize>,selected_occurrence:usize,object_index:usize,expected_text:String,replacement:String,font_id:Option<String>,crop:Option<crate::AnnotationRect>)->Result<crate::PageContentReplacement,String>{
     let engine=engine.inner().clone();
-    on_worker(move||engine.replace_text_occurrence(&source_id,&occurrences,selected_occurrence,object_index,&expected_text,&replacement,font_id.as_deref())).await
+    on_worker(move||engine.replace_text_occurrence_within(&source_id,&occurrences,selected_occurrence,object_index,&expected_text,&replacement,font_id.as_deref(),crop.as_ref())).await
 }
 
 #[tauri::command]
@@ -500,8 +500,8 @@ async fn inspect_occurrence_text_group(engine:State<'_,PdfEngine>,source_id:Stri
     let engine=engine.inner().clone();on_worker(move||engine.inspect_occurrence_text_group(&source_id,page_index,&object_indices)).await
 }
 #[tauri::command]
-async fn replace_text_group_occurrence(engine:State<'_,PdfEngine>,source_id:String,occurrences:Vec<usize>,selected_occurrence:usize,object_indices:Vec<usize>,expected_text:String,replacement:String)->Result<crate::PageContentReplacement,String>{
-    let engine=engine.inner().clone();on_worker(move||engine.replace_text_group_occurrence(&source_id,&occurrences,selected_occurrence,&object_indices,&expected_text,&replacement)).await
+async fn replace_text_group_occurrence(engine:State<'_,PdfEngine>,source_id:String,occurrences:Vec<usize>,selected_occurrence:usize,object_indices:Vec<usize>,expected_text:String,replacement:String,crop:Option<crate::AnnotationRect>)->Result<crate::PageContentReplacement,String>{
+    let engine=engine.inner().clone();on_worker(move||engine.replace_text_group_occurrence_within(&source_id,&occurrences,selected_occurrence,&object_indices,&expected_text,&replacement,crop.as_ref())).await
 }
 #[tauri::command]
 async fn inspect_text_group(
@@ -849,9 +849,9 @@ async fn list_occurrence_form_text_runs(engine:State<'_,PdfEngine>,source_id:Str
     on_worker(move||engine.list_occurrence_form_text_runs(&source_id,page_index)).await
 }
 #[tauri::command]
-async fn replace_form_text_occurrence(engine:State<'_,PdfEngine>,source_id:String,occurrences:Vec<usize>,selected_occurrence:usize,object_path:Vec<usize>,expected_text:String,replacement:String,font_id:Option<String>)->Result<crate::PageContentReplacement,String>{
+async fn replace_form_text_occurrence(engine:State<'_,PdfEngine>,source_id:String,occurrences:Vec<usize>,selected_occurrence:usize,object_path:Vec<usize>,expected_text:String,replacement:String,font_id:Option<String>,crop:Option<crate::AnnotationRect>)->Result<crate::PageContentReplacement,String>{
     let engine=engine.inner().clone();
-    on_worker(move||engine.replace_form_text_occurrence(&source_id,&occurrences,selected_occurrence,&object_path,&expected_text,&replacement,font_id.as_deref())).await
+    on_worker(move||engine.replace_form_text_occurrence_within(&source_id,&occurrences,selected_occurrence,&object_path,&expected_text,&replacement,font_id.as_deref(),crop.as_ref())).await
 }
 #[tauri::command]
 async fn list_form_text_runs(

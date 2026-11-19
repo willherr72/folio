@@ -69,6 +69,25 @@ fn fixture(path: &Path, first: &str) {
     d.save(path).unwrap();
 }
 #[test]
+fn nested_replacement_respects_the_workspace_crop() {
+    use folio_engine::AnnotationRect;
+
+    let temp = tempfile::tempdir().unwrap();
+    let path = temp.path().join("workspace-crop.pdf");
+    fixture(&path, "Old");
+    let engine = engine();
+    let source = engine.open_document(&path).unwrap();
+    let run = engine.list_occurrence_form_text_runs(&source.id, 0).unwrap().runs.remove(0);
+    let crop = AnnotationRect { x:run.bounds.x-1., y:run.bounds.y-1., width:run.bounds.width+2., height:run.bounds.height+2. };
+    let error = engine.replace_form_text_occurrence_within(&source.id, &[0,1], 0, &run.object_path, &run.text, "Old plus", None, Some(&crop)).unwrap_err();
+    assert!(error.to_string().contains("outside the visible page"), "{error}");
+    let edited = engine.replace_form_text_occurrence_within(&source.id, &[0,1], 0, &run.object_path, &run.text, "Ol", None, Some(&crop)).unwrap();
+    assert_eq!(engine.list_occurrence_form_text_runs(&edited.document.id, 0).unwrap().runs[0].text, "Ol");
+    assert_eq!(engine.list_occurrence_form_text_runs(&edited.document.id, 1).unwrap().runs[0].text, "Old");
+    engine.close_document(&edited.document.id).unwrap();
+    engine.close_document(&source.id).unwrap();
+}
+#[test]
 fn shared_nested_occurrence_isolated_and_source_immutable() {
     let t = tempfile::tempdir().unwrap();
     let path = t.path().join("original.pdf");

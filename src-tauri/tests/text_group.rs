@@ -85,6 +85,28 @@ fn fixture(path: &Path, stream: &str, rotation: u16) {
     doc.save(path).unwrap();
 }
 #[test]
+fn grouped_replacement_respects_the_workspace_crop() {
+    use folio_engine::AnnotationRect;
+
+    let temp = tempfile::tempdir().unwrap();
+    let path = temp.path().join("workspace-crop.pdf");
+    fixture(&path, "BT /F1 12 Tf 60 300 Td (Old) Tj ( words) Tj ET", 0);
+    let engine = engine();
+    let source = engine.open_document(&path).unwrap();
+    let group = engine.inspect_occurrence_text_group(&source.id, 0, &[0,1]).unwrap();
+    let runs = engine.list_occurrence_text_runs(&source.id, 0).unwrap().runs;
+    let left = runs[0].bounds.x.min(runs[1].bounds.x);
+    let right = runs[0].bounds.x + runs[0].bounds.width;
+    let right = right.max(runs[1].bounds.x + runs[1].bounds.width);
+    let crop = AnnotationRect { x:left-1., y:0., width:right-left+2., height:source.pages[0].height };
+    let error = engine.replace_text_group_occurrence_within(&source.id, &[0], 0, &[0,1], &group.text, "Old words plus", Some(&crop)).unwrap_err();
+    assert!(error.to_string().contains("outside the visible page"), "{error}");
+    let edited = engine.replace_text_group_occurrence_within(&source.id, &[0], 0, &[0,1], &group.text, "Old", Some(&crop)).unwrap();
+    assert_eq!(engine.list_occurrence_text_runs(&edited.document.id, 0).unwrap().runs[0].text, "Old");
+    engine.close_document(&edited.document.id).unwrap();
+    engine.close_document(&source.id).unwrap();
+}
+#[test]
 fn boundary_spaces_and_split_words_are_logical_and_immutable() {
     let temp = tempfile::tempdir().unwrap();
     let engine = engine();

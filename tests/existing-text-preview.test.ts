@@ -1,7 +1,7 @@
 import {expect,it,vi} from 'vitest';
 import {createDemoAdapter} from '../src/editor/adapter';
 import type {EditorDocument,PagePlan,EditableTextRun} from '../src/editor/types';
-import {prepareExistingTextEdit,renderExistingTextCandidate} from '../src/editor/existing-text-preview';
+import {prepareExistingTextEdit,prepareGroupedTextEdit,renderExistingTextCandidate} from '../src/editor/existing-text-preview';
 const size={width:300,height:400};
 const page:PagePlan={id:'selected',sourceId:'source',pageIndex:0,...size,rotation:90,crop:{x:10,y:10,width:280,height:380},overlays:[{type:'comment',id:'note',x:20,y:30,text:'Keep note',color:'#ffff00'}]};
 const document:EditorDocument={name:'Source.pdf',pages:[{...page,id:'first'},page,{...page,id:'other',pageIndex:1}],selectedPageId:page.id,selectedOverlayId:null};
@@ -10,14 +10,21 @@ const fresh=()=>({document:{id:'fresh',name:'Candidate.pdf',pages:[{...size},{..
 const adapter=()=>({...createDemoAdapter(),listOccurrenceTextRuns:vi.fn(),replaceTextOccurrence:vi.fn().mockResolvedValue(fresh()),listOccurrenceFormTextRuns:vi.fn(),replaceFormTextOccurrence:vi.fn().mockResolvedValue(fresh()),replaceText:vi.fn(),replaceFormText:vi.fn(),closeDocument:vi.fn().mockResolvedValue(undefined),renderPagePlan:vi.fn().mockResolvedValue('data:image/png;base64,AA')});
 it('prepares the exact root occurrence and retains crop, rotation and overlays without committing',async()=>{
  const a=adapter(),candidate=await prepareExistingTextEdit(a,document,page,run,'New this',undefined,()=>false);
- expect(a.replaceTextOccurrence).toHaveBeenCalledWith('source',[0,0,1],1,2,'Native identity ','New this');expect(a.replaceText).not.toHaveBeenCalled();
+ expect(a.replaceTextOccurrence).toHaveBeenCalledWith('source',[0,0,1],1,2,'Native identity ','New this',undefined,page.crop);expect(a.replaceText).not.toHaveBeenCalled();
  expect(candidate.previewPage).toEqual({...page,sourceId:'fresh',pageIndex:2,contentSourceId:undefined,protection:undefined});expect(document.pages[1]).toBe(page);
  await renderExistingTextCandidate(a,candidate,900);expect(a.renderPagePlan).toHaveBeenCalledWith(candidate.previewPage,900);
  await candidate.release();await candidate.release();expect(a.closeDocument).toHaveBeenCalledOnce();expect(a.closeDocument).toHaveBeenCalledWith('fresh');
 });
 it('uses the complete shared-form occurrence API with a copied path and explicit font',async()=>{
  const a=adapter(),path=[1,0,3],candidate=await prepareExistingTextEdit(a,document,page,{...run,objectPath:path},'New this','font-id',()=>false);
- expect(a.replaceFormTextOccurrence).toHaveBeenCalledWith('source',[0,0,1],1,path,'Native identity ','New this','font-id');expect(a.replaceFormTextOccurrence.mock.calls[0][3]).not.toBe(path);expect(a.replaceFormText).not.toHaveBeenCalled();await candidate.release();
+ expect(a.replaceFormTextOccurrence).toHaveBeenCalledWith('source',[0,0,1],1,path,'Native identity ','New this','font-id',page.crop);expect(a.replaceFormTextOccurrence.mock.calls[0][3]).not.toBe(path);expect(a.replaceFormText).not.toHaveBeenCalled();await candidate.release();
+});
+it('passes the workspace crop through grouped replacement',async()=>{
+ const a={...adapter(),inspectOccurrenceTextGroup:vi.fn(),replaceTextGroupOccurrence:vi.fn().mockResolvedValue(fresh())};
+ const group={objectIndices:[2,3],text:'Native identity',fontName:'Helvetica',fontSize:12};
+ const candidate=await prepareGroupedTextEdit(a,document,page,group,'New this',()=>false);
+ expect(a.replaceTextGroupOccurrence).toHaveBeenCalledWith('source',[0,0,1],1,group.objectIndices,group.text,'New this',page.crop);
+ await candidate.release();
 });
 it('owns candidate metadata immediately and adopts it exactly once without closing its source',async()=>{
  const a=adapter(),raw=fresh();a.replaceTextOccurrence.mockResolvedValue(raw);

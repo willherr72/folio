@@ -1083,11 +1083,11 @@ impl WorkerRuntime {
         replacement: &str,
         font_id: Option<&str>,
     ) -> EngineResult<DocumentInfo> {
-        self.replace_transaction_form_text(source_id,page_index,path,expected_text,replacement,font_id,false)
+        self.replace_transaction_form_text(source_id,page_index,path,expected_text,replacement,font_id,false,None)
     }
     pub(in crate::engine) fn replace_transaction_form_text(
         &mut self,source_id:&str,page_index:usize,path:&[usize],expected_text:&str,
-        replacement:&str,font_id:Option<&str>,annotations:bool,
+        replacement:&str,font_id:Option<&str>,annotations:bool,crop:Option<&AnnotationRect>,
     )->EngineResult<DocumentInfo>{
         if path.len() < 2
             || path.len() > DEPTH + 1
@@ -1213,6 +1213,7 @@ impl WorkerRuntime {
         let geometry = page_geometry(&page)?;
         let old = &before[selected];
         let changed = &after[selected];
+        geometry.check_text_in_workspace_crop(changed.bounds,crop)?;
         if !inside(
             &changed.bounds,
             &[geometry.left, geometry.bottom, geometry.right, geometry.top],

@@ -76,7 +76,7 @@ fn context_transaction_abandoned_reply_discards_complete_source_candidate() {
     let before=rt.documents.len();
     let (reply,receive)=mpsc::channel();drop(receive);
     let (send,requests)=mpsc::channel();
-    send.send(WorkerRequest::ReplaceTextOccurrence{source_id:original.id,occurrences:vec![0],selected_occurrence:0,object_index:0,expected_text:"Old content".into(),replacement:"New content".into(),font_id:None,reply}).unwrap();drop(send);
+    send.send(WorkerRequest::ReplaceTextOccurrence{source_id:original.id,occurrences:vec![0],selected_occurrence:0,object_index:0,expected_text:"Old content".into(),replacement:"New content".into(),font_id:None,crop:None,reply}).unwrap();drop(send);
     rt.run(requests);
     assert_eq!(rt.documents.len(),before);
 }
@@ -87,7 +87,7 @@ fn substituted_context_rejects_changed_clips_marks_and_font_state() {
     let bytes=std::fs::read(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../tests/fixtures/corpus/fonts/DejaVuSerif.ttf")).unwrap();
     let font=rt.fonts.register(bytes).unwrap();
     let proof=rt.single_font_text_context(&original.id,0,0,"Old content","New content",Some(&font.id)).unwrap().unwrap();
-    let isolated=rt.replace_transaction_text(&original.id,0,0,"Old content","New content",Some(&font.id),true).unwrap();
+    let isolated=rt.replace_transaction_text(&original.id,0,0,"Old content","New content",Some(&font.id),true,None).unwrap();
     let candidate=rt.editing_document(&isolated.id).unwrap().bytes().unwrap();
     let before=rt.documents.len();
     for case in ["clip","language","mcid","restore"] {
@@ -130,7 +130,7 @@ fn explicit_single_run_font_context_plan_requires_exact_source_operations_and_se
 fn original_font_plan_bounds_replacement_before_encoding_embedded_text() {
     let mut rt=runtime();let original=rt.register_generated_document(source(),"Bound original font.pdf").unwrap();
     let font=rt.fonts.register(std::fs::read(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../tests/fixtures/corpus/fonts/DejaVuSerif.ttf")).unwrap()).unwrap();
-    let edited=rt.replace_transaction_text(&original.id,0,0,"Old content","New content",Some(&font.id),true).unwrap();
+    let edited=rt.replace_transaction_text(&original.id,0,0,"Old content","New content",Some(&font.id),true,None).unwrap();
     let source=rt.editing_document(&edited.id).unwrap();
     let lease=source.bytes().unwrap();
     let bytes=lease.as_ref();

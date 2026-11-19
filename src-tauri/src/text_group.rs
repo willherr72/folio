@@ -470,6 +470,13 @@ impl WorkerRuntime {
         expected_text: &str,
         replacement: &str,
     ) -> EngineResult<DocumentInfo> {
+        self.replace_text_group_within(source_id,page_index,indices,expected_text,replacement,None)
+    }
+
+    pub(in crate::engine) fn replace_text_group_within(
+        &mut self, source_id: &str, page_index: usize, indices: &[usize],
+        expected_text: &str, replacement: &str, crop: Option<&AnnotationRect>,
+    ) -> EngineResult<DocumentInfo> {
         let prepared = self.prepare_text_group(source_id, page_index, indices)?;
         let preview = prepared.preview;
         if preview.text != expected_text {
@@ -552,7 +559,7 @@ impl WorkerRuntime {
         }
         // No `?` between insertion and removal: even validation errors release
         // the private source. Only replace_text's final immutable source escapes.
-        let result = self.replace_text(&temporary, 0, indices[0], &preview.text, replacement, None);
+        let result = self.replace_transaction_text(&temporary, 0, indices[0], &preview.text, replacement, None, false, crop);
         self.documents.remove(&temporary);
         result
     }

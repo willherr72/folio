@@ -798,7 +798,7 @@ enum WorkerRequest {
     FormParagraph(form_paragraph::Request),
     ExistingImage(existing_image_edit::Request),
     ListOccurrenceTextRuns {source_id:String,page_index:usize,reply:mpsc::Sender<EngineResult<TextRuns>>},
-    ReplaceTextOccurrence {source_id:String,occurrences:Vec<usize>,selected_occurrence:usize,object_index:usize,expected_text:String,replacement:String,font_id:Option<String>,reply:mpsc::Sender<EngineResult<PageContentReplacement>>},
+    ReplaceTextOccurrence {source_id:String,occurrences:Vec<usize>,selected_occurrence:usize,object_index:usize,expected_text:String,replacement:String,font_id:Option<String>,crop:Option<AnnotationRect>,reply:mpsc::Sender<EngineResult<PageContentReplacement>>},
     ReplacePageContent {destination_id:String,destination_page:usize,incoming_id:String,incoming_page:usize,reply:mpsc::Sender<EngineResult<DocumentInfo>>},
     ReplacePageContentOccurrence {destination_id:String,occurrences:Vec<usize>,selected_occurrence:usize,incoming_id:String,incoming_page:usize,reply:mpsc::Sender<EngineResult<PageContentReplacement>>},
     ValidateCrop {source_id:String,page_index:usize,crop:AnnotationRect,reply:mpsc::Sender<EngineResult<()>>},
@@ -1126,6 +1126,34 @@ impl PageGeometry {
         };
         (PdfPoints::new(x), PdfPoints::new(y))
     }
+
+    fn displayed_rect_to_pdf(self, rect: &AnnotationRect) -> [f32; 4] {
+        let (ax, ay) = self.displayed_to_pdf(Point { x: rect.x, y: rect.y });
+        let (bx, by) = self.displayed_to_pdf(Point { x: rect.x + rect.width, y: rect.y + rect.height });
+        [ax.value.min(bx.value), ay.value.min(by.value), ax.value.max(bx.value), ay.value.max(by.value)]
+    }
+
+    fn workspace_crop_bounds(self, crop: &AnnotationRect) -> EngineResult<[f32; 4]> {
+        let right = crop.x + crop.width;
+        let bottom = crop.y + crop.height;
+        if ![crop.x, crop.y, right, bottom].iter().all(|v| v.is_finite())
+            || crop.x < 0. || crop.y < 0. || right <= crop.x || bottom <= crop.y
+        {
+            return Err(EngineError::InvalidRequest("The visible page crop is invalid.".into()));
+        }
+        let raw = self.displayed_rect_to_pdf(crop);
+        Ok([self.left.max(raw[0]), self.bottom.max(raw[1]), self.right.min(raw[2]), self.top.min(raw[3])])
+    }
+
+    fn check_text_in_workspace_crop(self, bounds: [f32; 4], crop: Option<&AnnotationRect>) -> EngineResult<()> {
+        if let Some(crop) = crop {
+            let allowed = self.workspace_crop_bounds(crop)?;
+            if bounds[0] < allowed[0] || bounds[1] < allowed[1] || bounds[2] > allowed[2] || bounds[3] > allowed[3] {
+                return Err(EngineError::InvalidRequest("The replacement would extend outside the visible page.".into()));
+            }
+        }
+        Ok(())
+    }
 }
 
 impl WorkerRuntime {
@@ -1303,8 +1331,8 @@ impl WorkerRuntime {
                 WorkerRequest::WorkspaceReplacement(request) => self.handle_workspace_replacement(request),
                 WorkerRequest::FormParagraph(request) => self.handle_form_paragraph(request),
                 WorkerRequest::ExistingImage(request) => self.handle_existing_image(request),
-                WorkerRequest::ReplaceTextOccurrence {source_id,occurrences,selected_occurrence,object_index,expected_text,replacement,font_id,reply} => {
-                    let result=self.replace_text_occurrence(&source_id,&occurrences,selected_occurrence,object_index,&expected_text,&replacement,font_id.as_deref());
+                WorkerRequest::ReplaceTextOccurrence {source_id,occurrences,selected_occurrence,object_index,expected_text,replacement,font_id,crop,reply} => {
+                    let result=self.replace_text_occurrence_within(&source_id,&occurrences,selected_occurrence,object_index,&expected_text,&replacement,font_id.as_deref(),crop.as_ref());
                     if let Err(mpsc::SendError(Ok(result)))=reply.send(result) {self.discard_unpublished_source(&result.document.id);}
                 },
                 WorkerRequest::ReplacePageContent {destination_id,destination_page,incoming_id,incoming_page,reply} => {

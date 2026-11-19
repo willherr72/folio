@@ -61,11 +61,11 @@ export interface FolioAdapter extends Partial<TextRemovalAdapter>,Partial<Conten
   searchPage?(sourceId:string,pageIndex:number,query:string,options?:PageSearchOptions):Promise<PageSearchResult>;
   listFormTextRuns?(sourceId: string, pageIndex: number): Promise<FormTextRuns>;
   listOccurrenceFormTextRuns?(sourceId:string,pageIndex:number):Promise<FormTextRuns>;
-  replaceFormTextOccurrence?(sourceId:string,occurrences:number[],selectedOccurrence:number,objectPath:number[],expectedText:string,replacement:string,fontId?:string):Promise<PageContentReplacement>;
+  replaceFormTextOccurrence?(sourceId:string,occurrences:number[],selectedOccurrence:number,objectPath:number[],expectedText:string,replacement:string,fontId?:string,crop?:Readonly<AnnotationRect>):Promise<PageContentReplacement>;
   replaceFormText?(sourceId: string, pageIndex: number, objectPath: number[], expectedText: string, replacement: string, fontId?: string): Promise<DocumentInfo>;
   listTextRuns?(sourceId: string, pageIndex: number): Promise<TextRuns>;
   listOccurrenceTextRuns?(sourceId:string,pageIndex:number):Promise<TextRuns>;
-  replaceTextOccurrence?(sourceId:string,occurrences:number[],selectedOccurrence:number,objectIndex:number,expectedText:string,replacement:string,fontId?:string):Promise<PageContentReplacement>;
+  replaceTextOccurrence?(sourceId:string,occurrences:number[],selectedOccurrence:number,objectIndex:number,expectedText:string,replacement:string,fontId?:string,crop?:Readonly<AnnotationRect>):Promise<PageContentReplacement>;
   inspectOccurrenceTextParagraph?(sourceId:string,pageIndex:number,objectIndices:number[]):Promise<TextParagraphSelection>;
   suggestOccurrenceTextParagraph?(sourceId:string,pageIndex:number,objectIndex:number,expectedText:string):Promise<TextParagraphSelection>;
   inspectOccurrenceStyledParagraph?(sourceId:string,pageIndex:number,objectIndices:number[]):Promise<StyledParagraphSelection>;
@@ -81,7 +81,7 @@ export interface FolioAdapter extends Partial<TextRemovalAdapter>,Partial<Conten
   suggestTextParagraph?(sourceId: string, pageIndex: number, objectIndex: number, expectedText: string): Promise<TextParagraphSelection>;
   previewTextParagraph?(sourceId: string, pageIndex: number, objectIndices: number[], expectedText: string, replacement: string, bounds: AnnotationRect, fontSize?: number, alignment?: "left"|"center"|"right"|"justify", lineSpacing?: number, fontId?: string, color?: string): Promise<DocumentInfo>;
   inspectOccurrenceTextGroup?(sourceId:string,pageIndex:number,objectIndices:number[]):Promise<TextGroupPreview>;
-  replaceTextGroupOccurrence?(sourceId:string,occurrences:number[],selectedOccurrence:number,objectIndices:number[],expectedText:string,replacement:string):Promise<PageContentReplacement>;
+  replaceTextGroupOccurrence?(sourceId:string,occurrences:number[],selectedOccurrence:number,objectIndices:number[],expectedText:string,replacement:string,crop?:Readonly<AnnotationRect>):Promise<PageContentReplacement>;
   inspectTextGroup?(sourceId: string, pageIndex: number, objectIndices: number[]): Promise<TextGroupPreview>;
   replaceTextGroup?(sourceId: string, pageIndex: number, objectIndices: number[], expectedText: string, replacement: string): Promise<DocumentInfo>;
   replaceText?(sourceId: string, pageIndex: number, objectIndex: number, expectedText: string, replacement: string, fontId?: string): Promise<DocumentInfo>;
@@ -165,17 +165,17 @@ export const nativeAdapter: FolioAdapter = {
   getPageReadingText: (sourceId, pageIndex) => invoke<string>("page_reading_text", { sourceId, pageIndex }),
   listFormTextRuns: (sourceId, pageIndex) => invoke<FormTextRuns>("list_form_text_runs", {sourceId,pageIndex}),
   listOccurrenceFormTextRuns: (sourceId,pageIndex) => invoke<FormTextRuns>("list_occurrence_form_text_runs",{sourceId,pageIndex}),
-  replaceFormTextOccurrence: (sourceId,occurrences,selectedOccurrence,objectPath,expectedText,replacement,fontId) => invoke<PageContentReplacement>("replace_form_text_occurrence",{sourceId,occurrences,selectedOccurrence,objectPath,expectedText,replacement,...(fontId?{fontId}:{})}),
+  replaceFormTextOccurrence: (sourceId,occurrences,selectedOccurrence,objectPath,expectedText,replacement,fontId,crop) => invoke<PageContentReplacement>("replace_form_text_occurrence",{sourceId,occurrences,selectedOccurrence,objectPath,expectedText,replacement,...(fontId?{fontId}:{}),...(crop?{crop}:{})}),
   replaceFormText: (sourceId,pageIndex,objectPath,expectedText,replacement,fontId) => invoke<DocumentInfo>("replace_form_text", {sourceId,pageIndex,objectPath,expectedText,replacement,...(fontId?{fontId}:{})}),
   listTextRuns: (sourceId, pageIndex) => invoke<TextRuns>("list_text_runs", {sourceId,pageIndex}),
   listOccurrenceTextRuns:(sourceId,pageIndex)=>invoke<TextRuns>("list_occurrence_text_runs",{sourceId,pageIndex}),
-  replaceTextOccurrence:(sourceId,occurrences,selectedOccurrence,objectIndex,expectedText,replacement,fontId)=>invoke<PageContentReplacement>("replace_text_occurrence",{sourceId,occurrences,selectedOccurrence,objectIndex,expectedText,replacement,...(fontId?{fontId}:{})}),
+  replaceTextOccurrence:(sourceId,occurrences,selectedOccurrence,objectIndex,expectedText,replacement,fontId,crop)=>invoke<PageContentReplacement>("replace_text_occurrence",{sourceId,occurrences,selectedOccurrence,objectIndex,expectedText,replacement,...(fontId?{fontId}:{}),...(crop?{crop}:{})}),
   inspectTextParagraph: (sourceId, pageIndex, objectIndices) => invoke<TextParagraphSelection>("inspect_text_paragraph", {sourceId,pageIndex,objectIndices}),
   inspectStyledParagraph:(sourceId,pageIndex,objectIndices)=>invoke<StyledParagraphSelection>("inspect_styled_paragraph",{sourceId,pageIndex,objectIndices}),
   suggestStyledParagraph:(sourceId,pageIndex,objectIndex,expectedText)=>invoke<StyledParagraphSelection>("suggest_styled_paragraph",{sourceId,pageIndex,objectIndex,expectedText}),
   previewStyledParagraph:(sourceId,pageIndex,request)=>invoke<DocumentInfo>("preview_styled_paragraph",{sourceId,pageIndex,request}),
   inspectOccurrenceTextGroup:(sourceId,pageIndex,objectIndices)=>invoke("inspect_occurrence_text_group",{sourceId,pageIndex,objectIndices}),
-  replaceTextGroupOccurrence:(sourceId,occurrences,selectedOccurrence,objectIndices,expectedText,replacement)=>invoke("replace_text_group_occurrence",{sourceId,occurrences,selectedOccurrence,objectIndices,expectedText,replacement}),
+  replaceTextGroupOccurrence:(sourceId,occurrences,selectedOccurrence,objectIndices,expectedText,replacement,crop)=>invoke("replace_text_group_occurrence",{sourceId,occurrences,selectedOccurrence,objectIndices,expectedText,replacement,...(crop?{crop}:{})}),
   inspectOccurrenceTextParagraph:(sourceId,pageIndex,objectIndices)=>invoke("inspect_occurrence_text_paragraph",{sourceId,pageIndex,objectIndices}),
   suggestOccurrenceTextParagraph:(sourceId,pageIndex,objectIndex,expectedText)=>invoke("suggest_occurrence_text_paragraph",{sourceId,pageIndex,objectIndex,expectedText}),
   inspectOccurrenceStyledParagraph:(sourceId,pageIndex,objectIndices)=>invoke("inspect_occurrence_styled_paragraph",{sourceId,pageIndex,objectIndices}),

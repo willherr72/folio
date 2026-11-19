@@ -274,6 +274,7 @@ fn retained_source_history_workload() {
                 expected_text: expected.into(),
                 replacement: replacement.into(),
                 font_id: None,
+                crop: None,
                 reply,
             });
         assert_eq!(edited.page_indices, indices);

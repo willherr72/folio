@@ -14,14 +14,22 @@ impl PdfEngine {
         &self, source_id: &str, occurrences: &[usize], selected_occurrence: usize,
         object_index: usize, expected_text: &str, replacement: &str, font_id: Option<&str>,
     ) -> EngineResult<PageContentReplacement> {
+        self.replace_text_occurrence_within(source_id,occurrences,selected_occurrence,object_index,expected_text,replacement,font_id,None)
+    }
+
+    pub fn replace_text_occurrence_within(
+        &self, source_id: &str, occurrences: &[usize], selected_occurrence: usize,
+        object_index: usize, expected_text: &str, replacement: &str, font_id: Option<&str>, crop: Option<&AnnotationRect>,
+    ) -> EngineResult<PageContentReplacement> {
         if occurrences.is_empty() || occurrences.len()>100_000 || selected_occurrence>=occurrences.len() {
             return Err(invalid("Invalid text page occurrence selection."));
         }
         let (reply,receive)=mpsc::channel();
+        let crop=crop.map(|rect|self.in_raw(source_id,occurrences[selected_occurrence],rect)).transpose()?;
         self.send(WorkerRequest::ReplaceTextOccurrence{
             source_id:source_id.into(),occurrences:occurrences.to_vec(),selected_occurrence,
             object_index,expected_text:expected_text.into(),replacement:replacement.into(),
-            font_id:font_id.map(str::to_owned),reply,
+            font_id:font_id.map(str::to_owned),crop,reply,
         })?;
         let mut result=receive.recv().map_err(|_|EngineError::WorkerStopped)??;
         result.document=self.document_in_points(Ok(result.document))?;
@@ -70,7 +78,7 @@ mod tests {
         runtime.discard_unpublished_source(&result.document.id);
         let (reply,receive)=mpsc::channel();drop(receive);
         let (send,requests)=mpsc::channel();
-        send.send(WorkerRequest::ReplaceTextOccurrence{source_id:source.id.clone(),occurrences:vec![0],selected_occurrence:0,object_index:0,expected_text:"Old content".into(),replacement:"New content".into(),font_id:None,reply}).unwrap();drop(send);
+        send.send(WorkerRequest::ReplaceTextOccurrence{source_id:source.id.clone(),occurrences:vec![0],selected_occurrence:0,object_index:0,expected_text:"Old content".into(),replacement:"New content".into(),font_id:None,crop:None,reply}).unwrap();drop(send);
         runtime.run(requests);
         assert_eq!(runtime.documents.len(),before);
     }
@@ -111,6 +119,12 @@ impl WorkerRuntime {
         &mut self, source_id: &str, occurrences: &[usize], selected_occurrence: usize,
         object_index: usize, expected_text: &str, replacement: &str, font_id: Option<&str>,
     ) -> EngineResult<PageContentReplacement> {
+        self.replace_text_occurrence_within(source_id,occurrences,selected_occurrence,object_index,expected_text,replacement,font_id,None)
+    }
+    pub(super) fn replace_text_occurrence_within(
+        &mut self, source_id: &str, occurrences: &[usize], selected_occurrence: usize,
+        object_index: usize, expected_text: &str, replacement: &str, font_id: Option<&str>, crop: Option<&AnnotationRect>,
+    ) -> EngineResult<PageContentReplacement> {
         if occurrences.is_empty() || occurrences.len()>100_000 || selected_occurrence>=occurrences.len() {
             return Err(invalid("Invalid text page occurrence selection."));
         }
@@ -118,7 +132,7 @@ impl WorkerRuntime {
         let _reuse=crate::request_parse::Scope::enter();
         let context=self.single_font_text_context(source_id,occurrences[selected_occurrence],object_index,expected_text,replacement,font_id)?;
         self.publish_context_text_occurrence(source_id,occurrences,selected_occurrence,context.as_ref(),|runtime,page| {
-            runtime.replace_transaction_text(source_id,page,object_index,expected_text,replacement,font_id,true)
+            runtime.replace_transaction_text(source_id,page,object_index,expected_text,replacement,font_id,true,crop)
         })
     }
 

@@ -66,12 +66,7 @@ impl WorkerRuntime {
   let mut page=[geometry.left,geometry.bottom,geometry.right,geometry.top];
   let original=pdf_bounds(geometry,&request.bounds);
   if let Some(crop)=crop {
-   if ![crop.x,crop.y,crop.x+crop.width,crop.y+crop.height].iter().all(|v|v.is_finite())
-    ||crop.x<0.||crop.y<0.||crop.width<=0.||crop.height<=0.{
-    return Err(invalid("The visible page crop is invalid."));
-   }
-   let raw=pdf_bounds(geometry,crop);
-   page=[page[0].max(raw[0]),page[1].max(raw[1]),page[2].min(raw[2]),page[3].min(raw[3])];
+   page=geometry.workspace_crop_bounds(crop)?;
    if !clear_area(original,page,&[]){
     return Err(invalid("Keep the current paragraph area inside the visible crop before fitting."));
    }

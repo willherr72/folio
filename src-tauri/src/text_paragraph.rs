@@ -206,13 +206,7 @@ fn displayed_bounds(geometry: PageGeometry, raw: [f32; 4]) -> AnnotationRect {
 }
 
 fn pdf_bounds(geometry: PageGeometry, displayed: &AnnotationRect) -> [f32; 4] {
-    let (ax, ay) = geometry.displayed_to_pdf(Point { x: displayed.x, y: displayed.y });
-    let (bx, by) = geometry.displayed_to_pdf(Point {
-        x: displayed.x + displayed.width,
-        y: displayed.y + displayed.height,
-    });
-    [ax.value.min(bx.value), ay.value.min(by.value),
-     ax.value.max(bx.value), ay.value.max(by.value)]
+    geometry.displayed_rect_to_pdf(displayed)
 }
 
 // PDF content has no paragraph-alignment property. Estimate only from distinct

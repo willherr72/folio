@@ -1087,14 +1087,14 @@ impl WorkerRuntime {
         replacement: &str,
         font_id: Option<&str>,
     ) -> EngineResult<DocumentInfo> {
-        self.replace_transaction_text(source_id, page_index, object_index, expected_text, replacement, font_id, false)
+        self.replace_transaction_text(source_id, page_index, object_index, expected_text, replacement, font_id, false, None)
     }
 
     /// Only occurrence_text_edit may use complete_source=true. Its isolated
     /// result must be discarded after exact publication into the original graph.
     pub(super) fn replace_transaction_text(
         &mut self, source_id: &str, page_index: usize, object_index: usize,
-        expected_text: &str, replacement: &str, font_id: Option<&str>, complete_source: bool,
+        expected_text: &str, replacement: &str, font_id: Option<&str>, complete_source: bool, crop: Option<&AnnotationRect>,
     ) -> EngineResult<DocumentInfo> {
         let _phase=crate::native_phase!("isolated_edit.total");
         if let Some(reason) = self.source_text_edit_restriction(source_id)? {
@@ -1260,6 +1260,7 @@ impl WorkerRuntime {
         // The style check retains the font size and baseline. Width can grow
         // wherever the visible page has room without covering nearby content.
         let geometry = page_geometry(&page)?;
+        geometry.check_text_in_workspace_crop(changed.bounds,crop)?;
         if changed.bounds[0] < geometry.left
             || changed.bounds[2] > geometry.right
             || changed.bounds[1] < geometry.bottom

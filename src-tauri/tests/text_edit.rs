@@ -47,6 +47,34 @@ fn plan(source: &folio_engine::DocumentInfo) -> ExportRequest {
 }
 
 #[test]
+fn single_line_text_respects_workspace_crop_in_physical_displayed_axes() {
+    use folio_engine::AnnotationRect;
+
+    let temp = tempfile::tempdir().unwrap();
+    let engine = engine();
+    for rotation in [0, 90, 180, 270] {
+        let path = temp.path().join(format!("workspace-crop-{rotation}.pdf"));
+        fixture(&path, "Courier", "BT /F1 12 Tf 60 300 Td (Old content) Tj ET", rotation);
+        let mut pdf = lopdf::Document::load(&path).unwrap();
+        let page = pdf.get_pages()[&1];
+        pdf.get_dictionary_mut(page).unwrap().set("UserUnit", lopdf::Object::Real(1.7));
+        pdf.save(&path).unwrap();
+        let bytes = std::fs::read(&path).unwrap();
+        let source = engine.open_document(&path).unwrap();
+        let run = engine.list_occurrence_text_runs(&source.id, 0).unwrap().runs.remove(0);
+        let crop = AnnotationRect { x:run.bounds.x-1., y:run.bounds.y-1., width:run.bounds.width+2., height:run.bounds.height+2. };
+        let full = engine.replace_text_occurrence(&source.id, &[0], 0, 0, &run.text, "Old content plus", None).unwrap();
+        engine.close_document(&full.document.id).unwrap();
+        let overflow = engine.replace_text_occurrence_within(&source.id, &[0], 0, 0, &run.text, "Old content plus", None, Some(&crop)).unwrap_err();
+        assert!(overflow.to_string().contains("outside the visible page"), "{rotation}: {overflow}");
+        let edited = engine.replace_text_occurrence_within(&source.id, &[0], 0, 0, &run.text, "Old", None, Some(&crop)).unwrap();
+        assert_eq!(engine.list_occurrence_text_runs(&edited.document.id, 0).unwrap().runs[0].text, "Old");
+        engine.close_document(&edited.document.id).unwrap();
+        assert_eq!(engine.source_bytes(&source.id).unwrap().as_ref(), bytes);
+        engine.close_document(&source.id).unwrap();
+    }
+}
+#[test]
 fn complete_source_edits_preserve_nonpainting_text_font_selection() {
     let temp = tempfile::tempdir().unwrap();
     let engine = engine();

@@ -20,10 +20,12 @@ export async function prepareExistingTextEdit(adapter:FolioAdapter,document:Edit
  if((fontId&&!run.canSubstitute)||(!run.supported&&!(fontId&&run.canSubstitute&&!path))
   ||(path?!complete&&!adapter.replaceFormText:!complete&&!adapter.replaceText))throw new Error('This text edit is unavailable.');
  const target=pageReplacementRequest(document,page);
+ const crop=page.crop;
  let raw:DocumentInfo,replacement:PageContentReplacement|undefined;
  if(complete){
-  if(path){const copiedPath=[...path],args=[target.sourceId,target.occurrences,target.selectedOccurrence,copiedPath,run.text,text]as const;replacement=await(fontId?adapter.replaceFormTextOccurrence!(...args,fontId):adapter.replaceFormTextOccurrence!(...args));}
-  else{const args=[target.sourceId,target.occurrences,target.selectedOccurrence,run.objectIndex,run.text,text]as const;replacement=await(fontId?adapter.replaceTextOccurrence!(...args,fontId):adapter.replaceTextOccurrence!(...args));}
+  const optional:[fontId?:string,crop?:typeof crop]=crop?[fontId,crop]:fontId?[fontId]:[];
+  if(path)replacement=await adapter.replaceFormTextOccurrence!(target.sourceId,target.occurrences,target.selectedOccurrence,[...path],run.text,text,...optional);
+  else replacement=await adapter.replaceTextOccurrence!(target.sourceId,target.occurrences,target.selectedOccurrence,run.objectIndex,run.text,text,...optional);
   raw=replacement?.document;
  }else{
   if(path){const copiedPath=[...path],args=[page.sourceId,page.pageIndex,copiedPath,run.text,text]as const;raw=await(fontId?adapter.replaceFormText!(...args,fontId):adapter.replaceFormText!(...args));}
@@ -35,7 +37,8 @@ export async function prepareExistingTextEdit(adapter:FolioAdapter,document:Edit
 export async function prepareGroupedTextEdit(adapter:FolioAdapter,document:EditorDocument,page:PagePlan,group:TextGroupPreview,text:string,isSourceRetained:(id:string)=>boolean):Promise<ExistingTextCandidate> {
  const target=pageReplacementRequest(document,page);
  if(supportsOccurrenceGroup(adapter)){
-  const result=await adapter.replaceTextGroupOccurrence!(target.sourceId,target.occurrences,target.selectedOccurrence,group.objectIndices,group.text,text);
+  const optional:[crop?:PagePlan['crop']]=page.crop?[page.crop]:[];
+  const result=await adapter.replaceTextGroupOccurrence!(target.sourceId,target.occurrences,target.selectedOccurrence,group.objectIndices,group.text,text,...optional);
   return ownTextCandidate(adapter,document,page,result?.document,result,isSourceRetained);
  }
  if(!adapter.replaceTextGroup)throw new Error('This text edit is unavailable.');
