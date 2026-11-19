@@ -22,7 +22,7 @@ interface ExistingTextDialogProps {
   onDraftChange?(): void;
   onEditTogether?(draft:ExistingTextDraft): void;
   suspended?: boolean;
-  onEditParagraph?(draft:ExistingTextDraft): void;
+  onEditParagraph?(draft:ExistingTextDraft,previewOnOpen?:boolean): void;
   onCancelParagraphSetup?(): void;
   paragraphSetupAtCapacity?: boolean;
   onCancel(): void;
@@ -167,13 +167,15 @@ export function ExistingTextDialog({ run, busy, error, onApply, onPreview, previ
     if(copied){Object.freeze(copied.coverage);if(copied.shapedCoverage)Object.freeze(copied.shapedCoverage);Object.freeze(copied);}
     return Object.freeze({originalText,replacement:paste?.replacement??replacement,selection:paste?.selection??replacementSelection(),font:copied});
   };
-  const editParagraph=(paste?:ParagraphPaste)=>{
+  const editParagraph=(paste?:ParagraphPaste,previewOnOpen=false)=>{
     if(busy||suspended||paragraphSetupAtCapacity)return;
     automaticPreview.consume();
     setPasteError(null);
     returnSelection.current=replacementSelection();
     invalidatePreview();
-    onEditParagraph?.(snapshotDraft(paste));
+    const draft=snapshotDraft(paste);
+    if(previewOnOpen)onEditParagraph?.(draft,true);
+    else onEditParagraph?.(draft);
   };
   const editTogether=()=>{
     if(busy||suspended||font||paragraphPaste)return;
@@ -237,7 +239,7 @@ export function ExistingTextDialog({ run, busy, error, onApply, onPreview, previ
         </div>}
         {message && <p id={errorId} className="existing-text-error" role="alert">{message}</p>}
         {offerSubstitute && <div><button type="button" className="button" aria-describedby={errorId} disabled={busy||suspended} onClick={openFontPicker}>Choose substitute font…</button></div>}
-        {offerWrap && <div><button type="button" className="button" aria-describedby={errorId} disabled={busy||paragraphSetupAtCapacity} onClick={()=>editParagraph()}>Wrap in paragraph…</button></div>}
+        {offerWrap && <div><button type="button" className="button" aria-describedby={errorId} disabled={busy||paragraphSetupAtCapacity} onClick={()=>editParagraph(undefined,true)}>Wrap in paragraph…</button></div>}
         {font&&onEditTogether&&!run.objectPath&&<p>Edit together keeps the original font. Use original font, or Edit paragraph to keep your chosen substitute.</p>}
         {previewing&&<p role="status">Rendering page preview… You can keep editing or cancel.</p>}
         {canApply&&onPreview&&!canPreview&&<p role="status">Waiting for earlier previews to finish. You can still apply your changes.</p>}

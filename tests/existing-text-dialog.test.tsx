@@ -232,7 +232,7 @@ describe("existing text dialog", () => {
     expect(await screen.findByRole("alert")).toHaveTextContent("overlap neighboring text");
     expect(screen.queryByRole("button",{name:"Edit paragraph…"})).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole("button",{name:"Wrap in paragraph…"}));
-    expect(onEditParagraph).toHaveBeenCalledWith({originalText:run.text,replacement:"Original this text",selection:{start:9,end:13,direction:"backward"},font:null});
+    expect(onEditParagraph).toHaveBeenCalledWith({originalText:run.text,replacement:"Original this text",selection:{start:9,end:13,direction:"backward"},font:null},true);
   });
   it("keeps the normal paragraph action after a font error",async()=>{
     render(<ExistingTextDialog {...options()} onEditParagraph={vi.fn()} onPreview={vi.fn().mockRejectedValue(new Error("The embedded font has no verified glyph. Choose an explicit substitute font."))}/>);

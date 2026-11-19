@@ -19,6 +19,7 @@ import "./existing-text.css";
 
 interface Props {
  initialDraft?:PreparedParagraphDraft;
+ previewOnOpen?:boolean;
  canvas?:ParagraphCanvasPresentation;
  occurrence?:ParagraphOccurrence;
  adapter:FolioAdapter;sourceId:string;pageIndex:number;pageWidth:number;pageHeight:number;
@@ -45,7 +46,7 @@ function NumberField({label,value,min,max,onChange,onValidity,resetKey,resetSign
  }}/></label>;
 }
 
-export function StyledParagraphDialog({adapter:baseAdapter,occurrence,canvas,sourceId,pageIndex,pageWidth,pageHeight,crop,overlays=NO_PARAGRAPH_OVERLAYS,anchor,initialDraft,onApply,onCancel,onBackToReplacement}:Props) {
+export function StyledParagraphDialog({adapter:baseAdapter,occurrence,canvas,sourceId,pageIndex,pageWidth,pageHeight,crop,overlays=NO_PARAGRAPH_OVERLAYS,anchor,initialDraft,previewOnOpen,onApply,onCancel,onBackToReplacement}:Props) {
  const flight=useRef(false),[nativeBusy,setNativeBusy]=useState(false);
  const adapter=useMemo(()=>paragraphReadAdapter(baseAdapter,occurrence,"styled"),[baseAdapter,occurrence]);
  const fitHelpId=useId();
@@ -105,12 +106,20 @@ export function StyledParagraphDialog({adapter:baseAdapter,occurrence,canvas,sou
    if(!active||token!==generation.current)return;
    if(listed.status==="fulfilled")setRuns(listed.value.runs);else setError(message(listed.reason));
    if(suggested.status==="fulfilled"){
-    try{if(prepared){canvasPreview.consume();if(prepared.font)fonts.current.set(prepared.font.id,prepared.font);store(prepared.editor);setSelected([...prepared.editor.original.objectIndices]);if(prepared.fitFeedback)setFitNotice(prepared.fitFeedback.message);}else install(suggested.value);}catch(error){setError(message(error));}
+    try{
+     if(prepared){
+      canvasPreview.consume();
+      if(prepared.font)fonts.current.set(prepared.font.id,prepared.font);
+      store(prepared.editor);setSelected([...prepared.editor.original.objectIndices]);
+      if(prepared.fitFeedback)setFitNotice(prepared.fitFeedback.message);
+      if(previewOnOpen)canvasPreview.queue();
+     }else install(suggested.value);
+    }catch(error){setError(message(error));}
    }else setError(message(suggested.reason));
    setLoading(false);
   });
   return ()=>{active=false;alive.current=false;generation.current++;pending.current=false;const owned=candidate.current;candidate.current=null;release(owned);syncFonts(null);current.current=null;};
- },[adapter,sourceId,pageIndex,pageWidth,pageHeight,anchor.objectIndex,anchor.text,initialDraft]);
+ },[adapter,sourceId,pageIndex,pageWidth,pageHeight,anchor.objectIndex,anchor.text,initialDraft,previewOnOpen]);
  // A new overlay list invalidates a comparison rendered with the old overlays.
  const previousOverlays=useRef(overlays);
  useEffect(()=>{if(previousOverlays.current!==overlays){previousOverlays.current=overlays;if(current.current)invalidate();}},[overlays]);

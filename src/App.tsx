@@ -182,7 +182,7 @@ export function App({ initialDemo = new URLSearchParams(location.search).get("de
   const [pendingSignature, setPendingSignature] = useState<InkPoint[][] | null>(null);
   const [fontPicker, setFontPicker] = useState<{tabId: string; pageId: string; overlayId: string; text: string; fontId?: string; fontSize: number; shaping?: TextOverlay["shaping"]; area?: TextOverlay["area"]; createAt?: InkPoint} | null>(null);
   const [textEdit,setTextEdit] = useState<{tabId:string;document:DocumentSession["history"]["present"];page:PagePlan;run:EditableTextRun;adapter:FolioAdapter}|null>(null);
-  const [textParagraph,setTextParagraph] = useState<(NonNullable<typeof textEdit>&{initialDraft?:PreparedParagraphDraft;fromReplacement?:boolean})|null>(null);
+  const [textParagraph,setTextParagraph] = useState<(NonNullable<typeof textEdit>&{initialDraft?:PreparedParagraphDraft;previewOnOpen?:boolean;fromReplacement?:boolean})|null>(null);
   const textEditCurrent=useRef(textEdit);textEditCurrent.current=textParagraph?null:textEdit;
   const paragraphSetup=useRef<object|null>(null);
   const [pendingParagraphSetups,setPendingParagraphSetups]=useState(0);
@@ -1033,7 +1033,7 @@ export function App({ initialDemo = new URLSearchParams(location.search).get("de
       operation.current=false;if(mounted.current)setBusy(null);
     }
   };
-  const beginParagraphRequest = async (request:NonNullable<typeof textEdit>,fromTextDialog=false,draft?:ExistingTextDraft,grouped?:GroupedParagraphSource) => {
+  const beginParagraphRequest = async (request:NonNullable<typeof textEdit>,fromTextDialog=false,draft?:ExistingTextDraft,grouped?:GroupedParagraphSource,previewOnOpen=false) => {
     if(operation.current||!pageAllows(request.page,"editContent"))return;
     const setup={};
     const sourceIsCurrent=()=>{
@@ -1060,7 +1060,7 @@ export function App({ initialDemo = new URLSearchParams(location.search).get("de
       const initialDraft=changed?await prepareParagraphDraft(prepared.adapter,request.page.sourceId,request.page.pageIndex,prepared.anchor,draft!,{width:request.page.width,height:request.page.height,crop:request.page.crop,isCurrent:ownsRequest},grouped):undefined;
       if(!ownsRequest())return;
       paragraphDraftLease.current=lease;lease=null;
-      setTextParagraph({...request,run:prepared.anchor,adapter:prepared.adapter,initialDraft});
+      setTextParagraph({...request,run:prepared.anchor,adapter:prepared.adapter,initialDraft,previewOnOpen});
     }catch(error){if(ownsRequest())reportFailure(errorMessage(error));}
     finally{
       void lease?.();
@@ -1072,7 +1072,7 @@ export function App({ initialDemo = new URLSearchParams(location.search).get("de
       }
     }
   };
-  const beginTextParagraph = (draft:ExistingTextDraft) => textEdit?beginParagraphRequest(textEdit,true,draft):undefined;
+  const beginTextParagraph = (draft:ExistingTextDraft,previewOnOpen?:boolean) => textEdit?beginParagraphRequest(textEdit,true,draft,undefined,previewOnOpen):undefined;
   const cancelParagraphSetup=()=>{
     if(!paragraphSetup.current)return;
     paragraphSetup.current=null;
@@ -1397,7 +1397,7 @@ export function App({ initialDemo = new URLSearchParams(location.search).get("de
       const next=commitPageReplacement(session,request.document,request.page,result);
       setWorkspace(value=>updateSession(value,request.tabId,()=>next));setImageReplacement(null);setNotice("Image edited. Use Undo to restore it, or save a copy when finished.");return true;
     }}/>:renderImageViewport();
-  const paragraphWorkspace=imageReplacement?imageWorkspace:<ParagraphViewportHost key={activeTab?.id} session={textParagraph?{pageId:textParagraph.page.id,sessionKey:`${textParagraph.tabId}:${textParagraph.page.id}:${textParagraph.page.sourceId}`}:undefined} renderViewport={view=>renderImageViewport(undefined,view)}>{textParagraph ? (()=>{const ParagraphDialog=paragraphEditorKind(textParagraph.adapter)==="styled"?StyledParagraphDialog:TextParagraphDialog;return <ParagraphDialog key={`${textParagraph.tabId}:${textParagraph.page.id}:${textParagraph.page.sourceId}`} canvas={{pageId:textParagraph.page.id,sessionKey:`${textParagraph.tabId}:${textParagraph.page.id}:${textParagraph.page.sourceId}`,zoom,renderCanvas:view=>renderImageViewport(undefined,view),onLocate:()=>navigateReading(textParagraph.page.id,textParagraph.run.bounds),onModalChange:setParagraphModal}} occurrence={paragraphOccurrence} crop={textParagraph.page.crop} adapter={textParagraph.adapter} sourceId={textParagraph.page.sourceId} pageIndex={textParagraph.page.pageIndex} pageWidth={textParagraph.page.width} pageHeight={textParagraph.page.height} overlays={textParagraph.page.overlays} anchor={textParagraph.run} initialDraft={textParagraph.initialDraft} onBackToReplacement={textParagraph.fromReplacement?backToReplacement:undefined} onApply={applyTextParagraph} onCancel={()=>setTextParagraph(null)}/>;})():null}</ParagraphViewportHost>;
+  const paragraphWorkspace=imageReplacement?imageWorkspace:<ParagraphViewportHost key={activeTab?.id} session={textParagraph?{pageId:textParagraph.page.id,sessionKey:`${textParagraph.tabId}:${textParagraph.page.id}:${textParagraph.page.sourceId}`}:undefined} renderViewport={view=>renderImageViewport(undefined,view)}>{textParagraph ? (()=>{const ParagraphDialog=paragraphEditorKind(textParagraph.adapter)==="styled"?StyledParagraphDialog:TextParagraphDialog;return <ParagraphDialog key={`${textParagraph.tabId}:${textParagraph.page.id}:${textParagraph.page.sourceId}`} canvas={{pageId:textParagraph.page.id,sessionKey:`${textParagraph.tabId}:${textParagraph.page.id}:${textParagraph.page.sourceId}`,zoom,renderCanvas:view=>renderImageViewport(undefined,view),onLocate:()=>navigateReading(textParagraph.page.id,textParagraph.run.bounds),onModalChange:setParagraphModal}} occurrence={paragraphOccurrence} crop={textParagraph.page.crop} adapter={textParagraph.adapter} sourceId={textParagraph.page.sourceId} pageIndex={textParagraph.page.pageIndex} pageWidth={textParagraph.page.width} pageHeight={textParagraph.page.height} overlays={textParagraph.page.overlays} anchor={textParagraph.run} initialDraft={textParagraph.initialDraft} previewOnOpen={textParagraph.previewOnOpen} onBackToReplacement={textParagraph.fromReplacement?backToReplacement:undefined} onApply={applyTextParagraph} onCancel={()=>setTextParagraph(null)}/>;})():null}</ParagraphViewportHost>;
   const dialogs = <>
     {ocr&&<OcrDialog document={ocr.document} adapter={ocr.adapter} knownSourceIds={()=>new Set(workspaceCurrent.current.tabs.flatMap(tab=>tab.sourceIds))} onAdopt={adoptOcr} onClose={()=>setOcr(null)}/>}
     {passwords.prompt&&<PasswordDialog {...passwords.prompt} onSubmit={passwords.submit} onCancel={passwords.cancel}/>}
@@ -1409,7 +1409,7 @@ export function App({ initialDemo = new URLSearchParams(location.search).get("de
     }}/>}
     {pageJump&&current&&<PageJumpDialog current={selectedIndex} total={current.pages.length} onClose={()=>setPageJump(false)} onGo={index=>{updateSearch({open:false});navigateToPage(current.pages[index].id);setPageJump(false);}}/>}
     {fontPicker && <FontPicker title={fontPicker.createAt ? "Choose a font for your text area" : undefined} fontSize={fontPicker.fontSize} shaping={fontPicker.shaping} area={fontPicker.area} currentFontId={fontPicker.fontId} text={fontPicker.text} onChoose={chooseFont} onClose={() => setFontPicker(null)}/>}
-    {textEdit && <ExistingTextDialog previewPage={textEdit.page} onPreview={previewTextEdit} onCancelParagraphSetup={busy&&paragraphSetup.current?cancelParagraphSetup:undefined} paragraphSetupAtCapacity={paragraphSetupAtCapacity} suspended={!!textGroup||!!textParagraph} run={textEdit.run} busy={!!busy} error={textEditError} onApply={applyTextEdit} onDraftChange={()=>setTextEditError(null)} onEditParagraph={(textEdit.run.objectPath?supportsFormParagraph(textEdit.adapter):paragraphEditorKind(textEdit.adapter)!==null) ? draft=>void beginTextParagraph(draft) : undefined} onEditTogether={!textEdit.run.objectPath && supportsTextGroup(textEdit.adapter) ? draft=>void beginTextGroup(draft) : undefined} onCancel={()=>{if(!operation.current){setTextEdit(null);setTextEditError(null);}}}/> }
+    {textEdit && <ExistingTextDialog previewPage={textEdit.page} onPreview={previewTextEdit} onCancelParagraphSetup={busy&&paragraphSetup.current?cancelParagraphSetup:undefined} paragraphSetupAtCapacity={paragraphSetupAtCapacity} suspended={!!textGroup||!!textParagraph} run={textEdit.run} busy={!!busy} error={textEditError} onApply={applyTextEdit} onDraftChange={()=>setTextEditError(null)} onEditParagraph={(textEdit.run.objectPath?supportsFormParagraph(textEdit.adapter):paragraphEditorKind(textEdit.adapter)!==null) ? (draft,previewOnOpen)=>void beginTextParagraph(draft,previewOnOpen) : undefined} onEditTogether={!textEdit.run.objectPath && supportsTextGroup(textEdit.adapter) ? draft=>void beginTextGroup(draft) : undefined} onCancel={()=>{if(!operation.current){setTextEdit(null);setTextEditError(null);}}}/> }
     {textGroup && <TextGroupDialog initialDraft={textGroup.draft} anchor={textGroup.run} runs={textGroup.runs} loading={textGroup.loading} busy={!!busy} error={textGroupError} previewPage={textGroup.page}
       onInspect={indices=>(supportsOccurrenceGroup(textGroup.adapter)?textGroup.adapter.inspectOccurrenceTextGroup!:textGroup.adapter.inspectTextGroup!)(textGroup.page.sourceId,textGroup.page.pageIndex,indices)} onApply={applyTextGroup} onPreview={previewTextGroup} onDraftChange={()=>setTextGroupError(null)}
       suspended={!!textParagraph} paragraphSetupAtCapacity={paragraphSetupAtCapacity} onCancelParagraphSetup={busy&&paragraphSetup.current?cancelParagraphSetup:undefined}

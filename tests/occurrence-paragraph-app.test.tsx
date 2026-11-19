@@ -29,7 +29,7 @@ async function open(){render(<App initialDemo={false}/>);fireEvent.click(screen.
 async function edit(){fireEvent.click(screen.getByRole("button",{name:"Choose text"}));fireEvent.click(await screen.findByRole("button",{name:"Edit paragraph…"}));await screen.findByRole("textbox",{name:"Paragraph text"});fireEvent.click(screen.getByRole("button",{name:"Preview paragraph"}));}
 async function apply(){fireEvent.load(await screen.findByTestId("edited-paragraph-raster"));await waitFor(()=>expect(screen.getByRole("button",{name:"Apply paragraph"})).toBeEnabled());fireEvent.click(screen.getByRole("button",{name:"Apply paragraph"}));}
 
-it("keeps a typed source-piece replacement when entering paragraph editing",async()=>{
+it.each([false,true])("keeps a typed source-piece replacement when entering paragraph editing (wrap=%s)",async wrap=>{
  const checked={...selection,text:"Old content two",runs:[{text:"Old content ",styleId:0},{text:"two",styleId:1}]};
  vi.mocked(nativeAdapter.suggestOccurrenceStyledParagraph!).mockResolvedValue(checked);
  const mapping=vi.fn().mockResolvedValue({sourceId:"source",pageIndex:0,objectIndices:[0,1],anchorIndex:0,paragraphText:checked.text,sourceText:run.text,sourceStart:0,sourceEnd:11,paragraphStart:0,paragraphEnd:11});
@@ -37,9 +37,27 @@ it("keeps a typed source-piece replacement when entering paragraph editing",asyn
  try{
   await open();const before=plans();fireEvent.click(screen.getByRole("button",{name:"Choose text"}));
   fireEvent.change(await screen.findByRole("textbox",{name:"Replacement text"}),{target:{value:"Old this content"}});
-  fireEvent.click(screen.getByRole("button",{name:"Edit paragraph…"}));
+  if(wrap){
+   vi.spyOn(nativeAdapter as Required<typeof nativeAdapter>,"replaceTextOccurrence").mockRejectedValue(new Error("The replacement would overlap neighboring text."));
+   fireEvent.click(screen.getByRole("button",{name:"Preview on page"}));
+   fireEvent.click(await screen.findByRole("button",{name:"Wrap in paragraph…"}));
+  }else fireEvent.click(screen.getByRole("button",{name:"Edit paragraph…"}));
   expect(await screen.findByRole("textbox",{name:"Paragraph text"})).toHaveTextContent("Old this content two");
   expect(plans()).toEqual(before);
+  if(wrap){
+   const raster=await screen.findByTestId("edited-paragraph-raster");
+   expect(nativeAdapter.previewStyledParagraphOccurrence).toHaveBeenCalledOnce();
+   expect(nativeAdapter.previewStyledParagraphOccurrence).toHaveBeenCalledWith("source",[0,0,1],1,expect.objectContaining({expectedText:checked.text,runs:[{text:"Old this content ",styleId:0},{text:"two",styleId:1}]}));
+   expect(screen.getByRole("button",{name:"Apply paragraph"})).toBeDisabled();
+   fireEvent.load(raster);
+   expect(screen.getByRole("button",{name:"Apply paragraph"})).toBeEnabled();
+   expect(screen.getByRole("checkbox",{name:"Preview as you edit"})).not.toBeChecked();
+   fireEvent.click(screen.getByRole("button",{name:"Cancel"}));
+   expect(await screen.findByRole("textbox",{name:"Replacement text"})).toHaveValue("Old this content");
+   expect(plans()).toEqual(before);
+   return;
+  }
+  expect(nativeAdapter.previewStyledParagraphOccurrence).not.toHaveBeenCalled();
   fireEvent.click(screen.getAllByRole("button",{name:"Undo"}).find(button=>!button.hasAttribute("disabled"))!);
   expect(screen.getByRole("textbox",{name:"Paragraph text"})).toHaveTextContent("Old content two");
   fireEvent.click(screen.getAllByRole("button",{name:"Redo"}).find(button=>!button.hasAttribute("disabled"))!);
