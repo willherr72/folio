@@ -64,7 +64,14 @@ export function TextParagraphDialog({adapter:baseAdapter,occurrence,canvas,sourc
   const pending=useRef(false);
   const pieceGroup=useRef<HTMLFieldSetElement>(null);
   const textInput=useRef<HTMLTextAreaElement>(null);
+  const pickerSelection=useRef<{start:number;end:number;direction:"forward"|"backward"|"none"}|null>(null);
   const focusNext=useRef<"pieces"|"text"|null>(null);
+  useLayoutEffect(()=>{
+    if(pickerOpen||!pickerSelection.current)return;
+    const {start,end,direction}=pickerSelection.current;pickerSelection.current=null;
+    const input=textInput.current;
+    input?.focus({preventScroll:true});input?.setSelectionRange(start,end,direction);
+  },[pickerOpen]);
  const working=operationWorking||nativeBusy;
   const choosing=!selection||adjusting;
   const clearFont=()=>{
@@ -156,7 +163,7 @@ export function TextParagraphDialog({adapter:baseAdapter,occurrence,canvas,sourc
   const fontError=font?customTextError(font,text):null;
   const canPreview=!choosing && !composing && !!selection && dimensionsValid && sizeValid && spacingValid && !fontError && !!text.trim() && new TextEncoder().encode(text).length<=4096;
   const makePreview=async():Promise<void>=>{
-    if((canvas&&(flight.current||pickerOpen))||pending.current || dragging || !canPreview || !selection)return;
+    if(pickerOpen||(canvas&&flight.current)||pending.current || dragging || !canPreview || !selection)return;
     canvasPreview.consume();
     invalidate();const token=generation.current;pending.current=true;setWorking(true);if(canvas){flight.current=true;setNativeBusy(true);}
     let owned:ParagraphPreview|null=null;let url:string|null=null;
@@ -200,9 +207,14 @@ export function TextParagraphDialog({adapter:baseAdapter,occurrence,canvas,sourc
     } catch(error) {if(alive.current){candidate.current=value;setError(message(error));}else release(value);}
   };
   const cancel=()=>{invalidate();onCancel();};
-  const pickerView=pickerOpen?<FontPicker sourceFontName={selection?.fontDisplayName??selection?.fontName} text={text} fontSize={chosenSize} currentFontId={font?.id} title="Choose a substitute font" description="Choose a font for this paragraph. Preview the edited PDF before applying the change." onClose={()=>{setPickerOpen(false);requestAnimationFrame(()=>textInput.current?.focus());}} onChoose={info=>{
+  const openPicker=()=>{
+    const input=textInput.current;
+    pickerSelection.current=input?{start:input.selectionStart,end:input.selectionEnd,direction:input.selectionDirection}:null;
+    setPickerOpen(true);
+  };
+  const pickerView=pickerOpen?<FontPicker sourceFontName={selection?.fontDisplayName??selection?.fontName} text={text} fontSize={chosenSize} currentFontId={font?.id} title="Choose a substitute font" description="Choose a font for this paragraph. Preview the edited PDF before applying the change." onClose={()=>setPickerOpen(false)} onChoose={info=>{
     const previous=fontLease.current;fontLease.current=holdCustomFont(info.id);
-    setFont(info);setPickerOpen(false);revise();void previous?.();requestAnimationFrame(()=>textInput.current?.focus());
+    setFont(info);setPickerOpen(false);revise();void previous?.();
   }}/>:null;
   const content=<>
     <div className="paragraph-body">
@@ -231,7 +243,7 @@ export function TextParagraphDialog({adapter:baseAdapter,occurrence,canvas,sourc
             onChange={event=>{revise();setText(event.target.value);}}/></label>
           <div className="existing-text-font-choice">
             <div><span>Replacement font</span><strong>{font?.name??"Original PDF font"}</strong></div>
-            <button className="button" disabled={dragging||working||!sizeValid} onClick={()=>setPickerOpen(true)}>Choose substitute font…</button>
+            <button className="button" disabled={dragging||working||!sizeValid} onClick={openPicker}>Choose substitute font…</button>
             {font&&<button className="existing-text-original-button" disabled={dragging} onClick={()=>{revise();clearFont();}}>Use original font</button>}
           </div>
           {fontError&&<p className="existing-text-error" role="alert">{fontError}</p>}
@@ -276,6 +288,5 @@ export function TextParagraphDialog({adapter:baseAdapter,occurrence,canvas,sourc
     <footer className="dialog-actions">{canvas&&!choosing&&<label><input type="checkbox" checked={canvasPreview.automatic} onChange={event=>canvasPreview.setAutomatic(event.target.checked)}/>Preview as you edit</label>}<button className="button" onClick={cancel}>Cancel</button><button className="button" disabled={!canPreview || working || dragging} onClick={()=>void makePreview()}>Preview paragraph</button><button className="button primary" disabled={!canPreview || choosing || !preview || working || dragging || !rasterReady} onClick={apply}>Apply paragraph</button></footer>
   </>;
   if(canvas)return <ParagraphWorkspace canvas={canvas} adapter={adapter} sourceId={sourceId} pageIndex={pageIndex} pageWidth={pageWidth} pageHeight={pageHeight} overlays={overlays} candidate={preview} onReady={canvasPreview.onReady} runs={runs} selected={selected} bounds={selection&&!choosing?(dimensionsValid?area:selection.bounds):undefined} choosing={choosing} loading={loading} enabled={!loading&&!working&&(choosing||canPreview)} dragging={dragging} picker={pickerView} onToggle={toggle} onChange={bounds=>{invalidate();setLeft(String(bounds.x));setTop(String(bounds.y));setWidth(String(bounds.width));setHeight(String(bounds.height));canvasPreview.queue();}} onGestureActive={setDragging}>{content}</ParagraphWorkspace>;
-  if(pickerView)return pickerView;
-  return <Modal title="Edit paragraph" className="existing-text-dialog paragraph-dialog" onClose={cancel}>{content}</Modal>;
+  return <><Modal active={!pickerOpen} title="Edit paragraph" className="existing-text-dialog paragraph-dialog" onClose={cancel}>{content}</Modal>{pickerView}</>;
 }

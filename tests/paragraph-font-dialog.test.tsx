@@ -26,6 +26,19 @@ it("shows the embedded display name while retaining the raw font identity",async
 });
 async function choose(){click("Choose substitute font…");click("Choose test font");await ready();}
 async function preview(){click("Preview paragraph");await screen.findByRole("img",{name:"Paragraph PDF preview"});}
+it.each(["Cancel font picker","Choose test font"])("keeps the same draft textarea and caret through %s",async choice=>{
+ setup();await ready();
+ const input=screen.getByRole<HTMLTextAreaElement>("textbox",{name:"Paragraph text"});
+ fireEvent.change(input,{target:{value:"First line. Draft."}});
+ input.focus();input.setSelectionRange(5,11,"backward");
+ click("Choose substitute font…");
+ expect(input.isConnected).toBe(true);
+ click(choice);
+ expect(screen.getByRole("textbox",{name:"Paragraph text"})).toBe(input);
+ await waitFor(()=>expect(input).toHaveFocus());
+ expect([input.value,input.selectionStart,input.selectionEnd,input.selectionDirection])
+  .toEqual(["First line. Draft.",5,11,"backward"]);
+});
 
 it("retains a candidate when font picking is canceled and invalidates only on committed choice",async()=>{
  const {adapter}=setup();await ready();await preview();click("Choose substitute font…");click("Cancel font picker");

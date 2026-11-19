@@ -163,7 +163,7 @@ export function StyledParagraphDialog({adapter:baseAdapter,occurrence,canvas,sou
   finally{await Promise.all(held.map(done=>done()));if(alive.current&&token===generation.current){pending.current=false;setWorking(false);}}
  };
  const makePreview=async():Promise<void>=>{
-  if((canvas&&(flight.current||!!picker))||pending.current||dragging||!canPreview||!editor)return;
+  if(picker||(canvas&&flight.current)||pending.current||dragging||!canPreview||!editor)return;
     canvasPreview.consume();
   let request=styledEditorRequest(editor);invalidate();const token=generation.current;pending.current=true;setWorking(true);if(canvas){flight.current=true;setNativeBusy(true);}
   const requestIds=new Set(request.styleChanges?.flatMap(style=>style.fontId?[style.fontId]:[])??[]);
@@ -254,6 +254,5 @@ export function StyledParagraphDialog({adapter:baseAdapter,occurrence,canvas,sou
   </footer>
  </>;
  if(canvas)return <ParagraphWorkspace canvas={canvas} adapter={adapter} sourceId={sourceId} pageIndex={pageIndex} pageWidth={pageWidth} pageHeight={pageHeight} overlays={overlays} candidate={preview} onReady={canvasPreview.onReady} runs={runs} selected={selected} bounds={!choosing?snapshot?.bounds:undefined} choosing={choosing} loading={loading} enabled={!loading&&!working&&(choosing||canPreview)} dragging={dragging} picker={pickerView} onToggle={toggle} onChange={bounds=>{transact({type:"area",bounds});canvasPreview.queue();}} onGestureActive={setDragging}>{content}</ParagraphWorkspace>;
- if(pickerView)return pickerView;
- return <Modal title="Edit paragraph" className="existing-text-dialog paragraph-dialog" onClose={cancel}>{content}</Modal>;
+ return <><Modal active={!pickerView} title="Edit paragraph" className="existing-text-dialog paragraph-dialog" onClose={cancel}>{content}</Modal>{pickerView}</>;
 }
