@@ -1,5 +1,94 @@
 use super::*;
 use super::super::search_matching::{SearchMatches,whitespace};
+use super::super::persistence;
+use lopdf::dictionary;
+use std::fmt::Write;
+
+pub(super) type StandardInk = [Option<[f32; 4]>; 256];
+
+fn standard_ink(pdfium: &Pdfium, font: TextFont) -> EngineResult<StandardInk> {
+    const EM: f32 = 128.;
+    const STEP: f32 = 384.;
+    const PAD: f32 = 128.;
+    let mut content = String::new();
+    // Probe each WinAnsi byte on its own baseline. Positions identify glyphs
+    // independently of PDFium's Unicode decoding or reading order.
+    for code in 33..=255 {
+        let x = PAD + (code % 16) as f32 * STEP;
+        let y = PAD + (code / 16) as f32 * STEP;
+        writeln!(content, "BT /F {EM} Tf 1 0 0 1 {x} {y} Tm <{code:02X}> Tj ET").unwrap();
+    }
+    let mut pdf = lopdf::Document::with_version("1.7");
+    let pages = pdf.new_object_id();
+    let contents = pdf.add_object(lopdf::Stream::new(lopdf::Dictionary::new(), content.into_bytes()));
+    let page = pdf.add_object(dictionary! {
+        "Type" => "Page", "Parent" => pages,
+        "MediaBox" => vec![0.into(), 0.into(), 6200.into(), 6200.into()],
+        "Resources" => dictionary! {"Font" => dictionary! {"F" => persistence::font(font)}},
+        "Contents" => contents,
+    });
+    pdf.objects.insert(pages, dictionary! {
+        "Type" => "Pages", "Kids" => vec![lopdf::Object::Reference(page)], "Count" => 1,
+    }.into());
+    let catalog = pdf.add_object(dictionary! {"Type" => "Catalog", "Pages" => pages});
+    pdf.trailer.set("Root", catalog);
+    let bytes = crate::pdf_output::save(&mut pdf)?;
+    let doc = pdfium.load_pdf_from_byte_slice(&bytes, None)?;
+    let page = doc.pages().get(0)?;
+    let mut measured = [None; 256];
+    for glyph in page.text()?.chars().iter() {
+        if glyph.is_generated()? { continue; }
+        let (x, y) = glyph.origin()?;
+        let col = (x.value - PAD) / STEP;
+        let row = (y.value - PAD) / STEP;
+        if !(0. ..=15.).contains(&col) || !(0. ..=15.).contains(&row)
+            || col != col.round() || row != row.round() {
+            return Err(invalid());
+        }
+        let code = 16 * row as usize + col as usize;
+        let rect = glyph.tight_bounds()?;
+        let ink = [
+            (rect.left().value - x.value) / EM,
+            (rect.bottom().value - y.value) / EM,
+            (rect.right().value - x.value) / EM,
+            (rect.top().value - y.value) / EM,
+        ];
+        if !ink.into_iter().all(f32::is_finite) || ink[0] > ink[2] || ink[1] > ink[3]
+            || measured[code].replace(ink).is_some() {
+            return Err(invalid());
+        }
+    }
+    Ok(measured)
+}
+
+fn legacy_crop_ink(
+    text: &TextOverlay, layout: &[PdfTextCharacter],
+    measure: impl Fn(char, &str) -> EngineResult<[f32; 4]>,
+) -> EngineResult<Vec<PdfTextCharacter>> {
+    let mut ink = layout.to_vec();
+    for character in &mut ink {
+        if character.text.chars().all(whitespace) { continue; }
+        let value = character.text.chars().next().ok_or_else(invalid)?;
+        let [left, bottom, right, top] = measure(value, &character.text)?;
+        let size = text.font_size;
+        // Remove the search box's rotation to recover the pen position.
+        let (x, y) = (character.x - text.x, character.y - text.y);
+        let (pen_x, line_y) = match text.rotation {
+            90 => (y, -x - character.width),
+            180 => (-x - character.width, -y - character.height),
+            270 => (-y - character.height, x),
+            _ => (x, y),
+        };
+        let mut rect = AnnotationRect {
+            x: pen_x + left * size, y: line_y + (1. - top) * size,
+            width: (right - left) * size, height: (top - bottom) * size,
+        };
+        rotate(text, &mut rect);
+        (character.x, character.y, character.width, character.height) =
+            (rect.x, rect.y, rect.width, rect.height);
+    }
+    Ok(ink)
+}
 
 fn rotate(text:&TextOverlay,r:&mut AnnotationRect){
     let(x,y,w,h)=(r.x,r.y,r.width,r.height);
@@ -65,6 +154,38 @@ fn fits_visible_crop(
 }
 
 impl WorkerRuntime{
+    fn added_text_fits_crop(
+        &self, text: &TextOverlay, original: &[PdfTextCharacter], layout: &[PdfTextCharacter],
+        offsets: &[usize], edits: &[(usize, usize)], replacement_len: usize, crop: &AnnotationRect,
+        standard: &mut HashMap<TextFont, StandardInk>,
+    ) -> EngineResult<bool> {
+        let fits = |layout, original| fits_visible_crop(layout, original, offsets, edits, replacement_len, crop);
+        if text.shaping.is_some() { return Ok(fits(layout, original)); }
+        let (original, layout) = if let Some(id) = text.font_id.as_deref() {
+            let font = self.fonts.get(id)?;
+            let face = font.face()?;
+            let em = f32::from(face.units_per_em());
+            let measure = |value, _: &str| {
+                let glyph = face.glyph_index(value).ok_or_else(invalid)?;
+                let ink = face.glyph_bounding_box(glyph).ok_or_else(invalid)?;
+                Ok([ink.x_min, ink.y_min, ink.x_max, ink.y_max].map(|b| f32::from(b) / em))
+            };
+            (legacy_crop_ink(text, original, measure)?, legacy_crop_ink(text, layout, measure)?)
+        } else {
+            let ink = match standard.entry(text.font_name) {
+                std::collections::hash_map::Entry::Occupied(entry) => entry.into_mut(),
+                std::collections::hash_map::Entry::Vacant(entry) => entry.insert(standard_ink(&self.pdfium, text.font_name)?),
+            };
+            let measure = |_, value: &str| {
+                let code = persistence::win_ansi(value)?;
+                let [code] = code.as_slice() else { return Err(invalid()); };
+                ink[usize::from(*code)].ok_or_else(invalid)
+            };
+            (legacy_crop_ink(text, original, measure)?, legacy_crop_ink(text, layout, measure)?)
+        };
+        Ok(fits_visible_crop(&layout, &original, offsets, edits, replacement_len, crop))
+    }
+
     fn workspace_overlay_characters(&self,text:&TextOverlay,page:&PagePlan)->EngineResult<Vec<PdfTextCharacter>>{
         let custom=text.font_id.as_deref().map(|id|self.fonts.get(id)).transpose()?;
         validate_text(text,page.width,page.height,custom.as_deref())?;
@@ -87,7 +208,7 @@ impl WorkerRuntime{
         for c in &mut characters{let mut r=AnnotationRect{x:c.x,y:c.y,width:c.width,height:c.height};rotate(text,&mut r);c.x=r.x;c.y=r.y;c.width=r.width;c.height=r.height;}
         Ok(characters)
     }
-    pub(super) fn plan_workspace_overlays(&self,page:&PagePlan,intent:&WorkspaceReplacementIntent,chosen:&impl Fn(&str,usize)->bool,rows:&mut Vec<WorkspaceReplacementMatch>,patches:&mut Vec<WorkspaceOverlayReplacement>,snippet_view:Option<&AnnotationRect>)->EngineResult<()>{
+    pub(super) fn plan_workspace_overlays(&self,page:&PagePlan,intent:&WorkspaceReplacementIntent,chosen:&impl Fn(&str,usize)->bool,rows:&mut Vec<WorkspaceReplacementMatch>,patches:&mut Vec<WorkspaceOverlayReplacement>,snippet_view:Option<&AnnotationRect>,standard:&mut HashMap<TextFont,StandardInk>)->EngineResult<()>{
         let annotate=self.document(&page.source_id)?.policy.as_ref().is_none_or(|p|p.protection.permissions().annotate);
         let mut characters_total=0usize;
         for overlay in &page.overlays{
@@ -118,9 +239,15 @@ impl WorkerRuntime{
                     reason = match self.workspace_overlay_characters(&candidate, page) {
                         Ok(layout) if layout.iter().filter(|c| !c.text.chars().all(whitespace))
                             .all(|c| character_fits(c, &bounds)) => {
-                            page.crop.as_ref().filter(|crop| !fits_visible_crop(
-                                &layout, &characters, &offsets, &edits, intent.replacement.len(), crop,
-                            )).map(|_| "The replacement would extend outside the visible page.")
+                            if let Some(crop) = &page.crop {
+                                match self.added_text_fits_crop(
+                                    text, &characters, &layout, &offsets, &edits, intent.replacement.len(), crop, standard,
+                                ) {
+                                    Ok(true) => None,
+                                    Ok(false) => Some("The replacement would extend outside the visible page."),
+                                    Err(_) => Some("The replacement's printed bounds could not be verified at the visible page crop."),
+                                }
+                            } else { None }
                         }
                         _ => Some(does_not_fit),
                     };

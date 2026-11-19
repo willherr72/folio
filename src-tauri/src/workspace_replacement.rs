@@ -264,6 +264,7 @@ impl WorkerRuntime {
         let chosen=|id:&str,index:usize|selected.as_ref().is_none_or(|s|s.contains(&(id,index)));
         let mut result=WorkspaceReplacementPlan{plan_id:Uuid::new_v4().to_string(),query:intent.query.clone(),replacement:intent.replacement.clone(),options:intent.options,pages:vec![],selected_count:0,blocked_count:0,affected_page_ids:vec![],batch_blocker:None,can_apply:false,binding,native_edits:vec![],overlay_edits:vec![]};
         let mut budget=PlanJsonBudget::default();
+        let mut standard_overlay_ink=HashMap::new();
         let mut total=0;let mut bytes=0usize;let mut include_paragraph_spans=true;let mut include_snippets=true;
         for (index,(page,raw_page))in scoped_pages.enumerate(){
             control.check()?;let editable=self.editing_document(&page.source_id).is_ok();let unit=self.source_page_unit(&page.source_id,page.page_index)?;
@@ -294,7 +295,7 @@ impl WorkerRuntime {
             let native_changed=!native.edits.is_empty();
             result.native_edits.extend(native.edits.into_iter().map(|edit|WorkspaceTextBatchEdit{page_id:page.id.clone(),edit}));
             let before=result.overlay_edits.len();
-            self.plan_workspace_overlays(page,intent,&chosen,&mut rows,&mut result.overlay_edits,snippet_view)?;
+            self.plan_workspace_overlays(page,intent,&chosen,&mut rows,&mut result.overlay_edits,snippet_view,&mut standard_overlay_ink)?;
             if native_changed||result.overlay_edits.len()>before{budget.push_affected(&mut result,page.id.clone());}
             if rows.len()>1000{return Err(invalid());}total+=rows.len();if total>10000{return Err(invalid());}
             result.selected_count+=rows.iter().filter(|m|m.selected).count();result.blocked_count+=rows.iter().filter(|m|m.selected&&m.blocker.is_some()).count();

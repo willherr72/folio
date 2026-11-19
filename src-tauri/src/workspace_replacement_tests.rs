@@ -119,6 +119,34 @@ fn workspace_replacement_blocks_added_text_overflow_and_allows_a_checked_subset(
 }
 
 #[test]
+fn workspace_replacement_crop_measures_italic_ink_past_the_advance() {
+    let mut rt = runtime();
+    let info = source(&mut rt, 1.);
+    let mut page = page(&info.id, "italic", 1.);
+    page.crop = Some(AnnotationRect { x: 0., y: 0., width: 136., height: 146. });
+    let Overlay::Text(mut text) = added("i") else { unreachable!() };
+    text.font_name = TextFont::HelveticaOblique;
+    text.font_size = 48.;
+    text.x = 120.;
+    text.y = 48.;
+    page.overlays.push(Overlay::Text(text));
+    let mut pages = [page];
+    let mut request = intent("i", "f");
+    request.options.whole_words = true;
+    let clipped = plan(&mut rt, &pages, &request).unwrap();
+    assert_eq!(clipped.selected_count, 1);
+    assert_eq!(clipped.blocked_count, 1);
+    assert!(!clipped.can_apply);
+    assert_eq!(clipped.pages[0].matches[0].blocker.as_deref(), Some("The replacement would extend outside the visible page."));
+
+    pages[0].crop.as_mut().unwrap().width = 145.;
+    let fitting = plan(&mut rt, &pages, &request).unwrap();
+    assert!(fitting.can_apply);
+    let result = rt.preview_workspace_replacement(&pages, &fitting, &Default::default()).unwrap();
+    assert_eq!(result.overlays[0].text.as_deref(), Some("f"));
+}
+
+#[test]
 fn workspace_replacement_crop_keeps_previously_hidden_text_in_place() {
     let mut rt = runtime();
     let unit = 1.7;

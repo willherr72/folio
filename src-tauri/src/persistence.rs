@@ -159,7 +159,7 @@ struct Appearance {
     fields: Dictionary,
 }
 
-fn font(name: TextFont) -> Dictionary {
+pub(super) fn font(name: TextFont) -> Dictionary {
     dictionary! {"Type"=>"Font","Subtype"=>"Type1","BaseFont"=>name.pdf_name(),"Encoding"=>"WinAnsiEncoding"}
 }
 fn rgb(color: &str) -> EngineResult<[f32; 3]> {
@@ -207,7 +207,7 @@ pub(super) fn rotated_point(point: Point, rotation: u16) -> Point {
     }
 }
 
-fn win_ansi(value: &str) -> EngineResult<Vec<u8>> {
+pub(super) fn win_ansi(value: &str) -> EngineResult<Vec<u8>> {
     let mut bytes = Vec::new();
     for character in value.chars() {
         let byte = match character {
