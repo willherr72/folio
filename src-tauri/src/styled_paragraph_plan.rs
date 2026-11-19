@@ -1,5 +1,6 @@
 //! Shared source/font admission and measurement for attributed layout/publication.
 use super::*;
+use styled_paragraph_area::AnnotationClearance;
 use styled_paragraph_layout::{GlyphMetric,StyleMetrics};
 
 impl Prepared {
@@ -95,14 +96,43 @@ impl MeasuredPlan {
         }
         Ok(bounds)
     }
-    pub(super) fn layout(&self,request:&StyledParagraphLayoutRequest,bounds:[f32;4])->EngineResult<StyledParagraphLayout>{
+    pub(super) fn layout(
+        &self, request: &StyledParagraphLayoutRequest, bounds: [f32; 4],
+        clearance: Option<&AnnotationClearance<'_>>,
+    ) -> EngineResult<StyledParagraphLayout> {
         self.prepared.check_context_area(bounds)?;
         let baseline=self.prepared.requested_baseline(request.baseline_anchor)?;
         if let Some(atoms)=&self.occurrences {
-            return paragraph_occurrence_plan::layout(atoms,&self.metrics,bounds,request.alignment,request.line_spacing,self.prepared.unit,self.prepared.text_insets,self.prepared.text_alignment,self.prepared.ink_vertical,baseline).and_then(|r|{paragraph_occurrence_ink::validate_layout(&r,atoms,&self.styles,&self.prepared.backgrounds)?;Ok(r.layout)});
+            let result=paragraph_occurrence_plan::layout(atoms,&self.metrics,bounds,request.alignment,request.line_spacing,self.prepared.unit,self.prepared.text_insets,self.prepared.text_alignment,self.prepared.ink_vertical,baseline)?;
+            paragraph_occurrence_ink::validate_layout(&result,atoms,&self.styles,&self.prepared.backgrounds)?;
+            if let Some(clearance) = clearance {
+                for placed in result.fragments.iter().flatten() {
+                    let glyph = &atoms[placed.ordinal];
+                    if !glyph.text.trim().is_empty() {
+                        let [x, y] = placed.origin;
+                        let [left, bottom, right, top] = glyph.metric.ink;
+                        clearance.check_glyph([x + left, y + bottom, x + right, y + top])?;
+                    }
+                }
+            }
+            return Ok(result.layout);
         }
         let layout=paragraph_highlight_geometry::layout_with_baseline(&request.runs,&self.metrics,self.padded.as_deref(),bounds,request.alignment,request.line_spacing,self.prepared.unit,self.prepared.text_insets,self.prepared.text_alignment,self.prepared.ink_vertical,baseline)?;
         if !self.prepared.backgrounds.is_empty(){let ids=self.styles.iter().map(|s|s.background_id).collect::<Vec<_>>();paragraph_highlight_geometry::rectangles_in_units(&layout,&self.metrics,&ids,&self.prepared.backgrounds,self.prepared.unit)?;}
+        if let Some(clearance) = clearance {
+            for run in layout.lines.iter().flat_map(|line| &line.runs) {
+                let [mut x, y] = run.origin;
+                let metrics = &self.metrics[run.style_id].glyphs;
+                for ch in run.text.chars() {
+                    let metric = &metrics[&ch];
+                    if !ch.is_whitespace() {
+                        let [left, bottom, right, top] = metric.ink;
+                        clearance.check_glyph([x + left, y + bottom, x + right, y + top])?;
+                    }
+                    x += metric.advance;
+                }
+            }
+        }
         Ok(layout)
     }
 }
@@ -150,7 +180,7 @@ impl WorkerRuntime {
             paragraph_occurrence_ink::validate_layout(&result,atoms,&measured.styles,&measured.prepared.backgrounds)?;
             paragraph_occurrence_plan::bind_fragments(&mut measured.styles,atoms,&result)?;
             result.layout
-        }else{measured.layout(request,bounds)?};
+        }else{measured.layout(request,bounds,None)?};
         Ok(ResolvedPlan{prepared:measured.prepared,original:measured.original,layout,styles:measured.styles})
     }
     pub(super) fn measure_styled_paragraph(&self,source_id:&str,page_index:usize,request:&StyledParagraphLayoutRequest)->EngineResult<MeasuredPlan> {

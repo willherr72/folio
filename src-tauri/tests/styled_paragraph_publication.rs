@@ -101,11 +101,12 @@ fn styled_paragraph_fits_around_a_saved_link_and_refuses_overlapping_ink() {
     assert!(error.to_string().contains("neighboring annotation or form field"), "{error}");
 
     let long = std::mem::replace(&mut draft.runs, vec![run("New", 0)]);
+    assert_eq!(engine.fit_occurrence_styled_paragraph(&source.id, 0, &draft).unwrap(), draft.bounds);
     let clear = engine.preview_styled_paragraph_occurrence(&source.id, &[0], 0, &draft).unwrap();
     engine.close_document(&clear.document.id).unwrap();
     draft.runs = long;
-    draft.bounds = initial;
     draft.bounds = engine.fit_occurrence_styled_paragraph(&source.id, 0, &draft).unwrap();
+    assert_eq!((draft.bounds.x, draft.bounds.y), (initial.x, initial.y));
     assert!(draft.bounds.x + draft.bounds.width < 90., "{:?}", draft.bounds);
     let fitted = engine.preview_styled_paragraph_occurrence(&source.id, &[0], 0, &draft).unwrap();
     let saved = temp.path().join("fitted-next-to-link.pdf");

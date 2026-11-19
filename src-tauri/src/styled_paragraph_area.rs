@@ -26,28 +26,65 @@ pub(super) fn check_paragraph_annotation_overlap<'a>(
     if annotations.is_empty() {
         return Ok(());
     }
-    let old: Vec<_> = prepared.before.iter()
-        .filter(|run| prepared.selection.object_indices.contains(&run.index) && !run.text.trim().is_empty())
-        .map(|run| pad_annotation_region(run.bounds, padding))
-        .collect();
+    let clearance = AnnotationClearance::new(annotations, prepared, padding);
     // Blank parts of a paragraph frame can cross an annotation. Compare
     // painted glyphs with the space the original text already occupied.
     for glyph in glyphs.filter(|glyph| !glyph.text.trim().is_empty()) {
         let [_, _, x0, y0, x1, y1] = glyph.position;
-        let painted = pad_annotation_region([x0, y0, x1, y1], padding);
-        if annotations.iter().any(|rect| {
+        clearance.check_glyph([x0, y0, x1, y1])?;
+    }
+    Ok(())
+}
+
+pub(super) struct AnnotationClearance<'a> {
+    annotations: &'a [[f32; 4]],
+    original_ink: Vec<[f32; 4]>,
+    padding: f32,
+}
+
+impl<'a> AnnotationClearance<'a> {
+    fn new(annotations: &'a [[f32; 4]], prepared: &Prepared, padding: f32) -> Self {
+        let original_ink = prepared.before.iter()
+            .filter(|run| prepared.selection.object_indices.contains(&run.index) && !run.text.trim().is_empty())
+            .map(|run| pad_annotation_region(run.bounds, padding))
+            .collect();
+        Self { annotations, original_ink, padding }
+    }
+
+    pub(super) fn check_glyph(&self, bounds: [f32; 4]) -> EngineResult<()> {
+        let painted = pad_annotation_region(bounds, self.padding);
+        if self.annotations.iter().any(|rect| {
             adds_overlap(&[0.; 4], &painted, rect)
-                && old.iter().all(|source| adds_overlap(source, &painted, rect))
+                && self.original_ink.iter().all(|source| adds_overlap(source, &painted, rect))
         }) {
             return Err(invalid("The paragraph would overlap a neighboring annotation or form field."));
         }
+        Ok(())
     }
-    Ok(())
 }
 fn aligned_bounds(mut trial:[f32;4],original:[f32;4],alignment:ParagraphAlignment)->[f32;4]{
  let width=trial[2]-trial[0];
  trial[0]=match alignment{ParagraphAlignment::Center=>(original[0]+original[2]-width)*0.5,ParagraphAlignment::Right=>original[2]-width,_=>original[0]};
  trial[2]=trial[0]+width;trial
+}
+
+fn narrow_before_annotations(
+    original: [f32; 4], overlapping: &[[f32; 4]], alignment: ParagraphAlignment,
+) -> Option<[f32; 4]> {
+    let [left, bottom, right, top] = original;
+    let center = (left + right) * 0.5;
+    let mut width = right - left;
+    for &[start, _, end, _] in overlapping {
+        let limit = match alignment {
+            ParagraphAlignment::Center if end <= center => 2. * (center - end),
+            ParagraphAlignment::Center => 2. * (start - center),
+            ParagraphAlignment::Right => right - end,
+            _ => start - left,
+        };
+        width = width.min(limit);
+    }
+    (width > EPSILON && width < right - left)
+        .then(|| aligned_bounds([left, bottom, left + width, top], original, alignment))
 }
 #[cfg(test)]
 fn fit_area(original:[f32;4],page:[f32;4],obstacles:&[[f32;4]],alignment:ParagraphAlignment,fits:impl Fn([f32;4])->bool)->Option<[f32;4]>{
@@ -130,19 +167,26 @@ impl WorkerRuntime {
   }
   let mut obstacles=self.styled_area_obstacles(source_id,page_index,prepared)?;
   let padding=annotation_padding(&measured.original,geometry);
-  // Don't let an already overlapping interaction rectangle invalidate the
-  // starting frame. Preview checks the actual painted text in that case.
-  obstacles.extend(self.paragraph_annotation_rectangles(source_id,page_index)?.into_iter()
-   .map(|region|pad_annotation_region(region,padding))
-   .filter(|region|!adds_overlap(&[0.;4],&original,region)));
+  let (intersecting, outside): (Vec<_>, Vec<_>) = self.paragraph_annotation_rectangles(source_id,page_index)?
+   .into_iter().partition(|region|adds_overlap(&[0.;4],&original,&pad_annotation_region(*region,padding)));
+  obstacles.extend(outside.into_iter().map(|region|pad_annotation_region(region,padding)));
   if !clear_area(original,page,&obstacles){return Err(invalid("The current paragraph area overlaps neighboring content. Adjust the selection or position first."));}
-  let fits=|bounds|measured.layout(request,bounds).is_ok();
+  // A wide frame that only crosses an annotation with its blank area is
+  // valid. Measure replacement ink before retaining an intersecting frame.
+  let clearance = (!intersecting.is_empty()).then(|| AnnotationClearance::new(&intersecting, prepared, padding));
+  let fits=|bounds|measured.layout(request,bounds,clearance.as_ref()).is_ok();
   if fits(original){return Ok(request.bounds.clone());}
   // A clear obstacle endpoint can still cross the source clip. Admit clipping
   // here so the search can find a smaller valid endpoint before testing layout.
   let anchor=|trial|measured.anchored_fit_bounds(request,aligned_bounds(trial,original,request.alignment)).ok()
    .filter(|bounds|prepared.check_context_area(*bounds).is_ok());
-  fit_anchored_area(original,page,&obstacles,anchor,fits).filter(|bounds|*bounds!=original).map(|bounds|displayed_bounds(geometry,bounds))
+  let fitted = fit_anchored_area(original,page,&obstacles,anchor,fits).or_else(|| {
+      let overlapping = intersecting.iter().map(|region| pad_annotation_region(*region, padding)).collect::<Vec<_>>();
+      let narrower = narrow_before_annotations(original, &overlapping, request.alignment)?;
+      obstacles.extend(overlapping);
+      fit_anchored_area(narrower, page, &obstacles, anchor, fits)
+  });
+  fitted.filter(|bounds|*bounds!=original).map(|bounds|displayed_bounds(geometry,bounds))
    .ok_or_else(||invalid(if crop.is_some(){"No clear area inside the visible crop can fit the paragraph at its current font sizes."}
     else{"No clear area on this page can fit the paragraph at its current font sizes."}))
  }
