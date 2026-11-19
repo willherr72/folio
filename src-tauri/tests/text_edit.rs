@@ -47,6 +47,58 @@ fn plan(source: &folio_engine::DocumentInfo) -> ExportRequest {
 }
 
 #[test]
+fn complete_source_edits_preserve_nonpainting_text_font_selection() {
+    let temp = tempfile::tempdir().unwrap();
+    let engine = engine();
+    let source_path = temp.path().join("font-preamble.pdf");
+    fixture(
+        &source_path,
+        "Courier",
+        "BT /Preamble 12 Tf 14.4 TL ET BT /F1 12 Tf 60 300 Td (Old content) Tj ET BT /F1 12 Tf 60 270 Td (Neighbor) Tj ET",
+        0,
+    );
+    let mut original = lopdf::Document::load(&source_path).unwrap();
+    let page = original.get_pages()[&1];
+    let preamble_font = lopdf::dictionary! {"Type"=>"Font", "Subtype"=>"Type1", "BaseFont"=>"Helvetica"};
+    let font_id = original.add_object(preamble_font.clone());
+    original.get_dictionary_mut(page).unwrap().get_mut(b"Resources").unwrap().as_dict_mut().unwrap()
+        .get_mut(b"Font").unwrap().as_dict_mut().unwrap().set("Preamble", font_id);
+    original.save(&source_path).unwrap();
+    let source_bytes = std::fs::read(&source_path).unwrap();
+    let original_content = lopdf::content::Content::decode(&original.get_page_content(page)).unwrap().operations;
+    let mut source = engine.open_document(&source_path).unwrap();
+    for (cycle, text) in ["New content", "New content too"].into_iter().enumerate() {
+        let runs = engine.list_occurrence_text_runs(&source.id, 0).unwrap().runs;
+        let selected = runs.iter().find(|run| run.text.contains("content")).unwrap();
+        let edited = engine.replace_text_occurrence(&source.id, &[0], 0, selected.object_index, &selected.text, text, None).unwrap();
+        let output = temp.path().join(format!("edited-{cycle}.pdf"));
+        engine.export_pdf(plan(&edited.document), &output).unwrap();
+        let saved = lopdf::Document::load(&output).unwrap();
+        let page = saved.get_pages()[&1];
+        let resources = saved.get_dictionary(page).unwrap().get(b"Resources").unwrap();
+        let resources = saved.dereference(resources).unwrap().1.as_dict().unwrap();
+        let fonts = saved.dereference(resources.get(b"Font").unwrap()).unwrap().1.as_dict().unwrap();
+        let value = fonts.get(b"Preamble").expect("the nonpainting block's font resource must survive");
+        assert_eq!(saved.dereference(value).unwrap().1.as_dict().unwrap(), &preamble_font);
+        let content = lopdf::content::Content::decode(&saved.get_page_content(page)).unwrap().operations;
+        assert_eq!(content.len(), original_content.len());
+        for (index, (before, after)) in original_content.iter().zip(&content).enumerate() {
+            assert_eq!(before.operator, after.operator);
+            if index == 7 {
+                assert_eq!(after.operands[0].as_str().unwrap(), text.as_bytes());
+            } else {
+                assert_eq!(before.operands, after.operands);
+            }
+        }
+        engine.close_document(&source.id).unwrap();
+        engine.close_document(&edited.document.id).unwrap();
+        source = engine.open_document(&output).unwrap();
+        assert_eq!(engine.list_occurrence_text_runs(&source.id, 0).unwrap().runs[0].text, text);
+    }
+    assert_eq!(std::fs::read(&source_path).unwrap(), source_bytes);
+}
+
+#[test]
 fn overlap_is_reported_before_contextual_neighbor_extraction_changes() {
     let temp = tempfile::tempdir().unwrap();
     let engine = engine();

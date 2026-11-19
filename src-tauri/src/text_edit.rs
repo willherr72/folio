@@ -663,10 +663,15 @@ fn substitute_in_bytes(
 // Conservative page-level exclusions: these features can hide glyphs, change
 // their meaning, or affect other graphics when PDFium regenerates the stream.
 fn preflight(bytes: &[u8], proofs: &FontProofs, substitution: bool) -> EngineResult<bool> {
-    preflight_with_context(bytes,proofs,substitution,None)
+    Ok(preflight_with_context(bytes,proofs,substitution,None)?.preserve_state)
 }
 
-fn preflight_with_context(bytes: &[u8], proofs: &FontProofs, substitution: bool, context: Option<&PublicationProof>) -> EngineResult<bool> {
+struct TextPreflight {
+    preserve_state: bool,
+    font_in_nonpainting_block: bool,
+}
+
+fn preflight_with_context(bytes: &[u8], proofs: &FontProofs, substitution: bool, context: Option<&PublicationProof>) -> EngineResult<TextPreflight> {
     if substitution && context.is_some() {
         return Err(invalid("Font substitution within preserved clipping or tagged text is not supported yet."));
     }
@@ -683,7 +688,18 @@ fn preflight_with_context(bytes: &[u8], proofs: &FontProofs, substitution: bool,
     let content = lopdf::content::Content::decode(&content)
         .map_err(|_| invalid("The page content could not be inspected safely."))?;
     let mut preserve_state = context.is_some();
+    let mut font_in_nonpainting_block = false;
+    let mut font_before_show = None;
     for operation in content.operations {
+        // Regeneration discards state-only text blocks and their font entries.
+        // Prefer the proven source-stream edit for these producer preambles.
+        match operation.operator.as_str() {
+            "BT" => font_before_show = Some(false),
+            "Tf" if font_before_show.is_some() => font_before_show = Some(true),
+            "Tj" | "TJ" | "'" | "\"" => font_before_show = None,
+            "ET" => font_in_nonpainting_block |= font_before_show.take() == Some(true),
+            _ => {}
+        }
         let explicit_state = match operation.operator.as_str() {
             "Tc" | "Tw" => {
                 !matches!(operation.operands.as_slice(), [value] if value.as_float().is_ok_and(|n| n == 0.0))
@@ -772,7 +788,7 @@ fn preflight_with_context(bytes: &[u8], proofs: &FontProofs, substitution: bool,
             }
         }
     }
-    Ok(preserve_state)
+    Ok(TextPreflight { preserve_state, font_in_nonpainting_block })
 }
 
 impl WorkerRuntime {
@@ -1118,7 +1134,8 @@ impl WorkerRuntime {
         }).transpose()?}else{None};
         let planned_substitution=planned.is_some();
         if let (Some(context),Some(plan))=(&mut context,&planned){context.bind_substitution(plan)?;}
-        let preserve_state = preflight_with_context(&baseline, &proofs, substitute.is_some()&&planned.is_none(), context.as_ref())?;
+        let admission = preflight_with_context(&baseline, &proofs, substitute.is_some()&&planned.is_none(), context.as_ref())?;
+        let preserve_state = admission.preserve_state;
         let preserve_encoding = selected.direct_embedded || (selected.standard.is_some()
             && (!selected.text.is_ascii() || !replacement.is_ascii()))
             || selected.proof.as_ref().is_some_and(|proof| proof.preserve_source_encoding);
@@ -1132,18 +1149,26 @@ impl WorkerRuntime {
             [(b"FolioParagraphs".as_slice(),512*1024),(b"FolioStyledParagraphs".as_slice(),4*1024*1024)].iter()
                 .any(|(key,limit)|page.get(key).ok().and_then(|v|v.as_str().ok()).is_some_and(|bytes|!bytes.is_empty()&&bytes.len()<=*limit))
         } else {false};
-        if complete_source && substitute.is_none() && (preserve_state || preserve_memory || preserve_encoding) {
+        let requires_stream = preserve_state || preserve_memory || preserve_encoding;
+        if complete_source && substitute.is_none() && (requires_stream || admission.font_in_nonpainting_block) {
             let source_value = source_text::selected(&baseline, &before, object_index);
             let source_run = source_edit_run(selected, source_value.as_deref());
-            let plan = text_substitution::Plan::prepare_original(&baseline, &source_run, &before, replacement)?;
-            if let Some(context) = &mut context { context.bind_substitution(&plan)?; }
-            planned = Some(plan);
+            match text_substitution::Plan::prepare_original(&baseline, &source_run, &before, replacement) {
+                Ok(plan) => {
+                    if let Some(context) = &mut context { context.bind_substitution(&plan)?; }
+                    planned = Some(plan);
+                }
+                Err(error) if requires_stream => return Err(error),
+                // Ordinary pages still have the original verified native route
+                // when their operators cannot be bound to the selected run.
+                Err(_) => {}
+            }
         }
         // A no-op cannot expose dormant Tc/Tw or a trailing TJ gap. Retain
         // those operators even when their current string shows no displacement.
         // On ordinary pages keep native editing, which preserves the absolute
         // positions of following relative text objects and proven backgrounds.
-        let positioned = if (preserve_state || preserve_memory || preserve_encoding) && substitute.is_none() && planned.is_none() {
+        let positioned = if requires_stream && substitute.is_none() && planned.is_none() {
             let source_value = source_text::selected(&baseline, &before, object_index);
             let source_run = source_edit_run(selected, source_value.as_deref());
             let bytes = positioned_text::replace(&baseline, &source_run, &before, replacement)?;
