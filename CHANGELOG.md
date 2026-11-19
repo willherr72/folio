@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.74.0-dev.16 — Windows development candidate (2026-11-19)
+
+- Preview a paragraph with Ctrl+Enter and apply a ready preview with Ctrl+Shift+Enter.
+- Undo and Redo discard a pending fitted preview so a late image cannot change the restored frame.
+
 ## 0.74.0-dev.15 — Windows development candidate (2026-11-19)
 
 - Keep paragraph errors visible when the window is narrow.
