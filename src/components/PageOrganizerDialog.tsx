@@ -213,6 +213,7 @@ export function PageOrganizerDialog({document,adapter,onClose,onApply,onExtract,
   onCancel={()=>setCropTargets(null)} onApply={margins=>{run({type:"crop",margins});setCropTargets(null);}}/>}
  {numberTargets&&<PageNumberDialog adapter={adapter} targets={numberTargets} focusedPageId={frame.selection.focusId}
   onClose={()=>{focusRequested.current=true;setNumberTargets(null);}}
+  onRemove={()=>{run({type:"removeNumbers"},true);setNumberTargets(null);}}
   onApply={(options,batchId)=>{run({type:"number",options,batchId},true);setNumberTargets(null);}}/>}
  {splitDraft&&<SplitPdfDialog pages={splitDraft.pages} draftPageNumbers={splitDraft.draftPageNumbers}
   bookmarks={splitDraft.document.bookmarks&&filterBookmarks(splitDraft.document.bookmarks,splitDraft.pages)}

@@ -1,7 +1,8 @@
 import {useMemo,useState} from "react";
 import type {FolioAdapter} from "../editor/adapter";
 import {uniqueId} from "../editor/model";
-import {planPageNumbers,type PageNumberOptions,type PageNumberTarget} from "../editor/page-numbering";
+import {isPageNumber,planPageNumbers,type PageNumberOptions,type PageNumberTarget} from "../editor/page-numbering";
+import {pageAllows} from "../editor/protection";
 import {useComposedPage} from "../editor/use-composed-page";
 import {Modal} from "./Modal";
 import "./release-dialogs.css";
@@ -12,9 +13,10 @@ interface Props {
  focusedPageId:string;
  onClose():void;
  onApply(options:PageNumberOptions,batchId:string):void;
+ onRemove():void;
 }
 
-export function PageNumberDialog({adapter,targets,focusedPageId,onClose,onApply}:Props){
+export function PageNumberDialog({adapter,targets,focusedPageId,onClose,onApply,onRemove}:Props){
  const [batchId]=useState(()=>uniqueId("page-number"));
  const [sample,setSample]=useState(()=>Math.max(0,targets.findIndex(({page})=>page.id===focusedPageId)));
  const [start,setStart]=useState("1"),[fontSize,setFontSize]=useState("12"),[margin,setMargin]=useState("18");
@@ -26,15 +28,15 @@ export function PageNumberDialog({adapter,targets,focusedPageId,onClose,onApply}
   format,position,alignment,
  }),[start,fontSize,margin,format,position,alignment]);
  const plan=useMemo(()=>{
-  try{return {labels:planPageNumbers(targets,options,batchId),error:null};}
-  catch(error){return {labels:null,error:error instanceof Error?error.message:String(error)};}
+  try{return {pages:planPageNumbers(targets,options,batchId),error:null};}
+  catch(error){return {pages:null,error:error instanceof Error?error.message:String(error)};}
  },[targets,options,batchId]);
- const target=targets[sample],label=plan.labels?.[sample];
- const previewPage=useMemo(()=>label?{...target.page,overlays:[...target.page.overlays,label]}:target.page,[target,label]);
- const preview=useComposedPage(adapter,previewPage,900,!!label,true);
+ const existing=useMemo(()=>targets.filter(({page})=>page.overlays.some(isPageNumber)),[targets]);
+ const updating=existing.length>0,canRemove=updating&&existing.every(({page})=>pageAllows(page,"annotate"));
+ const preview=useComposedPage(adapter,plan.pages?.[sample]??targets[sample].page,900,!!plan.pages,true);
 
- return <Modal className="release-dialog page-number-dialog" title="Add page numbers"
-  description="Number the selected pages in their current draft order." onClose={onClose}>
+ return <Modal className="release-dialog page-number-dialog" title={updating?"Update page numbers":"Add page numbers"}
+  description={updating?"Replace Folio page numbers on selected pages and number them in draft order.":"Number the selected pages in their current draft order."} onClose={onClose}>
   <div className="release-form">
    <div className="page-number-fields">
     <label>Start at<input type="number" min={1} step={1} value={start} onChange={event=>setStart(event.target.value)}/></label>
@@ -61,7 +63,8 @@ export function PageNumberDialog({adapter,targets,focusedPageId,onClose,onApply}
    </div>}
   </div>
   <div className="dialog-actions"><button className="button" onClick={onClose}>Cancel</button>
-   <button className="button primary" disabled={!plan.labels||!preview.url||preview.loading} onClick={()=>onApply(options,batchId)}>Add to draft</button>
+   {updating&&<button className="button" disabled={!canRemove} onClick={onRemove}>Remove existing numbers</button>}
+   <button className="button primary" disabled={!plan.pages||!preview.url||preview.loading} onClick={()=>onApply(options,batchId)}>{updating?"Update in draft":"Add to draft"}</button>
   </div>
  </Modal>;
 }

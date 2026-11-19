@@ -8,6 +8,31 @@ const document:EditorDocument={name:"Pages.pdf",pages:Array.from({length:5},(_,i
 function setup(){const props={document,adapter:createDemoAdapter(),onClose:vi.fn(),onApply:vi.fn(),onExtract:vi.fn().mockResolvedValue(null)};const view=render(<PageOrganizerDialog {...props}/>);return{...props,...view};}
 const option=(n:number)=>screen.getByRole("option",{name:`Page ${n} of 5`});
 afterEach(()=>{cleanup();vi.restoreAllMocks();});
+it("updates or removes Folio page numbers while keeping ordinary text in the draft",async()=>{
+ const existing={type:"text" as const,id:"page-number-9f330cad-249a-4135-be07-2389d31b78cb-0",
+  x:50,y:355,text:"Page 7",fontSize:12,color:"#202020"};
+ const ordinary={...existing,id:"ordinary-text",text:"Page 99"};
+ const pages=document.pages.map((page,index)=>index===0?{...page,overlays:[ordinary,existing]}:page);
+ const onApply=vi.fn();
+ render(<PageOrganizerDialog document={{...document,pages}} adapter={{...createDemoAdapter(),renderPagePlan:vi.fn().mockResolvedValue("data:image/png;base64,AA")}}
+  onClose={vi.fn()} onApply={onApply} onExtract={vi.fn()}/>);
+ const edit=()=>fireEvent.click(screen.getByRole("button",{name:"Add page numbers…"}));
+ edit();
+ expect(screen.getByRole("dialog",{name:"Update page numbers"})).toBeVisible();
+ fireEvent.change(screen.getByRole("spinbutton",{name:"Start at"}),{target:{value:"8"}});
+ await waitFor(()=>expect(screen.getByRole("button",{name:"Update in draft"})).toBeEnabled());
+ fireEvent.click(screen.getByRole("button",{name:"Update in draft"}));
+ fireEvent.click(screen.getByRole("button",{name:"Apply arrangement"}));
+ const labels=()=>((onApply.mock.calls.at(-1)?.[0] as EditorDocument).pages[0].overlays).map(item=>item.type==="text"?item.text:"");
+ expect(labels()).toEqual(["Page 99","8"]);
+ edit();
+ fireEvent.click(screen.getByRole("button",{name:"Remove existing numbers"}));
+ fireEvent.click(screen.getByRole("button",{name:"Apply arrangement"}));
+ expect(labels()).toEqual(["Page 99"]);
+ fireEvent.click(screen.getByRole("button",{name:"Undo page action"}));
+ fireEvent.click(screen.getByRole("button",{name:"Apply arrangement"}));
+ expect(labels()).toEqual(["Page 99","8"]);
+});
 it("numbers selected draft pages in draft order, counter-rotates the text, and stages one action",async()=>{
  const onApply=vi.fn(),renderPagePlan=vi.fn().mockResolvedValue("data:image/png;base64,AA");
  render(<PageOrganizerDialog document={document} adapter={{...createDemoAdapter(),renderPagePlan}}
