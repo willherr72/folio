@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.74.0-dev.6 — Windows development candidate (2026-11-19)
+
+- Keep manual paragraph placement and edits to existing text inside the visible page crop.
+- Refuse a Find and Replace batch if a replacement of existing PDF text crosses its page crop. Keep the draft
+  available for paragraph editing.
+
 ## 0.74.0-dev.5 — Windows development candidate (2026-11-19)
 
 - Offer **Wrap in paragraph** when an existing-text edit would hit nearby graphics.
