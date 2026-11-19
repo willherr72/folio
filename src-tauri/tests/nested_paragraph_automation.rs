@@ -67,6 +67,28 @@ fn preserve_others(source: &Path, saved: &Path) {
 }
 
 #[test]
+fn nested_paragraph_accepts_a_source_bound_color_override() {
+    let dir = tempfile::tempdir().unwrap();
+    let source = dir.path().join("source.pdf");
+    nested::write_fixture(&source, nested::Mode::RepeatedOuter, 1.);
+    let original = fs::read(&source).unwrap();
+    let selected = inspect(&source, right_seed(&runs(&source, true)));
+    let text = selected["paragraph"]["text"].as_str().unwrap();
+    let style = &selected["paragraph"]["styles"][0]["styleId"];
+    let mut edit = request(&selected, text);
+    edit["styleOverrides"] = json!([{"styleId":style,"sourceStyleId":style,"color":"#336699"}]);
+    let bundle = ok(preview(&source, dir.path(), &edit));
+    assert_eq!(bundle["paragraph"]["styleOverrides"], edit["styleOverrides"]);
+    let saved = dir.path().join("styled.pdf");
+    ok(save(&bundle, &saved));
+    let reopened = promoted(&saved, "Nested first");
+    assert_eq!(reopened["paragraph"]["text"], text);
+    assert_eq!(reopened["paragraph"]["styles"][0]["color"], "#336699");
+    preserve_others(&source, &saved);
+    assert_eq!(fs::read(&source).unwrap(), original);
+}
+
+#[test]
 fn nested_paragraph_inspect_fit_save_and_promoted_reedit() {
     let dir = tempfile::tempdir().unwrap();
     let source = dir.path().join("source.pdf");

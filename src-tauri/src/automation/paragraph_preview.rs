@@ -30,6 +30,42 @@ fn validate_overrides(overrides: &[FontOverride], runs: &[Run]) -> EngineResult<
     Ok(())
 }
 
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct StyleOverride {
+    style_id: usize,
+    source_style_id: usize,
+    #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "non_null")]
+    font_size: Option<f32>,
+    #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "non_null")]
+    color: Option<String>,
+}
+
+fn validate_style_overrides(overrides: &[StyleOverride], runs: &[Run]) -> EngineResult<()> {
+    let mut seen = BTreeSet::new();
+    if overrides.len() > 64 || overrides.iter().any(|change| {
+        change.style_id >= 64 || change.source_style_id >= 64 || !seen.insert(change.style_id)
+            || !runs.iter().any(|run| run.style_id == change.style_id && !run.text.is_empty())
+    }) {
+        return Err(invalid("Style overrides must name unique used style IDs and inspected source styles."));
+    }
+    if overrides.iter().any(|change| change.font_size.is_none() && change.color.is_none()) {
+        return Err(invalid("Each style override needs a fontSize or color."));
+    }
+    for change in overrides {
+        if change.font_size.is_some_and(|size| !(1. ..=300.).contains(&size)) {
+            return Err(invalid("Use a font size from 1 to 300 pt."));
+        }
+        if change.color.as_ref().is_some_and(|color| {
+            color.len() != 7 || !color.starts_with('#')
+                || !color.as_bytes()[1..].iter().all(u8::is_ascii_hexdigit)
+        }) {
+            return Err(invalid("Use a paragraph color in #RRGGBB format."));
+        }
+    }
+    Ok(())
+}
+
 pub(super) fn non_null<'de, D, T>(deserializer: D) -> Result<Option<T>, D::Error>
 where
     D: Deserializer<'de>,
@@ -133,6 +169,8 @@ pub(crate) struct ParagraphEdit {
     pub runs: Vec<Run>,
     #[serde(default, skip_serializing_if="Vec::is_empty")]
     pub font_overrides: Vec<FontOverride>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    style_overrides: Vec<StyleOverride>,
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
@@ -161,7 +199,7 @@ impl ParagraphEdit {
     // Call only after schema and source palette validation. Unknown source layout
     // cannot authorize an explicit override as unchanged.
     fn preserves_source(&self, source: &StyledParagraphSelection) -> bool {
-        self.font_overrides.is_empty() && !self.fit
+        self.font_overrides.is_empty() && self.style_overrides.is_empty() && !self.fit
             && self.baseline_anchor.as_ref().is_none_or(|anchor| source.baseline_anchor == Some(anchor.native()))
             && self.bounds.as_ref().is_none_or(|bounds| bounds.native() == source.bounds)
             && self.alignment.is_none_or(|alignment| source.alignment == Some(alignment))
@@ -182,6 +220,7 @@ impl ParagraphEdit {
         }
         validate_runs(&self.runs)?;
         validate_overrides(&self.font_overrides, &self.runs)?;
+        validate_style_overrides(&self.style_overrides, &self.runs)?;
         if let Some(anchor) = &self.baseline_anchor { anchor.validate()?; }
         if let Some(bounds) = &self.bounds {
             bounds.validate()?;
@@ -245,6 +284,8 @@ pub(crate) struct ParagraphMetadata {
     pub runs: Vec<Run>,
     #[serde(default, skip_serializing_if="Vec::is_empty")]
     pub font_overrides: Vec<FontOverride>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    style_overrides: Vec<StyleOverride>,
     #[serde(default, skip_serializing_if="Vec::is_empty")]
     pub substitute_fonts: Vec<FontChoice>,
     pub bounds: Bounds,
@@ -266,6 +307,7 @@ impl ParagraphMetadata {
         }
         validate_runs(&self.runs)?;
         validate_overrides(&self.font_overrides, &self.runs)?;
+        validate_style_overrides(&self.style_overrides, &self.runs)?;
         if let Some(anchor) = &self.baseline_anchor { anchor.validate()?; }
         let expected=self.font_overrides.iter().map(|change|change.font_id.as_str()).collect::<BTreeSet<_>>();
         let mut actual=BTreeSet::new();let mut bytes=0usize;
@@ -300,25 +342,30 @@ pub(super) fn preview(
         &edit.seed_selection_id,
         &edit.paragraph_id,
     )?;
-    if edit.runs.iter().any(|run| {
-        !source
-            .styles
-            .iter()
-            .any(|style| style.style_id == run.style_id)
-    }) {
+    let inspected = |id| source.styles.iter().any(|style| style.style_id == id);
+    if edit.style_overrides.iter().any(|change| !inspected(change.source_style_id))
+        || edit.runs.iter().any(|run| !inspected(run.style_id)
+            && !edit.style_overrides.iter().any(|change| change.style_id == run.style_id))
+    {
         return Err(invalid(
             "A requested style is not in the inspected paragraph palette.",
         ));
     }
     let unchanged = edit.preserves_source(&source);
     let mut used_fonts=BTreeMap::new();
-    let mut style_changes=Vec::new();
+    let mut style_changes: BTreeMap<_, _> = edit.style_overrides.iter().map(|change| (change.style_id,
+        StyledParagraphStyleChange {
+            style_id: change.style_id, source_style_id: change.source_style_id,
+            font_size: change.font_size, color: change.color.clone(), font_id: None,
+        }
+    )).collect();
     for change in &edit.font_overrides {
-        // Runs were bound to the source palette above; overrides must reference
-        // a nonempty used run, never a caller-invented source style.
         let asset=fonts.get(&change.font_id)?;
         used_fonts.insert(change.font_id.clone(),FontChoice::from_asset(&asset)?);
-        style_changes.push(StyledParagraphStyleChange {style_id:change.style_id,source_style_id:change.style_id,font_id:Some(change.font_id.clone()),font_size:None,color:None});
+        style_changes.entry(change.style_id).or_insert_with(|| StyledParagraphStyleChange {
+            style_id: change.style_id, source_style_id: change.style_id,
+            font_size: None, color: None, font_id: None,
+        }).font_id = Some(change.font_id.clone());
     }
     let _font_install=fonts.install(&engine.fonts())?;
     let index = edit.page as usize - 1;
@@ -346,7 +393,7 @@ pub(super) fn preview(
                 style_id: r.style_id,
             })
             .collect(),
-        style_changes,
+        style_changes: style_changes.into_values().collect(),
         bounds: edit
             .bounds
             .as_ref()
@@ -373,6 +420,7 @@ pub(super) fn preview(
         seed_selection_id: edit.seed_selection_id,
         runs: edit.runs,
         font_overrides: edit.font_overrides,
+        style_overrides: edit.style_overrides,
         substitute_fonts: used_fonts.into_values().collect(),
         bounds: Bounds::from(&request.bounds),
         baseline_anchor: request.baseline_anchor.map(BaselineAnchor::from),
@@ -422,6 +470,7 @@ mod no_op_tests {
             paragraph_id: format!("paragraph-v1-{}", "b".repeat(64)),
             runs: source.runs.iter().map(|run| Run { text: run.text.clone(), style_id: run.style_id }).collect(),
             font_overrides: vec![],
+            style_overrides: vec![],
             bounds: None,
             baseline_anchor: None,
             alignment: None,

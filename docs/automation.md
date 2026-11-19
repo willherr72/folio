@@ -1123,8 +1123,9 @@ and style IDs from the inspected paragraph:
 {"page":1,"seedSelectionId":"text-v1-<inspected hash>","paragraphId":"paragraph-v1-<inspected hash>","runs":[{"text":"Updated text","styleId":0}],"fontOverrides":[{"styleId":0,"fontId":"<font SHA256>"}],"fit":true}
 ```
 
-Each override applies to all requested text with that source style. It preserves
-the style's size and color. At most64 unique used source styles may be overridden;
+Each override applies to all requested text with that style ID. It keeps the
+style's size and color unless `styleOverrides` specifies either. Up to 64 unique
+used styles may be overridden;
 null, duplicate/unused styles and unknown font IDs are rejected. Explicit overrides
 remain edits even when text is unchanged. Omitting overrides retains exact
 unchanged-save behavior. Existing source, permissions, glyph, fitting, highlight
@@ -1138,8 +1139,36 @@ is no installed-font scan or automatic fallback. The preview records
 source font files nor the original PDF. The font program is included in the saved
 PDF. Old bundles without font metadata remain readable.
 
-These paragraph font controls are included in selected 0.50 and the separate
+Paragraph font substitution is included in selected 0.50 and the separate
 reviewed 0.52 package. Single-run substitution has its own controls below.
+
+### Set paragraph font size and color
+
+Use `styleOverrides` with `preview-paragraph` or `folio_preview_paragraph`.
+Each entry names a used `styleId`, an inspected `sourceStyleId`, and at least
+one of `fontSize` (1–300 physical points) or `color` (`#RRGGBB`). An entry
+applies to all draft runs that use its `styleId`. To format only part of an
+inspected style, split those words into a new run and assign the next style ID.
+New style IDs must be consecutive and the complete palette can hold 64 styles.
+
+For a paragraph whose inspected palette contains only style `0`, these fields
+would format the second word. Include the same inspected page and selection
+IDs as in the full request above.
+
+```json
+{
+  "runs": [{"text":"Old ","styleId":0},{"text":"content","styleId":1}],
+  "styleOverrides": [{"styleId":1,"sourceStyleId":0,"fontSize":22,"color":"#336699"}],
+  "fit": true
+}
+```
+
+The derived style inherits the source font unless `fontOverrides` supplies a
+launch-authorized font for the same ID. The preview records `paragraph.styleOverrides`.
+Formatting-only edits also require copy and edit permissions and pass the same
+native baseline, fit, highlight, and collision checks. Use `fit: true` to let Folio
+adjust the frame when the new size needs room.
+
 MCP uses the same paragraph controls with launch-authorized fonts:
 
 ```powershell

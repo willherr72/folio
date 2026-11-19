@@ -131,6 +131,72 @@ fn save(bundle: &Value, path: &Path) -> Output {
     )
 }
 #[test]
+fn cli_formats_one_span_and_reopens_the_saved_paragraph() {
+    let dir = tempfile::tempdir().unwrap();
+    let source = dir.path().join("source.pdf");
+    fixture(&source);
+    let original = fs::read(&source).unwrap();
+    let selected = inspect(&source, None);
+    let source_style = &selected["paragraph"]["styles"][0];
+    let style_id = source_style["styleId"].as_u64().unwrap();
+    let derived = selected["paragraph"]["styles"].as_array().unwrap().len();
+    let mut request = edit(&selected, "Old content");
+    request["runs"] = json!([{"text":"Old ","styleId":style_id},{"text":"content","styleId":derived}]);
+    request["styleOverrides"] = json!([{"styleId":derived,"sourceStyleId":style_id,"fontSize":22.0,"color":"#336699"}]);
+    request["fit"] = json!(true);
+    let bundle = ok(preview(&source, dir.path(), &request, None));
+    assert_eq!(bundle["paragraph"]["styleOverrides"], request["styleOverrides"]);
+    assert_eq!(bundle["paragraph"]["baselineAnchor"], selected["paragraph"]["baselineAnchor"]);
+    let saved = dir.path().join("formatted.pdf");
+    ok(save(&bundle, &saved));
+    let reopened = inspect(&saved, None);
+    let paragraph = &reopened["paragraph"];
+    assert_eq!(paragraph["text"], "Old content");
+    assert_eq!(paragraph["baselineAnchor"], selected["paragraph"]["baselineAnchor"]);
+    let styles = paragraph["styles"].as_array().unwrap();
+    let runs = paragraph["runs"].as_array().unwrap();
+    assert_eq!(runs.len(), 2);
+    let style_for = |run: &Value| styles.iter().find(|style| style["styleId"] == run["styleId"]).unwrap();
+    assert_eq!(style_for(&runs[0])["fontSize"], source_style["fontSize"]);
+    assert_eq!(style_for(&runs[0])["color"], source_style["color"]);
+    assert_eq!(style_for(&runs[1])["fontSize"], 22.);
+    assert_eq!(style_for(&runs[1])["color"], "#336699");
+
+    let mut color_only = edit(&selected, "Old content");
+    color_only["styleOverrides"] = json!([{"styleId":style_id,"sourceStyleId":style_id,"color":"#663399"}]);
+    let bundle = ok(preview(&source, dir.path(), &color_only, None));
+    let recolored = dir.path().join("recolored.pdf");
+    ok(save(&bundle, &recolored));
+    assert_eq!(inspect(&recolored, None)["paragraph"]["styles"][0]["color"], "#663399");
+    assert_eq!(fs::read(&source).unwrap(), original);
+}
+
+#[test]
+fn cli_rejects_invalid_style_overrides_without_publishing() {
+    let dir = tempfile::tempdir().unwrap();
+    let source = dir.path().join("source.pdf");
+    fixture(&source);
+    let original = fs::read(&source).unwrap();
+    let selected = inspect(&source, None);
+    let mut request = edit(&selected, "Old content");
+    for invalid in [
+        Value::Null,
+        json!([{"styleId":0,"sourceStyleId":0}]),
+        json!([{"styleId":0,"sourceStyleId":0,"fontSize":301}]),
+        json!([{"styleId":0,"sourceStyleId":0,"color":"red"}]),
+        json!([{"styleId":0,"sourceStyleId":0,"fontSize":null,"color":"#336699"}]),
+        json!([{"styleId":0,"sourceStyleId":63,"color":"#336699"}]),
+        json!([{"styleId":1,"sourceStyleId":0,"color":"#336699"}]),
+        json!([{"styleId":0,"sourceStyleId":0,"fontSize":22},{"styleId":0,"sourceStyleId":0,"color":"#336699"}]),
+    ] {
+        request["styleOverrides"] = invalid;
+        refused(preview(&source, dir.path(), &request, None));
+        assert!(!fs::read_dir(dir.path()).unwrap().flatten().any(|entry| entry.path().is_dir()));
+    }
+    assert_eq!(fs::read(&source).unwrap(), original);
+}
+
+#[test]
 fn cli_changed_ascent_fit_and_explicit_move_preserve_baseline_intent() {
     let dir = tempfile::tempdir().unwrap();
     let source = dir.path().join("source.pdf");
