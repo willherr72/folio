@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.74.0-dev.7 — Windows development candidate (2026-11-19)
+
+- Check added-text replacements against the workspace crop, including italic glyph overhang.
+- Keep the entire batch unapplied when a selected replacement would cross the crop.
+
 ## 0.74.0-dev.6 — Windows development candidate (2026-11-19)
 
 - Keep manual paragraph placement and edits to existing text inside the visible page crop.
