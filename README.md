@@ -18,6 +18,7 @@ are separate from published releases.
 
 | Local build | Status | Included work |
 | --- | --- | --- |
+| **0.74.0-dev.4 development candidate** | Separate Windows portable | Preserves the original font setup when saving eligible single-line edits in ReportLab PDFs |
 | **0.74.0-dev.3 development candidate** | Separate Windows portable | Keyboard line breaks and more reliable paragraph formatting and Undo/Redo |
 | **0.74.0-dev.2 development candidate** | Separate Windows portable | Consistent manual and automatic text preview comparisons |
 | **0.74.0-dev.1 development candidate** | Separate Windows portable | Per-character font recovery, adjacent replacements, and Escape-safe paragraph adjustment |

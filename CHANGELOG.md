@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.74.0-dev.4 — Windows development candidate (2026-11-19)
+
+- Preserve font setup blocks and their font resources when saving eligible
+  single-line edits in ReportLab PDFs.
+
 ## 0.74.0-dev.3 — Windows development candidate (2026-11-19)
 
 - Press Shift+Enter in single-line or grouped text editing to add a line break
