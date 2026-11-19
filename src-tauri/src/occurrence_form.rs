@@ -39,7 +39,7 @@ impl WorkerRuntime {
     pub(super) fn replace_complete_form_text_occurrence(&mut self,source:&str,occurrences:&[usize],selected:usize,path:&[usize],expected:&str,replacement:&str,font:Option<&str>)->EngineResult<PageContentReplacement>{
         self.replace_complete_form_text_occurrence_within(source,occurrences,selected,path,expected,replacement,font,None)
     }
-    fn replace_complete_form_text_occurrence_within(&mut self,source:&str,occurrences:&[usize],selected:usize,path:&[usize],expected:&str,replacement:&str,font:Option<&str>,crop:Option<&AnnotationRect>)->EngineResult<PageContentReplacement>{
+    pub(super) fn replace_complete_form_text_occurrence_within(&mut self,source:&str,occurrences:&[usize],selected:usize,path:&[usize],expected:&str,replacement:&str,font:Option<&str>,crop:Option<&AnnotationRect>)->EngineResult<PageContentReplacement>{
         self.form_source_admission(source,true).and_then(|()|
             self.publish_text_occurrence(source,occurrences,selected,|rt,page|
                 rt.with_text_projection(source,page,|rt,id|rt.replace_transaction_form_text(id,0,path,expected,replacement,font,true,crop))))

@@ -32,6 +32,51 @@ fn retain(name:&str,source:&Path,saved:&Path,plan:&folio_engine::TextReplacement
     }
 }
 #[test]
+fn workspace_batch_rejects_crop_overflow_without_publishing_earlier_edits() {
+    use folio_engine::{AnnotationRect, ReplacementPlanningControl, TextBatchEdit, WorkspaceTextBatchEdit};
+
+    let engine = PdfEngine::start(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("resources/pdfium/pdfium.dll")).unwrap();
+    let temp = tempfile::tempdir().unwrap();
+    let path = temp.path().join("workspace-crop.pdf");
+    let mut pdf = Document::load_mem(&fixture()).unwrap();
+    let page_id = pdf.get_pages()[&1];
+    let unit = 1.7;
+    pdf.get_dictionary_mut(page_id).unwrap().set("UserUnit", Object::Real(unit));
+    pdf.save(&path).unwrap();
+    let bytes = fs::read(&path).unwrap();
+    let source = engine.open_document(&path).unwrap();
+    let page = |id: &str, crop| PagePlan {
+        id: id.into(), source_id: source.id.clone(), page_index: 0,
+        width: source.pages[0].width, height: source.pages[0].height,
+        rotation: 90, crop, overlays: vec![],
+    };
+    let pages = [page("whole", None), page("cropped", Some(AnnotationRect { x:25.*unit, y:140.*unit, width:55.*unit, height:225.*unit }))];
+    let form = engine.list_occurrence_form_text_runs(&source.id, 0).unwrap().runs.remove(0);
+    let edit = |page_id: &str, object_path: Vec<usize>, expected: &str, replacement: &str| WorkspaceTextBatchEdit {
+        page_id:page_id.into(), edit:TextBatchEdit { page_index:0, object_path, expected_text:expected.into(), replacement:replacement.into(), font_id:None },
+    };
+    for (object_path, expected) in [(vec![0], "Alpha"), (form.object_path.clone(), form.text.as_str())] {
+        let first = edit("whole", vec![0], "Alpha", "One");
+        let overflowing = edit("cropped", object_path.clone(), expected, "A longer replacement");
+
+        let (progress, checkpoints) = std::sync::mpsc::channel();
+        let failure = engine.replace_workspace_text_batch(&pages, &[first.clone(), overflowing], ReplacementPlanningControl::new(Some(progress))).unwrap_err();
+        assert!(failure.to_string().contains("Could not replace text on page 2. The replacement would extend outside the visible page."), "{failure}");
+        assert!(checkpoints.try_iter().any(|step| step.completed == 1));
+        assert_eq!(engine.source_bytes(&source.id).unwrap().as_ref(), bytes);
+
+        let fitting = edit("cropped", object_path, expected, "A");
+        let success = engine.replace_workspace_text_batch(&pages, &[first, fitting], Default::default()).unwrap();
+        let candidate = &success.sources[0];
+        assert_ne!(candidate.page_indices[0], candidate.page_indices[1]);
+        assert!(engine.extract_text(&candidate.document.id, candidate.page_indices[0]).unwrap().lines().any(|line| line.trim()=="One"));
+        assert!(engine.extract_text(&candidate.document.id, candidate.page_indices[1]).unwrap().lines().any(|line| line.trim()=="A"));
+        engine.close_document(&candidate.document.id).unwrap();
+    }
+    assert_eq!(fs::read(&path).unwrap(), bytes);
+    engine.close_document(&source.id).unwrap();
+}
+#[test]
 fn public_planner_preview_edits_apply_save_reopen_and_preserve_originals(){
     let engine=PdfEngine::start(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("resources/pdfium/pdfium.dll")).unwrap();let temp=tempfile::tempdir().unwrap();
     for(name,query,replacement,selected,protected)in[("root","Alpha","First",None,false),("shared-first","Shared","Only here",Some(&[0][..]),false),("shared-both","Shared","New",None,false),("protected","Alpha","First",None,true)]{

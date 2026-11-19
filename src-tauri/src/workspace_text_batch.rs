@@ -97,10 +97,13 @@ impl WorkerRuntime {
                 let duplicate=order.iter().filter(|p|**p==rebound.page_index).count()>1;
                 let first=order.iter().position(|p|*p==rebound.page_index).ok_or_else(invalid)?;
                 let expected=order.iter().enumerate().map(|(i,p)|if !duplicate||*p!=rebound.page_index||(i==selected)==(first==selected){*p}else{count}).collect::<Vec<_>>();
+                // The workspace is already in source units. Bind the crop to
+                // this occurrence, even when two pages share the same source.
+                let crop=page.crop.as_ref();
                 let next=if edit.object_path.len()==1{
-                    self.replace_text_occurrence(source,&order,selected,edit.object_path[0],&edit.expected_text,&edit.replacement,edit.font_id.as_deref())
+                    self.replace_text_occurrence_within(source,&order,selected,edit.object_path[0],&edit.expected_text,&edit.replacement,edit.font_id.as_deref(),crop)
                 }else{
-                    self.replace_complete_form_text_occurrence(source,&order,selected,&edit.object_path,&edit.expected_text,&edit.replacement,edit.font_id.as_deref())
+                    self.replace_complete_form_text_occurrence_within(source,&order,selected,&edit.object_path,&edit.expected_text,&edit.replacement,edit.font_id.as_deref(),crop)
                 }.map_err(|error|match error{
                     EngineError::InvalidRequest(reason)=>EngineError::InvalidRequest(format!("Could not replace text on page {}. {reason}",index+1)),
                     other=>other,
