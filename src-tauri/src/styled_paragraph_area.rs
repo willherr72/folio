@@ -205,8 +205,9 @@ impl WorkerRuntime {
       })
   });
   fitted.filter(|bounds|*bounds!=original).map(|bounds|displayed_bounds(geometry,bounds))
-   .ok_or_else(||invalid(if crop.is_some(){"No clear area inside the visible crop can fit the paragraph at its current font sizes."}
-    else{"No clear area on this page can fit the paragraph at its current font sizes."}))
+   .ok_or(EngineError::ParagraphFitUnavailable {
+       scope: if crop.is_some() { "inside the visible crop" } else { "on this page" },
+   })
  }
  pub(super) fn initial_styled_area(&self,source_id:&str,page_index:usize,prepared:&Prepared)->EngineResult<Option<AnnotationRect>>{
   if prepared.remembered{return Ok(None);}

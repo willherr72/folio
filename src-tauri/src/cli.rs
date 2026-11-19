@@ -295,7 +295,9 @@ fn error_code(error: &EngineError) -> &'static str {
     match error {
         EngineError::Initialization(_) => "engine_unavailable",
         EngineError::WorkerStopped => "engine_stopped",
-        EngineError::InvalidRequest(_) | EngineError::ParagraphAnnotationOverlap => "invalid_request",
+        EngineError::InvalidRequest(_)
+        | EngineError::ParagraphAnnotationOverlap
+        | EngineError::ParagraphFitUnavailable { .. } => "invalid_request",
         EngineError::PermissionDenied(_) => "permission_denied",
         EngineError::Pdfium(_) => "invalid_document",
         EngineError::Io(_) => "io_error",
@@ -419,8 +421,11 @@ pub fn run(
         }
         Err(e) => {
             let message=match &e {EngineError::Initialization(_)=>"Cannot load PDFium. Supply --engine or package resources/pdfium beside the CLI.".to_string(),EngineError::Pdfium(_)=>"The PDF could not be processed.".to_string(),EngineError::Io(_)=>"The file operation failed. Check the paths and access permissions.".to_string(),_=>e.to_string()};
-            let reason = matches!(&e, EngineError::ParagraphAnnotationOverlap)
-                .then_some(automation::paragraph_preview::ANNOTATION_OVERLAP_REASON);
+            let reason = match &e {
+                EngineError::ParagraphAnnotationOverlap => Some(automation::paragraph_preview::ANNOTATION_OVERLAP_REASON),
+                EngineError::ParagraphFitUnavailable { .. } => Some(automation::paragraph_preview::FIT_UNAVAILABLE_REASON),
+                _ => None,
+            };
             report(&mut error, error_code(&e), &message, 1, reason)
         }
     }

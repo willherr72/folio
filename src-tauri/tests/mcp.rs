@@ -1398,6 +1398,19 @@ fn paragraph_overlap_returns_a_safe_reason_and_allows_a_fit_retry() {
     assert_eq!(other_error["code"], "invalid_request");
     assert!(other_error.get("reason").is_none(), "{rejection}");
 
+    let mut unfittable = request.clone();
+    unfittable["fit"] = json!(true);
+    unfittable["runs"][0]["text"] = json!("WWWWWWWWWW");
+    let rejection = call(&mut session, 7, "folio_preview_paragraph", unfittable);
+    let fit_error = &rejection["result"]["structuredContent"]["error"];
+    assert_eq!(rejection["result"]["isError"], true);
+    assert_eq!(fit_error["code"], "invalid_request");
+    assert_eq!(fit_error["reason"], "paragraph_fit_unavailable", "{rejection}");
+    assert_eq!(fit_error["message"], "No clear area can fit the paragraph at its current font sizes. Shorten the text, change its size, or adjust the area.");
+    assert!(!rejection.to_string().contains("private-paragraph.pdf"));
+    assert!(!rejection.to_string().contains("WWWWWWWWWW"));
+    assert_eq!(std::fs::read_dir(&output).unwrap().count(), 0);
+
     request["fit"] = json!(true);
     let preview = success(call(&mut session, 5, "folio_preview_paragraph", request));
     assert!(preview["paragraph"]["bounds"]["width"].as_f64().unwrap() < 40.);

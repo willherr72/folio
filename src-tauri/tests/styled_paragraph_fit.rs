@@ -115,7 +115,23 @@ fn editor_normalized_legacy_runs_and_unused_palette_keep_exact_legacy_replay(){
   pdf.get_dictionary_mut(page).unwrap().set("FolioStyledParagraphs",lopdf::Object::string_literal(serde_json::to_vec(&m).unwrap()));let path=dir.path().join(format!("normalized-{case}.pdf"));pdf.save(&path).unwrap();let source=e.open_document(&path).unwrap();let pixels=e.render_page(&source.id,0,900).unwrap();let run=e.list_text_runs(&source.id,0).unwrap().runs.into_iter().find(|r|r.text.contains("Café")).unwrap();let s=e.suggest_styled_paragraph(&source.id,0,run.object_index,&run.text).unwrap();assert_eq!(s.line_spacing,Some(1.2),"Equivalent legacy metadata must replay");
   let mut child=Command::new("node").arg("scripts/styled-request-test-helper.mjs").current_dir(root().join("..")).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().unwrap();child.stdin.take().unwrap().write_all(&serde_json::to_vec(&s).unwrap()).unwrap();let output=child.wait_with_output().unwrap();assert!(output.status.success(),"Editor bridge failed: {}",String::from_utf8_lossy(&output.stderr));let draft:StyledParagraphLayoutRequest=serde_json::from_slice(&output.stdout).unwrap();
   if case==0{assert_ne!(draft.runs,s.runs);}else{assert!(!draft.style_changes.is_empty());}
-  assert_eq!(e.fit_styled_paragraph(&source.id,0,&draft).unwrap(),draft.bounds);let preview=e.preview_styled_paragraph(&source.id,0,&draft).unwrap();let result=Document::load_mem(&e.source_bytes(&preview.id).unwrap()).unwrap();let page=*result.get_pages().get(&1).unwrap();let metadata:serde_json::Value=serde_json::from_slice(result.get_dictionary(page).unwrap().get(b"FolioStyledParagraphs").unwrap().as_str().unwrap()).unwrap();assert_eq!(metadata["version"],2,"Editor normalization must retain legacy measurements");assert!(e.render_page(&preview.id,0,900).unwrap()==pixels,"Normalized legacy no-op changed pixels");e.close_document(&preview.id).unwrap();e.close_document(&source.id).unwrap();
+  assert_eq!(e.fit_styled_paragraph(&source.id, 0, &draft).unwrap(), draft.bounds);
+  let preview = e.preview_styled_paragraph(&source.id, 0, &draft).unwrap();
+  let result = Document::load_mem(&e.source_bytes(&preview.id).unwrap()).unwrap();
+  let page = result.get_pages()[&1];
+  let metadata: serde_json::Value = serde_json::from_slice(
+      result.get_dictionary(page).unwrap().get(b"FolioStyledParagraphs").unwrap().as_str().unwrap(),
+  ).unwrap();
+  let record = &metadata["paragraphs"][0];
+  // Explicit baseline persistence can raise the schema version while keeping
+  // the source's legacy font metrics, alignment, and ink policy.
+  assert!(record["first_baseline"].is_number());
+  for policy in ["native_ink", "text_alignment", "ink_vertical", "occurrence_metrics"] {
+      assert!(record.get(policy).is_none_or(|flag| flag == false), "Replayed with {policy}: {record}");
+  }
+  assert!(e.render_page(&preview.id, 0, 900).unwrap() == pixels, "Normalized legacy no-op changed pixels");
+  e.close_document(&preview.id).unwrap();
+  e.close_document(&source.id).unwrap();
  }
 }
 

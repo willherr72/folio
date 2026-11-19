@@ -797,6 +797,9 @@ When a paragraph would add overlap with a saved annotation or form field, CLI
 and MCP errors keep `error.code: "invalid_request"` and include
 `error.reason: "annotation_overlap"`. For an edit submitted with fitting disabled,
 retry with `fit:true` or adjust the area before previewing again.
+If fitting cannot find a clear area at the current font sizes, the same code
+includes `error.reason: "paragraph_fit_unavailable"`. Shorten the draft, change
+its font size, or adjust the area before retrying.
 
 Paragraph bundles use manifest v2, and existing text-run v1 bundles remain readable.
 
