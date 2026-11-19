@@ -8,6 +8,7 @@
 .existing-text-dialog > form {display:flex;flex-direction:column;min-height:0;}
 .existing-text-dialog .existing-text-fields {min-height:0;overflow-y:auto;}
 .existing-text-fields {display:grid;gap:14px;padding:0 24px 20px;}
+.paragraph-draft-fields:not([hidden]) {display:contents;}
 .existing-text-fields p {margin:0;color:var(--muted);font-size:13px;line-height:1.5;}
 .existing-text-fields label {display:grid;gap:7px;color:var(--ink);font-size:13px;font-weight:600;}
 .existing-text-fields input {width:100%;padding:10px 12px;border:1px solid var(--line);border-radius:7px;background:var(--control);color:var(--ink);font:inherit;}

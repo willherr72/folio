@@ -64,14 +64,12 @@ export function TextParagraphDialog({adapter:baseAdapter,occurrence,canvas,sourc
   const pending=useRef(false);
   const pieceGroup=useRef<HTMLFieldSetElement>(null);
   const textInput=useRef<HTMLTextAreaElement>(null);
-  const pickerSelection=useRef<{start:number;end:number;direction:"forward"|"backward"|"none"}|null>(null);
+  const draftSelection=useRef<{start:number;end:number;direction:"forward"|"backward"|"none"}|null>(null);
   const focusNext=useRef<"pieces"|"text"|null>(null);
-  useLayoutEffect(()=>{
-    if(pickerOpen||!pickerSelection.current)return;
-    const {start,end,direction}=pickerSelection.current;pickerSelection.current=null;
+  const rememberDraftSelection=()=>{
     const input=textInput.current;
-    input?.focus({preventScroll:true});input?.setSelectionRange(start,end,direction);
-  },[pickerOpen]);
+    draftSelection.current=input?{start:input.selectionStart,end:input.selectionEnd,direction:input.selectionDirection}:null;
+  };
  const working=operationWorking||nativeBusy;
   const choosing=!selection||adjusting;
   const clearFont=()=>{
@@ -84,6 +82,7 @@ export function TextParagraphDialog({adapter:baseAdapter,occurrence,canvas,sourc
     void value.release();
   };
   const setParagraph=(result:TextParagraphSelection)=>{
+    draftSelection.current=null;
     clearFont();
     setColor(null);
     setAlignment(result.alignment??"left");
@@ -95,7 +94,7 @@ export function TextParagraphDialog({adapter:baseAdapter,occurrence,canvas,sourc
     let active=true;
     const token=generation.current;
     clearFont();
-    pending.current=false;focusNext.current=null;setAdjusting(false);setWorking(false);setComposing(false);setLoading(true);setRuns([]);setSelected([anchor.objectIndex]);setSelection(null);setPreview(null);setSuggestionNotice(null);setError(null);
+    pending.current=false;focusNext.current=null;draftSelection.current=null;setAdjusting(false);setWorking(false);setComposing(false);setLoading(true);setRuns([]);setSelected([anchor.objectIndex]);setSelection(null);setPreview(null);setSuggestionNotice(null);setError(null);
     const loadRuns=async()=>adapter.listTextRuns!(sourceId,pageIndex);
     const loadSuggestion=async()=>adapter.suggestTextParagraph?.(sourceId,pageIndex,anchor.objectIndex,anchor.text)??null;
     void Promise.allSettled([loadRuns(),loadSuggestion()]).then(([listed,suggested])=>{
@@ -118,9 +117,16 @@ export function TextParagraphDialog({adapter:baseAdapter,occurrence,canvas,sourc
     };
   },[adapter,sourceId,pageIndex,anchor.objectIndex,anchor.text]);
   useLayoutEffect(()=>{
+    if(pickerOpen)return;
     const target=focusNext.current==="pieces"?pieceGroup.current:focusNext.current==="text"?textInput.current:null;
-    if(target){target.focus();focusNext.current=null;}
-  },[choosing,selection,loading]);
+    if(!target)return;
+    target.focus({preventScroll:!!draftSelection.current&&focusNext.current==="text"});
+    if(focusNext.current==="text"&&draftSelection.current){
+      const {start,end,direction}=draftSelection.current;
+      textInput.current?.setSelectionRange(start,end,direction);draftSelection.current=null;
+    }
+    focusNext.current=null;
+  },[choosing,selection,loading,pickerOpen]);
   const stopPending=()=>{
     generation.current++;pending.current=false;setWorking(false);setError(null);
   };
@@ -131,6 +137,7 @@ export function TextParagraphDialog({adapter:baseAdapter,occurrence,canvas,sourc
   const revise=()=>{invalidate();canvasPreview.queueDraft();};
   const beginAdjustment=()=>{
     if(!selection||pending.current||dragging)return;
+    rememberDraftSelection();
     stopPending();canvasPreview.consume();setSelected([...selection.objectIndices]);focusNext.current="pieces";setAdjusting(true);
   };
   const cancelAdjustment=()=>{
@@ -208,13 +215,13 @@ export function TextParagraphDialog({adapter:baseAdapter,occurrence,canvas,sourc
   };
   const cancel=()=>{invalidate();onCancel();};
   const openPicker=()=>{
-    const input=textInput.current;
-    pickerSelection.current=input?{start:input.selectionStart,end:input.selectionEnd,direction:input.selectionDirection}:null;
+    rememberDraftSelection();
     setPickerOpen(true);
   };
-  const pickerView=pickerOpen?<FontPicker sourceFontName={selection?.fontDisplayName??selection?.fontName} text={text} fontSize={chosenSize} currentFontId={font?.id} title="Choose a substitute font" description="Choose a font for this paragraph. Preview the edited PDF before applying the change." onClose={()=>setPickerOpen(false)} onChoose={info=>{
+  const closePicker=()=>{focusNext.current="text";setPickerOpen(false);};
+  const pickerView=pickerOpen?<FontPicker sourceFontName={selection?.fontDisplayName??selection?.fontName} text={text} fontSize={chosenSize} currentFontId={font?.id} title="Choose a substitute font" description="Choose a font for this paragraph. Preview the edited PDF before applying the change." onClose={closePicker} onChoose={info=>{
     const previous=fontLease.current;fontLease.current=holdCustomFont(info.id);
-    setFont(info);setPickerOpen(false);revise();void previous?.();
+    setFont(info);closePicker();revise();void previous?.();
   }}/>:null;
   const content=<>
     <div className="paragraph-body">
@@ -233,7 +240,7 @@ export function TextParagraphDialog({adapter:baseAdapter,occurrence,canvas,sourc
           {selection&&<button className="button" onClick={cancelAdjustment}>Cancel adjustment</button>}
         </div>
         </>}
-        {selection && !choosing && <>
+        {selection && <div key={selection.objectIndices.join(",")} className="paragraph-draft-fields" hidden={choosing}>
           <div className="paragraph-editor-heading">
             <p className="existing-text-font">{selection.fontDisplayName??selection.fontName} · {Number(selection.fontSize.toFixed(2))} pt · {selection.objectIndices.length} {selection.objectIndices.length===1?"piece":"pieces"}</p>
             <button className="button" disabled={dragging||working} onClick={beginAdjustment}>Adjust selection</button>
@@ -275,7 +282,7 @@ export function TextParagraphDialog({adapter:baseAdapter,occurrence,canvas,sourc
           <button className="button text-group-check" disabled={dragging||(left===String(selection.bounds.x)&&top===String(selection.bounds.y))} onClick={()=>{revise();setLeft(String(selection.bounds.x));setTop(String(selection.bounds.y));}}>Reset position</button>
           <p>Left and Top use the page shown in this preview, including rotation saved in the PDF. Extra workspace rotation is excluded. Text keeps its direction; the original font and color are used unless you change them. Size changes reflow within the area; newlines create hard breaks.</p>
           {!dimensionsValid&&<p className="existing-text-error">Keep the entire paragraph area inside the page.</p>}
-        </>}
+        </div>}
         {working && <p role="status">Checking the PDF…</p>}
         {error && <p className="existing-text-error" role="alert">{error}</p>}
       </div>

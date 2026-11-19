@@ -37,6 +37,24 @@ it("keeps the current paragraph and its Find and Replace inputs while browsing f
  expect(find).toHaveValue("two");
  await waitFor(()=>expect(draft).toHaveFocus());
 });
+it("suspends paragraph Find shortcuts during adjustment and restores its fields on cancel",async()=>{
+ setup();const draft=await ready();
+ click("Find and replace…");
+ const find=screen.getByRole("textbox",{name:"Find in paragraph"});
+ const replacement=screen.getByRole("textbox",{name:"Replace with in paragraph"});
+ fireEvent.change(find,{target:{value:"two"}});
+ fireEvent.change(replacement,{target:{value:"three"}});
+ click("Adjust selection");
+ expect(draft.isConnected).toBe(true);
+ expect(screen.queryByRole("textbox",{name:"Find in paragraph"})).toBeNull();
+ const piece=screen.getByRole("checkbox",{name:"other"});
+ expect(fireEvent.keyDown(piece,{key:"f",ctrlKey:true})).toBe(true);
+ click("Cancel adjustment");
+ expect(await ready()).toBe(draft);
+ expect(screen.getByRole("textbox",{name:"Find in paragraph"})).toBe(find);
+ expect(find).toHaveValue("two");expect(replacement).toHaveValue("three");
+ await waitFor(()=>expect(draft).toHaveFocus());
+});
 it("keeps a PDF candidate for Find navigation and invalidates it for one undoable Replace all",async()=>{
  const h=setup();await ready();await preview();click("Find and replace…");fireEvent.change(screen.getByRole("textbox",{name:"Find in paragraph"}),{target:{value:"two"}});click("Next match");
  expect(screen.getByRole("button",{name:"Apply paragraph"})).toBeEnabled();expect(h.adapter.closeDocument).not.toHaveBeenCalled();expect(screen.getByRole("button",{name:"Undo"})).toBeDisabled();

@@ -33,7 +33,8 @@ it("keeps color when adjustment is cancelled and resets it when membership chang
  await setup();choose("#112233");await preview();click("Adjust selection");click("Cancel adjustment");
  expect(screen.getByLabelText("Text color")).toHaveValue("#112233");expect(screen.getByRole("button",{name:"Apply paragraph"})).toBeEnabled();
  click("Adjust selection");fireEvent.click(screen.getByRole("checkbox",{name:"Second"}));click("Check selection");
- expect(await screen.findByLabelText("Text color")).toHaveValue("#cc0000");expect(screen.getByRole("button",{name:"Use original color"})).toBeDisabled();
+ await screen.findByRole("textbox",{name:"Paragraph text"});
+ expect(screen.getByLabelText("Text color")).toHaveValue("#cc0000");expect(screen.getByRole("button",{name:"Use original color"})).toBeDisabled();
 });
 it("does not silently recolor older payloads without color metadata",async()=>{
  const {adapter}=await setup({suggestTextParagraph:vi.fn().mockResolvedValue({...selection,color:undefined})});

@@ -218,9 +218,10 @@ export function StyledParagraphDialog({adapter:baseAdapter,occurrence,canvas,sou
      {runs.map(run=><label key={run.objectIndex}><input type="checkbox" checked={selected.includes(run.objectIndex)} disabled={working||dragging||(selected.length>=MAX_PARAGRAPH_PIECES&&!selected.includes(run.objectIndex))} onChange={()=>toggle(run.objectIndex)}/><span>{run.text.trim()?run.text:`Whitespace piece ${run.objectIndex+1}`}</span></label>)}
     </fieldset>
     <div className="paragraph-selection-actions"><button className="button" disabled={working||dragging||!selected.length} onClick={()=>void check()}>Check selection</button>{editor&&<button className="button" onClick={cancelAdjustment}>Cancel adjustment</button>}</div>
-   </>:editor&&snapshot&&<>
+   </>:null}
+   {editor&&snapshot&&<div key={editor.original.objectIndices.join(",")} className="paragraph-draft-fields" hidden={choosing}>
     <div className="paragraph-editor-heading"><p>{editor.original.objectIndices.length} paragraph pieces</p><button className="button" disabled={working||dragging} onClick={beginAdjustment}>Adjust selection</button></div>
-    <div ref={inputContainer}><ParagraphTextEditor value={editor} onChange={next=>change(next,"edit")} onError={setError} onPendingInput={notePendingInput} disabled={dragging} busy={working}/></div>
+    <div ref={inputContainer}><ParagraphTextEditor value={editor} onChange={next=>change(next,"edit")} onError={setError} onPendingInput={notePendingInput} disabled={choosing||dragging} busy={working}/></div>
     <div className="paragraph-selection-actions"><button className="button" disabled={!editor.past.length||dragging} onClick={()=>change(undoStyledEditor(editor))}>Undo</button><button className="button" disabled={!editor.future.length||dragging} onClick={()=>change(redoStyledEditor(editor))}>Redo</button><button className="button" disabled={dragging} onClick={reset}>Reset paragraph</button></div>
     <p>{range!.start===range!.end?"Formatting applies to text you type next.":"Formatting applies to the selected text."} Check the PDF preview for exact font appearance.</p>
     <div className="existing-text-font-choice"><div><span>Font</span><strong>{common(names)??"Mixed"}</strong></div><button className="button" disabled={working||dragging} onClick={()=>setPicker({token:generation.current,state:editor})}>Choose substitute font…</button><button className="existing-text-original-button" disabled={dragging} onClick={()=>format({type:"format",patch:{fontId:null}})}>Use original font</button></div>
@@ -231,7 +232,7 @@ export function StyledParagraphDialog({adapter:baseAdapter,occurrence,canvas,sou
     <div className="paragraph-dimensions">{([["x","Left (pt)"],["y","Top (pt)"],["width","Area width (pt)"],["height","Area height (pt)"]] as const).map(([key,label])=><NumberField key={key} label={label} value={snapshot.bounds[key]} min={key==="x"||key==="y"?0:0.01} resetKey={editor.original} resetSignal={key==="x"||key==="y"?positionReset:0} disabled={dragging} onValidity={valid=>fieldValidity(key,valid)} onChange={value=>patchBounds({[key]:value})}/>)}</div>
     <button className="button" disabled={dragging} onClick={()=>{transact({type:"reset-position"});setPositionReset(value=>value+1);}}>Reset position</button>
     <p>Left and Top use the page shown in the preview. Size changes reflow text within the area; newlines create hard breaks.</p>
-   </>}
+   </div>}
   </div>{!canvas&&<ParagraphPagePreview crop={crop} adapter={adapter} sourceId={sourceId} pageIndex={pageIndex} pageWidth={pageWidth} pageHeight={pageHeight} overlays={overlays} runs={runs} selected={selected} selectable={choosing&&!loading&&!working} forceOriginal={choosing} onToggle={toggle} bounds={!choosing?snapshot?.bounds:undefined} candidateUrl={preview?.url} onBoundsChange={!choosing&&dimensionsValid&&!working?bounds=>transact({type:"area",bounds}):undefined} onDraggingChange={setDragging}/>}</div>
   <footer className="dialog-actions paragraph-editor-footer">
    {(canOfferFit||working||fitNotice||feedbackError)&&<div className="paragraph-feedback" tabIndex={feedbackError?0:undefined}>

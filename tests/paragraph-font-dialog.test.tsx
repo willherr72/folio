@@ -85,6 +85,25 @@ it("keeps the font for canceled adjustment but clears it for different pieces",a
  click("Adjust selection");const boxes=screen.getAllByRole("checkbox");fireEvent.click(boxes[0]);fireEvent.click(boxes[1]);click("Check selection");await ready();await preview();
  expect(adapter.previewTextParagraph).toHaveBeenLastCalledWith("source",0,[1],"Second","Second",selection.bounds);await waitFor(()=>expect(fontApi.release).toHaveBeenCalledWith(chosen.id));
 });
+it.each(["Cancel adjustment","Check selection"])("preserves the draft textarea and selection when returning with %s",async action=>{
+ const {adapter}=setup();await ready();
+ const draft=screen.getByRole<HTMLTextAreaElement>("textbox",{name:"Paragraph text"});
+ fireEvent.change(draft,{target:{value:"First line. Draft."}});
+ draft.focus();draft.setSelectionRange(5,11,"backward");
+ click("Adjust selection");
+ expect(draft.isConnected).toBe(true);
+ expect(screen.queryByRole("textbox",{name:"Paragraph text"})).toBeNull();
+ click(action);
+ expect(screen.getByRole("textbox",{name:"Paragraph text"})).toBe(draft);
+ expect(draft).toHaveFocus();
+ expect([draft.value,draft.selectionStart,draft.selectionEnd,draft.selectionDirection]).toEqual(["First line. Draft.",5,11,"backward"]);
+ expect(adapter.inspectTextParagraph).not.toHaveBeenCalled();
+ click("Adjust selection");
+ for(const box of screen.getAllByRole("checkbox"))fireEvent.click(box);
+ click("Check selection");await ready();
+ expect(screen.getByRole("textbox",{name:"Paragraph text"})).not.toBe(draft);
+ expect(screen.getByRole("textbox",{name:"Paragraph text"})).toHaveValue("Second");
+});
 it("clears font choice when the document changes and rejects unsupported characters before native preview",async()=>{
  const {adapter,props,rerender}=setup();await ready();await choose();fireEvent.change(screen.getByRole("textbox",{name:"Paragraph text"}),{target:{value:"No Ω"}});
  expect(screen.getByRole("button",{name:"Preview paragraph"})).toBeDisabled();expect(screen.getByText(/cannot use.*U\+03A9/)).toBeVisible();expect(adapter.previewTextParagraph).not.toHaveBeenCalled();
