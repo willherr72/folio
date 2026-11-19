@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.74.0-dev.9 — Windows development candidate (2026-11-19)
+
+- Protect saved links and form fields during uniform paragraph reflow.
+- Fit wide styled paragraphs beside existing links and fields while preserving already linked labels.
+
 ## 0.74.0-dev.8 — Windows development candidate (2026-11-19)
 
 - Check added-text replacements against crops saved in reopened PDFs.
