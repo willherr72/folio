@@ -29,7 +29,7 @@ a page where the replacement cannot be made, review that page's matches or skip
 the page and preview the remaining checked matches.
 
 Replacement includes imported and duplicate page occurrences and editable added
-text. Search considers the current visible page area. Local crop/rotation,
+text. Matches partly outside a workspace crop are listed as blocked. Local crop/rotation,
 workspace metadata/bookmarks, unrelated annotations and native protection remain
 part of the preserved document. Original source files are not overwritten.
 

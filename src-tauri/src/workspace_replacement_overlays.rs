@@ -219,9 +219,17 @@ impl WorkerRuntime{
             let mut edits=Vec::new();let start=rows.len();
             for range in SearchMatches::new(characters.iter().map(|c|c.text.as_str()),&intent.query,intent.options){
                 let rects=super::super::page_search::merge_rects(&characters[range.clone()],matches!(text.rotation,90|270));if !visible(&rects,page.crop.as_ref()){continue;}
-                let index=rows.len();let selected=chosen(&page.id,index);if selected{edits.push((offsets[range.start],offsets[range.end]));}
-                let snippet=snippet_view.and_then(|view|super::super::replacement_plan::replacement_snippet(&characters,range,view,1.));
-                rows.push(WorkspaceReplacementMatch{match_index:index,overlay_id:Some(text.id.clone()),rects,selected,blocker:(!annotate).then(||"This PDF does not permit changes to added text annotations.".into()),paragraph_spans:vec![],snippet});
+                let clipped = page.crop.as_ref().is_some_and(|crop| !match_fits_crop(&rects, crop));
+                let index = rows.len();
+                let selected = chosen(&page.id, index);
+                if selected && !clipped { edits.push((offsets[range.start], offsets[range.end])); }
+                let snippet = if clipped { None } else {
+                    snippet_view.and_then(|view| super::super::replacement_plan::replacement_snippet(&characters, range, view, 1.))
+                };
+                let blocker = if clipped { Some(CLIPPED_MATCH.into()) } else {
+                    (!annotate).then(|| "This PDF does not permit changes to added text annotations.".into())
+                };
+                rows.push(WorkspaceReplacementMatch{match_index:index,overlay_id:Some(text.id.clone()),rects,selected,blocker,paragraph_spans:vec![],snippet});
                 if rows.len()>1000{return Err(invalid());}
             }
             if edits.is_empty()||!annotate{continue;}
@@ -253,7 +261,7 @@ impl WorkerRuntime{
                     };
                 }
             }
-            if let Some(reason)=reason{for row in &mut rows[start..]{if row.selected{row.blocker=Some(reason.into());}}}
+            if let Some(reason)=reason{for row in &mut rows[start..]{if row.selected && row.blocker.is_none(){row.blocker=Some(reason.into());}}}
             else{patches.push(WorkspaceOverlayReplacement{page_id:page.id.clone(),overlay_id:text.id.clone(),expected_text:text.text.clone(),text:(!replacement.is_empty()).then_some(replacement)});}
         }Ok(())
     }

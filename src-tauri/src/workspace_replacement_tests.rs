@@ -208,6 +208,50 @@ fn workspace_replacement_crop_keeps_previously_hidden_text_in_place() {
 }
 
 #[test]
+fn workspace_replacement_crop_blocks_partly_visible_native_and_added_matches() {
+    let mut rt = runtime();
+    for unit in [1., 1.7] {
+        let info = source(&mut rt, unit);
+        let mut cropped = page(&info.id, "cropped", unit);
+        cropped.crop.as_mut().unwrap().width = 43. * unit;
+        let Overlay::Text(mut text) = added("Alpha") else { unreachable!() };
+        text.x *= unit;
+        text.y *= unit;
+        text.font_size *= unit;
+        cropped.overlays.push(Overlay::Text(text));
+        let whole = page(&info.id, "whole", unit);
+        let pages = [cropped, whole];
+        let before = rt.documents.len();
+        let mut request = intent("Alpha", "I");
+        let blocked = plan(&mut rt, &pages, &request).unwrap();
+        assert_eq!(blocked.selected_count, 3);
+        assert_eq!(blocked.blocked_count, 2);
+        assert!(!blocked.can_apply && blocked.native_edits.is_empty() && blocked.overlay_edits.is_empty());
+        assert!(blocked.affected_page_ids.is_empty());
+        for row in &blocked.pages[0].matches {
+            assert_eq!(row.blocker.as_deref(), Some("Part of this match is outside the visible page crop."));
+            assert!(row.paragraph_spans.is_empty() && row.snippet.is_none());
+        }
+        assert!(rt.preview_workspace_replacement(&pages, &blocked, &Default::default()).is_err());
+        assert_eq!(rt.documents.len(), before);
+
+        request.selected = Some(vec![WorkspaceReplacementSelection { page_id: "whole".into(), match_index: 0 }]);
+        let subset = plan(&mut rt, &pages, &request).unwrap();
+        assert!(subset.can_apply);
+        assert_eq!(subset.affected_page_ids, ["whole"]);
+        assert!(subset.pages[0].matches.iter().all(|row| !row.selected && row.blocker.is_some()));
+        let result = rt.preview_workspace_replacement(&pages, &subset, &Default::default()).unwrap();
+        let source = &result.sources[0];
+        assert!(result.overlays.is_empty());
+        for (occurrence, expected) in [(0, "Alpha"), (1, "I")] {
+            let runs = rt.list_transaction_text_runs(&source.document.id, source.page_indices[occurrence], true).unwrap();
+            assert_eq!(runs.runs[0].text, expected);
+            assert_eq!(runs.runs[1].text, "Alpha hidden");
+        }
+    }
+}
+
+#[test]
 fn workspace_replacement_measures_each_page_without_serializing_the_growing_plan() {
     let mut rt=runtime();
     let info=source(&mut rt,1.);

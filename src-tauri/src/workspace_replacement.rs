@@ -178,6 +178,14 @@ fn validate_intent<'a>(pages:&[PagePlan],intent:&'a WorkspaceReplacementIntent)-
 fn visible(rects:&[AnnotationRect],crop:Option<&AnnotationRect>)->bool {
     crop.is_none_or(|crop|rects.iter().any(|r|r.x<crop.x+crop.width&&r.x+r.width>crop.x&&r.y<crop.y+crop.height&&r.y+r.height>crop.y))
 }
+const CLIPPED_MATCH: &str = "Part of this match is outside the visible page crop.";
+fn match_fits_crop(rects: &[AnnotationRect], crop: &AnnotationRect) -> bool {
+    rects.iter().all(|rect| {
+        rect.x >= crop.x && rect.y >= crop.y
+            && rect.x + rect.width <= crop.x + crop.width
+            && rect.y + rect.height <= crop.y + crop.height
+    })
+}
 fn blocker(value:TextReplacementBlocker)->String {
     use TextReplacementBlocker::*;
     match value{
@@ -276,11 +284,12 @@ impl WorkerRuntime {
                     let mut indices=Vec::new();
                     let mut ordinal=0;
                     for (index,rects) in matches.iter().enumerate(){
-                        if let Some(crop)=page.crop.as_ref(){
+                        let fits = if let Some(crop)=page.crop.as_ref(){
                             let mut physical=rects.clone();physical.scale(unit)?;
                             if !visible(&physical,Some(crop)){continue;}
-                        }
-                        if chosen(&page.id,ordinal){indices.push(index);}
+                            match_fits_crop(&physical, crop)
+                        } else { true };
+                        if fits && chosen(&page.id,ordinal){indices.push(index);}
                         ordinal+=1;
                     }
                     Ok(Some(indices))
@@ -290,7 +299,14 @@ impl WorkerRuntime {
             if native.batch_blocker.is_some(){result.batch_blocker=Some("The selected native text exceeds a page batch limit.".into());}
             let mut rows=Vec::new();
             for found in native.matches.into_iter().filter(|found|visible(&found.rects,page.crop.as_ref())){
-                let ordinal=rows.len();rows.push(WorkspaceReplacementMatch{match_index:ordinal,overlay_id:None,rects:found.rects,selected:chosen(&page.id,ordinal),blocker:found.blocker.map(blocker),paragraph_spans:if include_paragraph_spans{found.paragraph_spans}else{vec![]},snippet:found.snippet});
+                let ordinal = rows.len();
+                let clipped = page.crop.as_ref().is_some_and(|crop| !match_fits_crop(&found.rects, crop));
+                rows.push(WorkspaceReplacementMatch {
+                    match_index: ordinal, overlay_id: None, rects: found.rects, selected: chosen(&page.id, ordinal),
+                    blocker: if clipped { Some(CLIPPED_MATCH.into()) } else { found.blocker.map(blocker) },
+                    paragraph_spans: if include_paragraph_spans && !clipped { found.paragraph_spans } else { vec![] },
+                    snippet: if clipped { None } else { found.snippet },
+                });
             }
             let native_changed=!native.edits.is_empty();
             result.native_edits.extend(native.edits.into_iter().map(|edit|WorkspaceTextBatchEdit{page_id:page.id.clone(),edit}));
