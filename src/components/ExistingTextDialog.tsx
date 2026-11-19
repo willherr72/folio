@@ -101,7 +101,7 @@ export function ExistingTextDialog({ run, busy, error, onApply, onPreview, previ
   const invalid = paragraphPaste ? (font&&customTextError(font,activeText)?pastedFontError:null) : !replacement.trim() ? "Enter replacement text."
     : /[\u0000-\u001f\u007f-\u009f]/.test(replacement) ? "Use a single line without control characters."
     : replacement.length > MAX_SINGLE_LINE_LENGTH ? SINGLE_LINE_LENGTH_ERROR : font ? customTextError(font, replacement) : null;
-  const canApply = (run.supported || (!!canSubstitute && !!font)) && !busy && !previewing && !suspended && !composing && !paragraphPaste && !invalid && (replacement !== originalText || !!font);
+  const canApply = (run.supported || (!!canSubstitute && !!font)) && !busy && !previewing && !suspended && !pickerOpen && !composing && !paragraphPaste && !invalid && (replacement !== originalText || !!font);
   const canPreview = canApply && pendingPreviews < maxPendingPreviews;
   const message = pasteError ?? previewError ?? error ?? (paragraphPaste || replacement !== originalText ? invalid : null);
   const offerWrap = !!onEditParagraph && !paragraphPaste && !invalid && replacement !== originalText
@@ -133,7 +133,8 @@ export function ExistingTextDialog({ run, busy, error, onApply, onPreview, previ
       if(!alive.current||token!==previewGeneration.current)return;
       if(typeof received.url!=='string'||!received.url)throw new Error('The edited page could not be rendered.');
       checkedPreview.current={text:replacement,fontId:font?.id,candidate:received};setPreviewUrl(received.url);received=undefined;
-      if(document.activeElement===previewButton.current||document.activeElement===inputRef.current||document.activeElement===document.body)inputRef.current?.focus({preventScroll:true});
+      const input=inputRef.current,focused=document.activeElement;
+      if(input&&!input.closest("[hidden]")&&(focused===previewButton.current||focused===input||focused===document.body))input.focus({preventScroll:true});
     }catch(cause){if(alive.current&&token===previewGeneration.current)setPreviewError(cause instanceof Error?cause.message:String(cause));}
     finally{
       try{await received?.release().catch(()=>{});await releaseFont?.();}
@@ -145,7 +146,7 @@ export function ExistingTextDialog({ run, busy, error, onApply, onPreview, previ
       }
     }
   };
-  const automaticPreview=usePreviewQueue(!!onPreview,canPreview&&!pickerOpen,requestPreview);
+  const automaticPreview=usePreviewQueue(!!onPreview,canPreview,requestPreview);
   const replacementSelection = (): ExistingTextDraft["selection"] => {
     const input=inputRef.current;
     return Object.freeze({
@@ -182,8 +183,8 @@ export function ExistingTextDialog({ run, busy, error, onApply, onPreview, previ
     const previous=paragraphPaste.before;setPendingPaste(null);setPasteError(null);
     inputRef.current?.focus({preventScroll:true});inputRef.current?.setSelectionRange(previous.start,previous.end,previous.direction);
   };
-  if (pickerOpen) return <FontPicker sourceFontName={run.fontDisplayName??run.fontName} text={activeText} textErrorMessage={paragraphPaste?pastedFontError:undefined} currentFontId={font?.id} title="Choose a substitute font" description="Preview a font for this replacement. Your PDF changes only when you apply the text edit." onChoose={chooseFont} onClose={()=>setPickerOpen(false)}/>;
-  return <Modal active={!suspended} title="Edit existing text" onClose={cancel} className={`existing-text-dialog${previewUrl?" has-page-preview":""}`} initialFocusRef={editable ? inputRef : undefined}>
+  // Keep the input and its native typing history attached while the picker has focus.
+  return <><Modal active={!suspended&&!pickerOpen} title="Edit existing text" onClose={cancel} className={`existing-text-dialog${previewUrl?" has-page-preview":""}`} initialFocusRef={editable ? inputRef : undefined}>
     <form aria-busy={busy||previewing} onSubmit={event => { event.preventDefault(); submit(); }}>
       <div className="existing-text-preview-body">
       <div className="existing-text-fields">
@@ -254,5 +255,9 @@ export function ExistingTextDialog({ run, busy, error, onApply, onPreview, previ
         {editable && <button type="submit" className="button primary" disabled={!canApply}>{busy ? "Applying…" : "Apply changes"}</button>}
       </footer>
     </form>
-  </Modal>;
+  </Modal>
+  {pickerOpen&&!suspended&&<FontPicker sourceFontName={run.fontDisplayName??run.fontName} text={activeText} textErrorMessage={paragraphPaste?pastedFontError:undefined} currentFontId={font?.id}
+    title="Choose a substitute font" description="Preview a font for this replacement. Your PDF changes only when you apply the text edit."
+    onChoose={chooseFont} onClose={()=>setPickerOpen(false)}/>}
+  </>;
 }

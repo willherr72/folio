@@ -1,4 +1,4 @@
-import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ExistingTextDialog } from "../src/components/ExistingTextDialog";
 import type { EditableTextRun } from "../src/editor/types";
@@ -186,6 +186,41 @@ describe("existing text dialog", () => {
     fireEvent.click(choice);fireEvent.click(screen.getByRole("button",{name:"Cancel"}));
     expect(screen.getByRole("textbox",{name:"Replacement text"})).toHaveValue("Original café");
     expect(screen.getByRole<HTMLInputElement>("textbox",{name:"Replacement text"}).selectionDirection).toBe("backward");
+  });
+  it("keeps the same replacement input mounted when entering and cancelling the font picker",()=>{
+    render(<ExistingTextDialog {...options()} run={{...run,canSubstitute:true}}/>);
+    const input=screen.getByRole<HTMLInputElement>("textbox",{name:"Replacement text"});
+    fireEvent.change(input,{target:{value:"Original draft text"}});
+    input.focus();input.setSelectionRange(9,14,"backward");
+    fireEvent.click(screen.getByRole("button",{name:"Choose substitute font…"}));
+    expect(screen.getAllByRole("dialog")).toHaveLength(1);
+    const picker=screen.getByRole("dialog",{name:"Choose a substitute font"});
+    expect(input.isConnected).toBe(true);
+    expect(picker).toBeVisible();
+    fireEvent.click(within(picker).getByRole("button",{name:"Cancel"}));
+    const restored=screen.getByRole<HTMLInputElement>("textbox",{name:"Replacement text"});
+    expect(restored).toBe(input);
+    expect(restored).toHaveFocus();
+    expect([restored.value,restored.selectionStart,restored.selectionEnd,restored.selectionDirection])
+      .toEqual(["Original draft text",9,14,"backward"]);
+  });
+  it("keeps focus in the font picker while a pending page preview finishes",async()=>{
+    const candidate={url:"data:image/png;base64,AA",apply:vi.fn(),release:vi.fn().mockResolvedValue(undefined)};
+    let finish!:(value:typeof candidate)=>void;
+    render(<ExistingTextDialog {...options()} run={{...run,canSubstitute:true}}
+      onPreview={()=>new Promise(resolve=>{finish=resolve;})}/>);
+    const input=screen.getByRole("textbox",{name:"Replacement text"});
+    fireEvent.change(input,{target:{value:"Replacement draft"}});
+    fireEvent.click(screen.getByRole("button",{name:"Preview on page"}));
+    fireEvent.click(screen.getByRole("button",{name:"Choose substitute font…"}));
+    const picker=screen.getByRole("dialog",{name:"Choose a substitute font"});
+    await act(async()=>finish(candidate));
+    expect(picker).toContainElement(document.activeElement as HTMLElement);
+    expect(screen.queryByRole("img",{name:"Rendered PDF page with replacement text"})).not.toBeInTheDocument();
+    fireEvent.click(within(picker).getByRole("button",{name:"Cancel"}));
+    expect(input).toHaveFocus();
+    expect(await screen.findByRole("img",{name:"Rendered PDF page with replacement text"})).toBeVisible();
+    expect(candidate.release).not.toHaveBeenCalled();
   });
   it("can apply the latest draft before its discarded preview finishes",async()=>{
     const props=options();
