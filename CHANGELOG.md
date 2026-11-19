@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.74.0-dev.3 — Windows development candidate (2026-11-19)
+
+- Press Shift+Enter in single-line or grouped text editing to add a line break
+  in the paragraph editor. The shortcut no longer applies the single-line draft.
+- Reset the font-size field for original and mixed sizes without losing Redo.
+- Fit a longer draft on its first preview after Undo and Redo, then reuse the
+  fitted area during later history navigation.
+
 ## 0.74.0-dev.2 — Windows development candidate (2026-11-19)
 
 - Manual Preview shows the edited page in single-line, grouped, and paragraph
