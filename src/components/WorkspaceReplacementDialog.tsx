@@ -39,6 +39,7 @@ export function WorkspaceReplacementDialog(props:Props){
  const [detailIndex,setDetailIndex]=useState<number|null>(null);
  const [markMatches,setMarkMatches]=useState(true);
  const [previewView,setPreviewView]=useState<keyof typeof PREVIEW_VIEWS>('both');
+ const [rasterAttempt,setRasterAttempt]=useState(0);
  const [expired,setExpired]=useState(false);
  const [matchPage,setMatchPage]=useState(0),[recheckReason,setRecheckReason]=useState<'selection'|'replacement'|'preview-stopped'|null>(null);
  const pageNumbers=useMemo(()=>new Map(props.request.document.pages.map((page,index)=>[page.id,index+1])),[props.request]);
@@ -151,7 +152,7 @@ export function WorkspaceReplacementDialog(props:Props){
   }
   finally{if(flow.current===value){setBusy(null);setProgress(null);}}
  }
- const rasterKey=preview?JSON.stringify([preview.previewId,pageId]):'';
+ const rasterKey=preview?JSON.stringify([preview.previewId,pageId,rasterAttempt]):'';
  const previewIndex=preview?.affectedPageIds.indexOf(pageId)??-1;
  const previewPage=preview?.before.find(page=>page.id===pageId);
  const previewRect=previewPage&&pageVisibleRect(previewPage);
@@ -222,7 +223,7 @@ export function WorkspaceReplacementDialog(props:Props){
   void Promise.allSettled([render(before),render(after)]).then(results=>{
    if(!active)return;
    if(results[0].status==='fulfilled'&&results[1].status==='fulfilled')setRaster({key,before:results[0].value,after:results[1].value,beforeLoaded:false,afterLoaded:false,error:null});
-   else{urls.splice(0).forEach(revoke);setRaster({key,before:'',after:'',beforeLoaded:false,afterLoaded:false,error:'The page preview could not be rendered. Try previewing again.'});}
+   else{urls.splice(0).forEach(revoke);setRaster({key,before:'',after:'',beforeLoaded:false,afterLoaded:false,error:'The page preview could not be rendered.'});}
   });
   return()=>{active=false;urls.splice(0).forEach(revoke);};
  },[preview,pageId,rasterKey,props.request]);
@@ -446,7 +447,13 @@ export function WorkspaceReplacementDialog(props:Props){
     </button>}
    </div>
    <p>{preview.affectedPageIds.length} page{preview.affectedPageIds.length===1?'':'s'} will change.</p>
-   {rasterError&&<p role="alert" className="replacement-error">{rasterError}</p>}
+   {rasterError&&<>
+    <p role="alert" className="replacement-error">{rasterError}</p>
+    <button type="button" disabled={!!busy||expired} onClick={()=>{
+     previewPicker.current?.focus();
+     setRasterAttempt(attempt=>attempt+1);
+    }}>Retry page preview</button>
+   </>}
    <fieldset className="replacement-preview-views">
     <legend>Comparison view</legend>
     {(Object.keys(PREVIEW_VIEWS) as (keyof typeof PREVIEW_VIEWS)[]).map(view=><label key={view}>
@@ -459,7 +466,7 @@ export function WorkspaceReplacementDialog(props:Props){
     <figcaption>{PREVIEW_VIEWS[side]}</figcaption>
     <div className={`replacement-preview-frame${detailImage?' replacement-preview-detail':''}`} style={{aspectRatio:previewAspect}}>
      {side===(previewView==='after'?'after':'before')&&!imagesLoaded&&!rasterError&&<span role="status" className="replacement-preview-loading">Loading page preview…</span>}
-     {raster.key===rasterKey&&raster[side]&&<img key={rasterKey+side} src={raster[side]} style={detailImage} alt={side==='before'?'Page before replacement':'Page after replacement'} onLoad={()=>setRaster(value=>value.key===rasterKey?{...value,[side==='before'?'beforeLoaded':'afterLoaded']:true}:value)} onError={()=>setRaster(value=>value.key===rasterKey?{...value,error:'The page preview could not be displayed. Try previewing again.'}:value)}/>}
+     {raster.key===rasterKey&&raster[side]&&<img key={rasterKey+side} src={raster[side]} style={detailImage} alt={side==='before'?'Page before replacement':'Page after replacement'} onLoad={()=>setRaster(value=>value.key===rasterKey?{...value,[side==='before'?'beforeLoaded':'afterLoaded']:true}:value)} onError={()=>setRaster(value=>value.key===rasterKey?{...value,error:'The page preview could not be displayed.'}:value)}/>}
      {side==='before'&&imagesLoaded&&markMatches&&previewArea&&previewMarkers.map(({index,rect})=>
       <span key={index} aria-hidden="true" className="replacement-preview-marker" data-testid="replacement-preview-marker" style={{
        left:`${100*(rect.x-previewArea.x)/previewArea.width}%`,top:`${100*(rect.y-previewArea.y)/previewArea.height}%`,

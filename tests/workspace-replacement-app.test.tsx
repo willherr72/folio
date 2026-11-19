@@ -279,6 +279,37 @@ it('marks only the visible original location on a cropped and rotated page',asyn
  expect(dialog.queryByTestId('replacement-preview-marker')).not.toBeInTheDocument();
  expect(dialog.getByRole('button',{name:'Apply replacements'})).toBeEnabled();
 });
+it.each(['render','decode'])('retries a %s failure without replacing the checked preview',async failure=>{
+ await open();
+ const dialog=within(await preview());
+ const area=dialog.getByRole('combobox',{name:'Preview area'});
+ const page=dialog.getByRole('combobox',{name:'Preview page'});
+ const apply=dialog.getByRole('button',{name:'Apply replacements'});
+ const renderPage=vi.mocked(nativeAdapter.renderPagePlan!);
+ fireEvent.click(dialog.getByRole('radio',{name:'After'}));
+ if(failure==='render')renderPage.mockRejectedValueOnce(new Error('Raster unavailable'));
+ fireEvent.click(dialog.getByRole('button',{name:'Review change for match 1 on page 2'}));
+ if(failure==='decode')fireEvent.error(await dialog.findByAltText('Page after replacement'));
+ expect(await dialog.findByRole('alert')).toHaveTextContent('The page preview could not be');
+ expect(apply).toBeDisabled();
+ const renders=renderPage.mock.calls.length;
+ fireEvent.click(dialog.getByRole('button',{name:'Retry page preview'}));
+ expect(page).toHaveFocus();
+ expect(page).toHaveValue(pages[1].id);
+ expect(area).toHaveValue('0');
+ expect(dialog.getByRole('radio',{name:'After'})).toBeChecked();
+ expect(dialog.queryByRole('alert')).not.toBeInTheDocument();
+ const after=await dialog.findByAltText('Page after replacement');
+ fireEvent.load(after);
+ expect(apply).toBeDisabled();
+ fireEvent.load(dialog.getByAltText('Page before replacement'));
+ expect(apply).toBeEnabled();
+ expect(renderPage).toHaveBeenCalledTimes(renders+2);
+ expect(api.planWorkspaceReplacement).toHaveBeenCalledTimes(1);
+ expect(api.previewWorkspaceReplacement).toHaveBeenCalledTimes(1);
+ fireEvent.click(apply);
+ await waitFor(()=>expect(api.applyWorkspaceReplacement).toHaveBeenCalledWith('replacement-session','replacement-preview'));
+});
 it('shows either side at the same match position without rerendering or weakening Apply',async()=>{
  await open();
  const dialog=within(await preview());
