@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.73.0-dev.1 — Windows development candidate (2026-11-19)
+
+- Preview replacements that need paragraph editing, then apply and check for
+  remaining matches without re-entering the search.
+- Preserve formatting on unchanged text in mixed paragraphs during Find and
+  Replace. Single replacements advance forward and stop at the last match.
+- When the original PDF font rejects a character, identify it so you can
+  select it and choose a substitute for that character.
+
 ## 0.72.0-dev.1 — Windows development candidate (2026-11-19)
 
 - Automatically preview a paragraph after wrapping a single-line or grouped
