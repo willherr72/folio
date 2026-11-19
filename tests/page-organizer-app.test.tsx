@@ -9,6 +9,34 @@ vi.mock("../src/components/DocumentViewport",()=>({DocumentViewport:(p:any)=><ou
 beforeEach(()=>{localStorage.clear();Object.defineProperty(window,"__TAURI_INTERNALS__",{value:{invoke:vi.fn().mockResolvedValue(0),transformCallback:()=>0},configurable:true});vi.spyOn(nativeAdapter,"openPdf").mockResolvedValue({id:"organizer-source",name:"Pages.pdf",pages:[{width:300,height:400},{width:300,height:400},{width:300,height:400}],bookmarks:[{id:"b",title:"Second",level:0,destination:{kind:"array",value:[{kind:"page",value:"1"},{kind:"name",value:[70,105,116]}]}}]});vi.spyOn(nativeAdapter,"renderPage").mockResolvedValue("data:image/png;base64,AA");vi.spyOn(nativeAdapter as Required<Pick<typeof nativeAdapter,"renderPagePlan">>,"renderPagePlan").mockImplementation(async()=>"data:image/png;base64,AA");vi.spyOn(nativeAdapter,"closeDocument").mockResolvedValue();vi.spyOn(nativeAdapter,"exportPdf").mockResolvedValue("Selected.pdf");});
 afterEach(()=>{cleanup();clearRenderCache(["organizer-source"]);vi.restoreAllMocks();delete(window as any).__TAURI_INTERNALS__;});
 async function open(){render(<App initialDemo={false}/>);fireEvent.click(screen.getByRole("button",{name:"Open a PDF"}));await screen.findByRole("tab",{name:"Pages.pdf"});fireEvent.click(screen.getByRole("button",{name:"Organize pages"}));return screen.getByRole("dialog",{name:"Organize pages"});}
+it("browses and selects donor pages visually before staging the range",async()=>{
+ const organizer=within(await open());
+ vi.mocked(nativeAdapter.openPdf).mockResolvedValueOnce({id:"donor-source",name:"Donor.pdf",pages:Array(4).fill({width:320,height:480})});
+ fireEvent.click(organizer.getByRole("button",{name:"Insert PDF…"}));
+ const options=within(await screen.findByRole("dialog",{name:"Insert PDF pages"}));
+ const browse=options.getByRole("button",{name:"Browse source pages…"});
+ fireEvent.click(browse);
+ const preview=within(screen.getByRole("dialog",{name:"Source PDF preview"}));
+ expect(screen.getAllByRole("dialog")).toHaveLength(1);
+ await preview.findByRole("img",{name:"Source page 1 of 4"});
+ fireEvent.click(preview.getByRole("button",{name:"Clear page selection"}));
+ fireEvent.click(preview.getByRole("button",{name:"Next page"}));
+ await preview.findByRole("img",{name:"Source page 2 of 4"});
+ fireEvent.click(preview.getByRole("checkbox",{name:"Include this page"}));
+ fireEvent.change(preview.getByRole("spinbutton",{name:"Source page number"}),{target:{value:"4"}});
+ fireEvent.click(preview.getByRole("button",{name:"Go to page"}));
+ await preview.findByRole("img",{name:"Source page 4 of 4"});
+ fireEvent.click(preview.getByRole("checkbox",{name:"Include this page"}));
+ fireEvent.click(preview.getByRole("button",{name:"Done browsing"}));
+ expect(browse).toHaveFocus();
+ expect(options.getByRole("textbox",{name:"Page range"})).toHaveValue("2, 4");
+ expect(nativeAdapter.closeDocument).not.toHaveBeenCalledWith("donor-source");
+ fireEvent.click(options.getByRole("button",{name:"Insert pages"}));
+ await organizer.findByRole("option",{name:"Page 2 of 5",selected:true});
+ fireEvent.click(organizer.getByRole("button",{name:"Apply arrangement"}));
+ const pages=JSON.parse(screen.getByTestId("draft-pages").textContent!) as {sourceId:string;pageIndex:number}[];
+ expect(pages.filter(page=>page.sourceId==="donor-source").map(page=>page.pageIndex)).toEqual([1,3]);
+});
 it("replaces scattered pages in their existing positions and retains one document Undo",async()=>{
  const organizer=within(await open());
  vi.mocked(nativeAdapter.openPdf).mockResolvedValueOnce({id:"donor-source",name:"Donor.pdf",pages:Array(4).fill({width:320,height:480})});

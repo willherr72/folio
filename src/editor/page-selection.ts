@@ -2,6 +2,18 @@ import type {PagePlan} from "./types";
 
 export const PAGE_RANGE_EXAMPLE = "1, 3–5, 8–";
 
+/** Format ascending, unique page numbers into the same syntax the picker accepts. */
+export function formatPageRanges(numbers:readonly number[]):string{
+ const ranges:string[]=[];
+ for(let start=0;start<numbers.length;){
+  let end=start;
+  while(end+1<numbers.length&&numbers[end+1]===numbers[end]+1)end++;
+  ranges.push(start===end?String(numbers[start]):`${numbers[start]}–${numbers[end]}`);
+  start=end+1;
+ }
+ return ranges.join(", ");
+}
+
 export function selectPages(
  pages: PagePlan[],
  mode: "all"|"current"|"range",

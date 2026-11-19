@@ -190,7 +190,7 @@ export function PageOrganizerDialog({document,adapter,onClose,onApply,onExtract,
   <div className="organizer-feedback">{failure&&<p className="error-note" role="alert">{failure}</p>}{notice&&<p role="status">{notice}</p>}{activity&&<p role="status">{activity==="import"?"Opening PDF…":"Saving selected pages… Finish or cancel the native Save dialog to continue."}</p>}</div>
   <div className="dialog-actions" onKeyDownCapture={localKey}><button className="button" disabled={disabled||!count||adapter.kind!=="native"} onClick={()=>void extract()}>Extract selected…</button>{adapter.kind==="native"&&<button className="button" disabled={disabled||!count} onClick={split}>Split selected pages…</button>}<span className="organizer-footer-spacer"/><button className="button" disabled={busy} onClick={close}>Cancel</button><button className="button primary" disabled={disabled||!changed} onClick={apply}>Apply arrangement</button></div>
  </Modal>
- {pdfRequest&&<OrganizerInsertPdfDialog source={pdfRequest.source} replacement={pdfRequest.replacement}
+ {pdfRequest&&<OrganizerInsertPdfDialog source={pdfRequest.source} adapter={adapter} replacement={pdfRequest.replacement}
   pageCapacity={10000-frame.document.pages.length+(pdfRequest.replacement?.count??0)}
   bookmarkCapacity={MAX_BOOKMARKS-(pdfRequest.replacement?.retainedBookmarks??frame.document.bookmarks?.length??0)}
   onClose={()=>{retainImports(state.current);closePdf();}}

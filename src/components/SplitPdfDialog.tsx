@@ -1,19 +1,10 @@
 import {useEffect,useMemo,useRef,useState} from "react";
 import {Modal} from "./Modal";
 import {splitPdfSelection,startPdfSplit,type SplitMode,type SplitPdfProgress,type SplitPdfResult} from "../editor/pdf-split";
+import {formatPageRanges} from "../editor/page-selection";
 import type {DocumentBookmark,PagePlan} from "../editor/types";
 import "./release-dialogs.css";
 interface Props{pages:PagePlan[];draftPageNumbers?:readonly number[];bookmarks?:DocumentBookmark[];bookmarkError?:string;metadata?:import("../editor/document-properties").DocumentMetadataEdit;onClose():void;onComplete(result:SplitPdfResult):void;onBusyChange(busy:boolean):void}
-function formatRanges(numbers:readonly number[]):string{
- const ranges:string[]=[];
- for(let start=0;start<numbers.length;){
-  let end=start;
-  while(end+1<numbers.length&&numbers[end+1]===numbers[end]+1)end++;
-  ranges.push(start===end?String(numbers[start]):`${numbers[start]}–${numbers[end]}`);
-  start=end+1;
- }
- return ranges.join(", ");
-}
 export function SplitPdfDialog({pages,draftPageNumbers,bookmarks,bookmarkError,metadata,onClose,onComplete,onBusyChange}:Props){
  const[mode,setMode]=useState<SplitMode>("every"),[every,setEvery]=useState("1"),[after,setAfter]=useState("");
  const[busy,setBusy]=useState(false),[cancelling,setCancelling]=useState(false),[failure,setFailure]=useState<string|null>(null),[notice,setNotice]=useState<string|null>(null),[progress,setProgress]=useState<SplitPdfProgress|null>(null);
@@ -39,7 +30,7 @@ export function SplitPdfDialog({pages,draftPageNumbers,bookmarks,bookmarkError,m
    {mode==="every"&&<label>Pages per PDF<input type="number" min="1" max="10000" step="1" disabled={busy} value={every} onChange={e=>{setEvery(e.target.value);setFailure(null);}}/></label>}
    {mode==="after"&&<><label>Split after pages<input disabled={busy} value={after} onChange={e=>{setAfter(e.target.value);setFailure(null);}} placeholder="2, 5-7" aria-invalid={!!error}/></label><p>{draftPageNumbers?"Use positions within the selection before its final page.":"Use current page numbers before the final page."} Each number ends a part.</p></>}
    {mode==="bookmarks"&&<p>Each top-level bookmark that points to a page starts a part. Leading pages are retained; nested and external bookmarks do not define splits.</p>}
-   {selection&&<><p>{selection.parts.length} PDF{selection.parts.length===1?"":"s"} · All {pages.length} {draftPageNumbers?"selected ":""}page{pages.length===1?"":"s"} included</p><div className="pdf-split-parts" tabIndex={0} aria-label="PDF parts preview"><table><thead><tr><th>File</th><th>{draftPageNumbers?"Selection positions":"Pages"}</th>{draftPageNumbers&&<th>Draft pages</th>}</tr></thead><tbody>{selection.parts.map(part=><tr key={part.name}><td>{part.name}</td><td>{part.start+1===part.end?part.end:`${part.start+1}–${part.end}`}</td>{draftPageNumbers&&<td>{formatRanges(draftPageNumbers.slice(part.start,part.end))}</td>}</tr>)}</tbody></table></div></>}
+   {selection&&<><p>{selection.parts.length} PDF{selection.parts.length===1?"":"s"} · All {pages.length} {draftPageNumbers?"selected ":""}page{pages.length===1?"":"s"} included</p><div className="pdf-split-parts" tabIndex={0} aria-label="PDF parts preview"><table><thead><tr><th>File</th><th>{draftPageNumbers?"Selection positions":"Pages"}</th>{draftPageNumbers&&<th>Draft pages</th>}</tr></thead><tbody>{selection.parts.map(part=><tr key={part.name}><td>{part.name}</td><td>{part.start+1===part.end?part.end:`${part.start+1}–${part.end}`}</td>{draftPageNumbers&&<td>{formatPageRanges(draftPageNumbers.slice(part.start,part.end))}</td>}</tr>)}</tbody></table></div></>}
    <p>A new Folio split folder will be created inside your chosen folder. Links to pages outside a part are removed. Splitting does not save changes to the open PDF.</p>
    {(error||failure)&&<p className="error-note" role="alert">{error||failure}</p>}{busy&&<p role="status" aria-live="polite">{status}</p>}{notice&&<p role="status">{notice}</p>}
   </div>
