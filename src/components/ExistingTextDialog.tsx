@@ -2,7 +2,7 @@ import { FontPicker } from "./FontPicker";
 import { customFontState, customTextError, holdCustomFont, type FontInfo } from "../editor/custom-fonts";
 import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import type { EditableTextRun, PagePlan } from "../editor/types";
-import {TextPageComparison,type TextPagePreview} from "./TextPageComparison";
+import {TextPageComparison,type TextPagePreview,type TextPreviewPosition} from "./TextPageComparison";
 import {usePreviewQueue} from "./usePreviewQueue";
 import type {ExistingTextDraft} from "../editor/paragraph-draft";
 import {MAX_SINGLE_LINE_LENGTH,SINGLE_LINE_LENGTH_ERROR,prepareParagraphPaste,singleLinePasteExceedsLimit,type ParagraphPaste} from "../editor/paragraph-paste";
@@ -39,6 +39,7 @@ export function ExistingTextDialog({ run, busy, error, onApply, onPreview, previ
   const alive = useRef(false);
   const previewGeneration=useRef(0),previewButton=useRef<HTMLButtonElement>(null);
   const checkedPreview=useRef<{text:string;fontId?:string;candidate:TextPagePreview}|null>(null);
+  const previewPosition=useRef<TextPreviewPosition>({zoomed:false});
   const [previewUrl,setPreviewUrl]=useState<string|null>(null),[previewing,setPreviewing]=useState(false),[previewError,setPreviewError]=useState<string|null>(null);
   const [pendingPreviews,setPendingPreviews]=useState(0);
   const [composing,setComposing]=useState(false);
@@ -240,7 +241,7 @@ export function ExistingTextDialog({ run, busy, error, onApply, onPreview, previ
         {onEditParagraph&&paragraphSetupAtCapacity&&!busy&&<p role="status">Waiting for earlier paragraph checks to finish.</p>}
       </div>
       {previewUrl&&checkedPreview.current&&<TextPageComparison key={previewGeneration.current}
-        candidate={checkedPreview.current.candidate} previewPage={previewPage} bounds={run.bounds} busy={busy}
+        candidate={checkedPreview.current.candidate} previewPage={previewPage} bounds={run.bounds} position={previewPosition} busy={busy}
         canLoadOriginal={pendingPreviews<maxPendingPreviews}
         onOriginalPendingChange={delta=>{if(alive.current)setPendingPreviews(count=>count+delta);}}/>}
       </div>

@@ -8,6 +8,32 @@ const options = () => ({ run, busy: false, error: null, onApply: vi.fn(), onCanc
 afterEach(cleanup);
 
 describe("existing text dialog", () => {
+  it("keeps the zoom and scroll position across refreshed drafts",async()=>{
+    const first={url:"data:image/png;base64,AA",apply:vi.fn(),release:vi.fn().mockResolvedValue(undefined)};
+    const second={...first,url:"data:image/png;base64,BB",release:vi.fn().mockResolvedValue(undefined)};
+    const onPreview=vi.fn().mockResolvedValueOnce(first).mockResolvedValueOnce(second);
+    render(<ExistingTextDialog {...options()} previewPage={{width:300,height:400,rotation:0}} onPreview={onPreview}/>);
+    const input=screen.getByRole("textbox",{name:"Replacement text"});
+    const pane=()=>screen.getByRole("region",{name:"PDF preview image"});
+    const zoom=()=>screen.getByRole("button",{name:"Zoom to edited text"});
+    const dimensions=(width:number,height:number)=>Object.defineProperties(pane(),{
+      clientWidth:{value:width},clientHeight:{value:height},scrollWidth:{value:width*2},scrollHeight:{value:height*3},
+    });
+    fireEvent.change(input,{target:{value:"First draft"}});
+    fireEvent.click(screen.getByRole("button",{name:"Preview on page"}));
+    await screen.findByAltText("Rendered PDF page with replacement text");
+    dimensions(200,100);fireEvent.click(zoom());
+    pane().scrollLeft=80;pane().scrollTop=90;fireEvent.scroll(pane());
+    fireEvent.change(input,{target:{value:"Second draft"}});
+    expect(first.release).toHaveBeenCalledOnce();
+    expect(screen.queryByAltText("Rendered PDF page with replacement text")).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button",{name:"Preview on page"}));
+    const image=await screen.findByAltText("Rendered PDF page with replacement text");
+    dimensions(400,200);fireEvent.load(image);
+    expect(image).toHaveAttribute("src",second.url);
+    expect(zoom()).toHaveAttribute("aria-pressed","true");
+    expect(pane().scrollLeft).toBe(160);expect(pane().scrollTop).toBe(180);
+  });
   it("automatically previews only the latest committed draft after typing pauses",async()=>{
     const candidate={url:"data:image/png;base64,AA",apply:vi.fn(),release:vi.fn().mockResolvedValue(undefined)};
     const props=options(),onPreview=vi.fn().mockResolvedValue(candidate);

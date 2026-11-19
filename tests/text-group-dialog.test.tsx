@@ -6,6 +6,23 @@ const runs: EditableTextRun[] = ["Hello ", "world", "!"].map((text, objectIndex)
 const preview: TextGroupPreview = {objectIndices:[0,1],text:"Hello world",fontName:"Helvetica",fontSize:12};
 const options=()=>({anchor:runs[0],runs,busy:false,error:null,onInspect:vi.fn().mockResolvedValue(preview),onApply:vi.fn(),onCancel:vi.fn()});
 afterEach(cleanup);
+it("resets the zoom when the selected group changes",async()=>{
+ const props=options(),wider={...preview,objectIndices:[0,1,2],text:"Hello world!"};
+ props.onInspect.mockResolvedValueOnce(preview).mockResolvedValueOnce(wider);
+ const onPreview=vi.fn().mockResolvedValue({url:"data:image/png;base64,AA",apply:vi.fn(),release:vi.fn().mockResolvedValue(undefined)});
+ render(<TextGroupDialog {...props} previewPage={{width:90,height:100,rotation:0}} onPreview={onPreview}/>);
+ fireEvent.click(screen.getByRole("checkbox",{name:"world"}));
+ const previewGroup=async(text:string)=>{
+  fireEvent.click(screen.getByRole("button",{name:"Check selection"}));
+  fireEvent.change(await screen.findByRole("textbox",{name:"Replacement text"}),{target:{value:text}});
+  fireEvent.click(screen.getByRole("button",{name:"Preview on page"}));
+  await screen.findByAltText("Rendered PDF page with replacement text");
+  return screen.getByRole("button",{name:"Zoom to edited text"});
+ };
+ fireEvent.click(await previewGroup("Edited pair"));
+ fireEvent.click(screen.getByRole("checkbox",{name:"!"}));
+ expect(await previewGroup("Edited trio")).toHaveAttribute("aria-pressed","false");
+});
 it("coalesces grouped edits and cancels a queued preview when the group changes",async()=>{
  const candidate={url:"data:image/png;base64,AA",apply:vi.fn(),release:vi.fn().mockResolvedValue(undefined)};
  const props=options(),onPreview=vi.fn().mockResolvedValue(candidate);

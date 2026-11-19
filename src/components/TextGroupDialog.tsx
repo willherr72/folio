@@ -4,7 +4,7 @@ import {Modal} from "./Modal";
 import {ownGroupPreview,transferGroupDraft,type GroupDraft} from "../editor/group-draft";
 import type {ExistingTextDraft} from "../editor/paragraph-draft";
 import {MAX_SINGLE_LINE_LENGTH,SINGLE_LINE_LENGTH_ERROR,prepareParagraphPaste,singleLinePasteExceedsLimit,type ParagraphPaste} from "../editor/paragraph-paste";
-import {TextPageComparison,type TextPagePreview} from "./TextPageComparison";
+import {TextPageComparison,type TextPagePreview,type TextPreviewPosition} from "./TextPageComparison";
 import {usePreviewQueue} from "./usePreviewQueue";
 import "./existing-text.css";
 
@@ -40,6 +40,7 @@ export function TextGroupDialog({anchor,runs,busy,error,loading=false,onInspect,
   const renderGeneration=useRef(0);
   const rendering=useRef(false);
   const checkedPage=useRef<TextPagePreview|null>(null);
+  const previewPosition=useRef<TextPreviewPosition>({zoomed:false});
   const [pageUrl,setPageUrl]=useState<string|null>(null);
   const [pendingRender,setPendingRender]=useState<number|null>(null);
   const [composing,setComposing]=useState(false);
@@ -100,6 +101,7 @@ export function TextGroupDialog({anchor,runs,busy,error,loading=false,onInspect,
     if(busy || applying.current || index===anchor.objectIndex)return;
     if(!selected.includes(index) && selected.length>=8)return;
     remember();
+    previewPosition.current={zoomed:false};
     automaticPreview.consume();setComposing(false);
     clearPage();
     setParagraphPaste(null);
@@ -227,7 +229,7 @@ export function TextGroupDialog({anchor,runs,busy,error,loading=false,onInspect,
         {renderingCurrent&&<p role="status">Rendering page preview… You can keep editing or cancel.</p>}
       </div>
       {pageUrl&&checkedPage.current&&<TextPageComparison key={renderGeneration.current}
-        candidate={checkedPage.current} previewPage={previewPage} bounds={previewBounds} busy={busy}
+        candidate={checkedPage.current} previewPage={previewPage} bounds={previewBounds} position={previewPosition} busy={busy}
         canLoadOriginal={pendingOriginal===0}
         onOriginalPendingChange={delta=>{if(alive.current)setPendingOriginal(count=>count+delta);}}/>}
       </div>
