@@ -126,6 +126,64 @@ fn styled_paragraph_fits_around_a_saved_link_and_refuses_overlapping_ink() {
 }
 
 #[test]
+fn fit_recovers_oversized_frames_beside_text_and_above_artwork() {
+    let engine = engine();
+    let temp = tempfile::tempdir().unwrap();
+    for (name, beside, below) in [("beside", true, false), ("above", false, true), ("corner", true, true)] {
+        let path = temp.path().join(format!("{name}.pdf"));
+        let (mut pdf, _) = paragraph_next_to_link(&path);
+        let mut content = b"BT /F1 12 Tf 60 500 Td (Old) Tj ET".to_vec();
+        if beside {
+            content.extend_from_slice(b" BT /F1 30 Tf 115 499 Td (RIGHT) Tj ET");
+        }
+        if below {
+            content.extend_from_slice(b" q 0 .5 .5 rg 50 425 125 8 re f Q");
+        }
+        let content = pdf.add_object(Stream::new(dictionary! {}, content));
+        let page = pdf.get_pages()[&1];
+        let page = pdf.get_dictionary_mut(page).unwrap();
+        page.set("Contents", content);
+        page.remove(b"Annots");
+        pdf.save(&path).unwrap();
+        let original = std::fs::read(&path).unwrap();
+        let source = engine.open_document(&path).unwrap();
+        let selection = engine.inspect_occurrence_styled_paragraph(&source.id, 0, &[0]).unwrap();
+        let original_bounds = selection.bounds.clone();
+        let mut request = StyledParagraphLayoutRequest {
+            object_indices: selection.object_indices,
+            expected_text: selection.text,
+            runs: vec![run("Old Old Old", 0)],
+            style_changes: vec![],
+            bounds: AnnotationRect { width: 150., height: 100., ..selection.bounds },
+            alignment: ParagraphAlignment::Left,
+            line_spacing: 1.2,
+            baseline_anchor: selection.baseline_anchor,
+        };
+        let error = engine.preview_styled_paragraph_occurrence(&source.id, &[0], 0, &request).unwrap_err();
+        let expected = if beside { "overlap neighboring text" } else { "overlaps graphics" };
+        assert!(error.to_string().contains(expected), "{name}: {error}");
+        let wide = request.bounds.width;
+        let tall = request.bounds.height;
+        request.bounds = engine.fit_occurrence_styled_paragraph(&source.id, 0, &request).unwrap();
+        assert_eq!(request.bounds.x, original_bounds.x, "{name}");
+        assert_eq!(request.bounds.y, original_bounds.y, "{name}");
+        if beside { assert!(request.bounds.width < wide, "{name}: {:?}", request.bounds); }
+        if below { assert!(request.bounds.height < tall, "{name}: {:?}", request.bounds); }
+        let laid_out = engine.layout_occurrence_styled_paragraph(&source.id, 0, &request).unwrap();
+        assert_eq!(laid_out.lines[0].baseline, 500., "{name}");
+        let fitted = engine.preview_styled_paragraph_occurrence(&source.id, &[0], 0, &request).unwrap();
+        let saved = temp.path().join(format!("saved-{name}.pdf"));
+        export(&engine, &fitted.document, &saved);
+        let reopened = engine.open_document(&saved).unwrap();
+        let runs = engine.list_occurrence_text_runs(&reopened.id, 0).unwrap().runs;
+        let text = runs.iter().map(|r| r.text.trim()).collect::<Vec<_>>().join(" ");
+        assert_eq!(text, if beside { "Old Old Old RIGHT" } else { "Old Old Old" });
+        assert_eq!(std::fs::read(&path).unwrap(), original);
+        for id in [&reopened.id, &fitted.document.id, &source.id] { engine.close_document(id).unwrap(); }
+    }
+}
+
+#[test]
 fn styled_fit_preserves_a_link_on_the_original_label_while_avoiding_the_next_link() {
     let engine = engine();
     let temp = tempfile::tempdir().unwrap();

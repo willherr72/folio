@@ -771,7 +771,8 @@ requires the actual text to fit the page, area and clip without new collisions. 
 
 source rectangle and fails if it cannot fit safely. With `fit:true`, native fitting
 
-can expand the area without moving unrelated content or shrinking fonts. The result
+can resize the area around neighboring content while preserving the paragraph's
+anchor and font sizes. The result
 
 reports the actual bounds. Omitted alignment/lineSpacing retain inspected values,
 

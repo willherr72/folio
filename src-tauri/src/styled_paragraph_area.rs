@@ -72,7 +72,7 @@ fn aligned_bounds(mut trial:[f32;4],original:[f32;4],alignment:ParagraphAlignmen
  trial[2]=trial[0]+width;trial
 }
 
-fn narrow_before_annotations(
+fn narrow_before_obstacles(
     original: [f32; 4], overlapping: &[[f32; 4]], alignment: ParagraphAlignment,
 ) -> Option<[f32; 4]> {
     let [left, bottom, right, top] = original;
@@ -89,6 +89,47 @@ fn narrow_before_annotations(
     }
     (width > EPSILON && width < right - left)
         .then(|| aligned_bounds([left, bottom, left + width, top], original, alignment))
+}
+
+fn fit_around_obstacles(
+    original: [f32; 4],
+    page: [f32; 4],
+    obstacles: &[[f32; 4]],
+    alignment: ParagraphAlignment,
+    anchor: impl Fn([f32; 4]) -> Option<[f32; 4]>,
+    fits: impl Fn([f32; 4]) -> bool,
+) -> Option<[f32; 4]> {
+    let search = |seed| fit_anchored_area(seed, page, obstacles, &anchor, &fits);
+    if clear_area(original, page, obstacles) {
+        return search(original);
+    }
+    let overlaps = |bounds: [f32; 4]| {
+        obstacles.iter().copied()
+            .filter(|other| adds_overlap(&[0.; 4], &bounds, other))
+            .collect::<Vec<_>>()
+    };
+    let intersecting = overlaps(original);
+    if let Some(fit) = narrow_before_obstacles(original, &intersecting, alignment).and_then(search) {
+        return Some(fit);
+    }
+
+    // Try clearing objects below the paragraph without moving its top. An
+    // object that reaches the top still needs horizontal clearance.
+    let mut shortened = original;
+    shortened[1] = intersecting.iter()
+        .map(|region| region[3])
+        .filter(|&top| top < original[3] - EPSILON)
+        .fold(original[1], f32::max);
+    if shortened[1] == original[1] {
+        return None;
+    }
+    let remaining = overlaps(shortened);
+    let seed = if remaining.is_empty() {
+        shortened
+    } else {
+        narrow_before_obstacles(shortened, &remaining, alignment)?
+    };
+    search(seed)
 }
 #[cfg(test)]
 fn fit_area(original:[f32;4],page:[f32;4],obstacles:&[[f32;4]],alignment:ParagraphAlignment,fits:impl Fn([f32;4])->bool)->Option<[f32;4]>{
@@ -174,24 +215,25 @@ impl WorkerRuntime {
   let (intersecting, outside): (Vec<_>, Vec<_>) = self.paragraph_annotation_rectangles(source_id,page_index)?
    .into_iter().partition(|region|adds_overlap(&[0.;4],&original,&pad_annotation_region(*region,padding)));
   obstacles.extend(outside.into_iter().map(|region|pad_annotation_region(region,padding)));
-  if !clear_area(original,page,&obstacles){return Err(invalid("The current paragraph area overlaps neighboring content. Adjust the selection or position first."));}
   // A wide frame that only crosses an annotation with its blank area is
   // valid. Measure replacement ink before retaining an intersecting frame.
   let clearance = (!intersecting.is_empty()).then(|| AnnotationClearance::new(&intersecting, prepared, padding));
   let fits=|bounds|measured.layout(request,bounds,clearance.as_ref()).is_ok();
-  if fits(original){return Ok(request.bounds.clone());}
+  if clear_area(original,page,&obstacles) && fits(original){return Ok(request.bounds.clone());}
   // A clear obstacle endpoint can still cross the source clip. Admit clipping
   // here so the search can find a smaller valid endpoint before testing layout.
   let anchor=|trial|measured.anchored_fit_bounds(request,aligned_bounds(trial,original,request.alignment)).ok()
    .filter(|bounds|prepared.check_context_area(*bounds).is_ok());
-  let fitted = fit_anchored_area(original,page,&obstacles,anchor,fits).or_else(|| {
+  let search = |obstacles: &[[f32; 4]]| {
+      fit_around_obstacles(original, page, obstacles, request.alignment, anchor, fits)
+  };
+  let fitted = search(&obstacles).or_else(|| {
       let clearance = clearance.as_ref()?;
       let fit_narrower = |regions: &[[f32; 4]]| {
-          let barriers: Vec<_> = regions.iter().map(|region| pad_annotation_region(*region, padding)).collect();
-          let narrower = narrow_before_annotations(original, &barriers, request.alignment)?;
+          if regions.is_empty() { return None; }
           let mut strict = obstacles.clone();
-          strict.extend(barriers);
-          fit_anchored_area(narrower, page, &strict, anchor, fits)
+          strict.extend(regions.iter().map(|region| pad_annotation_region(*region, padding)));
+          search(&strict)
       };
       // A link covering the original label can span the fixed anchor. Leave
       // those rectangles to the glyph check while trying to wrap beside
