@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.74.0-dev.5 — Windows development candidate (2026-11-19)
+
+- Offer **Wrap in paragraph** when an existing-text edit would hit nearby graphics.
+- Use the visible crop for manual and automatic paragraph fitting. Keep the draft
+  and its dimensions if a safe fit cannot be found.
+
 ## 0.74.0-dev.4 — Windows development candidate (2026-11-19)
 
 - Preserve font setup blocks and their font resources when saving eligible
