@@ -9,7 +9,7 @@ export interface OrganizerSelection{ids:string[];anchorId:string;focusId:string}
 export interface OrganizerFrame{document:EditorDocument;selection:OrganizerSelection}
 export interface OrganizerImport{pages:PagePlan[];bookmarks:DocumentBookmark[];bookmarkError?:string}
 export interface OrganizerPdfImport extends OrganizerImport{name:string}
-export type OrganizerAction={type:"rotate";direction:-1|1}|{type:"crop";margins:CropMargins}|{type:"duplicate";ids:string[]}|{type:"delete"}|{type:"move";boundary:number}|{type:"insert";insertion:OrganizerImport;position?:"before"|"after"|"end"};
+export type OrganizerAction={type:"rotate";direction:-1|1}|{type:"crop";margins:CropMargins}|{type:"duplicate";ids:string[]}|{type:"delete"}|{type:"move";boundary:number}|{type:"insert";insertion:OrganizerImport;position?:"before"|"after"|"end"}|{type:"replace";insertion:OrganizerImport};
 export function createOrganizer(document:EditorDocument):OrganizerFrame{
  const id=document.pages.find(p=>p.id===document.selectedPageId)?.id??document.pages[0]?.id;
  if(!id||document.pages.length>10000)throw Error("Organizing requires 1 to 10,000 pages.");
@@ -31,22 +31,45 @@ export function organizerKeyTarget(frame:OrganizerFrame,key:string,columns:numbe
  const target=key==="Home"?0:key==="End"?pages.length-1:key==="ArrowLeft"?index-1:key==="ArrowRight"?index+1:key==="ArrowUp"?index-cols:key==="ArrowDown"?index+cols:null;
  return target===null?null:pages[Math.max(0,Math.min(pages.length-1,target))]?.id??null;
 }
+export function organizerReplacement(frame:OrganizerFrame){
+ const selected=new Set(frame.selection.ids),indexes:number[]=[],retained:PagePlan[]=[];
+ frame.document.pages.forEach((page,index)=>{
+  if(selected.has(page.id))indexes.push(index);else retained.push(page);
+ });
+ if(!indexes.length)throw Error("Select pages to replace.");
+ const scattered=indexes.at(-1)!-indexes[0]+1!==indexes.length;
+ const bookmarks=frame.document.bookmarks&&filterBookmarks(frame.document.bookmarks,retained);
+ return {indexes,retained,scattered,bookmarks};
+}
 export function organizePages(frame:OrganizerFrame,action:OrganizerAction):OrganizerFrame{
  const document=frame.document,original=document.pages,ids=new Set(frame.selection.ids),known=new Set(original.map(p=>p.id));
  if(!canArrangePages(original))throw Error("These pages do not permit document assembly.");
  if([...ids].some(id=>!known.has(id)))throw Error("The selected pages changed. Select them again.");
- if(action.type==="insert"){
+ if(action.type==="insert"||action.type==="replace"){
   const incoming=action.insertion,incomingIds=incoming.pages.map(page=>page.id);
   if(!incomingIds.length||new Set(incomingIds).size!==incomingIds.length||incomingIds.some(id=>!id||known.has(id)))throw Error("The inserted PDF has invalid page identities.");
-  if(original.length+incomingIds.length>10000)throw Error("A document can contain at most 10,000 pages.");
+  const replacement=action.type==="replace"?organizerReplacement(frame):null;
+  if(original.length-(replacement?.indexes.length??0)+incomingIds.length>10000)throw Error("A document can contain at most 10,000 pages.");
   if(!canArrangePages(incoming.pages))throw Error("This PDF does not allow combining pages.");
-  const focus=original.findIndex(page=>page.id===frame.selection.focusId);
-  if(focus<0)throw Error("Choose a page to insert after.");
-  const boundary=action.position==="end"?original.length:focus+(action.position==="before"?0:1);
-  const bookmarks=[...(document.bookmarks??[]),...incoming.bookmarks];
-  if(bookmarks.length>MAX_BOOKMARKS)throw Error("Inserting this PDF would exceed the 4000-bookmark limit.");
   const first=incomingIds[0],bookmarkError=document.bookmarkError??incoming.bookmarkError;
-  return {document:{...insertPages(document,incoming.pages,boundary),
+  const bookmarks=[...((replacement?replacement.bookmarks:document.bookmarks)??[]),...incoming.bookmarks];
+  if(bookmarks.length>MAX_BOOKMARKS)throw Error("These pages would exceed the 4000-bookmark limit.");
+  let draft:EditorDocument;
+  if(replacement){
+   const {indexes,scattered}=replacement;
+   if(scattered&&indexes.length!==incoming.pages.length)throw Error(`Choose ${indexes.length} replacement pages for the scattered selection.`);
+   const pages=[...original];
+   if(scattered)indexes.forEach((index,offset)=>{pages[index]=incoming.pages[offset];});
+   else pages.splice(indexes[0],indexes.length,...incoming.pages);
+   draft={...document,pages,selectedPageId:first,selectedOverlayId:null};
+  }else{
+   const focus=original.findIndex(page=>page.id===frame.selection.focusId);
+   if(focus<0)throw Error("Choose a page to insert after.");
+   const position=action.type==="insert"?action.position:undefined;
+   const boundary=position==="end"?original.length:focus+(position==="before"?0:1);
+   draft=insertPages(document,incoming.pages,boundary);
+  }
+  return {document:{...draft,
    ...(document.bookmarks!==undefined||bookmarks.length?{bookmarks}:{}),...(bookmarkError?{bookmarkError}:{})},
    selection:{ids:incomingIds,focusId:first,anchorId:first}};
  }

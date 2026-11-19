@@ -6,6 +6,21 @@ import type {DocumentSession} from "../src/editor/workspace";
 const page=(id:string):PagePlan=>({id,sourceId:"source",pageIndex:id.charCodeAt(0)-97,width:300,height:400,rotation:0,overlays:[]});
 const doc=(ids="abcde"):EditorDocument=>({name:"Pages.pdf",pages:[...ids].map(page),selectedPageId:"b",selectedOverlayId:null});
 const order=(f:ReturnType<typeof createOrganizer>)=>f.document.pages.map(p=>p.id).join("");
+it("replaces a consecutive range with a different page count and filters removed destinations",()=>{
+ const original=doc();
+ const bookmark=(id:string)=>({id,title:id,level:0,destination:{kind:"array" as const,value:[{kind:"page" as const,value:id},{kind:"name" as const,value:[70,105,116]}]}});
+ original.bookmarks=[bookmark("b"),bookmark("d")];
+ const frame=selectOrganizer(createOrganizer(original),"c",{range:true});
+ const insertion={pages:[{...page("x"),sourceId:"donor",pageIndex:0}],bookmarks:[bookmark("x")]};
+ const history=commitOrganizer(createHistory(frame),{type:"replace",insertion});
+ expect(order(history.present)).toBe("axde");
+ expect(history.present.document.pages[2]).toBe(original.pages[3]);
+ expect(history.present.document.bookmarks?.map(item=>item.id)).toEqual(["d","x"]);
+ expect(undo(history).present).toBe(frame);
+ const all=organizePages(selectAllOrganizer(frame),{type:"replace",insertion});
+ expect(order(all)).toBe("x");
+ expect(all.document.bookmarks?.map(item=>item.id)).toEqual(["x"]);
+});
 it("crops selected pages atomically in their displayed orientations",()=>{
  const original=doc();
  original.pages[3]={...original.pages[3],rotation:90};

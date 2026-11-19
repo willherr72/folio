@@ -9,6 +9,30 @@ vi.mock("../src/components/DocumentViewport",()=>({DocumentViewport:(p:any)=><ou
 beforeEach(()=>{localStorage.clear();Object.defineProperty(window,"__TAURI_INTERNALS__",{value:{invoke:vi.fn().mockResolvedValue(0),transformCallback:()=>0},configurable:true});vi.spyOn(nativeAdapter,"openPdf").mockResolvedValue({id:"organizer-source",name:"Pages.pdf",pages:[{width:300,height:400},{width:300,height:400},{width:300,height:400}],bookmarks:[{id:"b",title:"Second",level:0,destination:{kind:"array",value:[{kind:"page",value:"1"},{kind:"name",value:[70,105,116]}]}}]});vi.spyOn(nativeAdapter,"renderPage").mockResolvedValue("data:image/png;base64,AA");vi.spyOn(nativeAdapter as Required<Pick<typeof nativeAdapter,"renderPagePlan">>,"renderPagePlan").mockImplementation(async()=>"data:image/png;base64,AA");vi.spyOn(nativeAdapter,"closeDocument").mockResolvedValue();vi.spyOn(nativeAdapter,"exportPdf").mockResolvedValue("Selected.pdf");});
 afterEach(()=>{cleanup();clearRenderCache(["organizer-source"]);vi.restoreAllMocks();delete(window as any).__TAURI_INTERNALS__;});
 async function open(){render(<App initialDemo={false}/>);fireEvent.click(screen.getByRole("button",{name:"Open a PDF"}));await screen.findByRole("tab",{name:"Pages.pdf"});fireEvent.click(screen.getByRole("button",{name:"Organize pages"}));return screen.getByRole("dialog",{name:"Organize pages"});}
+it("replaces scattered pages in their existing positions and retains one document Undo",async()=>{
+ const organizer=within(await open());
+ vi.mocked(nativeAdapter.openPdf).mockResolvedValueOnce({id:"donor-source",name:"Donor.pdf",pages:Array(4).fill({width:320,height:480})});
+ fireEvent.click(organizer.getByRole("option",{name:"Page 3 of 3"}),{ctrlKey:true});
+ fireEvent.click(organizer.getByRole("button",{name:"Replace selected pages…"}));
+ const dialog=within(await screen.findByRole("dialog",{name:"Replace selected pages"}));
+ expect(dialog.getByRole("alert")).toHaveTextContent("Choose 2 replacement pages");
+ expect(dialog.getByRole("button",{name:"Replace 2 pages"})).toBeDisabled();
+ fireEvent.change(dialog.getByRole("combobox",{name:"Pages"}),{target:{value:"range"}});
+ fireEvent.change(dialog.getByRole("textbox",{name:"Page range"}),{target:{value:"4, 2"}});
+ fireEvent.click(dialog.getByRole("button",{name:"Replace 2 pages"}));
+ expect(await organizer.findByRole("option",{name:"Page 1 of 3",selected:true})).toHaveFocus();
+ expect(organizer.getByRole("option",{name:"Page 2 of 3",selected:false})).toBeVisible();
+ expect(organizer.getByRole("option",{name:"Page 3 of 3",selected:true})).toBeVisible();
+ fireEvent.click(organizer.getByRole("button",{name:"Undo page action"}));
+ expect(organizer.getByRole("button",{name:"Apply arrangement"})).toBeDisabled();
+ fireEvent.click(organizer.getByRole("button",{name:"Redo page action"}));
+ fireEvent.click(organizer.getByRole("button",{name:"Apply arrangement"}));
+ const sources=()=>JSON.parse(screen.getByTestId("draft-pages").textContent!).map((page:{sourceId:string;pageIndex:number})=>[page.sourceId,page.pageIndex]);
+ expect(sources()).toEqual([["donor-source",1],["organizer-source",1],["donor-source",3]]);
+ fireEvent.click(screen.getByRole("button",{name:"Undo"}));
+ expect(sources()).toEqual([["organizer-source",0],["organizer-source",1],["organizer-source",2]]);
+ expect(screen.getByRole("button",{name:"Undo"})).toBeDisabled();
+});
 it("stages only the chosen donor pages and their bookmarks in source order",async()=>{
  const organizer=within(await open());
  const bookmark=(id:string,title:string,index:number)=>({id,title,level:0,destination:{kind:"array" as const,value:[{kind:"page" as const,value:String(index)},{kind:"name" as const,value:[70,105,116]}]}});

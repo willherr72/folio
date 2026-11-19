@@ -9,7 +9,7 @@ import {OrganizerInsertPdfDialog} from "./OrganizerInsertPdfDialog";
 import {usePageWindow} from "./usePageWindow";
 import {Thumbnail} from "./PageView";
 import {createHistory,undo,redo,planDigest,uniqueId} from "../editor/model";
-import {createOrganizer,selectOrganizer,selectAllOrganizer,organizerKeyTarget,commitOrganizer,type OrganizerAction,type OrganizerFrame,type OrganizerImport,type OrganizerPdfImport} from "../editor/page-organizer";
+import {createOrganizer,selectOrganizer,selectAllOrganizer,organizerKeyTarget,organizerReplacement,commitOrganizer,type OrganizerAction,type OrganizerFrame,type OrganizerImport,type OrganizerPdfImport} from "../editor/page-organizer";
 import {canArrangePages,pageAllows} from "../editor/protection";
 import type {CropTarget} from "../editor/page-crop";
 import {PAGE_RANGE_EXAMPLE,selectPages} from "../editor/page-selection";
@@ -29,7 +29,7 @@ export function PageOrganizerDialog({document,adapter,onClose,onApply,onExtract,
  const[range,setRange]=useState(""),[rangeError,setRangeError]=useState<string|null>(null);
  const[cropTargets,setCropTargets]=useState<CropTarget[]|null>(null);
  const[creation,setCreation]=useState<"blank"|"images"|null>(null);
- const[pdfSource,setPdfSource]=useState<OrganizerPdfImport|null>(null);
+ const[pdfRequest,setPdfRequest]=useState<{source:OrganizerPdfImport;replacement?:{count:number;scattered:boolean;retainedBookmarks:number}}|null>(null);
  const[previewIndex,setPreviewIndex]=useState<number|null>(null);
  const[splitDraft,setSplitDraft]=useState<{document:EditorDocument;pages:PagePlan[];draftPageNumbers:number[]}|null>(null);
  const state=useRef(history);state.current=history;
@@ -63,7 +63,7 @@ export function PageOrganizerDialog({document,adapter,onClose,onApply,onExtract,
   // Recover only the control that initiated history, and never steal new focus.
   const active=window.document.activeElement;
   if(owner&&(!owner.isConnected||owner.matches(":disabled"))&&(active===owner||active===window.document.body))focusRequested.current=true;
-  if(busy||creation||pdfSource||previewIndex!==null||(!focusRequested.current&&!revealRequested.current))return;revealRequested.current=false;windowed.reveal(frame.document.pages.findIndex(p=>p.id===frame.selection.focusId));if(!focusRequested.current)return;focusRequested.current=false;const target=Array.from(grid.current?.querySelectorAll<HTMLButtonElement>('[role="option"]')??[]).find(e=>e.dataset.pageId===frame.selection.focusId);target?.focus({preventScroll:true});target?.scrollIntoView?.({block:"nearest",inline:"nearest"});},[frame,busy,creation,pdfSource,previewIndex,windowed.reveal]);
+  if(busy||creation||pdfRequest||previewIndex!==null||(!focusRequested.current&&!revealRequested.current))return;revealRequested.current=false;windowed.reveal(frame.document.pages.findIndex(p=>p.id===frame.selection.focusId));if(!focusRequested.current)return;focusRequested.current=false;const target=Array.from(grid.current?.querySelectorAll<HTMLButtonElement>('[role="option"]')??[]).find(e=>e.dataset.pageId===frame.selection.focusId);target?.focus({preventScroll:true});target?.scrollIntoView?.({block:"nearest",inline:"nearest"});},[frame,busy,creation,pdfRequest,previewIndex,windowed.reveal]);
  const choose=(id:string,options:Parameters<typeof selectOrganizer>[2],focus=false)=>{if(pending.current)return;focusRequested.current=focus;if(focus)windowed.reveal(state.current.present.document.pages.findIndex(p=>p.id===id));const h=state.current;install({...h,present:selectOrganizer(h.present,id,options)});};
  const run=(action:OrganizerAction,focus=false)=>{if(pending.current||!allowed)return;try{focusRequested.current=focus;revealRequested.current=true;commitAction(action);setFailure(null);setNotice(null);}catch(e){setFailure(e instanceof Error?e.message:String(e));}};
  const travel=(direction:"undo"|"redo",focus=false,origin?:EventTarget|null)=>{if(pending.current)return;const active=window.document.activeElement;historyFocus.current=origin===active&&active instanceof HTMLElement?active:null;cancelDrag();focusRequested.current=focus;revealRequested.current=true;install(direction==="undo"?undo(state.current):redo(state.current));setFailure(null);setNotice(null);};
@@ -88,16 +88,20 @@ export function PageOrganizerDialog({document,adapter,onClose,onApply,onExtract,
   catch(e){if(alive.current)setFailure(e instanceof Error?e.message:String(e));}
   finally{pending.current=false;if(alive.current)setActivity(null);}
  };
- const insertPdf=async()=>{
+ const openPdf=async(mode:"insert"|"replace")=>{
   if(pending.current||!onImport||!allowed||adapter.kind!=="native")return;
   pending.current=true;setActivity("import");setFailure(null);setNotice(null);cancelDrag();
   try{
-   const source=await onImport(state.current.present.document);
-   if(alive.current&&source)setPdfSource(source);
+   const frame=state.current.present;
+   const replacement=mode==="replace"?organizerReplacement(frame):null;
+   const source=await onImport(replacement?{...frame.document,pages:replacement.retained}:frame.document);
+   if(alive.current&&source)setPdfRequest({source,replacement:replacement?{
+    count:replacement.indexes.length,scattered:replacement.scattered,retainedBookmarks:replacement.bookmarks?.length??0,
+   }:undefined});
   }catch(error){if(alive.current)setFailure(error instanceof Error?error.message:String(error));}
   finally{pending.current=false;if(alive.current){focusRequested.current=true;setActivity(null);}}
  };
- const closePdf=()=>{focusRequested.current=true;setPdfSource(null);};
+ const closePdf=()=>{focusRequested.current=true;setPdfRequest(null);};
  const openCreation=(kind:NonNullable<typeof creation>)=>{
   if(pending.current||!allowed||!onCreatePages)return;
   cancelDrag();setFailure(null);setNotice(null);setCreation(kind);
@@ -136,12 +140,15 @@ export function PageOrganizerDialog({document,adapter,onClose,onApply,onExtract,
    const typing=e.target instanceof HTMLElement&&e.target.matches("input,textarea,[contenteditable=true]");
    if((e.ctrlKey||e.metaKey)&&!typing&&["z","y"].includes(e.key.toLowerCase())){e.preventDefault();e.stopPropagation();travel(e.key.toLowerCase()==="y"||e.shiftKey?"redo":"undo",!!grid.current?.contains(e.target as Node),e.target);}
  };
- return <><Modal active={!suspended&&!cropTargets&&!splitDraft&&!creation&&!pdfSource&&previewIndex===null} className="page-organizer-dialog" title="Organize pages" description="Arrange a draft here, then Apply it as one document Undo step. Cancel leaves the document unchanged." onClose={close} initialFocusRef={initialFocus}>
+ return <><Modal active={!suspended&&!cropTargets&&!splitDraft&&!creation&&!pdfRequest&&previewIndex===null} className="page-organizer-dialog" title="Organize pages" description="Arrange a draft here, then Apply it as one document Undo step. Cancel leaves the document unchanged." onClose={close} initialFocusRef={initialFocus}>
   <div className="organizer-body" onKeyDownCapture={localKey}>
    <div className="organizer-actions" role="group" aria-label="Page arrangement actions">
     <button className="button" disabled={disabled||!history.past.length} onClick={event=>travel("undo",false,event.currentTarget)}>Undo page action</button><button className="button" disabled={disabled||!history.future.length} onClick={event=>travel("redo",false,event.currentTarget)}>Redo page action</button>
     <button className="button" disabled={disabled||!count} onClick={()=>run({type:"rotate",direction:-1})}>Rotate left</button><button className="button" disabled={disabled||!count} onClick={()=>run({type:"rotate",direction:1})}>Rotate right</button>
-    {onImport&&adapter.kind==="native"&&<button className="button" disabled={disabled||frame.document.pages.length>=10000} onClick={()=>void insertPdf()}>Insert PDF…</button>}
+    {onImport&&adapter.kind==="native"&&<>
+     <button className="button" disabled={disabled||frame.document.pages.length>=10000} onClick={()=>void openPdf("insert")}>Insert PDF…</button>
+     <button className="button" disabled={disabled||!count} onClick={()=>void openPdf("replace")}>Replace selected pages…</button>
+    </>}
     {onCreatePages&&adapter.kind==="native"&&adapter.createBlankDocument&&<button className="button" disabled={disabled||frame.document.pages.length>=10000} onClick={()=>openCreation("blank")}>Insert blank page…</button>}
     {onCreatePages&&adapter.kind==="native"&&adapter.pickImages&&adapter.createImageDocument&&<button className="button" disabled={disabled||frame.document.pages.length>=10000} onClick={()=>openCreation("images")}>Insert image pages…</button>}
     {!!adapter.renderPagePlan&&<button className="button" disabled={disabled||!canCrop} onClick={()=>{
@@ -183,10 +190,11 @@ export function PageOrganizerDialog({document,adapter,onClose,onApply,onExtract,
   <div className="organizer-feedback">{failure&&<p className="error-note" role="alert">{failure}</p>}{notice&&<p role="status">{notice}</p>}{activity&&<p role="status">{activity==="import"?"Opening PDF…":"Saving selected pages… Finish or cancel the native Save dialog to continue."}</p>}</div>
   <div className="dialog-actions" onKeyDownCapture={localKey}><button className="button" disabled={disabled||!count||adapter.kind!=="native"} onClick={()=>void extract()}>Extract selected…</button>{adapter.kind==="native"&&<button className="button" disabled={disabled||!count} onClick={split}>Split selected pages…</button>}<span className="organizer-footer-spacer"/><button className="button" disabled={busy} onClick={close}>Cancel</button><button className="button primary" disabled={disabled||!changed} onClick={apply}>Apply arrangement</button></div>
  </Modal>
- {pdfSource&&<OrganizerInsertPdfDialog source={pdfSource} pageCapacity={10000-frame.document.pages.length}
-  bookmarkCapacity={MAX_BOOKMARKS-(frame.document.bookmarks?.length??0)}
+ {pdfRequest&&<OrganizerInsertPdfDialog source={pdfRequest.source} replacement={pdfRequest.replacement}
+  pageCapacity={10000-frame.document.pages.length+(pdfRequest.replacement?.count??0)}
+  bookmarkCapacity={MAX_BOOKMARKS-(pdfRequest.replacement?.retainedBookmarks??frame.document.bookmarks?.length??0)}
   onClose={()=>{retainImports(state.current);closePdf();}}
-  onInsert={(insertion,position)=>{commitAction({type:"insert",insertion,position});closePdf();}}/>}
+  onInsert={(insertion,position)=>{commitAction(pdfRequest.replacement?{type:"replace",insertion}:{type:"insert",insertion,position});closePdf();}}/>}
  {previewIndex!==null&&<OrganizerPagePreview adapter={adapter} pages={frame.document.pages} initialIndex={previewIndex}
   onClose={()=>{focusRequested.current=true;setPreviewIndex(null);}}/>}
  {creation==="blank"&&<BlankPageDialog inserting organizing onClose={closeCreation}
