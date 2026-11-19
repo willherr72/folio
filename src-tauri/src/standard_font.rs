@@ -78,7 +78,10 @@ impl StandardFont {
             else if c == '\u{2022}' && self.encoding == Encoding::WinAnsi { Some(149) }
             else { None };
         let code = preferred.or_else(|| self.table().iter().position(|g| *g == Some(c)).map(|i| i as u8))
-            .ok_or_else(|| invalid("The standard font cannot encode this character. Choose an explicit substitute font."))?;
+            .ok_or_else(|| invalid(&format!(
+                "The standard font cannot encode this character. Choose an explicit substitute font for U+{:04X}.",
+                c as u32,
+            )))?;
         if self.character(code)? != c {
             return Err(invalid("The standard font character has no exact nominal mapping."));
         }

@@ -101,6 +101,24 @@ it("requires a selection after font refusal and previews only the selected subst
  expect(request.runs.filter((run:{styleId:number})=>run.styleId===substituted)).toEqual([{styleId:substituted,text:"é"}]);
  expect(h.props.onApply).not.toHaveBeenCalled();
 });
+it.each([
+ ["The standard font cannot encode this character. Choose an explicit substitute font for U+03A9.","Ω",true],
+ ["The embedded font has no verified glyph for U+03A9 (Ω). Choose an explicit substitute font to use this character.","Ω",true],
+ ["The standard font cannot encode this character. Choose an explicit substitute font for U+03A9.","Ω Ω",false],
+])("uses the rejected character only when the draft identifies a unique match (%s)",async (message,replacement,unique)=>{
+ const h=setup({previewStyledParagraph:vi.fn().mockRejectedValueOnce(new Error(message)).mockResolvedValue(candidate)});
+ await ready();select(6,7);type(replacement);click("Preview paragraph");await screen.findByRole("alert");
+ if(!unique){
+  expect(screen.queryByRole("button",{name:"Select unsupported character"})).toBeNull();
+  expect(screen.getByText("Select the characters you want to change, then choose a substitute font.")).toBeVisible();
+  return;
+ }
+ click("Select unsupported character");click("Choose substitute font…");expect(screen.getByTestId("font-sample")).toHaveTextContent(/^Ω$/u);
+ click("Choose symbol font");await waitFor(()=>expect(screen.getByRole("button",{name:"Apply paragraph"})).toBeEnabled());
+ const request=vi.mocked(h.adapter.previewStyledParagraph!).mock.lastCall![2];
+ const style=request.styleChanges!.find(change=>change.fontId===symbolFont.id)!;
+ expect(request.runs.filter(run=>run.styleId===style.styleId)).toEqual([{styleId:style.styleId,text:"Ω"}]);
+});
 function type(text:string){act(()=>screen.getByRole("textbox",{name:"Paragraph text"}).dispatchEvent(new InputEvent("beforeinput",{bubbles:true,cancelable:true,inputType:"insertText",data:text})));}
 
 it("fits the complete current draft as one undoable area change and requires a new preview",async()=>{

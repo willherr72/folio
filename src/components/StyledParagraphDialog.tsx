@@ -5,7 +5,7 @@ import {paragraphReadAdapter,previewStyledParagraph,type ParagraphOccurrence,typ
 import {useEffect,useMemo,useId,useRef,useState} from "react";
 import type {FolioAdapter} from "../editor/adapter";
 import {applyAutomaticParagraphFit,fitEditedParagraphDraft} from "../editor/paragraph-draft-fit";
-import {isTextEditFontRefusal,type PreparedParagraphDraft} from "../editor/paragraph-draft";
+import {isTextEditFontRefusal,textEditRefusedCharacter,type PreparedParagraphDraft} from "../editor/paragraph-draft";
 import type {AnnotationRect,DocumentInfo,PageContentReplacement,EditableTextRun,Overlay,ParagraphAlignment,StyledParagraphSelection} from "../editor/types";
 import {createStyledEditor,editStyledEditor,redoStyledEditor,styledEditorFontIds,styledEditorRequest,undoStyledEditor,type StyledEditorState,type StyledEditorTransaction} from "../editor/styled-paragraph-editor";
 import {snapStyledCaret,styledRangeStyle,styledText} from "../editor/styled-paragraph";
@@ -172,6 +172,11 @@ export function StyledParagraphDialog({adapter:baseAdapter,occurrence,canvas,sou
  // the active operation there; restore draft validation when editing resumes.
  const feedbackError=error||(!choosing?fontError:null)||fieldError;
  const fontRefusal=!choosing&&(isTextEditFontRefusal(error)||(!error&&!!fontError));
+ const refusedCharacter=fontRefusal?textEditRefusedCharacter(error):null;
+ if(!unsupportedCharacter&&refusedCharacter){
+  const start=text.indexOf(refusedCharacter);
+  if(start>=0&&start===text.lastIndexOf(refusedCharacter))unsupportedCharacter={start,end:start+refusedCharacter.length};
+ }
  const selectUnsupportedCharacter=()=>{
   if(!snapshot||!unsupportedCharacter)return;
   transact({type:"select",start:snapStyledCaret(snapshot.draft,unsupportedCharacter.start,"backward"),end:snapStyledCaret(snapshot.draft,unsupportedCharacter.end)});

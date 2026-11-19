@@ -18,6 +18,13 @@ export function isTextEditLayoutRefusal(message:string|null|undefined):boolean {
 export function isTextEditFontRefusal(message:string|null|undefined):boolean {
  return /^(?:invalid request: )?The (?:embedded font has no verified glyph for U\+|standard font cannot encode this character\.)/.test(message??"");
 }
+export function textEditRefusedCharacter(message:string|null|undefined):string|null {
+ const match=/^(?:invalid request: )?The (?:embedded font has no verified glyph for U\+([0-9A-F]{4,6}) \(|standard font cannot encode this character\. Choose an explicit substitute font for U\+([0-9A-F]{4,6})\.)/.exec(message??"");
+ if(!match)return null;
+ const codePoint=Number.parseInt(match[1]??match[2],16);
+ if(codePoint>0x10ffff||(codePoint>=0xd800&&codePoint<=0xdfff))return null;
+ return String.fromCodePoint(codePoint);
+}
 export interface ParagraphDraftMapping {
  sourceId:string;pageIndex:number;objectIndices:number[];anchorIndex:number;
  paragraphText:string;sourceText:string;

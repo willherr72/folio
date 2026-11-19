@@ -81,6 +81,22 @@ fn winansi_accented_source_font_insertion_and_saved_reedit() {single_run("WinAns
 fn macroman_accented_source_font_insertion_and_saved_reedit() {single_run("MacRomanEncoding");}
 
 #[test]
+fn winansi_font_refusal_reports_the_rejected_character() {
+    let engine = engine();
+    let directory = tempfile::tempdir().unwrap();
+    let input = directory.path().join("unsupported-character.pdf");
+    fixture(&input, "WinAnsiEncoding");
+    let source = engine.open_document(&input).unwrap();
+    let runs = engine.list_occurrence_text_runs(&source.id, 0).unwrap().runs;
+    let run = &runs[0];
+    let error = engine.replace_text_occurrence(
+        &source.id, &[0], 0, run.object_index, &run.text, "Résumé Ω", None,
+    ).unwrap_err();
+    assert!(error.to_string().contains("substitute font for U+03A9"), "{error}");
+    engine.close_document(&source.id).unwrap();
+}
+
+#[test]
 fn every_standard_latin_face_preserves_accented_source_font_reediting() {
     for face in ["Helvetica-Bold","Helvetica-Oblique","Helvetica-BoldOblique",
         "Times-Roman","Times-Bold","Times-Italic","Times-BoldItalic",
