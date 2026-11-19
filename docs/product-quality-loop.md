@@ -1,3 +1,13 @@
+**Folio 0.74 dev.15 sustained Windows editing** (2026-11-19). The extracted
+portable completed 105 edits, 100 Undo operations, 100 Redo operations, and
+save/reopen on the sealed 300-page fixture. All 600 independent RGB comparisons
+and the saved glyph audit passed. The saved PDF matched the dev.3 output byte
+for byte. Peak Windows process-tree commit reached 976.0 MiB against the
+1,024 MiB target. The earlier dev.3 run recorded 829.1 MiB. In the dev.15 run,
+the WebView GPU process already used more private memory before the document
+opened. The measurements come from one test host and do not establish the
+cause of the difference. [Verification report](../artifacts/portable-074-dev15-memory-20261119/completion.json).
+
 **Folio 0.70 Windows printing** (2026-11-18). The extracted portable passed 14
 desktop steps and six Microsoft Print to PDF jobs. Two print previews matched
 the saved reference pixel for pixel. All 12 printed pages matched after applying
