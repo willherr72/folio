@@ -15,6 +15,34 @@ describe("existing text dialog", () => {
     expect(await screen.findByRole("img",{name:"Rendered PDF page with replacement text"})).toHaveAttribute("src",candidate.url);expect(input).toHaveFocus();expect(props.onApply).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole("button",{name:"Apply changes"}));expect(candidate.apply).toHaveBeenCalledOnce();expect(props.onApply).not.toHaveBeenCalled();
   });
+  it("zooms to the selected text within the rotated crop without rebuilding the preview",async()=>{
+    const candidate={url:"data:image/png;base64,AA",apply:vi.fn(),release:vi.fn().mockResolvedValue(undefined)};
+    const onPreview=vi.fn().mockResolvedValue(candidate);
+    render(<ExistingTextDialog {...options()} run={{...run,bounds:{x:85,y:140,width:100,height:12}}} onPreview={onPreview}
+      previewPage={{width:300,height:400,rotation:90,crop:{x:10,y:20,width:260,height:360}}}/>);
+    fireEvent.change(screen.getByRole("textbox",{name:"Replacement text"}),{target:{value:"Changed"}});
+    fireEvent.click(screen.getByRole("button",{name:"Preview on page"}));
+    const image=await screen.findByRole("img",{name:"Rendered PDF page with replacement text"});
+    const pane=screen.getByRole("region",{name:"PDF preview image"});
+    Object.defineProperties(pane,{
+      clientWidth:{value:360},clientHeight:{value:240},scrollWidth:{value:720},scrollHeight:{value:520},
+    });
+    const zoom=screen.getByRole("button",{name:"Zoom to edited text"});
+    fireEvent.click(zoom);
+    expect(zoom).toHaveAttribute("aria-pressed","true");
+    expect(pane).toHaveAttribute("tabindex","0");
+    expect(pane.scrollLeft).toBeCloseTo(288);
+    expect(pane.scrollTop).toBeCloseTo(130);
+    expect(image).toHaveAttribute("src",candidate.url);
+    fireEvent.click(zoom);
+    expect(zoom).toHaveAttribute("aria-pressed","false");
+    expect(pane.scrollLeft).toBe(0);
+    expect(pane.scrollTop).toBe(0);
+    expect(onPreview).toHaveBeenCalledOnce();
+    expect(candidate.release).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button",{name:"Apply changes"}));
+    expect(candidate.apply).toHaveBeenCalledOnce();
+  });
   it("discards a rendered preview on draft change and retains direct Apply",async()=>{
     const props=options(),candidate={url:"data:image/png;base64,AA",apply:vi.fn(),release:vi.fn().mockResolvedValue(undefined)};
     render(<ExistingTextDialog {...props} onPreview={vi.fn().mockResolvedValue(candidate)}/>);const input=screen.getByRole("textbox",{name:"Replacement text"});

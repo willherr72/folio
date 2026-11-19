@@ -1,7 +1,8 @@
 import { FontPicker } from "./FontPicker";
 import { customFontState, customTextError, holdCustomFont, type FontInfo } from "../editor/custom-fonts";
 import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
-import type { EditableTextRun } from "../editor/types";
+import type { EditableTextRun, PagePlan } from "../editor/types";
+import { pageVisibleRect, rectVisibleOnPage, toDisplayPoint } from "../editor/geometry";
 import type {ExistingTextDraft} from "../editor/paragraph-draft";
 import {MAX_SINGLE_LINE_LENGTH,SINGLE_LINE_LENGTH_ERROR,prepareParagraphPaste,singleLinePasteExceedsLimit,type ParagraphPaste} from "../editor/paragraph-paste";
 import { Modal } from "./Modal";
@@ -22,6 +23,7 @@ interface ExistingTextDialogProps {
   error: string | null;
   onApply(replacement: string, fontId?: string): void | Promise<void>;
   onPreview?(replacement:string,fontId?:string):Promise<ExistingTextDialogPreview>;
+  previewPage?: Pick<PagePlan,"width"|"height"|"rotation"|"crop">;
   onDraftChange?(): void;
   onEditTogether?(draft:ExistingTextDraft): void;
   suspended?: boolean;
@@ -31,7 +33,7 @@ interface ExistingTextDialogProps {
   onCancel(): void;
 }
 
-export function ExistingTextDialog({ run, busy, error, onApply, onPreview, onCancel, onDraftChange, onEditTogether, onEditParagraph, onCancelParagraphSetup, paragraphSetupAtCapacity=false, suspended=false }: ExistingTextDialogProps) {
+export function ExistingTextDialog({ run, busy, error, onApply, onPreview, previewPage, onCancel, onDraftChange, onEditTogether, onEditParagraph, onCancelParagraphSetup, paragraphSetupAtCapacity=false, suspended=false }: ExistingTextDialogProps) {
   const originalText = run.sourceText ?? run.text;
   const displayFontSize = run.displayFontSize ?? run.fontSize;
   const [replacement, setReplacement] = useState(originalText);
@@ -44,10 +46,12 @@ export function ExistingTextDialog({ run, busy, error, onApply, onPreview, onCan
   const checkedPreview=useRef<{text:string;fontId?:string;candidate:ExistingTextDialogPreview}|null>(null);
   const [previewUrl,setPreviewUrl]=useState<string|null>(null),[previewing,setPreviewing]=useState(false),[previewError,setPreviewError]=useState<string|null>(null);
   const [pendingPreviews,setPendingPreviews]=useState(0);
+  const [previewZoom,setPreviewZoom]=useState(false);
+  const previewPane=useRef<HTMLDivElement>(null);
   const invalidatePreview=(update=true)=>{
     previewGeneration.current++;const previous=checkedPreview.current;checkedPreview.current=null;
     if(previous)void previous.candidate.release().catch(()=>{});
-    if(update){setPreviewUrl(null);setPreviewError(null);setPreviewing(false);}
+    if(update){setPreviewUrl(null);setPreviewError(null);setPreviewing(false);setPreviewZoom(false);}
   };
   useEffect(() => {
     alive.current = true;
@@ -57,6 +61,18 @@ export function ExistingTextDialog({ run, busy, error, onApply, onPreview, onCan
     } }); };
   }, []);
   useLayoutEffect(()=>{if(suspended)invalidatePreview();},[suspended]);
+  const zoomAvailable=!!previewPage&&rectVisibleOnPage(run.bounds,previewPage);
+  const centerPreview=()=>{
+    const pane=previewPane.current;
+    if(!pane)return;
+    if(!previewZoom||!previewPage){pane.scrollLeft=0;pane.scrollTop=0;return;}
+    const visible=pageVisibleRect(previewPage);
+    const {x,y,width,height}=run.bounds;
+    const center=toDisplayPoint({x:x+width/2,y:y+height/2},previewPage.width,previewPage.height,previewPage.rotation);
+    pane.scrollLeft=Math.min(pane.scrollWidth-pane.clientWidth,Math.max(0,(center.x-visible.x)/visible.width*pane.scrollWidth-pane.clientWidth/2));
+    pane.scrollTop=Math.min(pane.scrollHeight-pane.clientHeight,Math.max(0,(center.y-visible.y)/visible.height*pane.scrollHeight-pane.clientHeight/2));
+  };
+  useLayoutEffect(centerPreview,[previewUrl,previewZoom,previewPage,run.bounds]);
   const chooseFont = (info: FontInfo) => {
     if(suspended||busy)return;
     const previous = fontLease.current;
@@ -236,7 +252,13 @@ export function ExistingTextDialog({ run, busy, error, onApply, onPreview, onCan
         {canApply&&onPreview&&!canPreview&&<p role="status">Waiting for earlier previews to finish. You can still apply your changes.</p>}
         {onEditParagraph&&paragraphSetupAtCapacity&&!busy&&<p role="status">Waiting for earlier paragraph checks to finish.</p>}
       </div>
-      {previewUrl&&<section className="existing-text-page-preview" aria-label="Page preview"><p>Preview only. Apply changes to update your document.</p><div><img src={previewUrl} alt="Rendered PDF page with replacement text"/></div></section>}
+      {previewUrl&&<section className="existing-text-page-preview" aria-label="Page preview">
+        <p>Preview only. Apply changes to update your document.</p>
+        {zoomAvailable&&<button type="button" className="button" aria-pressed={previewZoom} onClick={()=>setPreviewZoom(value=>!value)}>Zoom to edited text</button>}
+        <div ref={previewPane} role="region" aria-label="PDF preview image" tabIndex={previewZoom?0:undefined}>
+          <img className={previewZoom?"is-text-zoomed":undefined} src={previewUrl} alt="Rendered PDF page with replacement text" onLoad={centerPreview}/>
+        </div>
+      </section>}
       </div>
       <footer className="dialog-actions">
         {onPreview&&<button ref={previewButton} type="button" className="button" disabled={!canPreview} onClick={()=>void requestPreview()}>Preview on page</button>}
