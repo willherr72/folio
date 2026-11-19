@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.74.0-dev.12 — Windows development candidate (2026-11-19)
+
+- Wrap taller words below a cropped first line and wrap added words below existing linked labels.
+- Set the size and color of selected paragraph spans in CLI and MCP.
+- Keep exact PDF bytes when a checked Fit leaves the paragraph unchanged.
+- Report separate automation reasons for undersized frames and overlap with nearby text or artwork.
+
 ## 0.74.0-dev.11 — Windows development candidate (2026-11-19)
 
 - Fit paragraphs between staggered page objects while keeping the source baseline and font sizes.
