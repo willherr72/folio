@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.74.0-dev.15 — Windows development candidate (2026-11-19)
+
+- Keep paragraph errors visible when the window is narrow.
+- Open the font picker directly for a missing paragraph character.
+- Use one font choice for matching characters in the same paragraph style.
+
 ## 0.74.0-dev.14 — Windows development candidate (2026-11-19)
 
 - Fit longer paragraph edits into stepped margins around artwork.
