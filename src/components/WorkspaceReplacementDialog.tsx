@@ -240,6 +240,9 @@ export function WorkspaceReplacementDialog(props:Props){
  const total=plan?.pages.reduce((n,p)=>n+p.matches.length,0)??0;
  const listed=plan?.pages.flatMap(page=>page.matches.map(match=>({pageId:page.pageId,match})))??[];
  const checked=listed.filter(row=>row.match.selected);
+ const refusedPageNumber=previewFailure&&previewFailure.message===error?previewFailure.pageNumber:undefined;
+ const refusedPageId=refusedPageNumber===undefined?undefined:props.request.document.pages[refusedPageNumber-1]?.id;
+ const remainingAfterRefusal=refusedPageId===undefined?[]:checked.filter(row=>row.pageId!==refusedPageId);
  const pageFilterId=props.request.document.pages[Number(matchPageNumber)-1]?.id;
  function draft():WorkspaceReplacementDraft {
   return {...intent,pageRange,resultView:{filter:matchFilter,pageId:pageFilterId}};
@@ -294,15 +297,22 @@ export function WorkspaceReplacementDialog(props:Props){
    .map(({pageId,match})=>({pageId,matchIndex:match.matchIndex})));
   matchPageInput.current?.focus();
  }
+ function previewSelection(selected:RevisedSelection['selected'],review?:RevisedSelection['review']){
+  chooseMatches(selected);
+  matchResults.current?.focus();
+  if(selected.length>0)void prepare(true,{selected,review});
+ }
+ function skipRefusedPage(){
+  setMatchFilter('checked');setMatchPageNumber('');setMatchPage(0);
+  previewSelection(remainingAfterRefusal.map(({pageId,match})=>({pageId,matchIndex:match.matchIndex})));
+ }
  function uncheckReviewedMatch(){
   const current=reviewTargets[activeReview];
   if(!current||busy)return;
   const selected=checked.filter(({pageId,match})=>pageId!==current.pageId||match.matchIndex!==current.index)
    .map(({pageId,match})=>({pageId,matchIndex:match.matchIndex}));
   const review=reviewTargets[activeReview+1]??reviewTargets[activeReview-1];
-  chooseMatches(selected);
-  matchResults.current?.focus();
-  if(selected.length>0)void prepare(true,{selected,review});
+  previewSelection(selected,review);
  }
  const locate=(pageId:string,rect:SearchRect)=>{
   if(busy||!props.isCurrent())return;
@@ -341,12 +351,17 @@ export function WorkspaceReplacementDialog(props:Props){
   {busy&&<p role="status">{progress?(previewing?`Prepared ${progress.completed} of ${progress.total} PDF text edit${progress.total===1?'':'s'}`:`Checked ${progress.completed} of ${progress.total} pages`):busy}</p>}
   {busy&&progress&&<progress aria-label={previewing?'PDF text edits prepared':'Pages checked'} max={progress.total} value={progress.completed}/>}
   {error&&<p role="alert" className="replacement-error">{error}</p>}
-  {previewFailure&&previewFailure.message===error&&previewFailure.pageNumber!==undefined&&<button type="button" disabled={!!busy} onClick={()=>{
-   setMatchFilter('checked');
-   setMatchPageNumber(String(previewFailure.pageNumber));
-   setMatchPage(0);
-   (matchPageInput.current??matchFilterPicker.current)?.focus();
-  }}>Review checked matches on page {previewFailure.pageNumber}</button>}
+  {refusedPageNumber!==undefined&&<div className="replacement-options">
+   <button type="button" disabled={!!busy} onClick={()=>{
+    setMatchFilter('checked');
+    setMatchPageNumber(String(refusedPageNumber));
+    setMatchPage(0);
+    (matchPageInput.current??matchFilterPicker.current)?.focus();
+   }}>Review checked matches on page {refusedPageNumber}</button>
+   {remainingAfterRefusal.length>0&&<button type="button" disabled={!!busy} onClick={skipRefusedPage}>
+    Skip page {refusedPageNumber} and preview remaining matches
+   </button>}
+  </div>}
   {queryError&&<p role="alert" className="replacement-error">{queryError}</p>}
   {range.error&&<p role={pageRange?.trim()?'alert':undefined} className="replacement-error">{range.error}</p>}
   {plan&&<section ref={matchResults} tabIndex={-1} aria-label="Replacement matches">

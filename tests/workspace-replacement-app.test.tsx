@@ -3,7 +3,7 @@ import {afterEach,beforeEach,expect,it,vi} from 'vitest';
 import {App} from '../src/App';
 import {nativeAdapter} from '../src/editor/adapter';
 import {clearSearchTextCache} from '../src/editor/search';
-import type {WorkspaceReplacementProgress} from '../src/editor/workspace-replacement-transport';
+import type {WorkspaceReplacementIntent,WorkspaceReplacementPlan,WorkspaceReplacementProgress} from '../src/editor/workspace-replacement-transport';
 import type {PagePlan} from '../src/editor/types';
 import {styledEditorFixture} from './fixtures/styled-editor-data';
 
@@ -86,6 +86,57 @@ it('opens only checked matches on the page identified by a preview refusal',asyn
  fireEvent.click(preview);
  expect(await dialog.findByRole('alert')).toHaveTextContent('The page is outside this batch.');
  expect(dialog.queryByRole('button',{name:/Review checked matches on page/})).not.toBeInTheDocument();
+ expect(dialog.queryByRole('button',{name:/Skip page/})).not.toBeInTheDocument();
+});
+it('skips the refused page and freshly checks only the remaining checked matches',async()=>{
+ await open();
+ const dialog=within(await enter());
+ fireEvent.change(dialog.getByLabelText('Replace with'),{target:{value:'Longer text'}});
+ const originalPlan=api.planWorkspaceReplacement.getMockImplementation()!;
+ const twoMatches=async(session:string,intent:WorkspaceReplacementIntent)=>{
+  const response:WorkspaceReplacementPlan=await originalPlan(session,intent);
+  const selected=intent.selected;
+  response.pages[0].matches.push({...response.pages[0].matches[0],matchIndex:1,rects:[{x:80,y:110,width:30,height:12}]});
+  for(const page of response.pages){
+   for(const match of page.matches)match.selected=selected==null||selected.some(row=>row.pageId===page.pageId&&row.matchIndex===match.matchIndex);
+  }
+  const affectedPageIds=response.pages.filter(page=>page.matches.some(match=>match.selected)).map(page=>page.pageId);
+  const selectedCount=response.pages.flatMap(page=>page.matches).filter(match=>match.selected).length;
+  return {...response,planId:selectedCount===1?'retained-page-only':'replacement-plan',affectedPageIds,selectedCount};
+ };
+ api.planWorkspaceReplacement.mockImplementation(twoMatches);
+ fireEvent.click(dialog.getByRole('button',{name:'Check matches'}));
+ fireEvent.click(await dialog.findByRole('checkbox',{name:/Page 1, match 2/}));
+ api.previewWorkspaceReplacement.mockRejectedValueOnce('invalid request: Could not replace text on page 2. The replacement overlaps other text.');
+ fireEvent.click(dialog.getByRole('button',{name:'Preview replacements'}));
+ expect(await dialog.findByRole('alert')).toHaveTextContent('overlaps other text');
+ fireEvent.click(dialog.getByRole('button',{name:'Review checked matches on page 2'}));
+
+ let release!:()=>void;
+ api.planWorkspaceReplacement.mockImplementationOnce(async(session:string,intent:WorkspaceReplacementIntent)=>{
+  await new Promise<void>(resolve=>{release=resolve;});
+  return twoMatches(session,intent);
+ });
+ const preview=api.previewWorkspaceReplacement.getMockImplementation()!;
+ api.previewWorkspaceReplacement.mockImplementationOnce(async(...args:any[])=>{
+  const result=await preview(...args);
+  return {...result,affectedPageIds:[pages[0].id]};
+ });
+ const apply=dialog.getByRole('button',{name:'Apply replacements'});
+ fireEvent.click(dialog.getByRole('button',{name:'Skip page 2 and preview remaining matches'}));
+ await waitFor(()=>expect(api.planWorkspaceReplacement).toHaveBeenLastCalledWith('replacement-session',expect.objectContaining({selected:[{pageId:pages[0].id,matchIndex:0}]}),expect.any(Function)));
+ expect(dialog.getByRole('spinbutton',{name:'Match page'})).toHaveValue(null);
+ expect(dialog.getByRole('checkbox',{name:/Page 1, match 1/})).toBeChecked();
+ expect(dialog.queryByRole('checkbox',{name:/Page 1, match 2/})).not.toBeInTheDocument();
+ expect(dialog.queryByRole('checkbox',{name:/Page 2, match 1/})).not.toBeInTheDocument();
+ expect(apply).toBeDisabled();
+ expect(api.previewWorkspaceReplacement).toHaveBeenCalledTimes(1);
+ release();
+ fireEvent.load(await dialog.findByAltText('Page before replacement'));
+ expect(apply).toBeDisabled();
+ fireEvent.load(await dialog.findByAltText('Page after replacement'));
+ expect(apply).toBeEnabled();
+ expect(api.previewWorkspaceReplacement).toHaveBeenLastCalledWith('replacement-session','retained-page-only',expect.any(Function));
 });
 it('rechecks a changed selection and opens its comparison in one action',async()=>{
  await open();
