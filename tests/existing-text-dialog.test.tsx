@@ -8,6 +8,26 @@ const options = () => ({ run, busy: false, error: null, onApply: vi.fn(), onCanc
 afterEach(cleanup);
 
 describe("existing text dialog", () => {
+  it("automatically previews only the latest committed draft after typing pauses",async()=>{
+    const candidate={url:"data:image/png;base64,AA",apply:vi.fn(),release:vi.fn().mockResolvedValue(undefined)};
+    const props=options(),onPreview=vi.fn().mockResolvedValue(candidate);
+    render(<ExistingTextDialog {...props} onPreview={onPreview}/>);
+    const input=screen.getByRole("textbox",{name:"Replacement text"});
+    const automatic=screen.getByRole("checkbox",{name:"Preview as you edit"});
+    expect(automatic).not.toBeChecked();
+    fireEvent.click(automatic);
+    fireEvent.compositionStart(input);
+    fireEvent.change(input,{target:{value:"Composing text"}});
+    await act(async()=>{await new Promise(resolve=>setTimeout(resolve,400));});
+    expect(onPreview).not.toHaveBeenCalled();
+    fireEvent.compositionEnd(input);
+    fireEvent.change(input,{target:{value:"Committed final draft"}});
+    await screen.findByRole("img",{name:"Rendered PDF page with replacement text"});
+    expect(onPreview.mock.calls).toEqual([["Committed final draft"]]);
+    expect(candidate.apply).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button",{name:"Apply changes"}));
+    expect(candidate.apply).toHaveBeenCalledOnce();
+  });
   it("previews without applying and adopts the checked candidate once",async()=>{
     const props=options(),candidate={url:"data:image/png;base64,AA",apply:vi.fn(),release:vi.fn().mockResolvedValue(undefined)},onPreview=vi.fn().mockResolvedValue(candidate);
     render(<ExistingTextDialog {...props} onPreview={onPreview}/>);

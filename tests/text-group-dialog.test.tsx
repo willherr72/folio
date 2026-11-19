@@ -6,6 +6,25 @@ const runs: EditableTextRun[] = ["Hello ", "world", "!"].map((text, objectIndex)
 const preview: TextGroupPreview = {objectIndices:[0,1],text:"Hello world",fontName:"Helvetica",fontSize:12};
 const options=()=>({anchor:runs[0],runs,busy:false,error:null,onInspect:vi.fn().mockResolvedValue(preview),onApply:vi.fn(),onCancel:vi.fn()});
 afterEach(cleanup);
+it("coalesces grouped edits and cancels a queued preview when the group changes",async()=>{
+ const candidate={url:"data:image/png;base64,AA",apply:vi.fn(),release:vi.fn().mockResolvedValue(undefined)};
+ const props=options(),onPreview=vi.fn().mockResolvedValue(candidate);
+ render(<TextGroupDialog {...props} onPreview={onPreview}/>);
+ fireEvent.click(screen.getByRole("checkbox",{name:"world"}));
+ fireEvent.click(screen.getByRole("button",{name:"Check selection"}));
+ const input=await screen.findByRole("textbox",{name:"Replacement text"});
+ fireEvent.click(screen.getByRole("checkbox",{name:"Preview as you edit"}));
+ fireEvent.change(input,{target:{value:"Intermediate"}});
+ fireEvent.change(input,{target:{value:"Final group"}});
+ await screen.findByRole("img",{name:"Rendered PDF page with replacement text"});
+ expect(onPreview.mock.calls).toEqual([[preview,"Final group"]]);
+ expect(candidate.apply).not.toHaveBeenCalled();
+ fireEvent.change(input,{target:{value:"Do not render"}});
+ fireEvent.click(screen.getByRole("checkbox",{name:"world"}));
+ await act(async()=>{await new Promise(resolve=>setTimeout(resolve,400));});
+ expect(onPreview).toHaveBeenCalledOnce();
+ expect(candidate.release).toHaveBeenCalledOnce();
+});
 it("zooms to the checked group and compares it without rebuilding the candidate",async()=>{
  const props=options(),original=vi.fn().mockResolvedValue("data:image/png;base64,BB");
  const candidate={url:"data:image/png;base64,AA",renderOriginal:original,apply:vi.fn(),release:vi.fn().mockResolvedValue(undefined)};

@@ -6,6 +6,7 @@ import {paragraphRasterWidth,type ParagraphCanvasPresentation} from "../editor/p
 import {renderParagraphPage} from "../editor/paragraph-preview";
 import {usePageImage} from "./PageView";
 import {useParagraphViewport} from "./ParagraphViewportHost";
+import {usePreviewQueue} from "./usePreviewQueue";
 import "./paragraph-workspace.css";
 
 const revoke=(url?:string)=>{if(url?.startsWith("blob:"))URL.revokeObjectURL(url);};
@@ -81,18 +82,7 @@ export function ParagraphWorkspace({canvas,adapter,sourceId,pageIndex,pageWidth,
 /** Coalesce area gestures and opted-in draft changes into one checked preview. */
 export function useParagraphCanvasPreview(canvas:ParagraphCanvasPresentation|undefined,candidate:ParagraphPreview|null,valid:boolean,busy:boolean,makePreview:()=>Promise<void>){
  const [ready,setReady]=useState<{candidate:ParagraphPreview|null;pixels:number}>();
- const [areaRevision,setAreaRevision]=useState(0),[draftRevision,setDraftRevision]=useState(0);
- const [automatic,setAutomatic]=useState(false);
- const consumed=useRef({area:0,draft:0}),preview=useRef(makePreview);preview.current=makePreview;
- const consume=()=>{consumed.current={area:areaRevision,draft:draftRevision};};
- useEffect(()=>{
-  const pending=areaRevision!==consumed.current.area||(automatic&&draftRevision!==consumed.current.draft);
-  if(!canvas||!valid||busy||!pending)return;
-  const timer=setTimeout(()=>{consume();void preview.current();},350);
-  return()=>clearTimeout(timer);
- },[!!canvas,valid,busy,automatic,areaRevision,draftRevision]);
- return {ready:(pixels:number)=>!canvas||!!candidate&&ready?.candidate===candidate&&ready.pixels===pixels,
-  onReady:(candidate:ParagraphPreview|null,pixels:number)=>setReady({candidate,pixels}),consume,
-  queue:()=>setAreaRevision(value=>value+1),queueDraft:()=>{if(canvas&&automatic)setDraftRevision(value=>value+1);},
-  automatic,setAutomatic:(enabled:boolean)=>{if(!enabled)consumed.current.draft=draftRevision;setAutomatic(enabled);}};
+ const queue=usePreviewQueue(!!canvas,valid&&!busy,makePreview);
+ return {...queue,ready:(pixels:number)=>!canvas||!!candidate&&ready?.candidate===candidate&&ready.pixels===pixels,
+  onReady:(candidate:ParagraphPreview|null,pixels:number)=>setReady({candidate,pixels})};
 }
