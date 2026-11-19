@@ -1318,6 +1318,17 @@ impl WorkerRuntime {
         let size = geometry.displayed_size();
         let scale_x = original_raster.width() as f32 / size.width;
         let scale_y = original_raster.height() as f32 / size.height;
+        if adds_overlap(&selected.bounds, &changed.bounds, &changed.bounds) {
+            // The complete-source page may contain link or widget rectangles
+            // that aren't retained in the private text-edit projection.
+            let source = self.editing_document(source_id)?;
+            let original = source.pdf()?.pages().get(page_index_i32(page_index)?)?;
+            let bytes = source.bytes()?;
+            let pdf = crate::pdf_output::view(&bytes)?;
+            let id = pdf.get_pages().into_values().nth(page_index)
+                .ok_or_else(|| invalid("The original page for the text edit could not be located."))?;
+            form_text::check_annotation_overlap(&pdf, id, &original, &selected.bounds, &changed.bounds, scale_x.min(scale_y))?;
+        }
         let p1 = geometry.pdf_to_displayed(
             selected.bounds[0].min(changed.bounds[0]),
             selected.bounds[1].min(changed.bounds[1]),

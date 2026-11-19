@@ -831,19 +831,50 @@ fn inside(a: &[f32; 4], b: &[f32; 4]) -> bool {
         && a[2] <= b[2] + EPSILON
         && a[3] <= b[3] + EPSILON
 }
-fn annotation_bounds(model:&Model)->EngineResult<Vec<[f32;4]>>{
-    let page=model.pdf.get_dictionary(model.page).map_err(err)?;
-    let Ok(value)=page.get(b"Annots") else{return Ok(vec![]);};
-    let annotations=model.pdf.dereference(value).map_err(err)?.1.as_array().map_err(err)?;
-    if annotations.len()>5000{return Err(invalid("Too many annotations for form text editing."));}
-    annotations.iter().map(|value|{
-        let dict=dictionary_ref(&model.pdf,value)?;
-        let value=dict.get(b"Rect").map_err(|_|invalid("An annotation has no valid interaction rectangle."))?;
-        let rect=model.pdf.dereference(value).map_err(err)?.1.as_array().map_err(err)?;
-        let v=numbers(rect,4)?;
-        if v.iter().any(|n|!n.is_finite()){return Err(invalid("An annotation has nonfinite bounds."));}
-        Ok([v[0].min(v[2]),v[1].min(v[3]),v[0].max(v[2]),v[1].max(v[3])])
-    }).collect()
+pub(super) fn check_annotation_overlap(
+    pdf: &Document, page_id: lopdf::ObjectId, original_page: &PdfPage<'_>,
+    old: &[f32; 4], changed: &[f32; 4], raster_scale: f32,
+) -> EngineResult<()> {
+    // Preserve interaction rectangles and the renderer's painted fringe.
+    let padding = 6.0 / raster_scale;
+    let padded = |b: &[f32; 4]| [b[0]-padding,b[1]-padding,b[2]+padding,b[3]+padding];
+    let old = padded(old);
+    let changed = padded(changed);
+    let check = |bounds: &[f32; 4]| {
+        if bounds.iter().any(|n| !n.is_finite()) {
+            return Err(invalid("An annotation has nonfinite bounds."));
+        }
+        if adds_overlap(&old, &changed, bounds) {
+            return Err(invalid("The replacement would overlap a neighboring annotation or form field."));
+        }
+        Ok(())
+    };
+    let page = pdf.get_dictionary(page_id).map_err(err)?;
+    if let Ok(annots) = page.get(b"Annots") {
+        let value = pdf.dereference(annots).map_err(err)?.1;
+        if !matches!(value, Object::Null) {
+            let annotations = value.as_array().map_err(err)?;
+            if annotations.len() > 5000 {
+                return Err(invalid("Too many annotations to verify the text edit."));
+            }
+            for value in annotations {
+                let dict = dictionary_ref(pdf, value)?;
+                let rect = dict.get(b"Rect").map_err(|_|invalid("An annotation has no valid interaction rectangle."))?;
+                let rect = pdf.dereference(rect).map_err(err)?.1.as_array().map_err(err)?;
+                let v = numbers(rect, 4)?;
+                if !v.iter().all(|n| n.is_finite()) {
+                    return Err(invalid("An annotation has nonfinite bounds."));
+                }
+                check(&[v[0].min(v[2]),v[1].min(v[3]),v[0].max(v[2]),v[1].max(v[3])])?;
+            }
+        }
+    }
+    for annotation in original_page.annotations().iter() {
+        // Native note icons can have display bounds distinct from /Rect.
+        let rect = annotation.bounds()?;
+        check(&[rect.left().value,rect.bottom().value,rect.right().value,rect.top().value])?;
+    }
+    Ok(())
 }
 fn source_has_forms(bytes: &[u8]) -> EngineResult<bool> {
     let pdf = Document::load_mem_with_options(
@@ -1236,22 +1267,7 @@ impl WorkerRuntime {
         let sx = original_raster.width() as f32 / size.width;
         let sy = original_raster.height() as f32 / size.height;
         if annotations {
-            // Protect interaction rectangles even for invisible links, plus native
-            // rectangles (note icons may get native display geometry). Reserve the
-            // permitted edit fringe and the neighboring annotation's own fringe.
-            let padding=6.0/sx.min(sy);
-            let padded=|b:&[f32;4]|[b[0]-padding,b[1]-padding,b[2]+padding,b[3]+padding];
-            let old_bounds=padded(&old.bounds);let new_bounds=padded(&changed.bounds);
-            let mut bounds=annotation_bounds(&model)?;
-            for annotation in original_page.annotations().iter(){
-                let rect=annotation.bounds()?;
-                let b=[rect.left().value,rect.bottom().value,rect.right().value,rect.top().value];
-                if b.iter().any(|v|!v.is_finite()){return Err(invalid("An annotation has invalid native bounds."));}
-                bounds.push(b);
-            }
-            if bounds.iter().any(|b|adds_overlap(&old_bounds,&new_bounds,b)){
-                return Err(invalid("The replacement would overlap a neighboring annotation or form field."));
-            }
+            check_annotation_overlap(&model.pdf, model.page, &original_page, &old.bounds, &changed.bounds, sx.min(sy))?;
         }
         let a = geometry.pdf_to_displayed(
             old.bounds[0].min(changed.bounds[0]),

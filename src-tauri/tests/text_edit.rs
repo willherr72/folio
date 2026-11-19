@@ -75,6 +75,56 @@ fn single_line_text_respects_workspace_crop_in_physical_displayed_axes() {
     }
 }
 #[test]
+fn complete_source_text_cannot_grow_into_a_saved_link() {
+    use lopdf::{dictionary, Object};
+
+    let temp = tempfile::tempdir().unwrap();
+    let engine = engine();
+    let path = temp.path().join("text-next-to-link.pdf");
+    fixture(&path, "Courier", "BT /F1 12 Tf 60 300 Td (Old) Tj ET", 0);
+    let mut pdf = lopdf::Document::load(&path).unwrap();
+    let page = pdf.get_pages()[&1];
+    let rect = pdf.add_object(Object::Array(vec![100.into(), 294.into(), 175.into(), 314.into()]));
+    let link = pdf.add_object(dictionary! {
+        "Type" => "Annot", "Subtype" => "Link", "Rect" => rect,
+        "Border" => vec![0.into(), 0.into(), 0.into()],
+        "Dest" => vec![lopdf::Object::Reference(page), lopdf::Object::Name(b"Fit".to_vec())],
+    });
+    let annots = pdf.add_object(Object::Array(vec![Object::Reference(link)]));
+    pdf.get_dictionary_mut(page).unwrap().set("Annots", annots);
+    pdf.save(&path).unwrap();
+    let original = std::fs::read(&path).unwrap();
+    let source = engine.open_document(&path).unwrap();
+    let run = engine.list_occurrence_text_runs(&source.id, 0).unwrap().runs.remove(0);
+    let replace = |text| engine.replace_text_occurrence(&source.id, &[0], 0, run.object_index, &run.text, text, None);
+    let error = replace("Old with words").unwrap_err();
+    assert!(error.to_string().contains("overlap a neighboring annotation or form field"), "{error}");
+
+    let changed = replace("New").unwrap();
+    let saved = temp.path().join("short-replacement.pdf");
+    engine.export_pdf(plan(&changed.document), &saved).unwrap();
+    let reopened = engine.open_document(&saved).unwrap();
+    assert_eq!(engine.extract_text(&reopened.id, 0).unwrap().trim(), "New");
+    let output = lopdf::Document::load(&saved).unwrap();
+    let output_page = output.get_pages()[&1];
+    let original_link = pdf.get_dictionary(link).unwrap();
+    let page = output.get_dictionary(output_page).unwrap();
+    let links = output.dereference(page.get(b"Annots").unwrap()).unwrap().1.as_array().unwrap();
+    assert_eq!(links.len(), 1);
+    let saved_link = output.dereference(&links[0]).unwrap().1.as_dict().unwrap();
+    for key in [b"Subtype".as_slice(), b"Border"] {
+        assert_eq!(saved_link.get(key).unwrap(), original_link.get(key).unwrap());
+    }
+    let rect = |pdf: &lopdf::Document, link: &lopdf::Dictionary| {
+        pdf.dereference(link.get(b"Rect").unwrap()).unwrap().1.clone()
+    };
+    assert_eq!(rect(&output, saved_link), rect(&pdf, original_link));
+    assert_eq!(saved_link.get(b"Dest").unwrap().as_array().unwrap()[0].as_reference().unwrap(), output_page);
+    assert_eq!(std::fs::read(&path).unwrap(), original);
+    for id in [&reopened.id, &changed.document.id, &source.id] { engine.close_document(id).unwrap(); }
+}
+
+#[test]
 fn complete_source_edits_preserve_nonpainting_text_font_selection() {
     let temp = tempfile::tempdir().unwrap();
     let engine = engine();
