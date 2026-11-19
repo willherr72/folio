@@ -1,4 +1,4 @@
-import {useEffect,useId,useLayoutEffect,useMemo,useRef,useState,type CSSProperties} from 'react';
+import {useEffect,useId,useLayoutEffect,useMemo,useRef,useState,type CSSProperties,type KeyboardEvent} from 'react';
 import {Modal} from './Modal';
 import type {WorkspaceReplacementRequest,WorkspaceReplacementResult} from '../editor/workspace-replacement';
 import {WorkspaceReplacementWorkflow,type CheckedWorkspaceReplacementPreview} from '../editor/workspace-replacement-workflow';
@@ -335,10 +335,21 @@ export function WorkspaceReplacementDialog(props:Props){
   finally{if(flow.current===value)setBusy(null);}
  };
  const previewing=busy==='Creating preview…';
- return <Modal title="Replace text" onClose={cancel} initialFocusRef={input} className="workspace-replacement-dialog" description="Check matches, preview changes, then apply them as one Undo action.">
+ const canCheck=ready&&!busy&&validQuery&&!range.error;
+ const checkOrPreviewFromField=(event:KeyboardEvent<HTMLInputElement|HTMLTextAreaElement>)=>{
+  const multiline=event.currentTarget.tagName==='TEXTAREA';
+  if(event.defaultPrevented||event.key!=='Enter'||event.ctrlKey!==multiline||event.altKey||event.metaKey||event.shiftKey
+    ||event.nativeEvent.isComposing||event.nativeEvent.keyCode===229)return;
+  event.preventDefault();
+  if(event.repeat||!canCheck||preview)return;
+  if(!plan||recheckReason)void prepare();
+  else if(canPreview)void prepare(true);
+  else matchResults.current?.focus();
+ };
+ return <Modal title="Replace text" onClose={cancel} initialFocusRef={input} className="workspace-replacement-dialog" description="Check matches, preview changes, then apply them as one Undo action. Use Enter in Find text or Ctrl+Enter in Replace with to check or preview.">
   <div className="replacement-fields">
-   <label>Find text<input ref={input} value={intent.query} onChange={event=>edit({query:event.target.value})}/></label>
-   <label>Replace with<textarea rows={2} value={intent.replacement} onChange={event=>edit({replacement:event.target.value},false)}/></label>
+   <label>Find text<input ref={input} value={intent.query} aria-keyshortcuts="Enter" onKeyDown={checkOrPreviewFromField} onChange={event=>edit({query:event.target.value})}/></label>
+   <label>Replace with<textarea rows={2} value={intent.replacement} aria-keyshortcuts="Control+Enter" onKeyDown={checkOrPreviewFromField} onChange={event=>edit({replacement:event.target.value},false)}/></label>
   </div>
   <div className="replacement-options">
    <label><input type="checkbox" checked={intent.options.matchCase} onChange={event=>edit({options:{...intent.options,matchCase:event.target.checked}})}/>Match case</label>
@@ -350,8 +361,8 @@ export function WorkspaceReplacementDialog(props:Props){
     <option value="all">Entire document</option>{currentPageNumber!==undefined&&<option value="current">Current page ({currentPageNumber})</option>}
     <option value="range">Page range</option>
    </select></label>}
-   {pageRange!==undefined&&<label>Page range<input value={pageRange} placeholder={PAGE_RANGE_EXAMPLE} aria-invalid={!!range.error} onChange={event=>{setPageRange(event.target.value);edit({});}}/></label>}
-   <button ref={checkButton} onClick={()=>void prepare()} disabled={!ready||!!busy||!validQuery||!!range.error}>Check matches</button>
+   {pageRange!==undefined&&<label>Page range<input value={pageRange} placeholder={PAGE_RANGE_EXAMPLE} aria-invalid={!!range.error} aria-keyshortcuts="Enter" onKeyDown={checkOrPreviewFromField} onChange={event=>{setPageRange(event.target.value);edit({});}}/></label>}
+   <button ref={checkButton} onClick={()=>void prepare()} disabled={!canCheck}>Check matches</button>
    {busy==='Checking matches…'&&progress&&<button type="button" onClick={stopCheck}>Stop checking</button>}
   </div>
   {busy&&<p role="status">{progress?(previewing?`Prepared ${progress.completed} of ${progress.total} PDF text edit${progress.total===1?'':'s'}`:`Checked ${progress.completed} of ${progress.total} pages`):busy}</p>}

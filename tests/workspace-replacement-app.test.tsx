@@ -45,6 +45,64 @@ const currentPages=()=>JSON.parse(screen.getByTestId('plans').textContent!);
 async function open(){render(<App initialDemo={false}/>);fireEvent.click(screen.getByRole('button',{name:'Open a PDF'}));await screen.findByRole('tab',{name:'Original.pdf'});}
 async function enter(){fireEvent.click(screen.getByRole('button',{name:'Find'}));fireEvent.change(screen.getByRole('searchbox'),{target:{value:'Alpha'}});fireEvent.click(screen.getByRole('button',{name:'Replace text'}));return screen.findByRole('dialog',{name:'Replace text'});}
 async function preview(){const dialog=await enter();fireEvent.change(within(dialog).getByLabelText('Replace with'),{target:{value:'New'}});fireEvent.click(within(dialog).getByRole('button',{name:'Check matches'}));await waitFor(()=>expect(within(dialog).getByRole('button',{name:'Preview replacements'})).toBeEnabled());fireEvent.click(within(dialog).getByRole('button',{name:'Preview replacements'}));fireEvent.load(await within(dialog).findByAltText('Page before replacement'));fireEvent.load(await within(dialog).findByAltText('Page after replacement'));await waitFor(()=>expect(within(dialog).getByRole('button',{name:'Apply replacements'})).toBeEnabled());return dialog;}
+it('checks and previews with the keyboard without applying from a text field',async()=>{
+ await open();
+ const before=currentPages(), dialog=within(await enter());
+ const find=dialog.getByLabelText('Find text'), replacement=dialog.getByLabelText('Replace with');
+ const check=dialog.getByRole('button',{name:'Check matches'});
+ fireEvent.change(replacement,{target:{value:'New'}});
+ await waitFor(()=>expect(check).toBeEnabled());
+ expect(fireEvent.keyDown(replacement,{key:'Enter'})).toBe(true);
+ expect(fireEvent.keyDown(find,{key:'Enter',isComposing:true})).toBe(true);
+ expect(fireEvent.keyDown(find,{key:'Enter',keyCode:229})).toBe(true);
+ expect(api.planWorkspaceReplacement).not.toHaveBeenCalled();
+
+ expect(fireEvent.keyDown(find,{key:'Enter'})).toBe(false);
+ await waitFor(()=>expect(dialog.getByRole('button',{name:'Preview replacements'})).toBeEnabled());
+ expect(api.planWorkspaceReplacement).toHaveBeenCalledOnce();
+ fireEvent.keyDown(find,{key:'Enter',repeat:true});
+ expect(api.previewWorkspaceReplacement).not.toHaveBeenCalled();
+
+ expect(fireEvent.keyDown(replacement,{key:'Enter',ctrlKey:true})).toBe(false);
+ fireEvent.load(await dialog.findByAltText('Page before replacement'));
+ fireEvent.load(await dialog.findByAltText('Page after replacement'));
+ const apply=dialog.getByRole('button',{name:'Apply replacements'});
+ await waitFor(()=>expect(apply).toBeEnabled());
+ fireEvent.keyDown(replacement,{key:'Enter',ctrlKey:true});
+ expect(api.previewWorkspaceReplacement).toHaveBeenCalledOnce();
+ expect(api.applyWorkspaceReplacement).not.toHaveBeenCalled();
+ expect(currentPages()).toEqual(before);
+
+ fireEvent.click(apply);
+ await waitFor(()=>expect(api.applyWorkspaceReplacement).toHaveBeenCalledOnce());
+});
+it('checks a revised replacement and a valid page range before keyboard preview',async()=>{
+ await open();
+ const dialog=within(await enter());
+ fireEvent.change(dialog.getByLabelText('Search in'),{target:{value:'range'}});
+ const range=dialog.getByLabelText('Page range'), replacement=dialog.getByLabelText('Replace with');
+ fireEvent.change(range,{target:{value:'3'}});
+ fireEvent.keyDown(range,{key:'Enter'});
+ expect(api.planWorkspaceReplacement).not.toHaveBeenCalled();
+ fireEvent.change(range,{target:{value:'1'}});
+ fireEvent.change(replacement,{target:{value:'New'}});
+ const first=currentPages()[0].id;
+ const scoped=async (_session:string,intent:WorkspaceReplacementIntent)=>({
+  planId:'scope-plan',query:intent.query,replacement:intent.replacement,options:intent.options,
+  pages:[{pageId:first,matches:[{matchIndex:0,overlayId:null,rects:[{x:30,y:40,width:30,height:12}],selected:true,blocker:null}]}],
+  selectedCount:1,blockedCount:0,affectedPageIds:[first],batchBlocker:null,canApply:true,
+ });
+ api.planWorkspaceReplacement.mockImplementation(scoped);
+ await waitFor(()=>expect(dialog.getByRole('button',{name:'Check matches'})).toBeEnabled());
+ fireEvent.keyDown(range,{key:'Enter'});
+ await dialog.findByText('1 match · 1 selected · 0 blocked');
+
+ fireEvent.change(replacement,{target:{value:'Revised'}});
+ fireEvent.keyDown(replacement,{key:'Enter',ctrlKey:true});
+ await waitFor(()=>expect(api.planWorkspaceReplacement).toHaveBeenCalledTimes(2));
+ expect(api.planWorkspaceReplacement.mock.lastCall?.[1]).toMatchObject({replacement:'Revised',scopePageIds:[first]});
+ expect(api.previewWorkspaceReplacement).not.toHaveBeenCalled();
+});
 it('opens workspace Replace from Find and commits duplicate-aware changes as one Undo action',async()=>{
  await open();fireEvent.click(screen.getByRole('button',{name:'Duplicate'}));const before=currentPages();const dialog=await preview();
  expect(api.beginWorkspaceReplacement).toHaveBeenCalledWith(before);expect(within(dialog).getByLabelText('Find text')).toHaveValue('Alpha');
