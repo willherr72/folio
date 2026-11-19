@@ -18,6 +18,7 @@ are separate from published releases.
 
 | Local build | Status | Included work |
 | --- | --- | --- |
+| **0.68.0-dev.1 development candidate** | Separate Windows portable | Automatic text previews, staged page inserts and batch crops, selected-page split, and full-page organizer previews |
 | **0.67.0-dev.1 development candidate** | Separate Windows portable | Page-by-page match review, full-width comparison, preview recovery, and consecutive replacement batches |
 | **0.66.0-dev.1 development candidate** | Separate Windows portable | Faster batch checks, synchronized match close-ups, result filters, and paragraph reflow for checked matches |
 | **0.65.0-dev.1 development candidate** | Separate Windows portable | Page ranges, batch selection, per-tab Find and Replace drafts, and navigable previews with progress and cancellation |

@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.68.0-dev.1 — Windows development candidate (2026-11-18)
+
+- Preview single, grouped, and paragraph text edits automatically. Compare the
+  original and edited page while keeping the chosen zoom and scroll position.
+- Select page ranges and crop or split selected pages from the organizer draft.
+- Insert PDFs, blank pages, and images into the draft. Inspect the resulting
+  pages at full size before applying the arrangement as one Undo step.
+
 ## 0.67.0-dev.1 — Windows development candidate (2026-11-18)
 
 - Filter checked matches by PDF page and step through them in the preview.
