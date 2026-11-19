@@ -139,11 +139,29 @@ fn fit_around_obstacles(
     // Clear objects spanning the fixed anchor vertically. Objects beside the
     // anchor can still be cleared by narrowing and may need that extra height.
     let above_anchor = bottom_limit(true);
-    fit_above(above_anchor).or_else(|| {
-        let above_all = bottom_limit(false);
-        if above_all == above_anchor { return None; }
-        fit_above(above_all)
-    })
+    let above_all = bottom_limit(false);
+    if let Some(fit) = fit_above(above_anchor) {
+        return Some(fit);
+    }
+    if above_all != above_anchor {
+        if let Some(fit) = fit_above(above_all) {
+            return Some(fit);
+        }
+    }
+
+    // Clearing a lower side obstacle can free enough width without giving up
+    // the height below a higher one. Search distinct cuts between the endpoints.
+    let mut bottoms: Vec<_> = intersecting.iter().map(|region| region[3])
+        .filter(|&top| top > above_anchor && top < above_all)
+        .collect();
+    bottoms.sort_unstable_by(f32::total_cmp);
+    bottoms.dedup();
+
+    // Each cut runs a measured fit search. Bound that work on dense pages and
+    // sample across the full range of cuts when there are too many to try.
+    const MAX_INTERMEDIATE_ATTEMPTS: usize = 12;
+    let stride = bottoms.len().div_ceil(MAX_INTERMEDIATE_ATTEMPTS).max(1);
+    bottoms.into_iter().step_by(stride).find_map(fit_above)
 }
 #[cfg(test)]
 fn fit_area(original:[f32;4],page:[f32;4],obstacles:&[[f32;4]],alignment:ParagraphAlignment,fits:impl Fn([f32;4])->bool)->Option<[f32;4]>{
