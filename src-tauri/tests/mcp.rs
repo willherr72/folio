@@ -1346,6 +1346,74 @@ fn paragraph_inspection_is_read_only_stable_and_strict() {
 
 
 #[test]
+fn paragraph_overlap_returns_a_safe_reason_and_allows_a_fit_retry() {
+    use lopdf::{dictionary, Document, Object, Stream};
+    let dir = tempfile::tempdir().unwrap();
+    let source = dir.path().join("private-paragraph.pdf");
+    pdf(&source);
+    let mut doc = Document::load(&source).unwrap();
+    let page_id = doc.get_pages()[&1];
+    let font = doc.add_object(dictionary! {"Type"=>"Font","Subtype"=>"Type1","BaseFont"=>"Courier"});
+    let contents = doc.add_object(Stream::new(dictionary! {}, b"BT /F1 12 Tf 30 180 Td (Old) Tj ET".to_vec()));
+    let link = doc.add_object(dictionary! {
+        "Type"=>"Annot","Subtype"=>"Link","Rect"=>vec![70.into(),173.into(),145.into(),195.into()],
+        "Border"=>vec![0.into(),0.into(),0.into()],
+        "Dest"=>vec![Object::Reference(page_id),Object::Name(b"Fit".to_vec())],
+    });
+    let page = doc.get_dictionary_mut(page_id).unwrap();
+    page.set("Resources", dictionary! {"Font"=>dictionary! {"F1"=>font}});
+    page.set("Contents", contents);
+    page.set("Annots", vec![Object::Reference(link)]);
+    doc.save(&source).unwrap();
+    let original = std::fs::read(&source).unwrap();
+
+    let output = dir.path().join("exports");
+    std::fs::create_dir(&output).unwrap();
+    let mut session = Session::start(&source, &output);
+    let text = success(call(&mut session, 1, "folio_inspect_text", json!({"documentId":"document-1","page":1})));
+    let seed = &text["runs"][0]["selectionId"];
+    let selection = success(call(&mut session, 2, "folio_inspect_paragraph", json!({"documentId":"document-1","page":1,"selectionId":seed})));
+    let mut bounds = selection["paragraph"]["bounds"].clone();
+    bounds["width"] = json!(150);
+    bounds["height"] = json!(40);
+    let mut request = json!({
+        "documentId":"document-1","page":1,"seedSelectionId":seed,"paragraphId":selection["paragraphId"],
+        "runs":[{"text":"Old Old Old","styleId":0}],"bounds":bounds,"fit":false
+    });
+    let refusal = call(&mut session, 3, "folio_preview_paragraph", request.clone());
+    assert_eq!(refusal["result"]["isError"], true);
+    let error = &refusal["result"]["structuredContent"]["error"];
+    assert_eq!(error["code"], "invalid_request");
+    assert_eq!(error["reason"], "annotation_overlap", "{refusal}");
+    assert_eq!(error["message"], "The paragraph would overlap a saved annotation or form field. Adjust the area or retry with fit enabled.");
+    assert!(!refusal.to_string().contains("private-paragraph.pdf"));
+    assert!(!refusal.to_string().contains("Old Old Old"));
+    assert_eq!(std::fs::read_dir(&output).unwrap().count(), 0);
+
+    let mut stale = request.clone();
+    stale["paragraphId"] = json!(format!("paragraph-v1-{}", "1".repeat(64)));
+    let rejection = call(&mut session, 4, "folio_preview_paragraph", stale);
+    let other_error = &rejection["result"]["structuredContent"]["error"];
+    assert_eq!(rejection["result"]["isError"], true);
+    assert_eq!(other_error["code"], "invalid_request");
+    assert!(other_error.get("reason").is_none(), "{rejection}");
+
+    request["fit"] = json!(true);
+    let preview = success(call(&mut session, 5, "folio_preview_paragraph", request));
+    assert!(preview["paragraph"]["bounds"]["width"].as_f64().unwrap() < 40.);
+    let saved = success(call(&mut session, 6, "folio_save_preview", json!({"previewId":preview["previewId"]})));
+    let path = Path::new(saved["path"].as_str().unwrap());
+    let edited = Document::load(path).unwrap();
+    let page = edited.get_dictionary(edited.get_pages()[&1]).unwrap();
+    let annots = edited.dereference(page.get(b"Annots").unwrap()).unwrap().1.as_array().unwrap();
+    assert_eq!(annots.len(), 1);
+    let saved_link = edited.dereference(&annots[0]).unwrap().1.as_dict().unwrap();
+    assert_eq!(saved_link.get(b"Rect").unwrap(), doc.get_dictionary(link).unwrap().get(b"Rect").unwrap());
+    session.stop();
+    assert_eq!(std::fs::read(&source).unwrap(), original);
+}
+
+#[test]
 fn paragraph_previews_apply_reedit_and_save_without_restarting() {
  let dir=tempfile::tempdir().unwrap();let source=dir.path().join("source.pdf");pdf(&source);let original=std::fs::read(&source).unwrap();
  let output=dir.path().join("exports");std::fs::create_dir(&output).unwrap();let mut s=Session::start(&source,&output);

@@ -11,6 +11,7 @@ use serde_json::Value;
 use std::{collections::{BTreeMap, BTreeSet}, path::Path};
 
 const MAX_REQUEST: usize = 32 * 1024;
+pub(crate) const ANNOTATION_OVERLAP_REASON: &str = "annotation_overlap";
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all="camelCase", deny_unknown_fields)]

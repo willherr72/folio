@@ -295,7 +295,7 @@ fn error_code(error: &EngineError) -> &'static str {
     match error {
         EngineError::Initialization(_) => "engine_unavailable",
         EngineError::WorkerStopped => "engine_stopped",
-        EngineError::InvalidRequest(_) => "invalid_request",
+        EngineError::InvalidRequest(_) | EngineError::ParagraphAnnotationOverlap => "invalid_request",
         EngineError::PermissionDenied(_) => "permission_denied",
         EngineError::Pdfium(_) => "invalid_document",
         EngineError::Io(_) => "io_error",
@@ -308,11 +308,15 @@ fn error_code(error: &EngineError) -> &'static str {
         },
     }
 }
-fn report(error: &mut impl Write, code: &str, message: &str, status: i32) -> i32 {
+fn report(error: &mut impl Write, code: &str, message: &str, status: i32, reason: Option<&str>) -> i32 {
+    let mut details = json!({"code":code,"message":message});
+    if let Some(reason) = reason {
+        details["reason"] = json!(reason);
+    }
     let _ = writeln!(
         error,
         "{}",
-        json!({"schemaVersion":1,"ok":false,"error":{"code":code,"message":message}})
+        json!({"schemaVersion":1,"ok":false,"error":details})
     );
     status
 }
@@ -351,13 +355,13 @@ pub fn run(
 ) -> i32 {
     let action = match parse(args.into_iter().collect()) {
         Ok(a) => a,
-        Err(e) => return report(&mut error, "invalid_arguments", e, 2),
+        Err(e) => return report(&mut error, "invalid_arguments", e, 2, None),
     };
     let result: Result<Value, EngineError> = match action {
         Action::Compose(invocation)=>{
             let credentials=if invocation.passwords{
                 match automation::credentials::Credentials::read(&mut input,invocation.request.inputs.len()){
-                    Ok(value)=>value,Err(e)=>return report(&mut error,"invalid_arguments",e,2),
+                    Ok(value)=>value,Err(e)=>return report(&mut error,"invalid_arguments",e,2,None),
                 }
             }else{automation::credentials::Credentials::none(invocation.request.inputs.len())};
             invocation.engine.map(Ok).unwrap_or_else(engine_path).and_then(PdfEngine::start)
@@ -376,14 +380,14 @@ pub fn run(
             return if output.write_all(text.as_bytes()).is_ok() {
                 0
             } else {
-                report(&mut error, "io_error", "Cannot write stdout.", 1)
+                report(&mut error, "io_error", "Cannot write stdout.", 1, None)
             };
         }
         Action::Execute(invocation) => {
             let password = if invocation.password {
                 match password(&mut input) {
                     Ok(p) => Some(p),
-                    Err(e) => return report(&mut error, "invalid_arguments", e, 2),
+                    Err(e) => return report(&mut error, "invalid_arguments", e, 2, None),
                 }
             } else {
                 None
@@ -410,12 +414,14 @@ pub fn run(
             if writeln!(output, "{value}").is_ok() {
                 0
             } else {
-                report(&mut error, "io_error", "Cannot write stdout.", 1)
+                report(&mut error, "io_error", "Cannot write stdout.", 1, None)
             }
         }
         Err(e) => {
             let message=match &e {EngineError::Initialization(_)=>"Cannot load PDFium. Supply --engine or package resources/pdfium beside the CLI.".to_string(),EngineError::Pdfium(_)=>"The PDF could not be processed.".to_string(),EngineError::Io(_)=>"The file operation failed. Check the paths and access permissions.".to_string(),_=>e.to_string()};
-            report(&mut error, error_code(&e), &message, 1)
+            let reason = matches!(&e, EngineError::ParagraphAnnotationOverlap)
+                .then_some(automation::paragraph_preview::ANNOTATION_OVERLAP_REASON);
+            report(&mut error, error_code(&e), &message, 1, reason)
         }
     }
 }

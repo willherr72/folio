@@ -183,6 +183,8 @@ pub enum EngineError {
     WorkerStopped,
     #[error("invalid request: {0}")]
     InvalidRequest(String),
+    #[error("invalid request: The paragraph would overlap a neighboring annotation or form field.")]
+    ParagraphAnnotationOverlap,
     #[error("PDF operation failed: {0}")]
     Pdfium(String),
     #[error("file operation failed: {0}")]

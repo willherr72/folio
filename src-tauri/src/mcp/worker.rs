@@ -5,6 +5,7 @@ use super::{
     protocol::{self, Call},
 };
 use crate::automation::text_preview::FileProof;
+use crate::automation::paragraph_preview::ANNOTATION_OVERLAP_REASON;
 use serde_json::{json, Value};
 use std::{
     fs::File,
@@ -480,6 +481,18 @@ impl Worker {
                 };
                 if !status.success() || value["ok"] != true {
                     let code = value["error"]["code"].as_str().unwrap_or("worker_failed");
+                    if matches!(self.kind, Kind::PreviewParagraph)
+                        && code == "invalid_request"
+                        && value["error"]["reason"].as_str() == Some(ANNOTATION_OVERLAP_REASON)
+                    {
+                        return Some(protocol::tool_result(self.id.clone(), self.modern, json!({
+                            "error": {
+                                "code": "invalid_request",
+                                "reason": ANNOTATION_OVERLAP_REASON,
+                                "message": "The paragraph would overlap a saved annotation or form field. Adjust the area or retry with fit enabled."
+                            }
+                        }), true));
+                    }
                     let (code, message) = safe_error(code);
                     return Some(self.failure(code, message));
                 }

@@ -793,6 +793,11 @@ use the same stdin option. MCP uses `folio_preview_paragraph` with `documentId` 
 
 the edit fields, then the existing Apply/Save/Discard tools; originals stay immutable.
 
+When a paragraph would add overlap with a saved annotation or form field, CLI
+and MCP errors keep `error.code: "invalid_request"` and include
+`error.reason: "annotation_overlap"`. For an edit submitted with fitting disabled,
+retry with `fit:true` or adjust the area before previewing again.
+
 Paragraph bundles use manifest v2, and existing text-run v1 bundles remain readable.
 
 

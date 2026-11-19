@@ -61,7 +61,7 @@ impl<'a> AnnotationClearance<'a> {
             adds_overlap(&[0.; 4], &painted, rect)
                 && self.original_ink.iter().all(|source| adds_overlap(source, &painted, rect))
         }) {
-            return Err(invalid("The paragraph would overlap a neighboring annotation or form field."));
+            return Err(EngineError::ParagraphAnnotationOverlap);
         }
         Ok(())
     }
