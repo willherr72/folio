@@ -61,7 +61,7 @@ it("uses Escape to cancel the on-page selection adjustment without closing its d
  expect(await screen.findByRole("textbox",{name:"Replacement text"})).toHaveValue(run.text);
 });
 
-it.each([false,true])("keeps a typed source-piece replacement when entering paragraph editing (wrap=%s)",async wrap=>{
+it.each([null,"text","graphics"])("keeps a typed source-piece replacement when entering paragraph editing (obstacle=%s)",async obstacle=>{
  const checked={...selection,text:"Old content two",runs:[{text:"Old content ",styleId:0},{text:"two",styleId:1}]};
  vi.mocked(nativeAdapter.suggestOccurrenceStyledParagraph!).mockResolvedValue(checked);
  const mapping=vi.fn().mockResolvedValue({sourceId:"source",pageIndex:0,objectIndices:[0,1],anchorIndex:0,paragraphText:checked.text,sourceText:run.text,sourceStart:0,sourceEnd:11,paragraphStart:0,paragraphEnd:11});
@@ -69,14 +69,14 @@ it.each([false,true])("keeps a typed source-piece replacement when entering para
  try{
   await open();const before=plans();fireEvent.click(screen.getByRole("button",{name:"Choose text"}));
   fireEvent.change(await screen.findByRole("textbox",{name:"Replacement text"}),{target:{value:"Old this content"}});
-  if(wrap){
-   vi.spyOn(nativeAdapter as Required<typeof nativeAdapter>,"replaceTextOccurrence").mockRejectedValue(new Error("The replacement would overlap neighboring text."));
+  if(obstacle){
+   vi.spyOn(nativeAdapter as Required<typeof nativeAdapter>,"replaceTextOccurrence").mockRejectedValue(new Error(`invalid request: The replacement would overlap neighboring ${obstacle}.`));
    fireEvent.click(screen.getByRole("button",{name:"Preview on page"}));
    fireEvent.click(await screen.findByRole("button",{name:"Wrap in paragraph…"}));
   }else fireEvent.click(screen.getByRole("button",{name:"Edit paragraph…"}));
   expect(await screen.findByRole("textbox",{name:"Paragraph text"})).toHaveTextContent("Old this content two");
   expect(plans()).toEqual(before);
-  if(wrap){
+  if(obstacle){
    const raster=await screen.findByTestId("edited-paragraph-raster");
    expect(nativeAdapter.previewStyledParagraphOccurrence).toHaveBeenCalledOnce();
    expect(nativeAdapter.previewStyledParagraphOccurrence).toHaveBeenCalledWith("source",[0,0,1],1,expect.objectContaining({expectedText:checked.text,runs:[{text:"Old this content ",styleId:0},{text:"two",styleId:1}]}));
