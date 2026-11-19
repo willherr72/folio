@@ -831,22 +831,15 @@ fn inside(a: &[f32; 4], b: &[f32; 4]) -> bool {
         && a[2] <= b[2] + EPSILON
         && a[3] <= b[3] + EPSILON
 }
-pub(super) fn check_annotation_overlap(
+pub(super) fn annotation_rectangles(
     pdf: &Document, page_id: lopdf::ObjectId, original_page: &PdfPage<'_>,
-    old: &[f32; 4], changed: &[f32; 4], raster_scale: f32,
-) -> EngineResult<()> {
-    // Preserve interaction rectangles and the renderer's painted fringe.
-    let padding = 6.0 / raster_scale;
-    let padded = |b: &[f32; 4]| [b[0]-padding,b[1]-padding,b[2]+padding,b[3]+padding];
-    let old = padded(old);
-    let changed = padded(changed);
-    let check = |bounds: &[f32; 4]| {
+) -> EngineResult<Vec<[f32; 4]>> {
+    let mut bounds_list = Vec::new();
+    let mut add = |bounds: [f32; 4]| {
         if bounds.iter().any(|n| !n.is_finite()) {
             return Err(invalid("An annotation has nonfinite bounds."));
         }
-        if adds_overlap(&old, &changed, bounds) {
-            return Err(invalid("The replacement would overlap a neighboring annotation or form field."));
-        }
+        bounds_list.push(bounds);
         Ok(())
     };
     let page = pdf.get_dictionary(page_id).map_err(err)?;
@@ -865,14 +858,29 @@ pub(super) fn check_annotation_overlap(
                 if !v.iter().all(|n| n.is_finite()) {
                     return Err(invalid("An annotation has nonfinite bounds."));
                 }
-                check(&[v[0].min(v[2]),v[1].min(v[3]),v[0].max(v[2]),v[1].max(v[3])])?;
+                add([v[0].min(v[2]),v[1].min(v[3]),v[0].max(v[2]),v[1].max(v[3])])?;
             }
         }
     }
     for annotation in original_page.annotations().iter() {
         // Native note icons can have display bounds distinct from /Rect.
         let rect = annotation.bounds()?;
-        check(&[rect.left().value,rect.bottom().value,rect.right().value,rect.top().value])?;
+        add([rect.left().value,rect.bottom().value,rect.right().value,rect.top().value])?;
+    }
+    Ok(bounds_list)
+}
+
+pub(super) fn check_annotation_overlap(
+    pdf: &Document, page_id: lopdf::ObjectId, original_page: &PdfPage<'_>,
+    old: &[f32; 4], changed: &[f32; 4], raster_scale: f32,
+) -> EngineResult<()> {
+    // Preserve interaction rectangles and the renderer's painted fringe.
+    let padding = 6.0 / raster_scale;
+    let padded = |b: &[f32; 4]| [b[0]-padding,b[1]-padding,b[2]+padding,b[3]+padding];
+    let old = padded(old);
+    let changed = padded(changed);
+    if annotation_rectangles(pdf, page_id, original_page)?.iter().any(|bounds|adds_overlap(&old,&changed,bounds)){
+        return Err(invalid("The replacement would overlap a neighboring annotation or form field."));
     }
     Ok(())
 }

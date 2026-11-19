@@ -7,6 +7,15 @@ fn clear_area(bounds:[f32;4],page:[f32;4],obstacles:&[[f32;4]])->bool{
   &&bounds[0]<bounds[2]&&bounds[1]<bounds[3]
   &&!obstacles.iter().any(|other|adds_overlap(&[0.;4],&bounds,other))
 }
+
+pub(super) fn annotation_padding(raster: &image::RgbaImage, geometry: PageGeometry) -> f32 {
+ let size = geometry.displayed_size();
+ 6. / (raster.width() as f32 / size.width).min(raster.height() as f32 / size.height)
+}
+
+pub(super) fn pad_annotation_region([x0,y0,x1,y1]: [f32;4], padding: f32) -> [f32;4] {
+ [x0-padding,y0-padding,x1+padding,y1+padding]
+}
 fn aligned_bounds(mut trial:[f32;4],original:[f32;4],alignment:ParagraphAlignment)->[f32;4]{
  let width=trial[2]-trial[0];
  trial[0]=match alignment{ParagraphAlignment::Center=>(original[0]+original[2]-width)*0.5,ParagraphAlignment::Right=>original[2]-width,_=>original[0]};
@@ -60,6 +69,17 @@ fn fit_anchored_area(original:[f32;4],page:[f32;4],obstacles:&[[f32;4]],anchor:i
 }
 
 impl WorkerRuntime {
+ pub(super) fn paragraph_annotation_rectangles(&self,source_id:&str,page_index:usize)->EngineResult<Vec<[f32;4]>>{
+  let (id,index)=self.paragraph_origins.get(source_id)
+   .map_or((source_id,page_index),|(id,index)|(id.as_str(),*index));
+  let source=self.editing_document(id)?;
+  let native=source.pdf()?.pages().get(page_index_i32(index)?)?;
+  let bytes=source.bytes()?;
+  let pdf=crate::pdf_output::view(&bytes)?;
+  let id=pdf.get_pages().into_values().nth(index).ok_or_else(||invalid("The source page for the paragraph edit is missing."))?;
+  form_text::annotation_rectangles(&pdf,id,&native)
+ }
+
  pub(in crate::engine) fn fit_styled_paragraph(&self,source_id:&str,page_index:usize,request:&StyledParagraphLayoutRequest,crop:Option<&AnnotationRect>)->EngineResult<AnnotationRect>{
   let measured=self.measure_styled_paragraph(source_id,page_index,request)?;let prepared=&measured.prepared;
   let geometry=prepared.geometry;
@@ -71,7 +91,13 @@ impl WorkerRuntime {
     return Err(invalid("Keep the current paragraph area inside the visible crop before fitting."));
    }
   }
-  let obstacles=self.styled_area_obstacles(source_id,page_index,prepared)?;
+  let mut obstacles=self.styled_area_obstacles(source_id,page_index,prepared)?;
+  let padding=annotation_padding(&measured.original,geometry);
+  // Don't let an already overlapping interaction rectangle invalidate the
+  // starting frame. Preview checks the actual painted text in that case.
+  obstacles.extend(self.paragraph_annotation_rectangles(source_id,page_index)?.into_iter()
+   .map(|region|pad_annotation_region(region,padding))
+   .filter(|region|!adds_overlap(&[0.;4],&original,region)));
   if !clear_area(original,page,&obstacles){return Err(invalid("The current paragraph area overlaps neighboring content. Adjust the selection or position first."));}
   let fits=|bounds|measured.layout(request,bounds).is_ok();
   if fits(original){return Ok(request.bounds.clone());}

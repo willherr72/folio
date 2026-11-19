@@ -200,6 +200,10 @@ impl WorkerRuntime {
         }
 
         let geometry=prepared.geometry;let page_size=geometry.displayed_size();let new_bounds=layout.pdf_bounds;
+        let padding=styled_paragraph_area::annotation_padding(&original,geometry);
+        let frame=styled_paragraph_area::pad_annotation_region(new_bounds,padding);
+        let annotation_bounds=self.paragraph_annotation_rectangles(source_id,page_index)?
+            .into_iter().filter(|region|adds_overlap(&[0.;4],&frame,region)).collect::<Vec<_>>();
         let mut changed_area=new_bounds;
         for mark in &prepared.highlight_sources {let r=mark.rectangle.bounds;changed_area=[changed_area[0].min(r[0]),changed_area[1].min(r[1]),changed_area[2].max(r[2]),changed_area[3].max(r[3])];}
         for run in &prepared.before {
@@ -233,6 +237,21 @@ impl WorkerRuntime {
             let after=verify_text(&prepared,&layout,&styles,&page,&proofs,&bytes,&original_values)?;
             let count=layout.lines.iter().map(|l|l.runs.len()).sum::<usize>();
             let ids=after[fragment_range(&prepared,count,after.len())?].iter().map(|r|r.index).collect::<Vec<_>>();
+            if !annotation_bounds.is_empty(){
+                // Check the saved glyphs instead of the enclosing layout box.
+                // Blank parts of a paragraph frame can cross an annotation.
+                let old=prepared.before.iter().filter(|run|request.object_indices.contains(&run.index)&&!run.text.trim().is_empty())
+                    .map(|run|styled_paragraph_area::pad_annotation_region(run.bounds,padding)).collect::<Vec<_>>();
+                let glyphs=page_object_glyphs(&page)?;
+                for glyph in ids.iter().filter_map(|id|glyphs.get(id)).flatten().filter(|glyph|!glyph.text.trim().is_empty()){
+                    let [_,_,x0,y0,x1,y1]=glyph.position;
+                    let painted=styled_paragraph_area::pad_annotation_region([x0,y0,x1,y1],padding);
+                    if annotation_bounds.iter().any(|rect|adds_overlap(&[0.;4],&painted,rect)
+                        &&old.iter().all(|source|adds_overlap(source,&painted,rect))){
+                        return Err(invalid("The paragraph would overlap a neighboring annotation or form field."));
+                    }
+                }
+            }
             let mut saved=prepare(&bytes,after,&ids,geometry,true)?;
             if !self.restore_styled_memory(&mut saved,&page)? {return Err(invalid("The saved paragraph settings could not be verified."));}
             let changed=raster(&page)?;

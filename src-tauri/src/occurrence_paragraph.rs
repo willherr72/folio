@@ -86,9 +86,14 @@ impl WorkerRuntime {
         let native=original.pdf()?.pages().get(page_index_i32(page)?)?;
         let context=text_edit::ParagraphSourcePage::read(original.bytes()?.as_ref(),page,&native)?.map(Arc::new);
         drop(native);
+        let origin=(source.to_owned(),page);
         self.with_text_projection(source,page,move|rt,id|{
             if let Some(context)=context {rt.paragraph_contexts.insert(id.into(),context);}
-            let result=use_page(rt,id);rt.paragraph_contexts.remove(id);result
+            rt.paragraph_origins.insert(id.into(),origin);
+            let result=use_page(rt,id);
+            rt.paragraph_contexts.remove(id);
+            rt.paragraph_origins.remove(id);
+            result
         })
     }
 

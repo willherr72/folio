@@ -1065,6 +1065,7 @@ struct WorkerRuntime {
     documents: HashMap<String, OpenDocument>,
     redaction_previews: redaction_preview::PreviewStore,
     paragraph_contexts: HashMap<String, Arc<text_edit::ParagraphSourcePage>>,
+    paragraph_origins: HashMap<String, (String, usize)>,
     pending_opens: HashMap<String,password_workflow::PendingOpen>,
     status: String,
     fonts: Arc<FontRegistry>,
@@ -1205,6 +1206,7 @@ impl WorkerRuntime {
             source_store: crate::source_storage::SourceStore::new(),
             redaction_previews: Default::default(),
             paragraph_contexts: HashMap::new(),
+            paragraph_origins: HashMap::new(),
             pending_opens: HashMap::new(),
             #[cfg(feature="shaped-text")]
             ocr_reading:Default::default(),
@@ -2071,6 +2073,7 @@ impl WorkerRuntime {
     }
     fn discard_unpublished_source_unhooked(&mut self, source_id: &str) {
         self.paragraph_contexts.remove(source_id);
+        self.paragraph_origins.remove(source_id);
         if let Some(source) = self.documents.remove(source_id) {
             let _ = self.fonts.rollback_imports(&source.unpublished_fonts);
             // Dropping the source releases its independent image lease guard.
