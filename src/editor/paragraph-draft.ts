@@ -12,6 +12,9 @@ export interface ExistingTextDraft {
  readonly originalText:string;readonly replacement:string;
  readonly selection:StyledEditorRange;readonly font:FontInfo|null;
 }
+export function isTextEditLayoutRefusal(message:string|null|undefined):boolean {
+ return /^(?:invalid request: )?The replacement would (?:overlap neighboring text|extend outside the visible page)\./.test(message??"");
+}
 export interface ParagraphDraftMapping {
  sourceId:string;pageIndex:number;objectIndices:number[];anchorIndex:number;
  paragraphText:string;sourceText:string;

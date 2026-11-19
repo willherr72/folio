@@ -1413,7 +1413,7 @@ export function App({ initialDemo = new URLSearchParams(location.search).get("de
     {textGroup && <TextGroupDialog initialDraft={textGroup.draft} anchor={textGroup.run} runs={textGroup.runs} loading={textGroup.loading} busy={!!busy} error={textGroupError} previewPage={textGroup.page}
       onInspect={indices=>(supportsOccurrenceGroup(textGroup.adapter)?textGroup.adapter.inspectOccurrenceTextGroup!:textGroup.adapter.inspectTextGroup!)(textGroup.page.sourceId,textGroup.page.pageIndex,indices)} onApply={applyTextGroup} onPreview={previewTextGroup} onDraftChange={()=>setTextGroupError(null)}
       suspended={!!textParagraph} paragraphSetupAtCapacity={paragraphSetupAtCapacity} onCancelParagraphSetup={busy&&paragraphSetup.current?cancelParagraphSetup:undefined}
-      onEditParagraph={paragraphEditorKind(textGroup.adapter)==="styled"&&textGroup.adapter.mapParagraphDraft ? (group,draft)=>void beginParagraphRequest(textGroup,true,draft,{group,runs:textGroup.runs}) : undefined}
+      onEditParagraph={paragraphEditorKind(textGroup.adapter)==="styled"&&textGroup.adapter.mapParagraphDraft ? (group,draft,previewOnOpen)=>void beginParagraphRequest(textGroup,true,draft,{group,runs:textGroup.runs},previewOnOpen) : undefined}
       onBack={()=>{if(!operation.current){groupGeneration.current++;setTextGroup(null);setTextGroupError(null);}}}
       onCancel={()=>{if(!operation.current){groupGeneration.current++;setTextGroup(null);setTextGroupError(null);setTextEdit(null);setTextEditError(null);}}}/>}
     {(recovery.pending||recovery.error)&&<RecoveryDialog count={recovery.pending?.tabs.length??0} error={recovery.error} busy={recovery.working} onRestore={()=>void recovery.restore()} onDiscard={()=>void recovery.discard()} onSkip={recovery.skip}/>}

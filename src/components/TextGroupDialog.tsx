@@ -2,7 +2,7 @@ import {useEffect, useId, useMemo, useRef, useState} from "react";
 import type {EditableTextRun, PagePlan, TextGroupPreview} from "../editor/types";
 import {Modal} from "./Modal";
 import {ownGroupPreview,transferGroupDraft,type GroupDraft} from "../editor/group-draft";
-import type {ExistingTextDraft} from "../editor/paragraph-draft";
+import {isTextEditLayoutRefusal,type ExistingTextDraft} from "../editor/paragraph-draft";
 import {MAX_SINGLE_LINE_LENGTH,SINGLE_LINE_LENGTH_ERROR,prepareParagraphPaste,singleLinePasteExceedsLimit,type ParagraphPaste} from "../editor/paragraph-paste";
 import {TextPageComparison,type TextPagePreview,type TextPreviewPosition} from "./TextPageComparison";
 import {usePreviewQueue} from "./usePreviewQueue";
@@ -18,7 +18,7 @@ interface TextGroupDialogProps {
   onApply(preview: TextGroupPreview, replacement: string): void | Promise<void>;
   onPreview?(group:TextGroupPreview,replacement:string):Promise<TextPagePreview>;
   previewPage?:Pick<PagePlan,"width"|"height"|"rotation"|"crop">;
-  onEditParagraph?(group:TextGroupPreview,draft:ExistingTextDraft):void;
+  onEditParagraph?(group:TextGroupPreview,draft:ExistingTextDraft,previewOnOpen?:boolean):void;
   onCancelParagraphSetup?():void;
   paragraphSetupAtCapacity?:boolean;
   suspended?:boolean;
@@ -99,6 +99,7 @@ export function TextGroupDialog({anchor,runs,busy,error,loading=false,onInspect,
   const canEdit=!!preview && !busy && !suspended && !renderingCurrent && !composing && !paragraphPaste && !invalid && replacement!==preview.text;
   const canApply=canEdit&&(!checkedPage.current||pageReady);
   const canEditParagraph=!!preview && !busy && !suspended && !paragraphSetupAtCapacity && (!!paragraphPaste || canEdit);
+  const offerWrap=!!preview&&!!onEditParagraph&&!paragraphPaste&&!invalid&&replacement!==preview.text&&isTextEditLayoutRefusal(message);
   const toggle=(index:number)=>{
     if(busy || applying.current || index===anchor.objectIndex)return;
     if(!selected.includes(index) && selected.length>=8)return;
@@ -143,7 +144,9 @@ export function TextGroupDialog({anchor,runs,busy,error,loading=false,onInspect,
     const draft=checkedDraft.current!.draft;
     desiredSelection.current=draft.selection;
     automaticPreview.consume();clearPage();setPasteError(null);setCheckError(null);
-    onEditParagraph(preview,{...(paragraphPaste?.prepared??draft),originalText:preview.text,font:null});
+    const transfer={...(paragraphPaste?.prepared??draft),originalText:preview.text,font:null};
+    if(offerWrap)onEditParagraph(preview,transfer,true);
+    else onEditParagraph(preview,transfer);
   };
   const discardPaste=()=>{
     if(busy||suspended||!paragraphPaste)return;
@@ -240,7 +243,7 @@ export function TextGroupDialog({anchor,runs,busy,error,loading=false,onInspect,
       <footer className="dialog-actions">{onBack&&<button type="button" className="button" disabled={busy} onClick={back}>Back to Edit text</button>}<button type="button" className="button" disabled={busy&&!onCancelParagraphSetup} onClick={cancel}>{onCancelParagraphSetup?"Cancel paragraph setup":"Cancel"}</button>
         {preview && onPreview && <button type="button" className="button" disabled={!canEdit || pendingRender!==null} onClick={()=>void renderPage()}>Preview on page</button>}
         {preview&&onPreview&&<label><input type="checkbox" checked={automaticPreview.automatic} disabled={busy||suspended} onChange={event=>automaticPreview.setAutomatic(event.target.checked)}/>Preview as you edit</label>}
-        {preview && onEditParagraph && <button type="button" className="button" disabled={!canEditParagraph} onClick={editParagraph}>{paragraphPaste?"Paste as paragraph":"Edit as paragraph…"}</button>}
+        {preview && onEditParagraph && <button type="button" className="button" aria-describedby={offerWrap?errorId:undefined} disabled={!canEditParagraph} onClick={editParagraph}>{paragraphPaste?"Paste as paragraph":offerWrap?"Wrap in paragraph…":"Edit as paragraph…"}</button>}
         {preview && <button type="submit" className="button primary" disabled={!canApply}>{busy ? "Applying…" : "Apply changes"}</button>}
       </footer>
     </form>

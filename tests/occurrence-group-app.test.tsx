@@ -7,7 +7,10 @@ import {styledEditorFixture} from "./fixtures/styled-editor-data";
 const size={width:300,height:400};
 const run={objectIndex:0,text:"Old",fontName:"Helvetica",fontSize:18,bounds:{x:40,y:145,width:100,height:20},supported:true};
 vi.mock("../src/editor/useWorkspaceRecovery",()=>({useWorkspaceRecovery:()=>({ready:true,checkpoint:vi.fn().mockResolvedValue(undefined)})}));
-vi.mock("../src/components/DocumentViewport",()=>({DocumentViewport:(props:any)=><div><output data-testid="plans">{JSON.stringify(props.pages)}</output><button onClick={()=>props.onEditText(props.selectedPageId,run)}>Choose text</button></div>}));
+vi.mock("../src/components/DocumentViewport",()=>({DocumentViewport:(props:any)=>{
+ const raster=props.canvasParagraph?.editedRaster;
+ return <div>{raster&&<img data-testid="paragraph-raster" src={raster.url} onLoad={raster.onImageLoad}/>}<output data-testid="plans">{JSON.stringify(props.pages)}</output><button onClick={()=>props.onEditText(props.selectedPageId,run)}>Choose text</button></div>;
+}}));
 const savedMethods={inspect:(nativeAdapter as any).inspectOccurrenceTextGroup,replace:(nativeAdapter as any).replaceTextGroupOccurrence};
 const candidate=()=>({document:{id:"edited",name:"Edited.pdf",pages:[size,size,size]},pageIndices:[0,2,1]});
 beforeEach(()=>{
@@ -28,7 +31,8 @@ async function open(){render(<App initialDemo={false}/>);fireEvent.click(screen.
 async function enterDraft(){fireEvent.click(screen.getByRole("button",{name:"Choose text"}));fireEvent.click(screen.getByRole("button",{name:"Edit together…"}));fireEvent.click(await screen.findByRole("checkbox",{name:"words"}));fireEvent.click(screen.getByRole("button",{name:"Check selection"}));fireEvent.change(await screen.findByRole("textbox",{name:"Replacement text"}),{target:{value:"New text"}});}
 async function edit(){await enterDraft();fireEvent.click(screen.getByRole("button",{name:"Apply changes"}));}
 
-it.each([false,true])("transfers only a verified group and preserves its draft on return (mismatched=%s)",async mismatched=>{
+it.each(["manual","mismatch","preview overflow","apply overflow"])("transfers only a verified group and preserves its draft on return (%s)",async mode=>{
+ const mismatched=mode==="mismatch",wrap=mode.endsWith("overflow");
  const text=mismatched?"Old words words":"Old words\nNext line.";
  const style=styledEditorFixture().styles[0];
  const selection={...styledEditorFixture(),text,objectIndices:[0,1,2],runs:[{text,styleId:0}],styles:[{...style,objectIndices:[0,1,2]}]};
@@ -40,13 +44,26 @@ it.each([false,true])("transfers only a verified group and preserves its draft o
  await open();const before=plans();await enterDraft();
  const field=screen.getByRole<HTMLInputElement>("textbox",{name:"Replacement text"});
  field.setSelectionRange(2,6,"backward");
- fireEvent.click(screen.getByRole("button",{name:"Edit as paragraph…"}));
+ if(wrap){
+  vi.mocked((nativeAdapter as any).replaceTextGroupOccurrence).mockRejectedValueOnce(new Error("The replacement would extend outside the visible page."));
+  vi.spyOn(nativeAdapter as Required<typeof nativeAdapter>,"renderPagePlan").mockResolvedValue("data:image/png;base64,AA");
+  vi.spyOn(nativeAdapter as Required<typeof nativeAdapter>,"previewStyledParagraphOccurrence").mockResolvedValue(candidate());
+  fireEvent.click(screen.getByRole("button",{name:mode==="preview overflow"?"Preview on page":"Apply changes"}));
+  fireEvent.click(await screen.findByRole("button",{name:"Wrap in paragraph…"}));
+ }else fireEvent.click(screen.getByRole("button",{name:"Edit as paragraph…"}));
  if(mismatched){
   expect(await screen.findByRole("alert")).toHaveTextContent("could not be matched");
  }else{
   expect(await screen.findByRole("textbox",{name:"Paragraph text"})).toHaveTextContent(/New text\s+Next line\./);
   expect(screen.queryByRole("dialog",{name:"Edit text together"})).not.toBeInTheDocument();
-  expect(nativeAdapter.replaceTextGroupOccurrence).not.toHaveBeenCalled();
+  if(wrap){
+   const raster=await screen.findByTestId("paragraph-raster");
+   expect(nativeAdapter.previewStyledParagraphOccurrence).toHaveBeenCalledOnce();
+   expect(screen.getByRole("button",{name:"Apply paragraph"})).toBeDisabled();
+   fireEvent.load(raster);
+   expect(screen.getByRole("button",{name:"Apply paragraph"})).toBeEnabled();
+   expect(screen.getByRole("checkbox",{name:"Preview as you edit"})).not.toBeChecked();
+  }else expect(nativeAdapter.replaceTextGroupOccurrence).not.toHaveBeenCalled();
   fireEvent.click(screen.getByRole("button",{name:"Cancel"}));
  }
  expect(map.mock.calls.map(call=>call[4])).toEqual([0,1]);

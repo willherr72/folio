@@ -4,7 +4,7 @@ import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import type { EditableTextRun, PagePlan } from "../editor/types";
 import {TextPageComparison,type TextPagePreview,type TextPreviewPosition} from "./TextPageComparison";
 import {usePreviewQueue} from "./usePreviewQueue";
-import type {ExistingTextDraft} from "../editor/paragraph-draft";
+import {isTextEditLayoutRefusal,type ExistingTextDraft} from "../editor/paragraph-draft";
 import {MAX_SINGLE_LINE_LENGTH,SINGLE_LINE_LENGTH_ERROR,prepareParagraphPaste,singleLinePasteExceedsLimit,type ParagraphPaste} from "../editor/paragraph-paste";
 import { Modal } from "./Modal";
 import "./existing-text.css";
@@ -107,7 +107,7 @@ export function ExistingTextDialog({ run, busy, error, onApply, onPreview, previ
   const canPreview = canEdit && pendingPreviews < maxPendingPreviews;
   const message = pasteError ?? previewError ?? error ?? (paragraphPaste || replacement !== originalText ? invalid : null);
   const offerWrap = !!onEditParagraph && !paragraphPaste && !invalid && replacement !== originalText
-    && /^(?:invalid request: )?The replacement would (?:overlap neighboring text|extend outside the visible page)\./.test(message ?? "");
+    && isTextEditLayoutRefusal(message);
   const offerSubstitute = !!canSubstitute && !font && !paragraphPaste && replacement !== originalText
     && /^(?:invalid request: )?The (?:embedded font has no verified glyph for U\+|standard font cannot encode this character\.)/.test(message ?? "");
   const cancel = () => {
