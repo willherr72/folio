@@ -344,8 +344,12 @@ export function PageView(props: PageViewProps) {
         <g transform={pageTransform(page.width, page.height, page.rotation) || undefined}>
           {!rendered.url && <rect width={page.width} height={page.height} fill="#fff" />}
           <image key={props.canvasImage?`image-edit-${props.canvasImage.raster.imageId}-${rendered.url}`:"page-raster"}
-            href={rendered.url} width={rasterDimensions.width} height={rasterDimensions.height} transform={rasterTransform} preserveAspectRatio="none"
+            href={props.canvasParagraph?.showEdited?undefined:rendered.url} width={rasterDimensions.width} height={rasterDimensions.height} transform={rasterTransform} preserveAspectRatio="none"
             onLoad={props.canvasImage?.raster.onImageLoad} onError={props.canvasImage?.raster.onImageError}/>
+          {/* Decode the edited raster in the canvas even while the original is selected. */}
+          {props.canvasParagraph?.editedRaster&&<image key={`paragraph-edit-${props.canvasParagraph.sessionKey}`}
+            href={props.canvasParagraph.editedRaster.url} width={rasterDimensions.width} height={rasterDimensions.height} preserveAspectRatio="none"
+            visibility={props.canvasParagraph.showEdited?undefined:"hidden"} onLoad={props.canvasParagraph.editedRaster.onImageLoad} onError={props.canvasParagraph.editedRaster.onImageError}/>}
           {!composite && page.overlays.map(overlay => overlay.type === "highlight" ? <HighlightMarks key={overlay.id} overlay={overlay} selected={overlay.id === selectedOverlayId} /> : null)}
           {!!props.searchMatches?.length && <g className="search-highlights" aria-hidden="true">{props.searchMatches.map((match) => match.rects.map((rect, index) =>
             <rect key={`${match.id}:${index}`} {...rect} className={`search-highlight${match.id === props.activeSearchMatchId ? " active" : ""}`} />))}</g>}

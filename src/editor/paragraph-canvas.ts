@@ -8,6 +8,8 @@ export interface CanvasParagraphView {
  enabled:boolean;choosing:boolean;
  /** Raster is in unrotated source axes, with overlays already composited. */
  raster:{url?:string;error?:string;loading:boolean;retry?():void};
+ editedRaster?:{url:string;onImageLoad():void;onImageError():void};
+ showEdited?:boolean;
  onChange(bounds:AnnotationRect):void;onGestureActive(active:boolean):void;onToggle(index:number):void;
 }
 export interface ParagraphCanvasPresentation {

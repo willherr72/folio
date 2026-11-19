@@ -15,7 +15,7 @@ it.each(["styled","uniform"])("previews the latest %s draft only when automatic 
  const preview=vi.fn().mockResolvedValue({id:"auto-preview",name:"preview",pages:[{width:400,height:500}]});
  const adapter={...createDemoAdapter(),listTextRuns:vi.fn().mockResolvedValue({runs:[anchor]}),suggestStyledParagraph:vi.fn().mockResolvedValue(selection),inspectStyledParagraph:vi.fn(),previewStyledParagraph:preview,
   suggestTextParagraph:vi.fn().mockResolvedValue({...selection,text:"one two",fontName:"Courier",fontSize:12,color:"#000000"}),inspectTextParagraph:vi.fn(),previewTextParagraph:preview,renderPage:vi.fn().mockResolvedValue("data:page"),closeDocument:vi.fn().mockResolvedValue(undefined)};
- const canvas={pageId:"p",sessionKey:"s",zoom:100,onLocate:vi.fn(),onModalChange:vi.fn(),renderCanvas:()=> <div/>};
+ const canvas={pageId:"p",sessionKey:"s",zoom:100,onLocate:vi.fn(),onModalChange:vi.fn(),renderCanvas:({editedRaster:raster}:CanvasParagraphView)=>raster?<img data-testid="edited-paragraph-raster" src={raster.url} onLoad={raster.onImageLoad} onError={raster.onImageError}/>:null};
  const onApply=vi.fn();
  const Dialog=kind==="styled"?StyledParagraphDialog:TextParagraphDialog;
  render(<Dialog adapter={adapter} sourceId="auto-preview-source" pageIndex={0} pageWidth={400} pageHeight={500} anchor={anchor} onApply={onApply} onCancel={vi.fn()} canvas={canvas}/>);
@@ -39,7 +39,7 @@ it.each(["styled","uniform"])("previews the latest %s draft only when automatic 
  type("Next draft");type("final");
  expect(preview).not.toHaveBeenCalled();
  await waitFor(()=>expect(preview).toHaveBeenCalledOnce());
- await waitFor(()=>expect(screen.getByRole("button",{name:"Apply paragraph"})).toBeEnabled());
+ fireEvent.load(await screen.findByTestId("edited-paragraph-raster"));await waitFor(()=>expect(screen.getByRole("button",{name:"Apply paragraph"})).toBeEnabled());
  const submitted=preview.mock.lastCall;
  expect(JSON.stringify(submitted)).toContain("final");
  expect(onApply).not.toHaveBeenCalled();
@@ -59,7 +59,7 @@ it.each([
   suggestStyledParagraph:vi.fn().mockResolvedValue(selection),inspectStyledParagraph:vi.fn().mockResolvedValue(next),previewStyledParagraph:preview,
   suggestTextParagraph:vi.fn().mockResolvedValue(uniform),inspectTextParagraph:vi.fn().mockResolvedValue({...uniform,objectIndices:[0],text:"one "}),
   previewTextParagraph:preview,renderPage:vi.fn().mockResolvedValue("data:page"),closeDocument:vi.fn().mockResolvedValue(undefined)};
- const canvas={pageId:"p",sessionKey:"s",zoom:100,onLocate:vi.fn(),onModalChange:vi.fn(),renderCanvas:()=> <div/>};
+ const canvas={pageId:"p",sessionKey:"s",zoom:100,onLocate:vi.fn(),onModalChange:vi.fn(),renderCanvas:({editedRaster:raster}:CanvasParagraphView)=>raster?<img data-testid="edited-paragraph-raster" src={raster.url} onLoad={raster.onImageLoad} onError={raster.onImageError}/>:null};
  const Dialog=kind==="styled"?StyledParagraphDialog:TextParagraphDialog;
  render(<Dialog adapter={adapter} sourceId="queued-preview-source" pageIndex={0} pageWidth={400} pageHeight={500} anchor={anchor} onApply={vi.fn()} onCancel={vi.fn()} canvas={canvas}/>);
  const input=await screen.findByRole("textbox",{name:"Paragraph text"});
@@ -81,17 +81,17 @@ it.each([
   expect(preview).not.toHaveBeenCalled();
   await waitFor(()=>expect(preview).toHaveBeenCalledOnce());
   expect(JSON.stringify(preview.mock.lastCall)).toContain("Old queued draft");
-  await waitFor(()=>expect(screen.getByRole("button",{name:"Apply paragraph"})).toBeEnabled());
+  fireEvent.load(await screen.findByTestId("edited-paragraph-raster"));await waitFor(()=>expect(screen.getByRole("button",{name:"Apply paragraph"})).toBeEnabled());
  }
 });
 it.each(["styled","uniform"])("keeps %s controls in the workspace and updates the complete area",async kind=>{
  let view!:CanvasParagraphView;
  const preview=vi.fn().mockResolvedValue({id:"preview",name:"preview",pages:[{width:400,height:500}]}),adapter={...createDemoAdapter(),listTextRuns:vi.fn().mockResolvedValue({runs:[anchor]}),suggestStyledParagraph:vi.fn().mockResolvedValue(selection),inspectStyledParagraph:vi.fn(),previewStyledParagraph:preview,suggestTextParagraph:vi.fn().mockResolvedValue({...selection,text:"one two",fontName:"Courier",fontSize:12,color:"#000000"}),inspectTextParagraph:vi.fn(),previewTextParagraph:preview,renderPage:vi.fn().mockResolvedValue("data:page"),closeDocument:vi.fn().mockResolvedValue(undefined)};
- const props={adapter,sourceId:"source",pageIndex:0,pageWidth:400,pageHeight:500,anchor,onApply:vi.fn().mockReturnValue(true),onCancel:vi.fn(),canvas:{pageId:"p",sessionKey:"s",zoom:100,onLocate:vi.fn(),onModalChange:vi.fn(),renderCanvas:(v:CanvasParagraphView)=>{view=v;return <div data-testid="main-page"/>;}}};
+ const props={adapter,sourceId:"source",pageIndex:0,pageWidth:400,pageHeight:500,anchor,onApply:vi.fn().mockReturnValue(true),onCancel:vi.fn(),canvas:{pageId:"p",sessionKey:"s",zoom:100,onLocate:vi.fn(),onModalChange:vi.fn(),renderCanvas:(v:CanvasParagraphView)=>{view=v;const raster=v.editedRaster;return <div data-testid="main-page">{raster&&<img data-testid="edited-paragraph-raster" src={raster.url} onLoad={raster.onImageLoad} onError={raster.onImageError}/>}</div>;}}};
  const Dialog=kind==="styled"?StyledParagraphDialog:TextParagraphDialog;render(<Dialog {...props}/>);
  await screen.findByRole("textbox",{name:"Paragraph text"});expect(screen.queryByRole("dialog")).toBeNull();await waitFor(()=>expect(view?.enabled).toBe(true));
  act(()=>view.onChange({x:25,y:35,width:180,height:90}));expect(screen.getByRole("spinbutton",{name:"Area width (pt)"})).toHaveValue(180);expect(screen.getByRole("spinbutton",{name:"Area height (pt)"})).toHaveValue(90);
- await waitFor(()=>expect(preview).toHaveBeenCalledOnce());await waitFor(()=>expect(screen.getByRole("button",{name:"Apply paragraph"})).toBeEnabled());
+ await waitFor(()=>expect(preview).toHaveBeenCalledOnce());fireEvent.load(await screen.findByTestId("edited-paragraph-raster"));await waitFor(()=>expect(screen.getByRole("button",{name:"Apply paragraph"})).toBeEnabled());
  fireEvent.change(screen.getByRole("spinbutton",{name:"Left (pt)"}),{target:{value:""}});expect(screen.getByRole("button",{name:"Apply paragraph"})).toBeDisabled();
 });
 
@@ -99,7 +99,7 @@ it.each(["styled","uniform"])("serializes %s native work and keeps the canvas mo
  let view!:CanvasParagraphView,finish!:(value:any)=>void;
  const preview=vi.fn().mockImplementation(()=>new Promise(resolve=>finish=resolve)),closed=vi.fn().mockResolvedValue(undefined);
  const adapter={...createDemoAdapter(),listTextRuns:vi.fn().mockResolvedValue({runs:[anchor]}),suggestStyledParagraph:vi.fn().mockResolvedValue(selection),inspectStyledParagraph:vi.fn(),previewStyledParagraph:preview,suggestTextParagraph:vi.fn().mockResolvedValue({...selection,text:"one two",fontName:"Courier",fontSize:12,color:"#000000"}),inspectTextParagraph:vi.fn(),previewTextParagraph:preview,renderPage:vi.fn().mockResolvedValue("data:page"),closeDocument:closed};
- const modal=vi.fn(),props={adapter,sourceId:"source",pageIndex:0,pageWidth:400,pageHeight:500,anchor,onApply:vi.fn().mockReturnValue(true),onCancel:vi.fn(),canvas:{pageId:"p",sessionKey:"s",zoom:100,onLocate:vi.fn(),onModalChange:modal,renderCanvas:(v:CanvasParagraphView)=>{view=v;return <div data-testid="main-page"/>;}}};
+ const modal=vi.fn(),props={adapter,sourceId:"source",pageIndex:0,pageWidth:400,pageHeight:500,anchor,onApply:vi.fn().mockReturnValue(true),onCancel:vi.fn(),canvas:{pageId:"p",sessionKey:"s",zoom:100,onLocate:vi.fn(),onModalChange:modal,renderCanvas:(v:CanvasParagraphView)=>{view=v;const raster=v.editedRaster;return <div data-testid="main-page">{raster&&<img data-testid="edited-paragraph-raster" src={raster.url} onLoad={raster.onImageLoad} onError={raster.onImageError}/>}</div>;}}};
  const Dialog=kind==="styled"?StyledParagraphDialog:TextParagraphDialog;render(<Dialog {...props}/>);await screen.findByRole("textbox",{name:"Paragraph text"});await waitFor(()=>expect(view.enabled).toBe(true));
  act(()=>view.onChange({...selection.bounds,width:240}));
  const node=screen.getByTestId("main-page");fireEvent.click(screen.getByRole("button",{name:"Choose substitute font…"}));expect(screen.getByRole("dialog",{name:"Test fonts"})).toBeInTheDocument();expect(screen.getByTestId("main-page")).toBe(node);expect(modal).toHaveBeenLastCalledWith(true);

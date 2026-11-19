@@ -13,11 +13,26 @@ it("renders source axes at zoom width, compares, and reports only completed cand
  const v=render(<ParagraphWorkspace {...props}><input aria-label="draft" defaultValue="retained"/></ParagraphWorkspace>);
  await waitFor(()=>expect(adapter.renderPage).toHaveBeenCalledWith("candidate",2,800));expect(view.enabled).toBe(false);expect(ready).not.toHaveBeenCalledWith(candidate,800);
  await waitFor(()=>expect(screen.getByTestId("canvas")).toHaveTextContent("original"));
- await act(async()=>resolve("edited"));await waitFor(()=>expect(ready).toHaveBeenCalledWith(candidate,800));expect(screen.getByTestId("canvas")).toHaveTextContent("edited");
+ await act(async()=>resolve("edited"));
+ expect(screen.getByTestId("canvas")).toHaveTextContent("original");
+ expect(ready).not.toHaveBeenCalledWith(candidate,800);
+ const failed=view.editedRaster!;
+ act(()=>failed.onImageError());
+ expect(screen.getByRole("alert")).toHaveTextContent("The edited paragraph page could not be displayed.");
+ expect(ready).not.toHaveBeenCalledWith(candidate,800);
+ fireEvent.click(screen.getByRole("button",{name:"Retry edited preview"}));
+ await waitFor(()=>expect(adapter.renderPage.mock.calls.filter(([id])=>id==="candidate")).toHaveLength(2));
+ await act(async()=>resolve("edited-retry"));
+ expect(screen.getByTestId("canvas")).toHaveTextContent("original");
+ act(()=>failed.onImageLoad());
+ expect(ready).not.toHaveBeenCalledWith(candidate,800);
+ act(()=>view.editedRaster!.onImageLoad());
+ expect(ready).toHaveBeenCalledWith(candidate,800);
+ expect(screen.getByTestId("canvas")).toHaveTextContent("edited");
  fireEvent.click(screen.getByRole("button",{name:"Original"}));expect(screen.getByTestId("canvas")).toHaveTextContent("original");
  v.rerender(<ParagraphWorkspace {...props} canvas={{...props.canvas,zoom:200}}><input aria-label="draft" defaultValue="retained"/></ParagraphWorkspace>);
  await waitFor(()=>expect(adapter.renderPage).toHaveBeenCalledWith("candidate",2,1600));expect(screen.getByLabelText("draft")).toHaveValue("retained");
- v.unmount();await act(async()=>resolve("late"));expect(done).toHaveBeenCalledTimes(2);
+ v.unmount();await act(async()=>resolve("late"));expect(done).toHaveBeenCalledTimes(3);
 });
 it("keeps Original selected across edited results and can retry their raster without switching views",async()=>{
  const done=vi.fn().mockResolvedValue(undefined);
@@ -31,9 +46,9 @@ it("keeps Original selected across edited results and can retry their raster wit
  const ready=vi.fn();
  const props={adapter,sourceId:"source",pageIndex:0,pageWidth:800,pageHeight:900,overlays:[],candidate:first,onReady:ready,
   choosing:false,enabled:true,runs:[],selected:[],onToggle:vi.fn(),onChange:vi.fn(),onGestureActive:vi.fn(),
-  canvas:{pageId:"p",sessionKey:"s",zoom:100,onLocate:vi.fn(),onModalChange:vi.fn(),renderCanvas:(view:CanvasParagraphView)=><output data-testid="canvas">{view.raster.url}</output>}};
+  canvas:{pageId:"p",sessionKey:"s",zoom:100,onLocate:vi.fn(),onModalChange:vi.fn(),renderCanvas:({raster,editedRaster}:CanvasParagraphView)=><><output data-testid="canvas">{raster.url}</output>{editedRaster&&<img data-testid="edited-paragraph-raster" src={editedRaster.url} onLoad={editedRaster.onImageLoad}/>}</>}};
  const view=render(<ParagraphWorkspace {...props}><input aria-label="draft" defaultValue="Retained"/></ParagraphWorkspace>);
- await screen.findByText(first.document.id);
+ fireEvent.load(await screen.findByTestId("edited-paragraph-raster"));await screen.findByText(first.document.id);
  const original=screen.getByRole("button",{name:"Original"});
  original.focus();fireEvent.click(original);
  view.rerender(<ParagraphWorkspace {...props} candidate={null}><input aria-label="draft" defaultValue="Retained"/></ParagraphWorkspace>);
@@ -44,7 +59,7 @@ it("keeps Original selected across edited results and can retry their raster wit
  expect(screen.getByTestId("canvas")).toHaveTextContent("source");
  expect(ready).not.toHaveBeenCalledWith(second,800);
  fireEvent.click(screen.getByRole("button",{name:"Retry edited preview"}));
- await waitFor(()=>expect(ready).toHaveBeenCalledWith(second,800));
+ const pending=await screen.findByTestId("edited-paragraph-raster");expect(ready).not.toHaveBeenCalledWith(second,800);fireEvent.load(pending);expect(ready).toHaveBeenCalledWith(second,800);
  expect(screen.getByTestId("canvas")).toHaveTextContent("source");
  fireEvent.click(screen.getByRole("button",{name:"Edited"}));
  expect(screen.getByTestId("canvas")).toHaveTextContent(second.document.id);

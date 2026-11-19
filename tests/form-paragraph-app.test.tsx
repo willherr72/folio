@@ -7,7 +7,7 @@ import {clearSearchTextCache} from "../src/editor/search";
 const size={width:300,height:400};
 const run={objectIndex:9,objectPath:[2,0,1],text:"one",fontName:"Helvetica",fontSize:18,bounds:{x:40,y:145,width:100,height:20},supported:true};
 vi.mock("../src/editor/useWorkspaceRecovery",()=>({useWorkspaceRecovery:()=>({ready:true,checkpoint:vi.fn().mockResolvedValue(undefined)})}));
-vi.mock("../src/components/DocumentViewport",()=>({DocumentViewport:(props:any)=><div><output data-testid="plans">{JSON.stringify(props.pages)}</output><button onClick={()=>props.onEditText(props.selectedPageId,run)}>Choose text</button><button onClick={()=>{const page=props.pages.find((p:any)=>p.id!==props.selectedPageId);props.onSelectPage(page.id);props.onEditText(page.id,run);}}>Activate other page text</button></div>}));
+vi.mock("../src/components/DocumentViewport",()=>({DocumentViewport:(props:any)=>{const raster=props.canvasParagraph?.editedRaster;return <div>{raster&&<img data-testid="edited-paragraph-raster" src={raster.url} onLoad={raster.onImageLoad} onError={raster.onImageError}/>}<output data-testid="plans">{JSON.stringify(props.pages)}</output><button onClick={()=>props.onEditText(props.selectedPageId,run)}>Choose text</button><button onClick={()=>{const page=props.pages.find((p:any)=>p.id!==props.selectedPageId);props.onSelectPage(page.id);props.onEditText(page.id,run);}}>Activate other page text</button></div>;} }));
 const selection=styledEditorFixture();
 const candidate=()=>({document:{id:"edited",name:"Edited.pdf",pages:[size,size,size]},pageIndices:[0,2,1]});
 beforeEach(()=>{
@@ -27,7 +27,7 @@ afterEach(()=>{cleanup();clearSearchTextCache(["source","edited","borrowed"]);vi
 const plans=()=>JSON.parse(screen.getByTestId("plans").textContent!);
 async function open(){render(<App initialDemo={false}/>);fireEvent.click(screen.getByRole("button",{name:"Open a PDF"}));await screen.findByRole("tab",{name:"Shared.pdf"});fireEvent.click(screen.getByRole("button",{name:"Rotate"}));fireEvent.click(screen.getByRole("button",{name:"Duplicate"}));}
 async function edit(){fireEvent.click(screen.getByRole("button",{name:"Choose text"}));fireEvent.click(await screen.findByRole("button",{name:"Edit paragraph…"}));await screen.findByRole("textbox",{name:"Paragraph text"});fireEvent.click(screen.getByRole("button",{name:"Preview paragraph"}));}
-async function apply(){await waitFor(()=>expect(screen.getByRole("button",{name:"Apply paragraph"})).toBeEnabled());fireEvent.click(screen.getByRole("button",{name:"Apply paragraph"}));}
+async function apply(){fireEvent.load(await screen.findByTestId("edited-paragraph-raster"));await waitFor(()=>expect(screen.getByRole("button",{name:"Apply paragraph"})).toBeEnabled());fireEvent.click(screen.getByRole("button",{name:"Apply paragraph"}));}
 
 it("prepares the clicked form and remaps all linked pages in one undo step while preserving workspace state and saved sources",async()=>{
  await open();const before=plans();await edit();await apply();await waitFor(()=>expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
@@ -81,7 +81,7 @@ it("blocks workspace controls and ignores preparation after unmount",async()=>{
  expect(nativeAdapter.suggestFormStyledParagraph).not.toHaveBeenCalled();expect(nativeAdapter.previewFormStyledParagraphOccurrence).not.toHaveBeenCalled();
 });
 it("releases a cancelled form paragraph preview without changing the document",async()=>{
- await open();const before=plans();await edit();await waitFor(()=>expect(screen.getByRole("button",{name:"Apply paragraph"})).toBeEnabled());
+ await open();const before=plans();await edit();fireEvent.load(await screen.findByTestId("edited-paragraph-raster"));await waitFor(()=>expect(screen.getByRole("button",{name:"Apply paragraph"})).toBeEnabled());
  fireEvent.click(screen.getByRole("button",{name:"Cancel"}));await waitFor(()=>expect(nativeAdapter.closeDocument).toHaveBeenCalledWith("edited"));expect(plans()).toEqual(before);
 });
 
@@ -91,7 +91,7 @@ it("enters a nested paragraph directly with its bound form path and returns focu
  fireEvent.click(screen.getByRole("button",{name:"Choose text"}));await screen.findByRole("textbox",{name:"Paragraph text"});
  expect(screen.queryByRole("dialog",{name:"Edit existing text"})).toBeNull();
  expect(nativeAdapter.listFormParagraphRuns).toHaveBeenCalledWith("source",0,run.objectPath,run.text);
- fireEvent.click(screen.getByRole("button",{name:"Preview paragraph"}));await waitFor(()=>expect(screen.getByRole("button",{name:"Apply paragraph"})).toBeEnabled());
+ fireEvent.click(screen.getByRole("button",{name:"Preview paragraph"}));fireEvent.load(await screen.findByTestId("edited-paragraph-raster"));await waitFor(()=>expect(screen.getByRole("button",{name:"Apply paragraph"})).toBeEnabled());
  expect(nativeAdapter.previewFormStyledParagraphOccurrence).toHaveBeenCalledWith("source",[0,0,1],1,run.objectPath,expect.anything());
  fireEvent.click(screen.getByRole("button",{name:"Cancel"}));await waitFor(()=>expect(tool).toHaveFocus());
  expect(plans()).toEqual(before);await waitFor(()=>expect(nativeAdapter.closeDocument).toHaveBeenCalledWith("edited"));

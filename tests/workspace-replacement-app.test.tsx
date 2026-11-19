@@ -9,7 +9,12 @@ import {styledEditorFixture} from './fixtures/styled-editor-data';
 
 vi.mock('../src/editor/useWorkspaceRecovery',()=>({useWorkspaceRecovery:()=>({ready:true,checkpoint:vi.fn().mockResolvedValue(undefined)})}));
 vi.mock('@tauri-apps/api/window',()=>({getCurrentWindow:()=>({onCloseRequested:vi.fn().mockResolvedValue(()=>{})})}));
-vi.mock('../src/components/DocumentViewport',()=>({DocumentViewport:(props:any)=><><output data-testid="plans">{JSON.stringify(props.pages)}</output><output data-testid="navigation">{JSON.stringify(props.navigationRequest)}</output></>}));
+vi.mock('../src/components/DocumentViewport',()=>({DocumentViewport:(props:any)=>{
+ const raster=props.canvasParagraph?.editedRaster;
+ return <><output data-testid="plans">{JSON.stringify(props.pages)}</output><output data-testid="navigation">{JSON.stringify(props.navigationRequest)}</output>
+  {raster&&<img data-testid="edited-paragraph-raster" src={raster.url} onLoad={raster.onImageLoad} onError={raster.onImageError}/>}
+ </>;
+}}));
 const names=['beginWorkspaceReplacement','planWorkspaceReplacement','previewWorkspaceReplacement','applyWorkspaceReplacement','cancelWorkspaceReplacement','releaseWorkspaceReplacement'] as const;
 const size={width:300,height:400};let pages:PagePlan[]=[];
 let originals:Map<string,PropertyDescriptor|undefined>;
@@ -756,6 +761,9 @@ it.each(['single','bad mapping','selected matches','selected matches then duplic
   });
   fireEvent.click(screen.getByRole('button',{name:'Preview paragraph'}));
   const apply=screen.getByRole('button',{name:'Apply paragraph'});
+  const raster=await screen.findByTestId('edited-paragraph-raster');
+  expect(apply).toBeDisabled();
+  fireEvent.load(raster);
   await waitFor(()=>expect(apply).toBeEnabled());
   fireEvent.click(apply);
   await waitFor(()=>expect(screen.queryByRole('textbox',{name:'Paragraph text'})).not.toBeInTheDocument());

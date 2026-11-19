@@ -8,7 +8,7 @@ const suggestStyledParagraph=nativeAdapter.suggestStyledParagraph;
 // Keep explicit coverage for adapters that still return isolated text pages.
 const replaceTextOccurrence=nativeAdapter.replaceTextOccurrence;
 const listOccurrenceTextRuns=nativeAdapter.listOccurrenceTextRuns;
-vi.mock("../src/components/DocumentViewport",()=>({DocumentViewport:(props:any)=><div><output data-testid="sources">{props.pages.map((page:any)=>page.sourceId).join(",")}</output><button onClick={()=>props.onEditText?.(props.pages[0].id,run)}>Choose existing run</button></div>}));
+vi.mock("../src/components/DocumentViewport",()=>({DocumentViewport:(props:any)=>{const raster=props.canvasParagraph?.editedRaster;return <div>{raster&&<img data-testid="edited-paragraph-raster" src={raster.url} onLoad={raster.onImageLoad} onError={raster.onImageError}/>}<output data-testid="sources">{props.pages.map((page:any)=>page.sourceId).join(",")}</output><button onClick={()=>props.onEditText?.(props.pages[0].id,run)}>Choose existing run</button></div>;} }));
 beforeEach(()=>{
  localStorage.clear();
  nativeAdapter.replaceTextOccurrence=undefined;
@@ -73,7 +73,7 @@ it.each(["uniform","styled"])("applies the %s paragraph as one undo step and ret
   const input=await screen.findByRole("textbox",{name:"Paragraph text"});input.focus();fireEvent.keyDown(input,{key:"a",ctrlKey:true});act(()=>input.dispatchEvent(new InputEvent("beforeinput",{bubbles:true,cancelable:true,inputType:"insertText",data:"New paragraph"})));
  }
  expect(screen.getByRole("button",{name:"Save a copy"})).toBeDisabled();
- fireEvent.click(screen.getByRole("button",{name:"Preview paragraph"}));await waitFor(()=>expect(screen.getByRole("button",{name:"Apply paragraph"})).toBeEnabled());
+ fireEvent.click(screen.getByRole("button",{name:"Preview paragraph"}));fireEvent.load(await screen.findByTestId("edited-paragraph-raster"));await waitFor(()=>expect(screen.getByRole("button",{name:"Apply paragraph"})).toBeEnabled());
  if(mode==="styled"){expect(nativeAdapter.previewTextParagraph).not.toHaveBeenCalled();expect(nativeAdapter.previewStyledParagraph).toHaveBeenCalledWith("text-old",0,expect.objectContaining({expectedText:"Original",runs:[{text:"New paragraph",styleId:0}]}));}
  expect(screen.getByTestId("sources")).toHaveTextContent("text-old");
  fireEvent.click(screen.getByRole("button",{name:"Apply paragraph"}));

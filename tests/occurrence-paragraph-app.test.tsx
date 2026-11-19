@@ -7,7 +7,7 @@ import {clearSearchTextCache} from "../src/editor/search";
 const size={width:300,height:400};
 const run={objectIndex:0,text:"Old content",fontName:"Helvetica",fontSize:18,bounds:{x:40,y:145,width:100,height:20},supported:true};
 vi.mock("../src/editor/useWorkspaceRecovery",()=>({useWorkspaceRecovery:()=>({ready:true,checkpoint:vi.fn().mockResolvedValue(undefined)})}));
-vi.mock("../src/components/DocumentViewport",()=>({DocumentViewport:(props:any)=><div><output data-testid="plans">{JSON.stringify(props.pages)}</output><button onClick={()=>props.onEditText(props.selectedPageId,run)}>Choose text</button><button onClick={()=>{const page=props.pages.find((p:any)=>p.id!==props.selectedPageId);props.onSelectPage(page.id);props.onEditText(page.id,run);}}>Activate other page text</button></div>}));
+vi.mock("../src/components/DocumentViewport",()=>({DocumentViewport:(props:any)=>{const raster=props.canvasParagraph?.editedRaster;return <div>{raster&&<img data-testid="edited-paragraph-raster" src={raster.url} onLoad={raster.onImageLoad} onError={raster.onImageError}/>}<output data-testid="plans">{JSON.stringify(props.pages)}</output><button onClick={()=>props.onEditText(props.selectedPageId,run)}>Choose text</button><button onClick={()=>{const page=props.pages.find((p:any)=>p.id!==props.selectedPageId);props.onSelectPage(page.id);props.onEditText(page.id,run);}}>Activate other page text</button></div>;} }));
 const selection=styledEditorFixture();
 const candidate=()=>({document:{id:"edited",name:"Edited.pdf",pages:[size,size,size]},pageIndices:[0,2,1]});
 beforeEach(()=>{
@@ -27,7 +27,7 @@ afterEach(()=>{cleanup();clearSearchTextCache(["source","edited","borrowed"]);vi
 const plans=()=>JSON.parse(screen.getByTestId("plans").textContent!);
 async function open(){render(<App initialDemo={false}/>);fireEvent.click(screen.getByRole("button",{name:"Open a PDF"}));await screen.findByRole("tab",{name:"Shared.pdf"});fireEvent.click(screen.getByRole("button",{name:"Rotate"}));fireEvent.click(screen.getByRole("button",{name:"Duplicate"}));}
 async function edit(){fireEvent.click(screen.getByRole("button",{name:"Choose text"}));fireEvent.click(await screen.findByRole("button",{name:"Edit paragraph…"}));await screen.findByRole("textbox",{name:"Paragraph text"});fireEvent.click(screen.getByRole("button",{name:"Preview paragraph"}));}
-async function apply(){await waitFor(()=>expect(screen.getByRole("button",{name:"Apply paragraph"})).toBeEnabled());fireEvent.click(screen.getByRole("button",{name:"Apply paragraph"}));}
+async function apply(){fireEvent.load(await screen.findByTestId("edited-paragraph-raster"));await waitFor(()=>expect(screen.getByRole("button",{name:"Apply paragraph"})).toBeEnabled());fireEvent.click(screen.getByRole("button",{name:"Apply paragraph"}));}
 
 it("keeps a typed source-piece replacement when entering paragraph editing",async()=>{
  const checked={...selection,text:"Old content two",runs:[{text:"Old content ",styleId:0},{text:"two",styleId:1}]};
@@ -136,7 +136,7 @@ it("releases a fresh result after unmount while keeping Apply controls blocked",
 });
 
 it("keeps paragraph drafts across reading navigation while blocking other edits",async()=>{
- await open();await edit();await waitFor(()=>expect(screen.getByRole("button",{name:"Apply paragraph"})).toBeEnabled());
+ await open();await edit();fireEvent.load(await screen.findByTestId("edited-paragraph-raster"));await waitFor(()=>expect(screen.getByRole("button",{name:"Apply paragraph"})).toBeEnabled());
  expect(screen.queryByRole("dialog")).toBeNull();expect(screen.getByRole("button",{name:"Zoom in"})).toBeEnabled();
  expect(screen.getByRole("button",{name:"Save a copy"})).toBeDisabled();expect(screen.getByRole("button",{name:"Rotate"})).toBeDisabled();
  fireEvent.click(screen.getByRole("button",{name:"Next page"}));fireEvent.click(screen.getByRole("button",{name:"Zoom in"}));
@@ -146,7 +146,7 @@ it("keeps paragraph drafts across reading navigation while blocking other edits"
 
 it("keeps one document viewport through paragraph preview, cancel, apply and history",async()=>{
  await open();const viewport=screen.getByTestId("plans").parentElement;
- await edit();await waitFor(()=>expect(screen.getByRole("button",{name:"Apply paragraph"})).toBeEnabled());
+ await edit();fireEvent.load(await screen.findByTestId("edited-paragraph-raster"));await waitFor(()=>expect(screen.getByRole("button",{name:"Apply paragraph"})).toBeEnabled());
  expect(screen.getByTestId("plans").parentElement).toBe(viewport);
  fireEvent.click(screen.getByRole("button",{name:"Cancel"}));
  await waitFor(()=>expect(screen.queryByRole("textbox",{name:"Paragraph text"})).toBeNull());
@@ -172,7 +172,7 @@ it("enters paragraphs directly and keeps cancel, focus and document history fait
  expect(screen.queryByRole("dialog",{name:"Edit existing text"})).toBeNull();
  expect(screen.getByTestId("plans").parentElement).toBe(viewport);
  expect(nativeAdapter.suggestOccurrenceStyledParagraph).toHaveBeenCalledWith("source",0,run.objectIndex,run.text);
- fireEvent.click(screen.getByRole("button",{name:"Preview paragraph"}));await waitFor(()=>expect(screen.getByRole("button",{name:"Apply paragraph"})).toBeEnabled());
+ fireEvent.click(screen.getByRole("button",{name:"Preview paragraph"}));fireEvent.load(await screen.findByTestId("edited-paragraph-raster"));await waitFor(()=>expect(screen.getByRole("button",{name:"Apply paragraph"})).toBeEnabled());
  fireEvent.click(screen.getByRole("button",{name:"Cancel"}));
  await waitFor(()=>expect(screen.queryByRole("textbox",{name:"Paragraph text"})).toBeNull());
  expect(plans()).toEqual(before);expect(tool).toHaveFocus();

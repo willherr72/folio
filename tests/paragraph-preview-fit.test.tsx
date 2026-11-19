@@ -75,7 +75,7 @@ it("keeps Apply disabled until the fitted canvas candidate raster is ready",asyn
  const canvas={pageId:"p",sessionKey:"s",zoom:100,onLocate:vi.fn(),onModalChange:vi.fn(),renderCanvas:(next:CanvasParagraphView)=>{view=next;return <div data-testid="canvas"/>;}};
  const h=setup({renderPage:vi.fn().mockImplementation(id=>id==="source"?Promise.resolve("data:image/png;base64,AA"):new Promise(resolve=>finish=resolve))},undefined,canvas);
  await edit();click("Preview paragraph");await waitFor(()=>expect(h.adapter.renderPage).toHaveBeenCalledWith("candidate",0,600));expect(view.bounds).toEqual(fitted);expect(screen.getByRole("button",{name:"Apply paragraph"})).toBeDisabled();
- await act(async()=>finish("data:image/png;base64,AA"));await waitFor(()=>expect(screen.getByRole("button",{name:"Apply paragraph"})).toBeEnabled());expect(h.adapter.fitStyledParagraph).toHaveBeenCalledTimes(1);
+ await act(async()=>finish("data:image/png;base64,AA"));expect(screen.getByRole("button",{name:"Apply paragraph"})).toBeDisabled();act(()=>view.editedRaster!.onImageLoad());await waitFor(()=>expect(screen.getByRole("button",{name:"Apply paragraph"})).toBeEnabled());expect(h.adapter.fitStyledParagraph).toHaveBeenCalledTimes(1);
 });
 it("discards an automatic fit when the paragraph is reset",async()=>{
  let finish!:(b:AnnotationRect)=>void;const h=setup({fitStyledParagraph:vi.fn().mockImplementation(()=>new Promise(resolve=>finish=resolve))});await edit();click("Preview paragraph");expect(h.adapter.fitStyledParagraph).toHaveBeenCalledOnce();click("Reset paragraph");await act(async()=>finish(fitted));expect(input()).toHaveTextContent("one two");expect(field("Area width (pt)")).toHaveValue(200);expect(h.adapter.previewStyledParagraph).not.toHaveBeenCalled();

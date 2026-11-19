@@ -11,7 +11,7 @@ import "./paragraph-workspace.css";
 
 const revoke=(url?:string)=>{if(url?.startsWith("blob:"))URL.revokeObjectURL(url);};
 function useRaster(adapter:FolioAdapter,sourceId:string|undefined,pageIndex:number,width:number,height:number,overlays:Overlay[],pixels:number,candidate?:ParagraphPreview|null){
- const [revision,setRevision]=useState(0),[state,setState]=useState<{request:object;url?:string;error?:string}>();
+ const [revision,setRevision]=useState(0),[state,setState]=useState<{request:object;url?:string;loaded?:boolean;error?:string}>();
  const tail=useRef(Promise.resolve());
  const request=useMemo(()=>({sourceId,pageIndex,width,height,overlays,pixels,candidate,revision}),[sourceId,pageIndex,width,height,overlays,pixels,candidate,revision]);
  useEffect(()=>{
@@ -26,7 +26,10 @@ function useRaster(adapter:FolioAdapter,sourceId:string|undefined,pageIndex:numb
   }).catch(error=>{if(active)setState({request,error:error instanceof Error?error.message:String(error)});}).finally(()=>{void done?.();});
   return()=>{active=false;revoke(url);};
  },[adapter,request]);
- return {url:state?.request===request?state.url:undefined,error:state?.request===request?state.error:undefined,loading:!!sourceId&&state?.request!==request,retry:()=>setRevision(v=>v+1)};
+ const current=state?.request===request?state:undefined;
+ return {url:current?.url,error:current?.error,loading:!!sourceId&&!current,retry:()=>setRevision(v=>v+1),loaded:!!current?.loaded,
+  onImageLoad:()=>setState(previous=>previous?.request===request&&previous.url&&!previous.loaded?{...previous,loaded:true}:previous),
+  onImageError:()=>setState(previous=>previous?.request===request&&previous.url?{request,error:"The edited paragraph page could not be displayed."}:previous)};
 }
 
 interface Props {
@@ -54,20 +57,21 @@ export function ParagraphWorkspace({canvas,adapter,sourceId,pageIndex,pageWidth,
  const edited=useRaster(adapter,candidate?.document.id,candidate?.pageIndex??0,pageWidth,pageHeight,overlays,pixels,candidate);
  const [comparison,setComparison]=useState<"original"|"edited">("edited");
  const report=useRef(onReady);report.current=onReady;
- useLayoutEffect(()=>{report.current(candidate&&edited.url&&!edited.loading?candidate:null,pixels);},[candidate,edited.url,edited.loading,pixels]);
+ useLayoutEffect(()=>{report.current(candidate&&edited.loaded?candidate:null,pixels);},[candidate,edited.loaded,pixels]);
  const modalChange=useRef(canvas.onModalChange);modalChange.current=canvas.onModalChange;
  useEffect(()=>{modalChange.current(!!picker);return()=>modalChange.current(false);},[!!picker]);
  const wantsEdited=!!candidate&&!choosing&&comparison==="edited";
- const showEdited=wantsEdited&&!!edited.url;
- const raster=showEdited||(wantsEdited&&!original.url)?edited:original;
+ const showEdited=wantsEdited&&edited.loaded;
+ const raster=showEdited?edited:original;
  const waitingForEdited=wantsEdited&&!showEdited;
- const view={pageId:canvas.pageId,sessionKey:canvas.sessionKey,bounds,runs,selected,choosing,enabled:enabled&&!picker&&!waitingForEdited&&!raster.loading&&!!raster.url,raster,onChange,onToggle,onGestureActive};
+ const editedRaster=edited.url?{url:edited.url,onImageLoad:edited.onImageLoad,onImageError:edited.onImageError}:undefined;
+ const view={pageId:canvas.pageId,sessionKey:canvas.sessionKey,bounds,runs,selected,choosing,enabled:enabled&&!picker&&!waitingForEdited&&!raster.loading&&!!raster.url,raster,editedRaster,showEdited,onChange,onToggle,onGestureActive};
  const hosted=useParagraphViewport(view);
  const panel=<>
   <section ref={panelRef} tabIndex={-1} className="paragraph-workspace-panel existing-text-dialog" aria-label="Edit paragraph">
    <header><h2>Edit paragraph</h2><p>Drag the area or its handles on the page. Preview checks the PDF before applying.</p>
     <div className="paragraph-workspace-toolbar"><button className="button" disabled={dragging||!!picker} onClick={canvas.onLocate}>Locate paragraph</button><button className="button" aria-pressed={!showEdited} disabled={dragging||choosing||!original.url} onClick={()=>setComparison("original")}>Original</button><button className="button" aria-pressed={showEdited} disabled={dragging||choosing||!candidate} onClick={()=>setComparison("edited")}>Edited</button></div>
-    {raster.loading?<p role="status">Rendering paragraph page…</p>:candidate&&!choosing&&edited.loading?<p role="status">Rendering edited paragraph page…</p>:null}
+    {raster.loading?<p role="status">Rendering paragraph page…</p>:candidate&&!choosing&&!edited.loaded&&!edited.error?<p role="status">Rendering edited paragraph page…</p>:null}
     {raster===original&&original.error&&<p role="alert">{original.error} <button className="button" onClick={original.retry}>Retry preview</button></p>}
     {candidate&&!choosing&&edited.error&&<p role="alert">{edited.error} <button className="button" onClick={edited.retry}>Retry edited preview</button></p>}
    </header>
