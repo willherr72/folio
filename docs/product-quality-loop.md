@@ -5,8 +5,12 @@ and the saved glyph audit passed. The saved PDF matched the dev.3 output byte
 for byte. Peak Windows process-tree commit reached 976.0 MiB against the
 1,024 MiB target. The earlier dev.3 run recorded 829.1 MiB. In the dev.15 run,
 the WebView GPU process already used more private memory before the document
-opened. The measurements come from one test host and do not establish the
-cause of the difference. [Verification report](../artifacts/portable-074-dev15-memory-20261119/completion.json).
+opened. The first runs used different display scales: 100% for dev.3 and
+150% for dev.15. Back-to-back repeats at the same 150% scale and 1280 × 820
+viewport reached 968.4 MiB on dev.3 and 969.2 MiB on dev.15. Both passed the
+memory target, and all four saved PDFs were byte-for-byte identical.
+[First-run report](../artifacts/portable-074-dev15-memory-20261119/completion.json)
+· [Matched repeat report](../artifacts/portable-074-dev15-memory-pair-20261119/completion.json).
 
 **Folio 0.70 Windows printing** (2026-11-18). The extracted portable passed 14
 desktop steps and six Microsoft Print to PDF jobs. Two print previews matched
