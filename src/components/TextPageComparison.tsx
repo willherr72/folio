@@ -1,4 +1,4 @@
-import {useLayoutEffect,useRef,useState,type MutableRefObject} from "react";
+import {useEffect,useLayoutEffect,useRef,useState,type MutableRefObject} from "react";
 import {pageVisibleRect,rectVisibleOnPage,toDisplayPoint} from "../editor/geometry";
 import type {AnnotationRect,PagePlan} from "../editor/types";
 import "./existing-text.css";
@@ -14,6 +14,7 @@ export interface TextPreviewPosition {
   zoomed:boolean;
   scrollX?:number;
   scrollY?:number;
+  original?:boolean;
 }
 
 interface Props {
@@ -32,10 +33,15 @@ export function TextPageComparison({candidate,previewPage,bounds,position,busy,c
   const [zoomed,setZoomed]=useState(position.current.zoomed);
   const previewPane=useRef<HTMLDivElement>(null);
   const originalUrl=useRef<string|null>(null);
+  const loadingOriginal=useRef(false);
   const [beforeUrl,setBeforeUrl]=useState<string|null>(null);
   const [originalLoading,setOriginalLoading]=useState(false);
   const [originalError,setOriginalError]=useState(false);
-  const [showOriginal,setShowOriginal]=useState(false);
+  const [showOriginal,setShowOriginal]=useState(()=>!!candidate.renderOriginal&&!!position.current.original);
+  const changeView=(original:boolean)=>{
+    position.current.original=original;
+    setShowOriginal(original);
+  };
   const discardOriginal=()=>{
     if(originalUrl.current?.startsWith('blob:'))URL.revokeObjectURL(originalUrl.current);
     originalUrl.current=null;
@@ -47,7 +53,7 @@ export function TextPageComparison({candidate,previewPage,bounds,position,busy,c
   const zoomAvailable=!!previewPage&&!!bounds&&rectVisibleOnPage(bounds,previewPage);
   const previewZoom=zoomed&&zoomAvailable;
   const toggleZoom=()=>{
-    position.current={zoomed:!previewZoom};
+    position.current={zoomed:!previewZoom,original:position.current.original};
     setZoomed(!previewZoom);
   };
   const restorePosition=()=>{
@@ -69,10 +75,16 @@ export function TextPageComparison({candidate,previewPage,bounds,position,busy,c
     if(maxX>0)position.current.scrollX=pane.scrollLeft/maxX;
     if(maxY>0)position.current.scrollY=pane.scrollTop/maxY;
   };
-  const toggleOriginal=async()=>{
-    if(!candidate.renderOriginal||originalLoading||busy)return;
-    if(originalUrl.current){setShowOriginal(value=>!value);return;}
-    if(!canLoadOriginal)return;
+  const finishOriginal=()=>{
+    loadingOriginal.current=false;
+    setOriginalLoading(false);
+  };
+  const failOriginal=()=>{
+    discardOriginal();setBeforeUrl(null);finishOriginal();changeView(false);setOriginalError(true);
+  };
+  const loadOriginal=async()=>{
+    if(!candidate.renderOriginal||loadingOriginal.current||originalUrl.current||busy||!canLoadOriginal)return;
+    loadingOriginal.current=true;
     setOriginalError(false);setOriginalLoading(true);onOriginalPendingChange(1);
     try{
       const url=await candidate.renderOriginal();
@@ -80,8 +92,16 @@ export function TextPageComparison({candidate,previewPage,bounds,position,busy,c
       if(typeof url!=='string'||!url)throw new Error('Original page image is unavailable.');
       originalUrl.current=url;setBeforeUrl(url);
     }catch{
-      if(alive.current){setOriginalError(true);setOriginalLoading(false);}
+      if(alive.current)failOriginal();
     }finally{onOriginalPendingChange(-1);}
+  };
+  useEffect(()=>{
+    if(showOriginal&&!beforeUrl)void loadOriginal();
+  },[showOriginal,beforeUrl,busy,canLoadOriginal]);
+  const toggleOriginal=()=>{
+    if(busy||loadingOriginal.current)return;
+    if(originalUrl.current)changeView(!showOriginal);
+    else void loadOriginal();
   };
   return <section className="existing-text-page-preview" aria-label="Page preview">
     <p>Preview only. Apply changes to update your document.</p>
@@ -89,14 +109,14 @@ export function TextPageComparison({candidate,previewPage,bounds,position,busy,c
     {candidate.renderOriginal&&<button type="button" className="button" aria-disabled={busy||originalLoading||(!originalUrl.current&&!canLoadOriginal)} onClick={()=>void toggleOriginal()}>
       {showOriginal?'Show edited page':'Show original page'}
     </button>}
-    {originalLoading&&<p role="status">Loading original page…</p>}
+    {(originalLoading||(showOriginal&&!beforeUrl))&&<p role="status">Loading original page…</p>}
     {originalError&&<p role="alert">The original page could not be displayed. Try showing it again.</p>}
     <div ref={previewPane} role="region" aria-label="PDF preview image" tabIndex={previewZoom?0:undefined} onScroll={event=>rememberPosition(event.currentTarget)}>
       <div className={`existing-text-preview-raster${previewZoom?' is-text-zoomed':''}`}>
         <img aria-hidden={showOriginal||undefined} src={previewUrl} alt="Rendered PDF page with replacement text" onLoad={restorePosition}/>
         {beforeUrl&&<img className="existing-text-preview-original" aria-hidden={!showOriginal||undefined} src={beforeUrl} alt="Original PDF page"
-          onLoad={event=>{if(event.currentTarget.getAttribute('src')===originalUrl.current&&originalLoading){setOriginalLoading(false);setShowOriginal(true);}}}
-          onError={event=>{if(event.currentTarget.getAttribute('src')===originalUrl.current){discardOriginal();setBeforeUrl(null);setOriginalLoading(false);setShowOriginal(false);setOriginalError(true);}}}/>}
+          onLoad={event=>{if(event.currentTarget.getAttribute('src')===originalUrl.current&&loadingOriginal.current){finishOriginal();changeView(true);}}}
+          onError={event=>{if(event.currentTarget.getAttribute('src')===originalUrl.current)failOriginal();}}/>}
       </div>
     </div>
   </section>;
