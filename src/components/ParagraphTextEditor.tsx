@@ -54,7 +54,7 @@ export function ParagraphTextEditor({value,onChange,onError,onPendingInput,disab
   if(event.defaultPrevented||event.isComposing||event.keyCode===229||disabled)return;
   const key=event.key.toLowerCase();
   if((event.ctrlKey||event.metaKey)&&!event.altKey&&(key==="f"||key==="h")){event.preventDefault();event.stopPropagation();show();}
-  else if(open&&event.key==="Escape"){event.preventDefault();event.stopPropagation();close();}
+  else if(open&&event.key==="Escape"){event.preventDefault();event.stopPropagation();if(!event.repeat)close();}
   else if(open&&((event.key==="F3"&&!event.ctrlKey&&!event.metaKey&&!event.altKey)||(event.key==="Enter"&&event.target===find.current))){event.preventDefault();event.stopPropagation();navigate(event.shiftKey?-1:1);}
  };
  useLayoutEffect(()=>{

@@ -5,6 +5,7 @@ interface ModalProps {
   title: string;
   children: ReactNode;
   onClose(): void;
+  onEscape?(): void;
   className?: string;
   description?: string;
   initialFocusRef?: RefObject<HTMLElement>;
@@ -13,7 +14,7 @@ interface ModalProps {
 
 const focusableSelector = 'button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), a[href], [tabindex]:not([tabindex="-1"])';
 
-export function Modal({ title, children, onClose, className = "", description, initialFocusRef, active = true }: ModalProps) {
+export function Modal({ title, children, onClose, onEscape, className = "", description, initialFocusRef, active = true }: ModalProps) {
   const dialogRef = useRef<HTMLElement>(null);
   const initialFocus = useRef(initialFocusRef);
   const openerRef = useRef<HTMLElement | null>(null);
@@ -61,7 +62,7 @@ export function Modal({ title, children, onClose, className = "", description, i
     if (!active) return;
     event.stopPropagation();
     if (event.nativeEvent.isComposing || event.keyCode === 229) return;
-    if (event.key === "Escape") { event.preventDefault(); onClose(); return; }
+    if (event.key === "Escape") { event.preventDefault(); if(!event.repeat)(onEscape??onClose)(); return; }
     if (event.key !== "Tab") return;
     const elements = Array.from(dialogRef.current?.querySelectorAll<HTMLElement>(focusableSelector) ?? [])
       .filter((element) => !element.hidden && element.getAttribute("aria-hidden") !== "true");

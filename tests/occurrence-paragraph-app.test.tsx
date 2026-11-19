@@ -29,6 +29,38 @@ async function open(){render(<App initialDemo={false}/>);fireEvent.click(screen.
 async function edit(){fireEvent.click(screen.getByRole("button",{name:"Choose text"}));fireEvent.click(await screen.findByRole("button",{name:"Edit paragraph…"}));await screen.findByRole("textbox",{name:"Paragraph text"});fireEvent.click(screen.getByRole("button",{name:"Preview paragraph"}));}
 async function apply(){fireEvent.load(await screen.findByTestId("edited-paragraph-raster"));await waitFor(()=>expect(screen.getByRole("button",{name:"Apply paragraph"})).toBeEnabled());fireEvent.click(screen.getByRole("button",{name:"Apply paragraph"}));}
 
+it("uses Escape to cancel the on-page selection adjustment without closing its draft",async()=>{
+ const other={...run,objectIndex:2,text:"Other piece"};
+ vi.mocked(nativeAdapter.listOccurrenceTextRuns!).mockResolvedValue({runs:[run,other]});
+ let finish!:(value:typeof selection)=>void;
+ vi.mocked(nativeAdapter.inspectOccurrenceStyledParagraph!).mockImplementationOnce(()=>new Promise(resolve=>{finish=resolve;}));
+ await open();const before=plans();await edit();
+ const raster=await screen.findByTestId("edited-paragraph-raster");fireEvent.load(raster);
+ const paragraph=screen.getByRole("textbox",{name:"Paragraph text"});
+ fireEvent.click(screen.getByRole("button",{name:"Find and replace…"}));
+ fireEvent.change(screen.getByRole("textbox",{name:"Find in paragraph"}),{target:{value:"two"}});
+ fireEvent.click(screen.getByRole("button",{name:"Adjust selection"}));
+ fireEvent.click(screen.getByRole("checkbox",{name:"Other piece"}));
+ fireEvent.click(screen.getByRole("button",{name:"Check selection"}));
+ await waitFor(()=>expect(finish).toBeDefined());
+ fireEvent.keyDown(window,{key:"Escape"});
+ expect(await screen.findByRole("textbox",{name:"Paragraph text"})).toBe(paragraph);
+ await waitFor(()=>expect(paragraph).toHaveFocus());
+ expect(screen.getByRole("button",{name:"Apply paragraph"})).toBeEnabled();
+ expect(screen.getByTestId("edited-paragraph-raster")).toBe(raster);
+ await act(async()=>finish({...selection,bounds:{...selection.bounds,x:52}}));
+ expect(screen.getByRole("spinbutton",{name:"Left (pt)"})).toHaveValue(selection.bounds.x);
+ expect(plans()).toEqual(before);
+ expect(nativeAdapter.closeDocument).not.toHaveBeenCalledWith("edited");
+ fireEvent.keyDown(paragraph,{key:"Escape",repeat:true});
+ expect(screen.getByRole("textbox",{name:"Paragraph text"})).toBe(paragraph);
+ expect(screen.getByRole("textbox",{name:"Find in paragraph"})).toHaveValue("two");
+ fireEvent.keyDown(paragraph,{key:"Escape"});
+ expect(screen.queryByRole("textbox",{name:"Find in paragraph"})).toBeNull();
+ fireEvent.keyDown(paragraph,{key:"Escape"});
+ expect(await screen.findByRole("textbox",{name:"Replacement text"})).toHaveValue(run.text);
+});
+
 it.each([false,true])("keeps a typed source-piece replacement when entering paragraph editing (wrap=%s)",async wrap=>{
  const checked={...selection,text:"Old content two",runs:[{text:"Old content ",styleId:0},{text:"two",styleId:1}]};
  vi.mocked(nativeAdapter.suggestOccurrenceStyledParagraph!).mockResolvedValue(checked);
@@ -191,9 +223,11 @@ it("enters paragraphs directly and keeps cancel, focus and document history fait
  expect(screen.getByTestId("plans").parentElement).toBe(viewport);
  expect(nativeAdapter.suggestOccurrenceStyledParagraph).toHaveBeenCalledWith("source",0,run.objectIndex,run.text);
  fireEvent.click(screen.getByRole("button",{name:"Preview paragraph"}));fireEvent.load(await screen.findByTestId("edited-paragraph-raster"));await waitFor(()=>expect(screen.getByRole("button",{name:"Apply paragraph"})).toBeEnabled());
- fireEvent.click(screen.getByRole("button",{name:"Cancel"}));
+ fireEvent.keyDown(screen.getByRole("textbox",{name:"Paragraph text"}),{key:"Escape"});
  await waitFor(()=>expect(screen.queryByRole("textbox",{name:"Paragraph text"})).toBeNull());
  expect(plans()).toEqual(before);expect(tool).toHaveFocus();
+ fireEvent.keyDown(tool,{key:"Escape",repeat:true});
+ expect(tool).toHaveAttribute("aria-pressed","true");
  await waitFor(()=>expect(nativeAdapter.closeDocument).toHaveBeenCalledWith("edited"));
  fireEvent.click(screen.getByRole("button",{name:"Choose text"}));await screen.findByRole("textbox",{name:"Paragraph text"});
  fireEvent.click(screen.getByRole("button",{name:"Preview paragraph"}));await apply();

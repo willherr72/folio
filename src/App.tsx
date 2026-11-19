@@ -191,6 +191,8 @@ export function App({ initialDemo = new URLSearchParams(location.search).get("de
   useEffect(()=>{if(!textParagraph){const done=paragraphDraftLease.current;paragraphDraftLease.current=null;void done?.();}},[textParagraph]);
   useEffect(()=>()=>{const done=paragraphDraftLease.current;paragraphDraftLease.current=null;void done?.();},[]);
   const [paragraphModal,setParagraphModal]=useState(false);
+  const cancelParagraphAdjustment=useRef<(()=>void)|null>(null);
+  const setParagraphAdjustmentEscape=useCallback((cancel:(()=>void)|null)=>{cancelParagraphAdjustment.current=cancel;},[]);
   const paragraphToolButton=useRef<HTMLButtonElement>(null),directParagraphToolButton=useRef<HTMLButtonElement>(null),priorParagraphSession=useRef(false);
   useEffect(()=>{
     if(priorParagraphSession.current&&!textParagraph){
@@ -1265,9 +1267,10 @@ export function App({ initialDemo = new URLSearchParams(location.search).get("de
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
       if(event.defaultPrevented||event.isComposing||event.keyCode===229)return;
+      if(event.key==="Escape"&&event.repeat){event.preventDefault();return;}
       if(passwords.opening&&!passwords.prompt&&event.key==="Escape"&&!event.ctrlKey&&!event.metaKey&&!event.altKey&&!event.shiftKey){event.preventDefault();cancelPdfOpen();return;}
       if(readingBlocked||decision.current)return;
-      if(textParagraph&&event.key==="Escape"){event.preventDefault();setTextParagraph(null);return;}
+      if(textParagraph&&event.key==="Escape"){event.preventDefault();const cancel=cancelParagraphAdjustment.current;if(cancel)cancel();else setTextParagraph(null);return;}
       if(imageReplacement&&event.key==="Escape"){event.preventDefault();setImageReplacement(null);return;}
       const command = event.ctrlKey || event.metaKey;
       const key = event.key.toLowerCase();
@@ -1402,7 +1405,7 @@ export function App({ initialDemo = new URLSearchParams(location.search).get("de
       const next=commitPageReplacement(session,request.document,request.page,result);
       setWorkspace(value=>updateSession(value,request.tabId,()=>next));setImageReplacement(null);setNotice("Image edited. Use Undo to restore it, or save a copy when finished.");return true;
     }}/>:renderImageViewport();
-  const paragraphWorkspace=imageReplacement?imageWorkspace:<ParagraphViewportHost key={activeTab?.id} session={textParagraph?{pageId:textParagraph.page.id,sessionKey:`${textParagraph.tabId}:${textParagraph.page.id}:${textParagraph.page.sourceId}`}:undefined} renderViewport={view=>renderImageViewport(undefined,view)}>{textParagraph ? (()=>{const ParagraphDialog=paragraphEditorKind(textParagraph.adapter)==="styled"?StyledParagraphDialog:TextParagraphDialog;return <ParagraphDialog key={`${textParagraph.tabId}:${textParagraph.page.id}:${textParagraph.page.sourceId}`} canvas={{pageId:textParagraph.page.id,sessionKey:`${textParagraph.tabId}:${textParagraph.page.id}:${textParagraph.page.sourceId}`,zoom,renderCanvas:view=>renderImageViewport(undefined,view),onLocate:()=>navigateReading(textParagraph.page.id,textParagraph.run.bounds),onModalChange:setParagraphModal}} occurrence={paragraphOccurrence} crop={textParagraph.page.crop} adapter={textParagraph.adapter} sourceId={textParagraph.page.sourceId} pageIndex={textParagraph.page.pageIndex} pageWidth={textParagraph.page.width} pageHeight={textParagraph.page.height} overlays={textParagraph.page.overlays} anchor={textParagraph.run} initialDraft={textParagraph.initialDraft} previewOnOpen={textParagraph.previewOnOpen} onBackToReplacement={textParagraph.fromReplacement?backToReplacement:undefined} onApplyAndContinue={textParagraph.fromReplacement?(result,replacement)=>applyTextParagraph(result,replacement,true):undefined} onApply={applyTextParagraph} onCancel={()=>setTextParagraph(null)}/>;})():null}</ParagraphViewportHost>;
+  const paragraphWorkspace=imageReplacement?imageWorkspace:<ParagraphViewportHost key={activeTab?.id} session={textParagraph?{pageId:textParagraph.page.id,sessionKey:`${textParagraph.tabId}:${textParagraph.page.id}:${textParagraph.page.sourceId}`}:undefined} renderViewport={view=>renderImageViewport(undefined,view)}>{textParagraph ? (()=>{const ParagraphDialog=paragraphEditorKind(textParagraph.adapter)==="styled"?StyledParagraphDialog:TextParagraphDialog;return <ParagraphDialog key={`${textParagraph.tabId}:${textParagraph.page.id}:${textParagraph.page.sourceId}`} canvas={{pageId:textParagraph.page.id,sessionKey:`${textParagraph.tabId}:${textParagraph.page.id}:${textParagraph.page.sourceId}`,zoom,renderCanvas:view=>renderImageViewport(undefined,view),onLocate:()=>navigateReading(textParagraph.page.id,textParagraph.run.bounds),onModalChange:setParagraphModal,onAdjustmentEscapeChange:setParagraphAdjustmentEscape}} occurrence={paragraphOccurrence} crop={textParagraph.page.crop} adapter={textParagraph.adapter} sourceId={textParagraph.page.sourceId} pageIndex={textParagraph.page.pageIndex} pageWidth={textParagraph.page.width} pageHeight={textParagraph.page.height} overlays={textParagraph.page.overlays} anchor={textParagraph.run} initialDraft={textParagraph.initialDraft} previewOnOpen={textParagraph.previewOnOpen} onBackToReplacement={textParagraph.fromReplacement?backToReplacement:undefined} onApplyAndContinue={textParagraph.fromReplacement?(result,replacement)=>applyTextParagraph(result,replacement,true):undefined} onApply={applyTextParagraph} onCancel={()=>setTextParagraph(null)}/>;})():null}</ParagraphViewportHost>;
   const dialogs = <>
     {ocr&&<OcrDialog document={ocr.document} adapter={ocr.adapter} knownSourceIds={()=>new Set(workspaceCurrent.current.tabs.flatMap(tab=>tab.sourceIds))} onAdopt={adoptOcr} onClose={()=>setOcr(null)}/>}
     {passwords.prompt&&<PasswordDialog {...passwords.prompt} onSubmit={passwords.submit} onCancel={passwords.cancel}/>}

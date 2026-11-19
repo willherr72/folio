@@ -17,6 +17,18 @@ function setup(overrides:Partial<FolioAdapter>={},overlays:Overlay[]=[]) {
     return {adapter,onApply,onCancel,...view};
 }
 async function check() { await waitFor(()=>expect(screen.getByRole("button",{name:"Check selection"})).toBeEnabled()); fireEvent.click(screen.getByRole("button",{name:"Check selection"})); await screen.findByRole("textbox",{name:"Paragraph text"}); }
+it("keeps a checked uniform paragraph preview when Escape cancels adjustment",async()=>{
+ const h=setup({suggestTextParagraph:vi.fn().mockResolvedValue(selection)});
+ const draft=await screen.findByRole("textbox",{name:"Paragraph text"});
+ fireEvent.change(draft,{target:{value:"Edited line."}});
+ fireEvent.click(screen.getByRole("button",{name:"Preview paragraph"}));
+ await waitFor(()=>expect(screen.getByRole("button",{name:"Apply paragraph"})).toBeEnabled());
+ fireEvent.click(screen.getByRole("button",{name:"Adjust selection"}));
+ fireEvent.keyDown(screen.getByRole("button",{name:"Cancel adjustment"}),{key:"Escape"});
+ expect(await screen.findByRole("textbox",{name:"Paragraph text"})).toHaveValue("Edited line.");
+ expect(screen.getByRole("button",{name:"Apply paragraph"})).toBeEnabled();
+ expect(h.onCancel).not.toHaveBeenCalled();expect(h.adapter.closeDocument).not.toHaveBeenCalled();
+});
 it("keeps full source bounds, size and inferred spacing through compact display and focus",async()=>{
  const bounds={x:143.99998474121094,y:30.123456789,width:200.123456789,height:50.987654321};
  const precise={...selection,bounds,fontSize:12.123456789,lineSpacing:1.2200012345};

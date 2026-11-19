@@ -65,6 +65,16 @@ it("keeps a PDF candidate for Find navigation and invalidates it for one undoabl
 it("closes Find before canceling a modal paragraph when Escape starts at a sibling field",async()=>{
  const h=setup();await ready();select(4,7);type("new");await preview();click("Find and replace…");const field=screen.getByRole("spinbutton",{name:"Font size (pt)"});field.focus();fireEvent.keyDown(field,{key:"Escape"});expect(h.props.onCancel).not.toHaveBeenCalled();expect(screen.queryByRole("textbox",{name:"Find in paragraph"})).toBeNull();expect(await ready()).toHaveTextContent("one new");expect(screen.getByRole("button",{name:"Apply paragraph"})).toBeEnabled();expect(h.adapter.closeDocument).not.toHaveBeenCalled();fireEvent.keyDown(await ready(),{key:"Escape"});expect(h.props.onCancel).toHaveBeenCalledTimes(1);
 });
+it("cancels a modal selection adjustment with Escape and keeps the edited paragraph",async()=>{
+ const h=setup();await ready();select(4,7);type("draft");await preview();
+ click("Adjust selection");const piece=screen.getByRole("checkbox",{name:"other"});
+ fireEvent.click(piece);fireEvent.keyDown(piece,{key:"Escape"});
+ const paragraph=await ready();expect(paragraph).toHaveTextContent("one draft");
+ expect(h.props.onCancel).not.toHaveBeenCalled();expect(h.adapter.closeDocument).not.toHaveBeenCalled();
+ expect(screen.getByRole("button",{name:"Apply paragraph"})).toBeEnabled();
+ fireEvent.keyDown(paragraph,{key:"Escape",repeat:true});expect(h.props.onCancel).not.toHaveBeenCalled();
+ fireEvent.keyDown(paragraph,{key:"Escape"});expect(h.props.onCancel).toHaveBeenCalledOnce();
+});
 it("keeps the native preview and draft history when Find shortcuts start at formatting controls",async()=>{
  const h=setup();await ready();select(4,7);type("new");await preview();
  const size=screen.getByRole("spinbutton",{name:"Font size (pt)"});size.focus();fireEvent.keyDown(size,{key:"f",ctrlKey:true});

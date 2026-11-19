@@ -304,6 +304,6 @@ export function StyledParagraphDialog({adapter:baseAdapter,occurrence,canvas,sou
    </div>
   </footer>
  </>;
- if(canvas)return <ParagraphWorkspace canvas={canvas} adapter={adapter} sourceId={sourceId} pageIndex={pageIndex} pageWidth={pageWidth} pageHeight={pageHeight} overlays={overlays} candidate={preview} onReady={canvasPreview.onReady} runs={runs} selected={selected} bounds={!choosing?snapshot?.bounds:undefined} choosing={choosing} loading={loading} enabled={!loading&&!working&&(choosing||canPreview)} dragging={dragging} picker={pickerView} onToggle={toggle} onChange={bounds=>{transact({type:"area",bounds});canvasPreview.queue();}} onGestureActive={setDragging}>{content}</ParagraphWorkspace>;
- return <><Modal active={!pickerView} title="Edit paragraph" className="existing-text-dialog paragraph-dialog" onClose={cancel}>{content}</Modal>{pickerView}</>;
+ if(canvas)return <ParagraphWorkspace canvas={canvas} adapter={adapter} sourceId={sourceId} pageIndex={pageIndex} pageWidth={pageWidth} pageHeight={pageHeight} overlays={overlays} candidate={preview} onReady={canvasPreview.onReady} runs={runs} selected={selected} bounds={!choosing?snapshot?.bounds:undefined} choosing={choosing} loading={loading} enabled={!loading&&!working&&(choosing||canPreview)} dragging={dragging} picker={pickerView} onToggle={toggle} onChange={bounds=>{transact({type:"area",bounds});canvasPreview.queue();}} onGestureActive={setDragging} onCancelAdjustment={adjusting&&editor?cancelAdjustment:undefined}>{content}</ParagraphWorkspace>;
+ return <><Modal active={!pickerView} title="Edit paragraph" className="existing-text-dialog paragraph-dialog" onClose={cancel} onEscape={adjusting&&editor?cancelAdjustment:cancel}>{content}</Modal>{pickerView}</>;
 }

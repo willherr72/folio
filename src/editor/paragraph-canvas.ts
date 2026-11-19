@@ -16,6 +16,7 @@ export interface ParagraphCanvasPresentation {
  pageId:string;sessionKey:string;zoom:number;
  renderCanvas(view:CanvasParagraphView):ReactNode;
  onLocate():void;onModalChange(open:boolean):void;
+ onAdjustmentEscapeChange?(cancel:(()=>void)|null):void;
 }
 export function paragraphRasterWidth(pageWidth:number,zoom:number):number {
  return Math.max(600,Math.min(2400,Math.round(pageWidth*zoom/100*(globalThis.devicePixelRatio||1))));

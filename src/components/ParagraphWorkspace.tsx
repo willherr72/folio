@@ -36,10 +36,16 @@ interface Props {
  canvas:ParagraphCanvasPresentation;adapter:FolioAdapter;sourceId:string;pageIndex:number;pageWidth:number;pageHeight:number;overlays:Overlay[];
  candidate:ParagraphPreview|null;onReady(candidate:ParagraphPreview|null,pixels:number):void;
  runs:EditableTextRun[];selected:number[];bounds?:AnnotationRect;choosing:boolean;enabled:boolean;loading?:boolean;dragging?:boolean;picker?:ReactNode;
- onToggle(index:number):void;onChange(bounds:AnnotationRect):void;onGestureActive(active:boolean):void;children:ReactNode;
+ onToggle(index:number):void;onChange(bounds:AnnotationRect):void;onGestureActive(active:boolean):void;onCancelAdjustment?():void;children:ReactNode;
 }
-export function ParagraphWorkspace({canvas,adapter,sourceId,pageIndex,pageWidth,pageHeight,overlays,candidate,onReady,runs,selected,bounds,choosing,enabled,loading=false,dragging,picker,onToggle,onChange,onGestureActive,children}:Props){
+export function ParagraphWorkspace({canvas,adapter,sourceId,pageIndex,pageWidth,pageHeight,overlays,candidate,onReady,runs,selected,bounds,choosing,enabled,loading=false,dragging,picker,onToggle,onChange,onGestureActive,onCancelAdjustment,children}:Props){
  const panelRef=useRef<HTMLElement>(null),entryFocusPending=useRef(true);
+ const onAdjustmentEscapeChange=canvas.onAdjustmentEscapeChange;
+ useLayoutEffect(()=>{
+  if(!onAdjustmentEscapeChange||!onCancelAdjustment||picker)return;
+  onAdjustmentEscapeChange(onCancelAdjustment);
+  return()=>onAdjustmentEscapeChange(null);
+ },[onAdjustmentEscapeChange,onCancelAdjustment,picker]);
  useLayoutEffect(()=>{entryFocusPending.current=true;panelRef.current?.focus({preventScroll:true});},[]);
  useLayoutEffect(()=>{
   if(loading||!entryFocusPending.current)return;
