@@ -56,6 +56,23 @@ export function styledRangeStyle(doc:StyledParagraph,start:number,end:number):nu
   checkRange(doc,start,end);if(start===end)return inheritedStyle(doc,start,end);
   const styles=new Set(sliceRuns(doc,start,end).map(run=>run.styleId));return styles.size===1?[...styles][0]:null;
 }
+/** Match complete graphemes that still use the same draft style as the seed. */
+export function matchingStyledGraphemes(doc:StyledParagraph,start:number,end:number):{start:number;end:number}[] {
+  if(start>=end)return [];
+  const segments=segmenter.segment(styledText(doc));
+  const seed=segments.containing(start);
+  if(!seed||seed.index!==start||seed.segment.length!==end-start)return [];
+  const styleId=styledRangeStyle(doc,start,end);
+  const matches:{start:number;end:number}[]=[];
+  let runIndex=0,runEnd=doc.runs[0].text.length;
+  for(const {segment,index} of segments){
+    while(index>=runEnd)runEnd+=doc.runs[++runIndex].text.length;
+    if(segment===seed.segment&&doc.runs[runIndex].styleId===styleId){
+      matches.push({start:index,end:index+segment.length});
+    }
+  }
+  return matches;
+}
 /** Insertion may join surrounding graphemes. Snap the arithmetic post-edit caret
  * before querying styles or submitting another edit; never split the new cluster. */
 export function snapStyledCaret(doc:StyledParagraph,offset:number,direction:"forward"|"backward"="forward"):number {

@@ -1,6 +1,6 @@
 /** Immutable editing transactions. Native inspection/publication remains the
  * authority for fonts, geometry, source identity and PDF admission. */
-import {createStyledParagraph,replaceStyledRange,replaceStyledRanges,snapStyledCaret,styledRangeStyle,styledText,type StyledParagraph,type StyledRun} from "./styled-paragraph";
+import {createStyledParagraph,matchingStyledGraphemes,replaceStyledRange,replaceStyledRanges,snapStyledCaret,styledRangeStyle,styledText,type StyledParagraph,type StyledRun} from "./styled-paragraph";
 import type {AnnotationRect,ParagraphBaselineAnchor,ParagraphAlignment,StyledParagraphLayoutRequest,StyledParagraphSelection,StyledParagraphStyleChange} from "./types";
 
 export interface StyledEditorRange {readonly start:number;readonly end:number;readonly direction:"forward"|"backward"}
@@ -24,7 +24,7 @@ export type StyledEditorTransaction=
  | {type:"select";start:number;end:number;direction?:"forward"|"backward"}
  | {type:"replace";text:string;start?:number;end?:number;styleId?:number;historyGroup?:string}
  | {type:"replace-many";expectedText:string;ranges:readonly {start:number;end:number}[];text:string}
- | {type:"format";patch:StyledEditorFormat}
+ | {type:"format";patch:StyledEditorFormat;matchingGraphemes?:boolean}
  | {type:"area";bounds:AnnotationRect;intent?:"fit"|"move"|"resize"}
  | {type:"reset-position"}
  | {type:"reset-area"}
@@ -143,20 +143,26 @@ export function editStyledEditor(state:StyledEditorState,transaction:StyledEdito
   const created={...next,id:nextStyleId++};definitions.push(created);return created.id;
  };
  if(start===end){
+  if(transaction.matchingGraphemes)return state;
   const activeStyleId=current.typingStyleId??styledRangeStyle(current.draft,start,end)!;
   const id=derive(activeStyleId);
   if(id===activeStyleId)return state;
   const runs=styledText(current.draft)?current.draft.runs:[{text:"",styleId:id}];
   return commit(state,snapshot({...current,typingStyleId:id},runs,definitions),nextStyleId);
  }
- const runs:StyledRun[]=[];let offset=0;
+ const ranges=transaction.matchingGraphemes?matchingStyledGraphemes(current.draft,start,end):[{start,end}];
+ if(!ranges.length)return state;
+ const runs:StyledRun[]=[];let offset=0,rangeIndex=0;
  for(const run of current.draft.runs){
-  const limit=offset+run.text.length,from=Math.max(start,offset),to=Math.min(end,limit);
-  if(from<to){
-   if(from>offset)runs.push({text:run.text.slice(0,from-offset),styleId:run.styleId});
+  const limit=offset+run.text.length;let cursor=offset;
+  for(let selected=ranges[rangeIndex];selected&&selected.start<limit;selected=ranges[++rangeIndex]){
+   const from=Math.max(selected.start,offset),to=Math.min(selected.end,limit);
+   if(from>cursor)runs.push({text:run.text.slice(cursor-offset,from-offset),styleId:run.styleId});
    runs.push({text:run.text.slice(from-offset,to-offset),styleId:derive(run.styleId)});
-   if(to<limit)runs.push({text:run.text.slice(to-offset),styleId:run.styleId});
-  }else runs.push(run);
+   cursor=to;
+   if(selected.end>limit)break;
+  }
+  if(cursor<limit)runs.push({text:run.text.slice(cursor-offset),styleId:run.styleId});
   offset=limit;
  }
  return commit(state,snapshot({...current,typingStyleId:null},runs,definitions),nextStyleId);

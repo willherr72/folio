@@ -147,6 +147,28 @@ it("opens font recovery for the reported copy of a repeated character after a su
  expect(request.runs.at(-2).text).toBe("two🙂Ω ");
 });
 
+it("recovers repeated characters in the refused style with one font choice and undo",async()=>{
+ const refusal="The standard font character is outside the supported Latin repertoire. (Paragraph character 10, U+03A9.)";
+ const nativePreview=vi.fn().mockRejectedValueOnce(new Error(refusal)).mockResolvedValue(candidate);
+ setup({previewStyledParagraph:nativePreview});
+ await ready();
+ select(3);type("Ω");
+ select(8);type(" Ω x Ω");
+ click("Preview paragraph");await screen.findByRole("alert");
+ click("Choose font for 2 matching characters…");
+ expect(screen.getByTestId("font-sample")).toHaveTextContent(/^Ω$/u);
+ click("Choose symbol font");
+ await waitFor(()=>expect(screen.getByRole("button",{name:"Apply paragraph"})).toBeEnabled());
+ const request=nativePreview.mock.lastCall![2];
+ const style=request.styleChanges.find((change:{fontId?:string})=>change.fontId===symbolFont.id);
+ expect(request.runs.filter((run:{styleId:number})=>run.styleId===style.styleId).map((run:{text:string})=>run.text)).toEqual(["Ω","Ω"]);
+ expect(request.runs[0].text).toBe("oneΩ ");
+ click("Undo");
+ await preview();
+ expect(nativePreview.mock.lastCall![2].styleChanges).toBeUndefined();
+ expect(nativePreview.mock.lastCall![2].runs.map((run:{text:string})=>run.text).join("")).toBe("oneΩ two Ω x Ω");
+});
+
 it("fits the complete current draft as one undoable area change and requires a new preview",async()=>{
  const fitted={...selection.bounds,width:240,height:80};const h=setup({fitStyledParagraph:vi.fn().mockResolvedValue(fitted)});await ready();select(4,7);type("longer");fireEvent.change(screen.getByRole("spinbutton",{name:"Font size (pt)"}),{target:{value:"16"}});fireEvent.click(screen.getByRole("checkbox",{name:"Automatically fit edited text"}));await preview();click("Fit area to text");
  await waitFor(()=>expect(screen.getByRole("spinbutton",{name:"Area width (pt)"})).toHaveValue(240));expect(h.adapter.fitStyledParagraph).toHaveBeenCalledWith("source",0,expect.objectContaining({expectedText:"one two",runs:expect.arrayContaining([expect.objectContaining({text:"longer"})]),bounds:selection.bounds}));expect(screen.getByRole("button",{name:"Apply paragraph"})).toBeDisabled();expect(h.adapter.closeDocument).toHaveBeenCalledWith("preview");expect(await ready()).toHaveTextContent("one longer");click("Undo");expect(screen.getByRole("spinbutton",{name:"Area width (pt)"})).toHaveValue(selection.bounds.width);expect(await ready()).toHaveTextContent("one longer");click("Redo");expect(screen.getByRole("spinbutton",{name:"Area width (pt)"})).toHaveValue(240);

@@ -8,7 +8,7 @@ import {applyAutomaticParagraphFit,checkedParagraphFitBounds,fitEditedParagraphD
 import {isParagraphFrameRefusal,isTextEditFontRefusal,textEditRefusedCharacter,type PreparedParagraphDraft} from "../editor/paragraph-draft";
 import type {AnnotationRect,DocumentInfo,PageContentReplacement,EditableTextRun,Overlay,ParagraphAlignment,StyledParagraphSelection} from "../editor/types";
 import {createStyledEditor,editStyledEditor,redoStyledEditor,styledEditorFontIds,styledEditorRequest,undoStyledEditor,type StyledEditorState,type StyledEditorTransaction} from "../editor/styled-paragraph-editor";
-import {snapStyledCaret,styledRangeStyle,styledText} from "../editor/styled-paragraph";
+import {matchingStyledGraphemes,snapStyledCaret,styledRangeStyle,styledText} from "../editor/styled-paragraph";
 import {customTextProblem,holdCustomFont,type FontInfo} from "../editor/custom-fonts";
 import {MAX_PARAGRAPH_PIECES,NO_PARAGRAPH_OVERLAYS,renderParagraphPage,validParagraphBounds} from "../editor/paragraph-preview";
 import {Modal} from "./Modal";
@@ -61,7 +61,7 @@ export function StyledParagraphDialog({adapter:baseAdapter,occurrence,canvas,sou
  const [fitRecovery,setFitRecovery]=useState<string|null>(null);
  const [provisionalInput,setProvisionalInput]=useState(false);
  const [automaticFit,setAutomaticFit]=useState(true),automaticFitEnabled=useRef(true);
- const [preview,setPreview]=useState<Candidate|null>(null),[picker,setPicker]=useState<{token:number;state:StyledEditorState;previewAfterChoice:boolean}|null>(null);
+ const [preview,setPreview]=useState<Candidate|null>(null),[picker,setPicker]=useState<{token:number;state:StyledEditorState;previewAfterChoice:boolean;matchingGraphemes?:boolean}|null>(null);
  const [invalid,setInvalid]=useState<ReadonlySet<string>>(new Set());
  const [positionReset,setPositionReset]=useState(0);
  const [areaReset,setAreaReset]=useState(0);
@@ -205,14 +205,18 @@ export function StyledParagraphDialog({adapter:baseAdapter,occurrence,canvas,sou
    if(start>=0&&start===text.lastIndexOf(refusedCharacter))unsupportedCharacter={start,end:start+refusedCharacter.length};
   }
  }
- const recoverUnsupportedCharacter=(chooseFont:boolean)=>{
-  if(!editor||!snapshot||!unsupportedCharacter)return;
-  const next=editStyledEditor(editor,{type:"select",
+ const unsupportedRange=snapshot&&unsupportedCharacter?{
    start:snapStyledCaret(snapshot.draft,unsupportedCharacter.start,"backward"),
-   end:snapStyledCaret(snapshot.draft,unsupportedCharacter.end)});
+   end:snapStyledCaret(snapshot.draft,unsupportedCharacter.end),
+ }:null;
+ const matchingCharacterCount=snapshot&&unsupportedRange
+  ?matchingStyledGraphemes(snapshot.draft,unsupportedRange.start,unsupportedRange.end).length:0;
+ const recoverUnsupportedCharacter=(action:"select"|"choose"|"choose-matching")=>{
+  if(!editor||!unsupportedRange)return;
+  const next=editStyledEditor(editor,{type:"select",...unsupportedRange});
   change(next);
-  if(chooseFont)setPicker({token:generation.current,state:next,previewAfterChoice:true});
-  else focusText();
+  if(action==="select")focusText();
+  else setPicker({token:generation.current,state:next,previewAfterChoice:true,matchingGraphemes:action==="choose-matching"});
  };
  const fitArea=async()=>{
   if(pending.current||dragging||!canPreview||!editor||!adapter.fitStyledParagraph)return;
@@ -319,9 +323,12 @@ export function StyledParagraphDialog({adapter:baseAdapter,occurrence,canvas,sou
  let pickerView:React.ReactNode=null;
  if(picker&&editor){
   const {start,end}=picker.state.present.selection;
-  pickerView=<FontPicker sourceFontName={common(activeStyles.map(style=>editor.original.styles[style.sourceStyleId].fontDisplayName??editor.original.styles[style.sourceStyleId].fontName))??undefined} text={styledText(picker.state.present.draft).slice(start,end)} fontSize={common(sizes)??12} currentFontId={common(activeStyles.map(style=>style.fontId))??undefined} title="Choose a substitute font" description={start===end?"Choose a font for text you type next. Check the PDF preview after typing.":"Choose a font for the selected text. Check the PDF preview before applying."} onClose={()=>{setPicker(null);focusText();}} onChoose={info=>{
+  const description=picker.matchingGraphemes?"Choose one font for the matching characters in this style. Check the PDF preview before applying."
+   :start===end?"Choose a font for text you type next. Check the PDF preview after typing."
+   :"Choose a font for the selected text. Check the PDF preview before applying.";
+  pickerView=<FontPicker sourceFontName={common(activeStyles.map(style=>editor.original.styles[style.sourceStyleId].fontDisplayName??editor.original.styles[style.sourceStyleId].fontName))??undefined} text={styledText(picker.state.present.draft).slice(start,end)} fontSize={common(sizes)??12} currentFontId={common(activeStyles.map(style=>style.fontId))??undefined} title="Choose a substitute font" description={description} onClose={()=>{setPicker(null);focusText();}} onChoose={info=>{
    if(!alive.current||picker.token!==generation.current||current.current!==picker.state)throw new Error("The paragraph changed. Choose the font again.");
-   const next=editStyledEditor(picker.state,{type:"format",patch:{fontId:info.id}});
+   const next=editStyledEditor(picker.state,{type:"format",patch:{fontId:info.id},matchingGraphemes:picker.matchingGraphemes});
    fonts.current.set(info.id,info);change(next,"edit");setPicker(null);focusText();
    if(picker.previewAfterChoice)canvasPreview.queue();
   }}/>;
@@ -364,8 +371,9 @@ export function StyledParagraphDialog({adapter:baseAdapter,occurrence,canvas,sou
     {fitRecovery&&fitRecovery===feedbackError&&canOfferFit&&canPreview&&<button className="button" aria-describedby={frameErrorId} disabled={working||dragging} onClick={()=>{focusText();void makePreview(true,true);}}>Fit and preview paragraph</button>}
     {fontRefusal&&<div id={fontRecoveryHintId}>{unsupportedCharacter
      ? <div className="paragraph-selection-actions">
-      <button className="button" disabled={working||dragging} onClick={()=>recoverUnsupportedCharacter(true)}>Choose font for unsupported character…</button>
-      <button className="button" disabled={working||dragging} onClick={()=>recoverUnsupportedCharacter(false)}>Select unsupported character</button>
+      <button className="button" disabled={working||dragging} onClick={()=>recoverUnsupportedCharacter("choose")}>Choose font for unsupported character…</button>
+      {matchingCharacterCount>1&&<button className="button" disabled={working||dragging} onClick={()=>recoverUnsupportedCharacter("choose-matching")}>Choose font for {matchingCharacterCount} matching characters…</button>}
+      <button className="button" disabled={working||dragging} onClick={()=>recoverUnsupportedCharacter("select")}>Select unsupported character</button>
      </div>
      : <p>Select the characters you want to change, then choose a substitute font.</p>}</div>}
     {working&&<p role="status">Checking the PDF…</p>}{fitNotice&&<p role="status">{fitNotice}</p>}
