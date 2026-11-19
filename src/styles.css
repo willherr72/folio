@@ -111,6 +111,7 @@ button:focus-visible, input:focus-visible, textarea:focus-visible, select:focus-
 .page-loading span { width: 19px; height: 19px; border: 2px solid #e3ddd5; border-top-color: var(--accent); border-radius: 50%; animation: spin .9s linear infinite; }
 .page-error { color: #9f5140; text-align: center; padding: 20px; }
 .page-error small { max-width: 340px; color: #8b7a72; }
+.page-error .button { pointer-events: auto; }
 @keyframes spin { to { transform: rotate(360deg); } }
 .page-nav { position: fixed; bottom: 38px; left: calc(50% + 20px); transform: translateX(-50%); height: 30px; border: 1px solid var(--line); background: var(--toolbar); backdrop-filter: blur(8px); border-radius: 16px; display: flex; align-items: center; box-shadow: 0 3px 12px rgba(50,42,34,.1); z-index: 3; }
 .page-nav button { width: 32px; height: 100%; border: 0; background: transparent; display: grid; place-items: center; cursor: pointer; }

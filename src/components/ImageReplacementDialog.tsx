@@ -53,7 +53,7 @@ export function ImageReplacementDialog({adapter,document,page,image,sourceIds,is
  try{if(adjusting){fullFrame=positioned(readImageMeasurements(position,positionBasis));edit={kind:"adjust",transform:imageTransform(measurements,imageMeasurements({corners:fullFrame},page),page),crop};}else if(action==="remove")edit={kind:"remove"};}catch(cause){draftError=cause instanceof Error?cause.message:String(cause);}
  const geometryError=draftError;if(adjusting&&!draftError)draftError=cropInputError;
  let admission:string|null=null;try{pageReplacementRequest(document,page);if(!(action==="replace"?adapter.previewImageReplacementOccurrence:adapter.previewImageEditOccurrence)||!adapter.renderPagePlan)admission="Image editing requires the desktop PDF service.";if(!sessionValid)admission="The document changed. Close this dialog and select the image again.";}catch(cause){admission=cause instanceof Error?cause.message:String(cause);}
- const ready=!!candidate&&!!preview.url&&!preview.loading&&!preview.error&&!busy&&!applied&&!admission&&!gestureActive;
+ const ready=!!candidate&&preview.loaded&&!busy&&!applied&&!admission&&!gestureActive;
  const invalidate=()=>{generation.current++;disposeCandidate();setCandidate(null);setError(null);};
  const rebase=(full:ImageQuad,nextCrop:ImageCrop,refreshCropFields=true)=>{
   validateCrop(nextCrop);invalidate();queuePreview();setFullBasis(full);setCrop(nextCrop);
@@ -117,13 +117,15 @@ export function ImageReplacementDialog({adapter,document,page,image,sourceIds,is
   {action==="remove"&&<p className="image-replacement-help">Remove this source image occurrence. Pending adjustments are not included. Other copies stay in place. You can Undo after applying. This is not secure redaction.</p>}
   </div>
   <div className="image-editing-status">{admission&&<p role="alert" className="error-note">{admission}</p>}{draftError&&<p role="alert" className="error-note">{draftError}</p>}{error&&<p role="alert" className="error-note">{error}</p>}{busy&&<p role="status">{busy==="choosing"?"Choosing image…":"Preparing image preview…"}</p>}
-   {shown.error&&<p role="alert" className="error-note">{shown.error}</p>}{shown.loading&&<p role="status">Rendering page…</p>}
+   {!renderCanvas&&shown.error&&<><p role="alert" className="error-note">{shown.error}</p><button className="button" onClick={shown.retry}>Retry image preview</button></>}
+   {shown.loading&&<p role="status">Rendering page…</p>}
+   {candidate&&comparison==="original"&&!preview.loaded&&<p role="status">Show Edited to check the current image preview.</p>}
   </div>
-  <div className="image-replacement-controls"><button className="button" aria-pressed={renderCanvas?comparison==="original":!edited} disabled={!original.url||gestureActive} onClick={()=>setComparison("original")}>Original</button><button className="button" aria-pressed={renderCanvas?comparison==="edited":edited} disabled={gestureActive||(!renderCanvas&&(!candidate||!preview.url))} onClick={()=>setComparison("edited")}>Edited</button>
+  <div className="image-replacement-controls"><button className="button" aria-pressed={renderCanvas?comparison==="original":!edited} disabled={!original.url||gestureActive} onClick={()=>setComparison("original")}>Original</button><button className="button" aria-pressed={renderCanvas?comparison==="edited":edited} disabled={gestureActive||(!renderCanvas&&!candidate)} onClick={()=>setComparison("edited")}>Edited</button>
    {adjusting&&<label><input type="checkbox" checked={lockedRatio!==null} disabled={applied||!!admission||gestureActive} onChange={event=>{if(!event.target.checked)setLockedRatio(null);else{try{const v=readImageMeasurements(position,positionBasis);setLockedRatio(v.width>0&&v.height>0?v.width/v.height:positionBasis.width/positionBasis.height);}catch{setLockedRatio(positionBasis.width/positionBasis.height);}}}}/>Lock aspect ratio</label>}
    {!renderCanvas&&<label>Zoom<select aria-label="Preview zoom" value={zoom} onChange={event=>setZoom(Number(event.target.value))}><option value={100}>Fit width</option><option value={150}>150%</option><option value={200}>200%</option><option value={300}>300%</option></select></label>}
   </div>
-  {!renderCanvas&&<div className="image-replacement-scroll" tabIndex={0} aria-label="Scrollable image replacement preview">{shown.url&&<img src={shown.url} alt={edited?"Edited image preview":"Original page preview"} style={{width:`${zoom}%`}} draggable={false}/>}</div>}
+  {!renderCanvas&&<div className="image-replacement-scroll" tabIndex={0} aria-label="Scrollable image replacement preview">{shown.url&&<img key={`${comparison}-${shown.imageId}`} src={shown.url} alt={edited?"Edited image preview":"Original page preview"} style={{width:`${zoom}%`}} draggable={false} onLoad={shown.onImageLoad} onError={shown.onImageError}/>}</div>}
   <div className="dialog-actions"><button className="button" onClick={close}>Cancel</button><button className="button" disabled={(action==="replace"&&!asset)||!!busy||applied||!!admission||!!draftError||gestureActive} onClick={()=>void prepare()}>{action==="replace"?"Preview replacement":"Preview changes"}</button><button className="button primary" disabled={!ready||!!draftError} onClick={apply}>{action==="replace"?"Apply replacement":"Apply changes"}</button></div>
  </>;
  if(!renderCanvas)return <Modal title="Edit image" className="image-replacement-dialog" description="Preview changes on the page before applying. You can undo after applying." onClose={close}>{controls}</Modal>;

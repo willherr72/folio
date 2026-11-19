@@ -16,11 +16,11 @@ it("previews position and removal without importing an asset, invalidating old a
  fireEvent.change(v.getByLabelText("Image action"),{target:{value:"transform"}});
  fireEvent.change(v.getByLabelText("Center X (pt)"),{target:{value:"350"}});
  fireEvent.change(v.getByLabelText("Width (pt)"),{target:{value:"160"}});
- fireEvent.click(v.getByRole("button",{name:"Preview changes"}));await waitFor(()=>expect(v.getByRole("button",{name:"Apply changes"})).toBeEnabled());
+ fireEvent.click(v.getByRole("button",{name:"Preview changes"}));fireEvent.load(await v.findByAltText("Edited image preview"));await waitFor(()=>expect(v.getByRole("button",{name:"Apply changes"})).toBeEnabled());
  expect(p.adapter.previewImageEditOccurrence).toHaveBeenCalledWith("source",[0],0,[2],image.selectionId,{kind:"adjust",crop:{left:0,top:0,right:1,bottom:1},transform:{deltaX:0,deltaY:-10,scaleX:2,scaleY:2,rotationDegrees:0}});
  expect(imageApi.importImage).not.toHaveBeenCalled();
  fireEvent.change(v.getByLabelText("Image action"),{target:{value:"remove"}});expect(v.getByRole("button",{name:"Apply changes"})).toBeDisabled();await waitFor(()=>expect(p.adapter.closeDocument).toHaveBeenCalledWith("candidate"));
- fireEvent.click(v.getByRole("button",{name:"Preview changes"}));await waitFor(()=>expect(v.getByRole("button",{name:"Apply changes"})).toBeEnabled());
+ fireEvent.click(v.getByRole("button",{name:"Preview changes"}));fireEvent.load(await v.findByAltText("Edited image preview"));await waitFor(()=>expect(v.getByRole("button",{name:"Apply changes"})).toBeEnabled());
  expect(p.adapter.previewImageEditOccurrence).toHaveBeenLastCalledWith("source",[0],0,[2],image.selectionId,{kind:"remove"});
  fireEvent.click(v.getByRole("button",{name:"Apply changes"}));expect(p.onApply).toHaveBeenCalledOnce();
 });
@@ -28,7 +28,7 @@ it("Reset restores invalid position fields and preserves an exact no-op",async()
  const p=setup(),adapter={...p.adapter,previewImageEditOccurrence:vi.fn(async()=>result)};const v=render(<ImageReplacementDialog {...p} adapter={adapter}/>);
  fireEvent.change(v.getByLabelText("Image action"),{target:{value:"transform"}});fireEvent.change(v.getByLabelText("Center X (pt)"),{target:{value:""}});
  expect(v.getByRole("button",{name:"Preview changes"})).toBeDisabled();fireEvent.click(v.getByRole("button",{name:"Reset position"}));
- fireEvent.click(v.getByRole("button",{name:"Preview changes"}));await waitFor(()=>expect(v.getByRole("button",{name:"Apply changes"})).toBeEnabled());
+ fireEvent.click(v.getByRole("button",{name:"Preview changes"}));fireEvent.load(await v.findByAltText("Edited image preview"));await waitFor(()=>expect(v.getByRole("button",{name:"Apply changes"})).toBeEnabled());
  expect(adapter.previewImageEditOccurrence).toHaveBeenLastCalledWith("source",[0],0,[2],image.selectionId,{kind:"adjust",crop:{left:0,top:0,right:1,bottom:1},transform:{deltaX:0,deltaY:0,scaleX:1,scaleY:1,rotationDegrees:0}});
 });
 it("discards a pending transform after a draft or action change",async()=>{
@@ -48,7 +48,7 @@ function setup(){
  return {adapter,page,document,image,sourceIds:["source"],isSourceRetained:(id:string)=>id==="source"||id==="other-tab",onApply:vi.fn(()=>true),onCancel:vi.fn(),release};
 }
 async function choose(v:ReturnType<typeof render>){fireEvent.click(v.getByRole("button",{name:"Choose image…"}));await v.findByText(/80 × 40/);}
-async function preview(v:ReturnType<typeof render>){fireEvent.click(v.getByRole("button",{name:"Preview replacement"}));await waitFor(()=>expect(v.getByRole("button",{name:"Apply replacement"})).toBeEnabled());}
+async function preview(v:ReturnType<typeof render>){fireEvent.click(v.getByRole("button",{name:"Preview replacement"}));fireEvent.load(await v.findByAltText("Edited image preview"));await waitFor(()=>expect(v.getByRole("button",{name:"Apply replacement"})).toBeEnabled());}
 it("requires explicit rendered preview and transfers one candidate on Apply",async()=>{
  const p=setup(),v=render(<ImageReplacementDialog {...p}/>);expect(v.getByRole("button",{name:"Apply replacement"})).toBeDisabled();await choose(v);await preview(v);
  expect(p.adapter.previewImageReplacementOccurrence).toHaveBeenCalledWith("source",[0],0,[2],image.selectionId,imported.image.id,"fit");
@@ -57,6 +57,21 @@ it("requires explicit rendered preview and transfers one candidate on Apply",asy
 });
 it("invalidates previews when fitting changes and closes the old candidate",async()=>{
  const p=setup(),v=render(<ImageReplacementDialog {...p}/>);await choose(v);await preview(v);fireEvent.change(v.getByLabelText("Image fitting"),{target:{value:"fill"}});expect(v.getByRole("button",{name:"Apply replacement"})).toBeDisabled();await waitFor(()=>expect(p.adapter.closeDocument).toHaveBeenCalledWith("candidate"));
+});
+it("retries an unreadable edited raster without replacing the image candidate",async()=>{
+ const p=setup(),v=render(<ImageReplacementDialog {...p}/>);await choose(v);
+ const apply=v.getByRole("button",{name:"Apply replacement"});
+ fireEvent.click(v.getByRole("button",{name:"Preview replacement"}));
+ const broken=await v.findByAltText("Edited image preview");expect(apply).toBeDisabled();
+ fireEvent.error(broken);expect(apply).toBeDisabled();
+ expect(v.getByRole("alert")).toHaveTextContent("The preview image could not be displayed.");
+ fireEvent.click(v.getByRole("button",{name:"Original"}));
+ fireEvent.click(v.getByRole("button",{name:"Edited"}));
+ fireEvent.click(v.getByRole("button",{name:"Retry image preview"}));
+ const recovered=await v.findByAltText("Edited image preview");expect(recovered).not.toBe(broken);
+ expect(apply).toBeDisabled();fireEvent.load(recovered);expect(apply).toBeEnabled();
+ expect(p.adapter.previewImageReplacementOccurrence).toHaveBeenCalledOnce();
+ expect(p.adapter.closeDocument).not.toHaveBeenCalledWith("candidate");
 });
 it("holds image ownership through a pending preview and releases a late candidate",async()=>{
  const p=setup();let done!:(value:PageContentReplacement)=>void;p.adapter.previewImageReplacementOccurrence.mockImplementation(()=>new Promise(resolve=>{done=resolve;}));const v=render(<ImageReplacementDialog {...p}/>);await choose(v);fireEvent.click(v.getByRole("button",{name:"Preview replacement"}));v.unmount();expect(p.release).not.toHaveBeenCalled();await act(async()=>done(result));await waitFor(()=>expect(p.adapter.closeDocument).toHaveBeenCalledWith("candidate"));expect(p.release).toHaveBeenCalledOnce();

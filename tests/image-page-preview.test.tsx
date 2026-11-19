@@ -101,10 +101,12 @@ it("survives StrictMode replay and hides the old page immediately when its sourc
 it("places the shared canvas raster in the rotated cropped frame without duplicate rendering",async()=>{
  const service={...adapter(),listExistingImages:vi.fn(async()=>({images:[]}))},page={...base,crop:{x:20,y:30,width:100,height:150}};
  const selected={objectPath:[2],selectionId:"a",corners:[{x:30,y:50},{x:80,y:50},{x:80,y:90},{x:30,y:90}] as [import("../src/editor/types").ImagePoint,import("../src/editor/types").ImagePoint,import("../src/editor/types").ImagePoint,import("../src/editor/types").ImagePoint],bounds:{x:30,y:50,width:50,height:40},pixelWidth:20,pixelHeight:10};
- const canvas={pageId:page.id,sessionKey:"session",image:selected,frame:selected.corners,locked:true,enabled:true,raster:{url:"data:shared",loading:false,retry:vi.fn()},onChange:vi.fn(),onGestureActive:vi.fn()};
+ const canvas={pageId:page.id,sessionKey:"session",image:selected,frame:selected.corners,locked:true,enabled:true,raster:{url:"data:shared",loading:false,retry:vi.fn(),onImageLoad:vi.fn(),onImageError:vi.fn()},onChange:vi.fn(),onGestureActive:vi.fn()};
  const v=render(<PageView {...props(service,page)} tool="images" canvasImage={canvas} imageEditingActive/>);await waitFor(()=>expect(v.getByRole("button",{name:"Move selected image"})).toBeInTheDocument());
  expect(v.container.querySelector('svg')).toHaveAttribute('viewBox','120 20 150 100');const raster=v.container.querySelector('image[href="data:shared"]');expect(raster).toHaveAttribute('width','300');expect(raster).toHaveAttribute('height','200');expect(raster?.getAttribute('transform')).toBeTruthy();
  expect(service.renderPage).not.toHaveBeenCalled();expect(service.renderPagePlan).not.toHaveBeenCalled();expect(service.listExistingImages).not.toHaveBeenCalled();
+ fireEvent.load(raster!);expect(canvas.raster.onImageLoad).toHaveBeenCalledOnce();
+ fireEvent.error(raster!);expect(canvas.raster.onImageError).toHaveBeenCalledOnce();
  v.rerender(<PageView {...props(service,page)} tool="images" canvasImage={{...canvas,raster:{...canvas.raster,error:"Retry me",loading:false}}} imageEditingActive/>);fireEvent.click(v.getByRole("button",{name:"Retry preview"}));expect(canvas.raster.retry).toHaveBeenCalledOnce();
 });
 

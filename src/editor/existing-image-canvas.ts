@@ -6,7 +6,7 @@ export type ImageQuad=ExistingImage["corners"];
 export interface CanvasImageView {
  pageId:string;sessionKey:string;image:ExistingImage;frame:ImageQuad;locked:boolean;enabled:boolean;
  mode?:"position"|"crop";fullFrame?:ImageQuad;crop?:ImageCrop;onCropChange?(value:ImageCrop):void;
- raster:{url?:string;error?:string;loading:boolean;retry?():void};
+ raster:{url?:string;imageId?:number;error?:string;loading:boolean;retry?():void;onImageLoad?():void;onImageError?():void};
  onGestureActive(active:boolean):void;
  onChange(value:ImageMeasurements):void;
 }

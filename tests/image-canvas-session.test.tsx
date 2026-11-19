@@ -11,8 +11,15 @@ const document:EditorDocument={name:"Pictures.pdf",pages:[page],selectedPageId:"
 const image:ExistingImage={objectPath:[2],selectionId:"a".repeat(64),corners:[{x:50,y:150},{x:150,y:150},{x:175,y:100},{x:75,y:100}],bounds:{x:50,y:100,width:125,height:50},pixelWidth:20,pixelHeight:10};
 const result=(id="candidate"):PageContentReplacement=>({document:{id,name:"Edited.pdf",pages:[{width:400,height:300}]},pageIndices:[0]});
 afterEach(()=>{cleanup();vi.restoreAllMocks();});
-function setup(){let canvas!:CanvasImageView;const adapter={...createDemoAdapter(),kind:"native" as const,previewImageEditOccurrence:vi.fn(async()=>result()),previewImageReplacementOccurrence:vi.fn(async()=>result()),renderPagePlan:vi.fn(async(_plan:PagePlan,_width:number)=>"data:image/png;base64,AA"),closeDocument:vi.fn(async(_id:string)=>{})};const imported=vi.spyOn(imageApi,"importImage");
- const props={adapter,page,document,image,sourceIds:["source"],isSourceRetained:(id:string)=>id==="other-tab",onApply:vi.fn(()=>true),onCancel:vi.fn(),canvasZoom:150,onLocate:vi.fn(),renderCanvas:(view:CanvasImageView)=>{canvas=view;return <div data-testid="canvas-raster">{view.raster.url??"loading"}</div>;}};
+function setup(){let canvas!:CanvasImageView;const adapter={...createDemoAdapter(),kind:"native" as const,previewImageEditOccurrence:vi.fn(async()=>result()),previewImageReplacementOccurrence:vi.fn(async()=>result()),renderPagePlan:vi.fn(async(plan:PagePlan,_width:number)=>plan.sourceId==="source"?"data:original":"data:edited"),closeDocument:vi.fn(async(_id:string)=>{})};const imported=vi.spyOn(imageApi,"importImage");
+ const props={adapter,page,document,image,sourceIds:["source"],isSourceRetained:(id:string)=>id==="other-tab",onApply:vi.fn(()=>true),onCancel:vi.fn(),canvasZoom:150,onLocate:vi.fn(),renderCanvas:(view:CanvasImageView)=>{
+  canvas=view;
+  const raster=view.raster;
+  return <div data-testid="canvas-raster">
+   {raster.url&&<img key={raster.imageId} src={raster.url} alt={raster.url==="data:edited"?"Edited canvas preview":"Original canvas preview"} onLoad={raster.onImageLoad} onError={raster.onImageError}/>}
+   {raster.error&&<p role="alert">{raster.error}</p>}
+  </div>;
+ }};
  return {props,imported,get canvas(){return canvas;}};
 }
 it("shares full geometry across crop and position, with independent Reset and Restore",async()=>{
@@ -27,7 +34,7 @@ it("shares full geometry across crop and position, with independent Reset and Re
  fireEvent.change(v.getByLabelText("Image action"),{target:{value:"transform"}});
  const prior=frameMeasurements(s.canvas.frame,page);
  act(()=>s.canvas.onChange({...prior,centerX:prior.centerX+10}));
- await waitFor(()=>expect(v.getByRole("button",{name:"Apply changes"})).toBeEnabled());
+ fireEvent.load(await v.findByAltText("Edited canvas preview"));await waitFor(()=>expect(v.getByRole("button",{name:"Apply changes"})).toBeEnabled());
  expect(s.props.adapter.previewImageEditOccurrence).toHaveBeenLastCalledWith("source",[0],0,[2],image.selectionId,expect.objectContaining({kind:"adjust",crop,transform:expect.objectContaining({deltaY:-10})}));
  fireEvent.change(v.getByLabelText("Image action"),{target:{value:"crop"}});
  fireEvent.click(v.getByRole("button",{name:"Restore full image"}));
@@ -55,7 +62,7 @@ it("admits final source-valid scales after shrinking and rebasing a crop",async(
  fireEvent.change(v.getByLabelText("Keep from left (%)"),{target:{value:"50"}});
  fireEvent.change(v.getByLabelText("Width (pt)"),{target:{value:String(original.width)}});
  expect(v.queryByRole("alert")).toBeNull();
- await waitFor(()=>expect(v.getByRole("button",{name:"Apply changes"})).toBeEnabled());
+ fireEvent.load(await v.findByAltText("Edited canvas preview"));await waitFor(()=>expect(v.getByRole("button",{name:"Apply changes"})).toBeEnabled());
  expect(s.props.adapter.previewImageEditOccurrence).toHaveBeenLastCalledWith("source",[0],0,[2],image.selectionId,expect.objectContaining({transform:expect.objectContaining({scaleX:expect.closeTo(2,11),scaleY:expect.closeTo(2,11)})}));
  fireEvent.change(v.getByLabelText("Keep from left (%)"),{target:{value:"25"}});
  fireEvent.change(v.getByLabelText("Width (pt)"),{target:{value:String(original.width*.001*.75)}});
@@ -83,7 +90,7 @@ it("uses a nonmodal full-page raster and debounces a gesture into native preview
  const old=frameMeasurements(s.canvas.frame,page);act(()=>s.canvas.onGestureActive(true));expect(v.getByRole("button",{name:"Apply changes"})).toBeDisabled();expect(s.props.adapter.previewImageEditOccurrence).not.toHaveBeenCalled();
  act(()=>{s.canvas.onGestureActive(false);s.canvas.onChange({...old,centerX:old.centerX+10});});await waitFor(()=>expect(s.props.adapter.previewImageEditOccurrence).toHaveBeenCalledOnce());
  expect(s.props.adapter.previewImageEditOccurrence).toHaveBeenCalledWith("source",[0],0,[2],image.selectionId,{kind:"adjust",crop:{left:0,top:0,right:1,bottom:1},transform:{deltaX:0,deltaY:-10,scaleX:1,scaleY:1,rotationDegrees:0}});
- await waitFor(()=>expect(v.getByRole("button",{name:"Apply changes"})).toBeEnabled());expect(s.imported).not.toHaveBeenCalled();fireEvent.click(v.getByRole("button",{name:"Locate image"}));expect(s.props.onLocate).toHaveBeenCalledOnce();
+ fireEvent.load(await v.findByAltText("Edited canvas preview"));await waitFor(()=>expect(v.getByRole("button",{name:"Apply changes"})).toBeEnabled());expect(s.imported).not.toHaveBeenCalled();fireEvent.click(v.getByRole("button",{name:"Locate image"}));expect(s.props.onLocate).toHaveBeenCalledOnce();
  fireEvent.click(v.getByRole("button",{name:"Apply changes"}));expect(s.props.onApply).toHaveBeenCalledOnce();v.unmount();expect(s.props.adapter.closeDocument).not.toHaveBeenCalledWith("candidate");
 });
 it("prepares only the latest queued draft after a native request settles",async()=>{
@@ -92,14 +99,14 @@ it("prepares only the latest queued draft after a native request settles",async(
  act(()=>s.canvas.onChange({...original,centerX:original.centerX+1}));await waitFor(()=>expect(s.props.adapter.previewImageEditOccurrence).toHaveBeenCalledTimes(1));
  act(()=>s.canvas.onChange({...original,centerX:original.centerX+3}));act(()=>s.canvas.onChange({...original,centerX:original.centerX+9}));expect(s.props.adapter.previewImageEditOccurrence).toHaveBeenCalledTimes(1);
  await act(async()=>done(result("old")));await waitFor(()=>expect(s.props.adapter.previewImageEditOccurrence).toHaveBeenCalledTimes(2));expect(s.props.adapter.closeDocument).toHaveBeenCalledWith("old");
- expect(s.props.adapter.previewImageEditOccurrence).toHaveBeenLastCalledWith("source",[0],0,[2],image.selectionId,expect.objectContaining({transform:expect.objectContaining({deltaY:-9})}));await waitFor(()=>expect(v.getByRole("button",{name:"Apply changes"})).toBeEnabled());
+ expect(s.props.adapter.previewImageEditOccurrence).toHaveBeenLastCalledWith("source",[0],0,[2],image.selectionId,expect.objectContaining({transform:expect.objectContaining({deltaY:-9})}));fireEvent.load(await v.findByAltText("Edited canvas preview"));await waitFor(()=>expect(v.getByRole("button",{name:"Apply changes"})).toBeEnabled());
  v.unmount();await waitFor(()=>expect(s.props.adapter.closeDocument).toHaveBeenCalledWith("latest"));
 });
 it("keeps gesture measurements unrounded and Reset exactly returns to the source",async()=>{
  const s=setup(),v=render(<ImageReplacementDialog {...s.props}/>),original=frameMeasurements(image.corners,page);const wanted={...original,width:original.width*.7123456789,height:original.height*.7123456789};
- act(()=>s.canvas.onChange(wanted));await waitFor(()=>expect(v.getByRole("button",{name:"Apply changes"})).toBeEnabled());expect(frameMeasurements(s.canvas.frame,page).width).toBeCloseTo(wanted.width,8);
+ act(()=>s.canvas.onChange(wanted));fireEvent.load(await v.findByAltText("Edited canvas preview"));await waitFor(()=>expect(v.getByRole("button",{name:"Apply changes"})).toBeEnabled());expect(frameMeasurements(s.canvas.frame,page).width).toBeCloseTo(wanted.width,8);
  fireEvent.click(v.getByRole("button",{name:"Preview changes"}));await waitFor(()=>expect(s.props.adapter.previewImageEditOccurrence).toHaveBeenCalledTimes(2));expect(s.props.adapter.previewImageEditOccurrence).toHaveBeenLastCalledWith("source",[0],0,[2],image.selectionId,{kind:"adjust",crop:{left:0,top:0,right:1,bottom:1},transform:expect.objectContaining({scaleX:expect.closeTo(wanted.width/original.width,14)})});
- await waitFor(()=>expect(v.getByRole("button",{name:"Apply changes"})).toBeEnabled());fireEvent.click(v.getByRole("button",{name:"Reset position"}));await waitFor(()=>expect(s.props.adapter.previewImageEditOccurrence).toHaveBeenCalledTimes(3));expect(s.props.adapter.previewImageEditOccurrence).toHaveBeenLastCalledWith("source",[0],0,[2],image.selectionId,{kind:"adjust",crop:{left:0,top:0,right:1,bottom:1},transform:{deltaX:0,deltaY:0,scaleX:1,scaleY:1,rotationDegrees:0}});
+ fireEvent.load(await v.findByAltText("Edited canvas preview"));await waitFor(()=>expect(v.getByRole("button",{name:"Apply changes"})).toBeEnabled());fireEvent.click(v.getByRole("button",{name:"Reset position"}));await waitFor(()=>expect(s.props.adapter.previewImageEditOccurrence).toHaveBeenCalledTimes(3));expect(s.props.adapter.previewImageEditOccurrence).toHaveBeenLastCalledWith("source",[0],0,[2],image.selectionId,{kind:"adjust",crop:{left:0,top:0,right:1,bottom:1},transform:{deltaX:0,deltaY:0,scaleX:1,scaleY:1,rotationDegrees:0}});
 });
 it("rejects late borrowed candidates and closes the session with Escape",async()=>{
  const s=setup();let done!:(v:PageContentReplacement)=>void;s.props.adapter.previewImageEditOccurrence.mockImplementation(()=>new Promise(resolve=>{done=resolve;}));const v=render(<ImageReplacementDialog {...s.props}/>);
