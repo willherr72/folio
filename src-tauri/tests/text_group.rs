@@ -107,6 +107,99 @@ fn grouped_replacement_respects_the_workspace_crop() {
     engine.close_document(&source.id).unwrap();
 }
 #[test]
+fn grouped_replacement_cannot_grow_into_a_saved_link() {
+    check_group_interaction_clearance(false);
+}
+
+#[test]
+fn grouped_replacement_cannot_grow_into_a_saved_widget() {
+    check_group_interaction_clearance(true);
+}
+
+fn check_group_interaction_clearance(widget: bool) {
+    use lopdf::{dictionary, Object};
+
+    let temp = tempfile::tempdir().unwrap();
+    let path = temp.path().join("group-next-to-annotation.pdf");
+    fixture(
+        &path,
+        "BT /F1 12 Tf 60 300 Td (Old) Tj ( words) Tj 0 -40 Td (Neighbor) Tj ET",
+        if widget { 90 } else { 0 },
+    );
+    let mut pdf = lopdf::Document::load(&path).unwrap();
+    let page = pdf.get_pages()[&1];
+    let rect = Object::Array(vec![145.into(), 294.into(), 190.into(), 315.into()]);
+    let rect_id = pdf.add_object(rect.clone());
+    let annotation = if widget {
+        let resources = pdf.get_dictionary(page).unwrap().get(b"Resources").unwrap().clone();
+        let appearance = pdf.add_object(lopdf::Stream::new(dictionary! {
+            "Type" => "XObject", "Subtype" => "Form",
+            "BBox" => vec![0.into(), 0.into(), 45.into(), 21.into()],
+            "Resources" => resources.clone(),
+        }, b"/Tx BMC BT /F1 8 Tf 2 7 Td (Keep me) Tj ET EMC".to_vec()));
+        let field = pdf.add_object(dictionary! {
+            "Type" => "Annot", "Subtype" => "Widget", "Rect" => rect_id,
+            "FT" => "Tx", "T" => Object::string_literal("Answer"),
+            "V" => Object::string_literal("Keep me"), "P" => page,
+            "DA" => Object::string_literal("/F1 8 Tf 0 g"),
+            "AP" => dictionary! {"N" => appearance},
+        });
+        pdf.catalog_mut().unwrap().set("AcroForm", dictionary! {
+            "Fields" => vec![Object::Reference(field)], "DR" => resources,
+        });
+        field
+    } else {
+        pdf.add_object(dictionary! {
+            "Type" => "Annot", "Subtype" => "Link", "Rect" => rect_id,
+            "Border" => vec![0.into(), 0.into(), 0.into()],
+            "Dest" => vec![Object::Reference(page), Object::Name(b"Fit".to_vec())],
+        })
+    };
+    let annots = pdf.add_object(Object::Array(vec![Object::Reference(annotation)]));
+    pdf.get_dictionary_mut(page).unwrap().set("Annots", annots);
+    pdf.save(&path).unwrap();
+
+    let original = std::fs::read(&path).unwrap();
+    let engine = engine();
+    let source = engine.open_document(&path).unwrap();
+    let indices = [0, 1];
+    let group = engine.inspect_occurrence_text_group(&source.id, 0, &indices).unwrap();
+    assert_eq!(group.text, "Old words");
+    let replace = |replacement| {
+        engine.replace_text_group_occurrence(&source.id, &[0], 0, &indices, &group.text, replacement)
+    };
+    let error = replace("Old words plus extra").unwrap_err();
+    assert!(error.to_string().contains("overlap a neighboring annotation or form field"), "{error}");
+    let direct_error = engine.replace_text_group(&source.id, 0, &indices, &group.text, "Old words plus extra").unwrap_err();
+    assert!(direct_error.to_string().contains("overlap a neighboring annotation or form field"), "{direct_error}");
+
+    let changed = replace("New words!").unwrap();
+    let saved = temp.path().join("replacement.pdf");
+    engine.export_pdf(export_plan(&changed.document), &saved).unwrap();
+    let reopened = engine.open_document(&saved).unwrap();
+    let runs = engine.list_occurrence_text_runs(&reopened.id, 0).unwrap().runs;
+    assert_eq!(runs.iter().map(|run| run.text.as_str()).collect::<Vec<_>>(), ["New words!", "Neighbor"]);
+    let output = lopdf::Document::load(&saved).unwrap();
+    let page = output.get_pages()[&1];
+    let annots = output.get_dictionary(page).unwrap().get(b"Annots").unwrap();
+    let annots = output.dereference(annots).unwrap().1.as_array().unwrap();
+    assert_eq!(annots.len(), 1);
+    let saved_annotation = output.dereference(&annots[0]).unwrap().1.as_dict().unwrap();
+    assert_eq!(output.dereference(saved_annotation.get(b"Rect").unwrap()).unwrap().1, &rect);
+    if widget {
+        let fields = engine.list_form_fields(&reopened.id, 0).unwrap();
+        assert_eq!(fields.len(), 1);
+        assert_eq!(fields[0].name, "Answer");
+        assert_eq!(fields[0].value, folio_engine::FormFieldValue::Text { text: "Keep me".into() });
+    } else {
+        assert_eq!(saved_annotation.get(b"Subtype").unwrap().as_name().unwrap(), b"Link");
+        assert_eq!(saved_annotation.get(b"Dest").unwrap().as_array().unwrap(), &[Object::Reference(page), Object::Name(b"Fit".to_vec())]);
+    }
+    assert_eq!(std::fs::read(&path).unwrap(), original);
+    for id in [&reopened.id, &changed.document.id, &source.id] { engine.close_document(id).unwrap(); }
+}
+
+#[test]
 fn boundary_spaces_and_split_words_are_logical_and_immutable() {
     let temp = tempfile::tempdir().unwrap();
     let engine = engine();
