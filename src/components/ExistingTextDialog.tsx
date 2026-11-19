@@ -2,7 +2,7 @@ import { FontPicker } from "./FontPicker";
 import { customFontState, customTextError, holdCustomFont, type FontInfo } from "../editor/custom-fonts";
 import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import type { EditableTextRun, PagePlan } from "../editor/types";
-import { pageVisibleRect, rectVisibleOnPage, toDisplayPoint } from "../editor/geometry";
+import {TextPageComparison,type TextPagePreview} from "./TextPageComparison";
 import type {ExistingTextDraft} from "../editor/paragraph-draft";
 import {MAX_SINGLE_LINE_LENGTH,SINGLE_LINE_LENGTH_ERROR,prepareParagraphPaste,singleLinePasteExceedsLimit,type ParagraphPaste} from "../editor/paragraph-paste";
 import { Modal } from "./Modal";
@@ -11,19 +11,12 @@ import "./existing-text.css";
 const pastedFontError="The selected font cannot display all of the pasted text. Choose another font.";
 const maxPendingPreviews = 2;
 
-export interface ExistingTextDialogPreview {
-  readonly url:string;
-  renderOriginal?():Promise<string>;
-  apply():void|Promise<void>;
-  release():Promise<void>;
-}
-
 interface ExistingTextDialogProps {
   run: EditableTextRun;
   busy: boolean;
   error: string | null;
   onApply(replacement: string, fontId?: string): void | Promise<void>;
-  onPreview?(replacement:string,fontId?:string):Promise<ExistingTextDialogPreview>;
+  onPreview?(replacement:string,fontId?:string):Promise<TextPagePreview>;
   previewPage?: Pick<PagePlan,"width"|"height"|"rotation"|"crop">;
   onDraftChange?(): void;
   onEditTogether?(draft:ExistingTextDraft): void;
@@ -44,24 +37,13 @@ export function ExistingTextDialog({ run, busy, error, onApply, onPreview, previ
   const applying = useRef<Promise<void> | null>(null);
   const alive = useRef(false);
   const previewGeneration=useRef(0),previewButton=useRef<HTMLButtonElement>(null);
-  const checkedPreview=useRef<{text:string;fontId?:string;candidate:ExistingTextDialogPreview}|null>(null);
+  const checkedPreview=useRef<{text:string;fontId?:string;candidate:TextPagePreview}|null>(null);
   const [previewUrl,setPreviewUrl]=useState<string|null>(null),[previewing,setPreviewing]=useState(false),[previewError,setPreviewError]=useState<string|null>(null);
   const [pendingPreviews,setPendingPreviews]=useState(0);
-  const [previewZoom,setPreviewZoom]=useState(false);
-  const previewPane=useRef<HTMLDivElement>(null);
-  const originalUrl=useRef<string|null>(null);
-  const [originalLoading,setOriginalLoading]=useState(false);
-  const [originalError,setOriginalError]=useState(false);
-  const [showOriginal,setShowOriginal]=useState(false);
-  const discardOriginal=()=>{
-    if(originalUrl.current?.startsWith('blob:'))URL.revokeObjectURL(originalUrl.current);
-    originalUrl.current=null;
-  };
   const invalidatePreview=(update=true)=>{
     previewGeneration.current++;const previous=checkedPreview.current;checkedPreview.current=null;
     if(previous)void previous.candidate.release().catch(()=>{});
-    discardOriginal();
-    if(update){setPreviewUrl(null);setPreviewError(null);setPreviewing(false);setPreviewZoom(false);setOriginalLoading(false);setOriginalError(false);setShowOriginal(false);}
+    if(update){setPreviewUrl(null);setPreviewError(null);setPreviewing(false);}
   };
   useEffect(() => {
     alive.current = true;
@@ -71,34 +53,6 @@ export function ExistingTextDialog({ run, busy, error, onApply, onPreview, previ
     } }); };
   }, []);
   useLayoutEffect(()=>{if(suspended)invalidatePreview();},[suspended]);
-  const zoomAvailable=!!previewPage&&rectVisibleOnPage(run.bounds,previewPage);
-  const centerPreview=()=>{
-    const pane=previewPane.current;
-    if(!pane)return;
-    if(!previewZoom||!previewPage){pane.scrollLeft=0;pane.scrollTop=0;return;}
-    const visible=pageVisibleRect(previewPage);
-    const {x,y,width,height}=run.bounds;
-    const center=toDisplayPoint({x:x+width/2,y:y+height/2},previewPage.width,previewPage.height,previewPage.rotation);
-    pane.scrollLeft=Math.min(pane.scrollWidth-pane.clientWidth,Math.max(0,(center.x-visible.x)/visible.width*pane.scrollWidth-pane.clientWidth/2));
-    pane.scrollTop=Math.min(pane.scrollHeight-pane.clientHeight,Math.max(0,(center.y-visible.y)/visible.height*pane.scrollHeight-pane.clientHeight/2));
-  };
-  useLayoutEffect(centerPreview,[previewUrl,previewZoom,previewPage,run.bounds]);
-  const toggleOriginal=async()=>{
-    const candidate=checkedPreview.current?.candidate;
-    if(!candidate?.renderOriginal||originalLoading||busy)return;
-    if(originalUrl.current){setShowOriginal(value=>!value);return;}
-    if(pendingPreviews>=maxPendingPreviews)return;
-    const token=previewGeneration.current;
-    setOriginalError(false);setOriginalLoading(true);setPendingPreviews(count=>count+1);
-    try{
-      const url=await candidate.renderOriginal();
-      if(!alive.current||token!==previewGeneration.current){if(url?.startsWith('blob:'))URL.revokeObjectURL(url);return;}
-      if(typeof url!=='string'||!url)throw new Error('Original page image is unavailable.');
-      originalUrl.current=url;
-    }catch{
-      if(alive.current&&token===previewGeneration.current){setOriginalError(true);setOriginalLoading(false);}
-    }finally{if(alive.current)setPendingPreviews(count=>count-1);}
-  };
   const chooseFont = (info: FontInfo) => {
     if(suspended||busy)return;
     const previous = fontLease.current;
@@ -169,7 +123,7 @@ export function ExistingTextDialog({ run, busy, error, onApply, onPreview, previ
     if(!canPreview||!onPreview||applying.current)return;
     setPasteError(null);
     invalidatePreview();const token=previewGeneration.current;setPreviewing(true);setPendingPreviews(count=>count+1);onDraftChange?.();
-    const releaseFont=font?holdCustomFont(font.id):null;let received:ExistingTextDialogPreview|undefined;
+    const releaseFont=font?holdCustomFont(font.id):null;let received:TextPagePreview|undefined;
     try{
       received=await(font?onPreview(replacement,font.id):onPreview(replacement));
       if(!alive.current||token!==previewGeneration.current)return;
@@ -278,23 +232,10 @@ export function ExistingTextDialog({ run, busy, error, onApply, onPreview, previ
         {canApply&&onPreview&&!canPreview&&<p role="status">Waiting for earlier previews to finish. You can still apply your changes.</p>}
         {onEditParagraph&&paragraphSetupAtCapacity&&!busy&&<p role="status">Waiting for earlier paragraph checks to finish.</p>}
       </div>
-      {previewUrl&&<section className="existing-text-page-preview" aria-label="Page preview">
-        <p>Preview only. Apply changes to update your document.</p>
-        {zoomAvailable&&<button type="button" className="button" aria-pressed={previewZoom} onClick={()=>setPreviewZoom(value=>!value)}>Zoom to edited text</button>}
-        {checkedPreview.current?.candidate.renderOriginal&&<button type="button" className="button" aria-disabled={busy||originalLoading||(!originalUrl.current&&pendingPreviews>=maxPendingPreviews)} onClick={()=>void toggleOriginal()}>
-          {showOriginal?'Show edited page':'Show original page'}
-        </button>}
-        {originalLoading&&<p role="status">Loading original page…</p>}
-        {originalError&&<p role="alert">The original page could not be displayed. Try showing it again.</p>}
-        <div ref={previewPane} role="region" aria-label="PDF preview image" tabIndex={previewZoom?0:undefined}>
-          <div className={`existing-text-preview-raster${previewZoom?' is-text-zoomed':''}`}>
-            <img aria-hidden={showOriginal||undefined} src={previewUrl} alt="Rendered PDF page with replacement text" onLoad={centerPreview}/>
-            {originalUrl.current&&<img className="existing-text-preview-original" aria-hidden={!showOriginal||undefined} src={originalUrl.current} alt="Original PDF page"
-              onLoad={event=>{if(event.currentTarget.getAttribute('src')===originalUrl.current&&originalLoading){setOriginalLoading(false);setShowOriginal(true);}}}
-              onError={event=>{if(event.currentTarget.getAttribute('src')===originalUrl.current){discardOriginal();setOriginalLoading(false);setShowOriginal(false);setOriginalError(true);}}}/>}
-          </div>
-        </div>
-      </section>}
+      {previewUrl&&checkedPreview.current&&<TextPageComparison key={previewGeneration.current}
+        candidate={checkedPreview.current.candidate} previewPage={previewPage} bounds={run.bounds} busy={busy}
+        canLoadOriginal={pendingPreviews<maxPendingPreviews}
+        onOriginalPendingChange={delta=>{if(alive.current)setPendingPreviews(count=>count+delta);}}/>}
       </div>
       <footer className="dialog-actions">
         {onPreview&&<button ref={previewButton} type="button" className="button" disabled={!canPreview} onClick={()=>void requestPreview()}>Preview on page</button>}

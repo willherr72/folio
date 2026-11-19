@@ -1,10 +1,10 @@
-import {useEffect, useId, useRef, useState} from "react";
-import type {EditableTextRun, TextGroupPreview} from "../editor/types";
+import {useEffect, useId, useMemo, useRef, useState} from "react";
+import type {EditableTextRun, PagePlan, TextGroupPreview} from "../editor/types";
 import {Modal} from "./Modal";
 import {ownGroupPreview,transferGroupDraft,type GroupDraft} from "../editor/group-draft";
 import type {ExistingTextDraft} from "../editor/paragraph-draft";
 import {MAX_SINGLE_LINE_LENGTH,SINGLE_LINE_LENGTH_ERROR,prepareParagraphPaste,singleLinePasteExceedsLimit,type ParagraphPaste} from "../editor/paragraph-paste";
-import type {ExistingTextDialogPreview} from "./ExistingTextDialog";
+import {TextPageComparison,type TextPagePreview} from "./TextPageComparison";
 import "./existing-text.css";
 
 interface TextGroupDialogProps {
@@ -15,7 +15,8 @@ interface TextGroupDialogProps {
   loading?: boolean;
   onInspect(indices: number[]): Promise<TextGroupPreview>;
   onApply(preview: TextGroupPreview, replacement: string): void | Promise<void>;
-  onPreview?(group:TextGroupPreview,replacement:string):Promise<ExistingTextDialogPreview>;
+  onPreview?(group:TextGroupPreview,replacement:string):Promise<TextPagePreview>;
+  previewPage?:Pick<PagePlan,"width"|"height"|"rotation"|"crop">;
   onEditParagraph?(group:TextGroupPreview,draft:ExistingTextDraft):void;
   onCancelParagraphSetup?():void;
   paragraphSetupAtCapacity?:boolean;
@@ -26,7 +27,7 @@ interface TextGroupDialogProps {
   initialDraft?: ExistingTextDraft;
 }
 
-export function TextGroupDialog({anchor,runs,busy,error,loading=false,onInspect,onApply,onPreview,onEditParagraph,onCancelParagraphSetup,paragraphSetupAtCapacity=false,suspended=false,onDraftChange,onCancel,onBack,initialDraft}: TextGroupDialogProps) {
+export function TextGroupDialog({anchor,runs,busy,error,loading=false,onInspect,onApply,onPreview,previewPage,onEditParagraph,onCancelParagraphSetup,paragraphSetupAtCapacity=false,suspended=false,onDraftChange,onCancel,onBack,initialDraft}: TextGroupDialogProps) {
   const [selected,setSelected]=useState([anchor.objectIndex]);
   const [preview,setPreview]=useState<TextGroupPreview|null>(null);
   const [replacement,setReplacement]=useState("");
@@ -37,9 +38,18 @@ export function TextGroupDialog({anchor,runs,busy,error,loading=false,onInspect,
   const request=useRef(0);
   const renderGeneration=useRef(0);
   const rendering=useRef(false);
-  const checkedPage=useRef<ExistingTextDialogPreview|null>(null);
+  const checkedPage=useRef<TextPagePreview|null>(null);
   const [pageUrl,setPageUrl]=useState<string|null>(null);
   const [pendingRender,setPendingRender]=useState<number|null>(null);
+  const [pendingOriginal,setPendingOriginal]=useState(0);
+  const previewBounds=useMemo(()=>{
+    if(!preview)return;
+    const bounds=runs.filter(run=>preview.objectIndices.includes(run.objectIndex)).map(run=>run.bounds);
+    if(bounds.length!==preview.objectIndices.length)return;
+    const x=Math.min(...bounds.map(rect=>rect.x)),y=Math.min(...bounds.map(rect=>rect.y));
+    return {x,y,width:Math.max(...bounds.map(rect=>rect.x+rect.width))-x,
+      height:Math.max(...bounds.map(rect=>rect.y+rect.height))-y};
+  },[preview,runs]);
   const alive=useRef(true);
   const applying=useRef(false);
   const input=useRef<HTMLInputElement>(null);
@@ -139,7 +149,7 @@ export function TextGroupDialog({anchor,runs,busy,error,loading=false,onInspect,
     clearPage();setPasteError(null);setCheckError(null);onDraftChange?.();
     const token=renderGeneration.current;
     rendering.current=true;setPendingRender(token);
-    let candidate:ExistingTextDialogPreview|undefined;
+    let candidate:TextPagePreview|undefined;
     try {
       candidate=await onPreview(preview,replacement);
       if(!alive.current || token!==renderGeneration.current)return;
@@ -210,7 +220,10 @@ export function TextGroupDialog({anchor,runs,busy,error,loading=false,onInspect,
         {message && <p id={errorId} className="existing-text-error" role="alert">{message}</p>}
         {renderingCurrent&&<p role="status">Rendering page preview… You can keep editing or cancel.</p>}
       </div>
-      {pageUrl&&<section className="existing-text-page-preview" aria-label="Page preview"><p>Preview only. Apply changes to update your document.</p><div><img src={pageUrl} alt="Rendered PDF page with replacement text"/></div></section>}
+      {pageUrl&&checkedPage.current&&<TextPageComparison key={renderGeneration.current}
+        candidate={checkedPage.current} previewPage={previewPage} bounds={previewBounds} busy={busy}
+        canLoadOriginal={pendingOriginal===0}
+        onOriginalPendingChange={delta=>{if(alive.current)setPendingOriginal(count=>count+delta);}}/>}
       </div>
       <footer className="dialog-actions">{onBack&&<button type="button" className="button" disabled={busy} onClick={back}>Back to Edit text</button>}<button type="button" className="button" disabled={busy&&!onCancelParagraphSetup} onClick={cancel}>{onCancelParagraphSetup?"Cancel paragraph setup":"Cancel"}</button>
         {preview && onPreview && <button type="button" className="button" disabled={!canApply || pendingRender!==null} onClick={()=>void renderPage()}>Preview on page</button>}

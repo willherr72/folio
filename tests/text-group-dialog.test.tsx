@@ -6,6 +6,30 @@ const runs: EditableTextRun[] = ["Hello ", "world", "!"].map((text, objectIndex)
 const preview: TextGroupPreview = {objectIndices:[0,1],text:"Hello world",fontName:"Helvetica",fontSize:12};
 const options=()=>({anchor:runs[0],runs,busy:false,error:null,onInspect:vi.fn().mockResolvedValue(preview),onApply:vi.fn(),onCancel:vi.fn()});
 afterEach(cleanup);
+it("zooms to the checked group and compares it without rebuilding the candidate",async()=>{
+ const props=options(),original=vi.fn().mockResolvedValue("data:image/png;base64,BB");
+ const candidate={url:"data:image/png;base64,AA",renderOriginal:original,apply:vi.fn(),release:vi.fn().mockResolvedValue(undefined)};
+ const onPreview=vi.fn().mockResolvedValue(candidate);
+ render(<TextGroupDialog {...props} previewPage={{width:90,height:100,rotation:0}} onPreview={onPreview}/>);
+ fireEvent.click(screen.getByRole("checkbox",{name:"world"}));
+ fireEvent.click(screen.getByRole("button",{name:"Check selection"}));
+ fireEvent.change(await screen.findByRole("textbox",{name:"Replacement text"}),{target:{value:"Changed"}});
+ fireEvent.click(screen.getByRole("button",{name:"Preview on page"}));
+ const edited=await screen.findByAltText("Rendered PDF page with replacement text");
+ const pane=screen.getByRole("region",{name:"PDF preview image"});
+ Object.defineProperties(pane,{clientWidth:{value:90},clientHeight:{value:100},scrollWidth:{value:180},scrollHeight:{value:200}});
+ fireEvent.click(screen.getByRole("button",{name:"Zoom to edited text"}));
+ expect(pane.scrollLeft).toBe(15);
+ fireEvent.click(screen.getByRole("button",{name:"Show original page"}));
+ fireEvent.load(await screen.findByAltText("Original PDF page"));
+ expect(edited).toHaveAttribute("aria-hidden","true");
+ expect(pane.scrollLeft).toBe(15);
+ fireEvent.click(screen.getByRole("button",{name:"Show edited page"}));
+ expect(edited).not.toHaveAttribute("aria-hidden");
+ expect(original).toHaveBeenCalledOnce();expect(onPreview).toHaveBeenCalledOnce();
+ fireEvent.click(screen.getByRole("button",{name:"Apply changes"}));
+ expect(candidate.apply).toHaveBeenCalledOnce();expect(props.onApply).not.toHaveBeenCalled();
+});
 it.each([["first\r\nsecond","Keep first\nsecond"],["x".repeat(1000),"Keep "+"x".repeat(1000)]])("stages a paragraph paste without changing the checked line",async(clipboard,replacement)=>{
  const props=options(),onEditParagraph=vi.fn();
  const view=render(<TextGroupDialog {...props} onEditParagraph={onEditParagraph}/>);

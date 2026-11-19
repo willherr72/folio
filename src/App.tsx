@@ -89,7 +89,8 @@ import {PdfSaveProgressDialog,type PdfSaveView} from './components/PdfSaveProgre
 import type {PdfSaveTask} from './editor/pdf-save';
 import {SaveCopyButton} from "./components/SaveCopyButton";
 import { OverlayProperties } from "./components/OverlayProperties";
-import { ExistingTextDialog, type ExistingTextDialogPreview } from "./components/ExistingTextDialog";
+import { ExistingTextDialog } from "./components/ExistingTextDialog";
+import type { TextPagePreview } from "./components/TextPageComparison";
 import {prepareExistingTextEdit,prepareGroupedTextEdit,renderExistingTextCandidate,type ExistingTextCandidate} from "./editor/existing-text-preview";
 import { TextGroupDialog } from "./components/TextGroupDialog";
 import { commitTextReplacement,supportsOccurrenceGroup,supportsTextGroup,supportsOccurrenceForm,supportsFormText } from "./editor/text-edit";
@@ -764,16 +765,22 @@ export function App({ initialDemo = new URLSearchParams(location.search).get("de
     catch(error){if(mounted.current)setTextEditError(errorMessage(error));}
     finally{await candidate?.release();operation.current=false;if(mounted.current)setBusy(null);}
   };
-  const previewTextCandidate=async(editingAdapter:FolioAdapter,isCurrent:()=>boolean,prepare:()=>Promise<ExistingTextCandidate>,adopt:(candidate:ExistingTextCandidate)=>void):Promise<ExistingTextDialogPreview>=>{
+  const previewTextCandidate=async(editingAdapter:FolioAdapter,page:PagePlan,isCurrent:()=>boolean,prepare:()=>Promise<ExistingTextCandidate>,adopt:(candidate:ExistingTextCandidate)=>void):Promise<TextPagePreview>=>{
     if(operation.current||!isCurrent())throw new Error("This text edit is no longer available.");
     let candidate:ExistingTextCandidate|undefined,url:string|undefined;
     try{
       candidate=await prepare();
       if(!isCurrent())throw new Error("This text edit is no longer available.");
-      url=await renderExistingTextCandidate(editingAdapter,candidate);
+      const pixelWidth=1200;
+      url=await renderExistingTextCandidate(editingAdapter,candidate,pixelWidth);
       if(!isCurrent())throw new Error("This text edit is no longer available.");
       const checked=candidate,rendered=url;let released=false;
-      return {url:rendered,release:async()=>{if(released)return;released=true;if(rendered.startsWith('blob:'))URL.revokeObjectURL(rendered);await checked.release();},apply:async()=>{
+      const render=editingAdapter.renderPagePlan;
+      const renderOriginal=render?()=>{
+        if(!isCurrent()||released)throw new Error("This text edit is no longer available.");
+        return render.call(editingAdapter,page,pixelWidth);
+      }:undefined;
+      return {url:rendered,renderOriginal,release:async()=>{if(released)return;released=true;if(rendered.startsWith('blob:'))URL.revokeObjectURL(rendered);await checked.release();},apply:async()=>{
         if(operation.current)throw new Error("Another operation is still running.");
         operation.current=true;setBusy("Updating PDF text…");setTextEditError(null);
         try{adopt(checked);}
@@ -784,14 +791,8 @@ export function App({ initialDemo = new URLSearchParams(location.search).get("de
   const previewTextEdit=async(replacement:string,fontId?:string)=>{
     const request=textEdit;
     if(!request)throw new Error("This text edit is no longer available.");
-    const preview=await previewTextCandidate(request.adapter,()=>textEditIsCurrent(request),
+    return previewTextCandidate(request.adapter,request.page,()=>textEditIsCurrent(request),
       ()=>prepareTextEdit(request,replacement,fontId),candidate=>adoptTextEdit(request,candidate));
-    const render=request.adapter.renderPagePlan;
-    if(!render)return preview;
-    return {...preview,renderOriginal:()=>{
-      if(!textEditIsCurrent(request))throw new Error("This text edit is no longer available.");
-      return render.call(request.adapter,request.page,1200);
-    }};
   };
   const beginOcr=()=>{
     if(blocked||!activeTab||!current||!selectedPage||!pageAllows(selectedPage,"editContent")||!pageAllows(selectedPage,"copyContent")||!adapter.prepareOcrPage||!adapter.applyOcr)return;
@@ -1054,7 +1055,7 @@ export function App({ initialDemo = new URLSearchParams(location.search).get("de
   const previewTextGroup=async(group:TextGroupPreview,replacement:string)=>{
     const request=textGroup,generation=groupGeneration.current;
     if(!request||!textEdit)throw new Error("This text edit is no longer available.");
-    return previewTextCandidate(request.adapter,()=>generation===groupGeneration.current&&textEditIsCurrent(textEdit),
+    return previewTextCandidate(request.adapter,request.page,()=>generation===groupGeneration.current&&textEditIsCurrent(textEdit),
       ()=>prepareTextGroup(request,group,replacement),candidate=>adoptTextGroup(generation,candidate));
   };
   const applyTextGroup = async (preview:TextGroupPreview,replacement:string) => {
@@ -1335,7 +1336,7 @@ export function App({ initialDemo = new URLSearchParams(location.search).get("de
     {pageJump&&current&&<PageJumpDialog current={selectedIndex} total={current.pages.length} onClose={()=>setPageJump(false)} onGo={index=>{updateSearch({open:false});navigateToPage(current.pages[index].id);setPageJump(false);}}/>}
     {fontPicker && <FontPicker title={fontPicker.createAt ? "Choose a font for your text area" : undefined} fontSize={fontPicker.fontSize} shaping={fontPicker.shaping} area={fontPicker.area} currentFontId={fontPicker.fontId} text={fontPicker.text} onChoose={chooseFont} onClose={() => setFontPicker(null)}/>}
     {textEdit && <ExistingTextDialog previewPage={textEdit.page} onPreview={previewTextEdit} onCancelParagraphSetup={busy&&paragraphSetup.current?cancelParagraphSetup:undefined} paragraphSetupAtCapacity={paragraphSetupAtCapacity} suspended={!!textGroup||!!textParagraph} run={textEdit.run} busy={!!busy} error={textEditError} onApply={applyTextEdit} onDraftChange={()=>setTextEditError(null)} onEditParagraph={(textEdit.run.objectPath?supportsFormParagraph(textEdit.adapter):paragraphEditorKind(textEdit.adapter)!==null) ? draft=>void beginTextParagraph(draft) : undefined} onEditTogether={!textEdit.run.objectPath && supportsTextGroup(textEdit.adapter) ? draft=>void beginTextGroup(draft) : undefined} onCancel={()=>{if(!operation.current){setTextEdit(null);setTextEditError(null);}}}/> }
-    {textGroup && <TextGroupDialog initialDraft={textGroup.draft} anchor={textGroup.run} runs={textGroup.runs} loading={textGroup.loading} busy={!!busy} error={textGroupError}
+    {textGroup && <TextGroupDialog initialDraft={textGroup.draft} anchor={textGroup.run} runs={textGroup.runs} loading={textGroup.loading} busy={!!busy} error={textGroupError} previewPage={textGroup.page}
       onInspect={indices=>(supportsOccurrenceGroup(textGroup.adapter)?textGroup.adapter.inspectOccurrenceTextGroup!:textGroup.adapter.inspectTextGroup!)(textGroup.page.sourceId,textGroup.page.pageIndex,indices)} onApply={applyTextGroup} onPreview={previewTextGroup} onDraftChange={()=>setTextGroupError(null)}
       suspended={!!textParagraph} paragraphSetupAtCapacity={paragraphSetupAtCapacity} onCancelParagraphSetup={busy&&paragraphSetup.current?cancelParagraphSetup:undefined}
       onEditParagraph={paragraphEditorKind(textGroup.adapter)==="styled"&&textGroup.adapter.mapParagraphDraft ? (group,draft)=>void beginParagraphRequest(textGroup,true,draft,{group,runs:textGroup.runs}) : undefined}
