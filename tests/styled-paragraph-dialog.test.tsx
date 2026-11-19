@@ -122,6 +122,7 @@ it.each([
  await ready();select(6,7);type(replacement);click("Preview paragraph");await screen.findByRole("alert");
  if(!unique){
   expect(screen.queryByRole("button",{name:"Select unsupported character"})).toBeNull();
+  expect(screen.queryByRole("button",{name:"Choose font for unsupported character…"})).toBeNull();
   expect(screen.getByText("Select the characters you want to change, then choose a substitute font.")).toBeVisible();
   return;
  }
@@ -133,12 +134,12 @@ it.each([
 });
 function type(text:string){act(()=>screen.getByRole("textbox",{name:"Paragraph text"}).dispatchEvent(new InputEvent("beforeinput",{bubbles:true,cancelable:true,inputType:"insertText",data:text})));}
 
-it("selects the reported copy of a repeated character after a supplementary scalar",async()=>{
+it("opens font recovery for the reported copy of a repeated character after a supplementary scalar",async()=>{
  const refusal="The standard font character is outside the supported Latin repertoire. (Paragraph character 11, U+03A9.)";
  const nativePreview=vi.fn().mockRejectedValueOnce(new Error(refusal)).mockResolvedValue(candidate);
  setup({previewStyledParagraph:nativePreview});await ready();select(7);type("🙂Ω Ω");
  click("Preview paragraph");await screen.findByRole("alert");
- click("Select unsupported character");click("Choose substitute font…");expect(screen.getByTestId("font-sample")).toHaveTextContent(/^Ω$/u);
+ click("Choose font for unsupported character…");expect(screen.getByTestId("font-sample")).toHaveTextContent(/^Ω$/u);
  click("Choose symbol font");await waitFor(()=>expect(screen.getByRole("button",{name:"Apply paragraph"})).toBeEnabled());
  const request=nativePreview.mock.lastCall![2];
  const style=request.styleChanges.find((change:{fontId?:string})=>change.fontId===symbolFont.id);

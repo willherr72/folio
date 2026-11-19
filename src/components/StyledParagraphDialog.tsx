@@ -205,10 +205,14 @@ export function StyledParagraphDialog({adapter:baseAdapter,occurrence,canvas,sou
    if(start>=0&&start===text.lastIndexOf(refusedCharacter))unsupportedCharacter={start,end:start+refusedCharacter.length};
   }
  }
- const selectUnsupportedCharacter=()=>{
-  if(!snapshot||!unsupportedCharacter)return;
-  transact({type:"select",start:snapStyledCaret(snapshot.draft,unsupportedCharacter.start,"backward"),end:snapStyledCaret(snapshot.draft,unsupportedCharacter.end)});
-  focusText();
+ const recoverUnsupportedCharacter=(chooseFont:boolean)=>{
+  if(!editor||!snapshot||!unsupportedCharacter)return;
+  const next=editStyledEditor(editor,{type:"select",
+   start:snapStyledCaret(snapshot.draft,unsupportedCharacter.start,"backward"),
+   end:snapStyledCaret(snapshot.draft,unsupportedCharacter.end)});
+  change(next);
+  if(chooseFont)setPicker({token:generation.current,state:next,previewAfterChoice:true});
+  else focusText();
  };
  const fitArea=async()=>{
   if(pending.current||dragging||!canPreview||!editor||!adapter.fitStyledParagraph)return;
@@ -359,7 +363,10 @@ export function StyledParagraphDialog({adapter:baseAdapter,occurrence,canvas,sou
     {feedbackError&&<p id={frameErrorId} role="alert" className="existing-text-error">{feedbackError}</p>}
     {fitRecovery&&fitRecovery===feedbackError&&canOfferFit&&canPreview&&<button className="button" aria-describedby={frameErrorId} disabled={working||dragging} onClick={()=>{focusText();void makePreview(true,true);}}>Fit and preview paragraph</button>}
     {fontRefusal&&<div id={fontRecoveryHintId}>{unsupportedCharacter
-     ? <button className="button" disabled={working||dragging} onClick={selectUnsupportedCharacter}>Select unsupported character</button>
+     ? <div className="paragraph-selection-actions">
+      <button className="button" disabled={working||dragging} onClick={()=>recoverUnsupportedCharacter(true)}>Choose font for unsupported character…</button>
+      <button className="button" disabled={working||dragging} onClick={()=>recoverUnsupportedCharacter(false)}>Select unsupported character</button>
+     </div>
      : <p>Select the characters you want to change, then choose a substitute font.</p>}</div>}
     {working&&<p role="status">Checking the PDF…</p>}{fitNotice&&<p role="status">{fitNotice}</p>}
     {canOfferFit&&<p id={fitHelpId} className="paragraph-fit-help">Preview can automatically fit edited text. Fit area to text also adjusts the area without changing fonts or sizes.</p>}

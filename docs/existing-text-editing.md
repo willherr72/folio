@@ -127,6 +127,9 @@ the actual PDF; source font labels and draft size/color cues do not promise an
 exact embedded-font rendering inside the text input.
 
 Missing characters in a PDF subset still require an explicit substitute font.
+When Folio can identify the exact missing character in the draft, **Choose font
+for unsupported character…** opens the picker for that character alone and
+checks a new paragraph preview after you choose a font.
 An imported font travels inside the saved PDF. Preview failures retain the
 draft. Editing is bounded to 4096 UTF-8 bytes and 64 styles; changed manual
 selections support at most 64 pieces. Larger saved selections require verified
