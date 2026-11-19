@@ -82,6 +82,7 @@ export function TextParagraphDialog({adapter:baseAdapter,occurrence,canvas,sourc
     void value.release();
   };
   const setParagraph=(result:TextParagraphSelection)=>{
+    canvasPreview.consume();
     draftSelection.current=null;
     clearFont();
     setColor(null);
@@ -138,7 +139,7 @@ export function TextParagraphDialog({adapter:baseAdapter,occurrence,canvas,sourc
   const beginAdjustment=()=>{
     if(!selection||pending.current||dragging)return;
     rememberDraftSelection();
-    stopPending();canvasPreview.consume();setSelected([...selection.objectIndices]);focusNext.current="pieces";setAdjusting(true);
+    stopPending();setSelected([...selection.objectIndices]);focusNext.current="pieces";setAdjusting(true);
   };
   const cancelAdjustment=()=>{
     if(!selection)return;

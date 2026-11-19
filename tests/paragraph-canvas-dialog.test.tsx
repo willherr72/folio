@@ -48,6 +48,42 @@ it.each(["styled","uniform"])("previews the latest %s draft only when automatic 
  expect(preview).toHaveBeenCalledOnce();
  expect(screen.getByRole("button",{name:"Apply paragraph"})).toBeDisabled();
 });
+it.each([
+ ["styled","Cancel adjustment"],["uniform","Check selection"],
+ ["styled","different pieces"],["uniform","different pieces"],
+])("keeps queued %s previews associated with the draft after %s",async (kind,action)=>{
+ const preview=vi.fn().mockResolvedValue({id:"queued-preview",name:"preview",pages:[{width:400,height:500}]});
+ const next={...selection,objectIndices:[0],text:"one ",runs:[selection.runs[0]],styles:[selection.styles[0]]};
+ const uniform={...selection,fontName:"Courier",fontSize:12,color:"#000000"};
+ const adapter={...createDemoAdapter(),listTextRuns:vi.fn().mockResolvedValue({runs:[anchor,{...anchor,objectIndex:1,text:"two"}]}),
+  suggestStyledParagraph:vi.fn().mockResolvedValue(selection),inspectStyledParagraph:vi.fn().mockResolvedValue(next),previewStyledParagraph:preview,
+  suggestTextParagraph:vi.fn().mockResolvedValue(uniform),inspectTextParagraph:vi.fn().mockResolvedValue({...uniform,objectIndices:[0],text:"one "}),
+  previewTextParagraph:preview,renderPage:vi.fn().mockResolvedValue("data:page"),closeDocument:vi.fn().mockResolvedValue(undefined)};
+ const canvas={pageId:"p",sessionKey:"s",zoom:100,onLocate:vi.fn(),onModalChange:vi.fn(),renderCanvas:()=> <div/>};
+ const Dialog=kind==="styled"?StyledParagraphDialog:TextParagraphDialog;
+ render(<Dialog adapter={adapter} sourceId="queued-preview-source" pageIndex={0} pageWidth={400} pageHeight={500} anchor={anchor} onApply={vi.fn()} onCancel={vi.fn()} canvas={canvas}/>);
+ const input=await screen.findByRole("textbox",{name:"Paragraph text"});
+ fireEvent.click(screen.getByRole("checkbox",{name:"Preview as you edit"}));
+ if(kind==="uniform")fireEvent.change(input,{target:{value:"Old queued draft"}});
+ else act(()=>input.dispatchEvent(new InputEvent("beforeinput",{bubbles:true,cancelable:true,inputType:"insertText",data:"Old queued draft"})));
+ fireEvent.click(screen.getByRole("button",{name:"Adjust selection"}));
+ await act(async()=>{await new Promise(resolve=>setTimeout(resolve,400));});
+ expect(preview).not.toHaveBeenCalled();
+ if(action==="different pieces"){
+  fireEvent.click(screen.getByRole("checkbox",{name:"two"}));
+  fireEvent.click(screen.getByRole("button",{name:"Check selection"}));
+  const current=await screen.findByRole("textbox",{name:"Paragraph text"});
+  expect(current).not.toBe(input);
+  await act(async()=>{await new Promise(resolve=>setTimeout(resolve,400));});
+  expect(preview).not.toHaveBeenCalled();
+ }else{
+  fireEvent.click(screen.getByRole("button",{name:action}));
+  expect(preview).not.toHaveBeenCalled();
+  await waitFor(()=>expect(preview).toHaveBeenCalledOnce());
+  expect(JSON.stringify(preview.mock.lastCall)).toContain("Old queued draft");
+  await waitFor(()=>expect(screen.getByRole("button",{name:"Apply paragraph"})).toBeEnabled());
+ }
+});
 it.each(["styled","uniform"])("keeps %s controls in the workspace and updates the complete area",async kind=>{
  let view!:CanvasParagraphView;
  const preview=vi.fn().mockResolvedValue({id:"preview",name:"preview",pages:[{width:400,height:500}]}),adapter={...createDemoAdapter(),listTextRuns:vi.fn().mockResolvedValue({runs:[anchor]}),suggestStyledParagraph:vi.fn().mockResolvedValue(selection),inspectStyledParagraph:vi.fn(),previewStyledParagraph:preview,suggestTextParagraph:vi.fn().mockResolvedValue({...selection,text:"one two",fontName:"Courier",fontSize:12,color:"#000000"}),inspectTextParagraph:vi.fn(),previewTextParagraph:preview,renderPage:vi.fn().mockResolvedValue("data:page"),closeDocument:vi.fn().mockResolvedValue(undefined)};

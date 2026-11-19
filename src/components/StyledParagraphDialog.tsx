@@ -85,7 +85,9 @@ export function StyledParagraphDialog({adapter:baseAdapter,occurrence,canvas,sou
  };
  const transact=(transaction:StyledEditorTransaction)=>{if(!current.current)return;try{change(editStyledEditor(current.current,transaction),transaction.type==="format"||transaction.type==="paragraph"?"edit":"other");}catch(error){setError(message(error));}};
  const install=(selection:StyledParagraphSelection)=>{
-  const next=createStyledEditor(selection);setProvisionalInput(false);needsAutomaticFit.current=false;invalidate();store(next);setSelected([...selection.objectIndices]);setInvalid(new Set());setAdjusting(false);setPicker(null);
+  const next=createStyledEditor(selection);
+  canvasPreview.consume();
+  setProvisionalInput(false);needsAutomaticFit.current=false;invalidate();store(next);setSelected([...selection.objectIndices]);setInvalid(new Set());setAdjusting(false);setPicker(null);
  };
  const notePendingInput=(active:boolean)=>{
   if(!alive.current)return;
@@ -103,7 +105,7 @@ export function StyledParagraphDialog({adapter:baseAdapter,occurrence,canvas,sou
    if(!active||token!==generation.current)return;
    if(listed.status==="fulfilled")setRuns(listed.value.runs);else setError(message(listed.reason));
    if(suggested.status==="fulfilled"){
-    try{if(prepared){if(prepared.font)fonts.current.set(prepared.font.id,prepared.font);store(prepared.editor);setSelected([...prepared.editor.original.objectIndices]);if(prepared.fitFeedback)setFitNotice(prepared.fitFeedback.message);}else install(suggested.value);}catch(error){setError(message(error));}
+    try{if(prepared){canvasPreview.consume();if(prepared.font)fonts.current.set(prepared.font.id,prepared.font);store(prepared.editor);setSelected([...prepared.editor.original.objectIndices]);if(prepared.fitFeedback)setFitNotice(prepared.fitFeedback.message);}else install(suggested.value);}catch(error){setError(message(error));}
    }else setError(message(suggested.reason));
    setLoading(false);
   });
@@ -114,7 +116,7 @@ export function StyledParagraphDialog({adapter:baseAdapter,occurrence,canvas,sou
  useEffect(()=>{if(previousOverlays.current!==overlays){previousOverlays.current=overlays;if(current.current)invalidate();}},[overlays]);
  const validity=(key:string,valid:boolean)=>setInvalid(old=>{if(old.has(key)===!valid)return old;const next=new Set(old);if(valid)next.delete(key);else next.add(key);return next;});
  const fieldValidity=(key:string,valid:boolean)=>{validity(key,valid);if(!valid)invalidate();};
- const beginAdjustment=()=>{if(!editor||pending.current||dragging)return;stop();canvasPreview.consume();setSelected([...editor.original.objectIndices]);setAdjusting(true);requestAnimationFrame(()=>pieceGroup.current?.focus());};
+ const beginAdjustment=()=>{if(!editor||pending.current||dragging)return;stop();setSelected([...editor.original.objectIndices]);setAdjusting(true);requestAnimationFrame(()=>pieceGroup.current?.focus());};
  const cancelAdjustment=()=>{if(!editor)return;stop();setSelected([...editor.original.objectIndices]);setAdjusting(false);focusText();};
  const toggle=(index:number)=>{if(!choosing||pending.current||dragging)return;if(selected.length>=MAX_PARAGRAPH_PIECES&&!selected.includes(index))return;stop();setSelected(old=>old.includes(index)?old.filter(id=>id!==index):[...old,index].sort((a,b)=>a-b));};
  const check=async()=>{

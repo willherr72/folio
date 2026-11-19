@@ -22,7 +22,7 @@ export function ParagraphTextEditor({value,onChange,onError,onPendingInput,disab
  };
  const close=()=>{setOpen(false);focusDraft();};
  useLayoutEffect(()=>{if(open&&findFocus.current&&find.current){findFocus.current=false;find.current.focus();find.current.select();}},[open]);
- useEffect(()=>{setOpen(false);setQuery("");setReplacement("");setError(null);setMatchCase(false);setWholeWords(false);},[value.original]);
+ useLayoutEffect(()=>{setOpen(false);setQuery("");setReplacement("");setError(null);setMatchCase(false);setWholeWords(false);},[value.original]);
  useEffect(()=>setError(null),[query,replacement,matchCase,wholeWords,value.present.draft]);
  const navigate=(direction:1|-1)=>{
   if(disabled)return;
