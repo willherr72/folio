@@ -17,6 +17,27 @@ it("renders original-page targets in page coordinates with accessible selection"
  fireEvent.click(target);expect(props.onToggle).toHaveBeenCalledWith(7);
  fireEvent.keyDown(target,{key:"Enter"});expect(props.onToggle).toHaveBeenCalledTimes(2);
 });
+it("uses one Tab stop and moves between available pieces without changing the selection",async()=>{
+ const props=options();
+ const runs=[{...run,objectIndex:1,text:"First"},run,{...run,objectIndex:9,text:"Last"}];
+ render(<ParagraphPagePreview {...props} runs={runs}/>);
+ const first=await screen.findByRole("button",{name:"Select text piece: First"});
+ const selected=screen.getByRole("button",{name:"Select text piece: Visible words"});
+ const last=screen.getByRole("button",{name:"Select text piece: Last"});
+ expect(first).toHaveAttribute("tabindex","-1");
+ expect(selected).toHaveAttribute("tabindex","0");
+ expect(last).toHaveAttribute("tabindex","-1");
+ act(()=>selected.focus());
+ fireEvent.keyDown(selected,{key:"End"});
+ expect(last).toHaveFocus();
+ expect(last).toHaveAttribute("tabindex","0");
+ fireEvent.keyDown(last,{key:"Home"});
+ expect(first).toHaveFocus();
+ expect(props.onToggle).not.toHaveBeenCalled();
+ fireEvent.keyDown(first,{key:" ",repeat:true});
+ fireEvent.keyDown(first,{key:" "});
+ expect(props.onToggle.mock.calls).toEqual([[1]]);
+});
 it("zooms and compares without mutating or closing the candidate",async()=>{
  const props=options();render(<ParagraphPagePreview {...props} selectable={false} candidateUrl="blob:edited" bounds={{x:40,y:60,width:200,height:80}}/>);
  await screen.findByRole("img",{name:"Paragraph PDF preview"});
@@ -70,7 +91,8 @@ it("disables unselected page targets at the limit while keeping deselection and 
  expect(removable).toHaveAttribute("aria-disabled","false");expect(removable).toHaveAttribute("tabindex","0");
  fireEvent.click(removable);expect(props.onToggle).toHaveBeenLastCalledWith(7);
  view.rerender(<ParagraphPagePreview {...props} runs={[run,extra]} selected={selected.filter(index=>index!==7)}/>);
- expect(target).toHaveAttribute("aria-disabled","false");expect(target).toHaveAttribute("tabindex","0");
+ expect(target).toHaveAttribute("aria-disabled","false");expect(target).toHaveAttribute("tabindex","-1");
+ fireEvent.keyDown(removable,{key:"ArrowDown"});expect(target).toHaveFocus();expect(target).toHaveAttribute("tabindex","0");
  fireEvent.keyDown(target,{key:" "});expect(props.onToggle).toHaveBeenLastCalledWith(64);
  expect(props.onToggle).toHaveBeenCalledTimes(2);
 });

@@ -2,8 +2,8 @@ import {useLayoutEffect,useRef,useState,type PointerEvent} from "react";
 import {screenArrowDelta} from "../editor/geometry";
 import {imagePointerPoint} from "../editor/existing-image-canvas";
 import {changeParagraphArea,type CanvasParagraphView,type ParagraphHandle} from "../editor/paragraph-canvas";
-import {MAX_PARAGRAPH_PIECES} from "../editor/paragraph-preview";
 import type {AnnotationRect,InkPoint,PagePlan} from "../editor/types";
+import {ParagraphPieceTargets} from "./ParagraphPieceTargets";
 import "./paragraph-workspace.css";
 
 type Gesture={pointer:number;handle:ParagraphHandle;start:InkPoint;client:InkPoint;area:AnnotationRect;moved:boolean};
@@ -50,7 +50,7 @@ export function ParagraphCanvasControls({view,page,zoom}:{view:CanvasParagraphVi
  const clipped=(r:AnnotationRect)=>{const x=Math.max(0,crop.x,r.x),y=Math.max(0,crop.y,r.y),right=Math.min(page.width,crop.x+crop.width,r.x+r.width),bottom=Math.min(page.height,crop.y+crop.height,r.y+r.height);return right>x&&bottom>y?{x,y,width:right-x,height:bottom-y}:null;};
  const area=draft??view.bounds,body=area?clipped(area):null,unit=100/zoom;
  return <g ref={root} data-paragraph-controls="true" onPointerMove={event=>{const active=gesture.current;if(!active||active.pointer!==event.pointerId)return;event.preventDefault();event.stopPropagation();setDraft(change(active,event));}} onPointerUp={event=>finish(event)} onPointerCancel={event=>finish(event,true)} onLostPointerCapture={event=>finish(event,true)}>
-  {view.choosing&&view.runs.map(run=>{const r=clipped(run.bounds);if(!r)return null;const pressed=view.selected.includes(run.objectIndex),disabled=!view.enabled||(!pressed&&view.selected.length>=MAX_PARAGRAPH_PIECES);return <rect key={run.objectIndex} {...r} className={`paragraph-piece-target${pressed?" selected":""}`} role="button" tabIndex={disabled?-1:0} aria-label={`Select text piece: ${run.text}`} aria-pressed={pressed} aria-disabled={disabled} onClick={event=>{event.stopPropagation();if(!disabled)view.onToggle(run.objectIndex);}} onKeyDown={event=>{if(event.key==="Enter"||event.key===" "){event.preventDefault();event.stopPropagation();if(!disabled)view.onToggle(run.objectIndex);}}}/>;})}
+  {view.choosing&&<ParagraphPieceTargets key={view.sessionKey} runs={view.runs} selected={view.selected} enabled={view.enabled} visibleBounds={clipped} onToggle={view.onToggle}/>}
   {!view.choosing&&body&&<rect {...body} className="paragraph-canvas-area" role="button" tabIndex={view.enabled?0:-1} aria-disabled={!view.enabled||undefined} aria-label="Move paragraph area" onPointerDown={event=>begin(event,"move")} onKeyDown={event=>keyboard(event,"move")}><title>Drag or use arrows to move · Shift for larger steps · Escape cancels a drag</title></rect>}
   {!view.choosing&&area&&handles.map(([handle,name,dx,dy])=>{const p={x:area.x+area.width*dx,y:area.y+area.height*dy};return visible(p)?<g key={handle} className="paragraph-canvas-handle" role="button" tabIndex={view.enabled?0:-1} aria-disabled={!view.enabled||undefined} aria-label={`Resize paragraph ${name}`} onPointerDown={event=>begin(event,handle)} onKeyDown={event=>keyboard(event,handle)}><rect className="paragraph-handle-target" x={p.x-12*unit} y={p.y-12*unit} width={24*unit} height={24*unit}/><rect className="paragraph-handle-mark" x={p.x-4*unit} y={p.y-4*unit} width={8*unit} height={8*unit}/></g>:null;})}
  </g>;

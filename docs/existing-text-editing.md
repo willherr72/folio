@@ -74,6 +74,9 @@ returns keyboard focus to the tool that opened the workspace. Folio suggests
 adjacent pieces and supported wrapped lines, including mixed fonts, sizes, colors
 and verified source highlights. Review the selected text and piece count. Use
 **Adjust selection** and **Check selection** when the suggestion needs correction.
+To adjust on the page with the keyboard, press **Tab** to reach the paragraph's
+text pieces. Use the arrow keys to move, **Home** or **End** to jump to the first
+or last available piece, and **Enter** or **Space** to select or deselect it.
 Styled editing can preserve a small raised or lowered fragment between two
 verified pieces on the same baseline, such as an ordinal suffix. Include the
 text on both sides when adjusting the selection. Folio can also preserve a

@@ -1,8 +1,9 @@
 import {useEffect,useState} from "react";
 import type {FolioAdapter} from "../editor/adapter";
 import type {AnnotationRect,EditableTextRun,Overlay} from "../editor/types";
-import {MAX_PARAGRAPH_PIECES,NO_PARAGRAPH_OVERLAYS,renderParagraphPage} from "../editor/paragraph-preview";
+import {NO_PARAGRAPH_OVERLAYS,renderParagraphPage} from "../editor/paragraph-preview";
 import {ParagraphAreaMove} from "./ParagraphAreaMove";
+import {ParagraphPieceTargets} from "./ParagraphPieceTargets";
 import "./paragraph-page-preview.css";
 
 interface Props {
@@ -66,13 +67,7 @@ export function ParagraphPagePreview({adapter,sourceId,pageIndex,pageWidth,pageH
         <img src={url} alt={edited?"Paragraph PDF preview":"Original PDF page"} draggable={false}/>
         <svg className="paragraph-page-targets" viewBox={`0 0 ${pageWidth} ${pageHeight}`} aria-label="Paragraph selection on page">
           {crop&&<rect {...crop} fill="none" stroke="#2874b8" strokeWidth={2} strokeDasharray="6 4" vectorEffect="non-scaling-stroke" pointerEvents="none" aria-label="Retained crop area"/>}
-          {canSelect && runs.filter(run=>validRect(run.bounds)).map(run=>{
-            const pressed=selected.includes(run.objectIndex),disabled=!pressed&&selected.length>=MAX_PARAGRAPH_PIECES;
-            return <rect key={run.objectIndex}
-              {...run.bounds} role="button" tabIndex={disabled?-1:0} aria-label={`Select text piece: ${run.text}`} aria-pressed={pressed} aria-disabled={disabled}
-              className={`paragraph-piece-target${pressed?" selected":""}`}
-              onClick={()=>{if(!disabled)onToggle(run.objectIndex);}} onKeyDown={event=>{if(event.key==="Enter" || event.key===" "){event.preventDefault();if(!disabled)onToggle(run.objectIndex);}}}/>;
-          })}
+          {canSelect && <ParagraphPieceTargets key={`${sourceId}:${pageIndex}`} runs={runs} selected={selected} visibleBounds={rect=>validRect(rect)?rect:null} onToggle={onToggle}/>}
           {bounds && validRect(bounds) && (onBoundsChange&&!edited
             ?<ParagraphAreaMove bounds={bounds} pageWidth={pageWidth} pageHeight={pageHeight} crop={crop} onChange={onBoundsChange} onDraggingChange={value=>{setDragging(value);onDraggingChange?.(value);}}/>
             :<rect {...bounds} className="paragraph-area-target" aria-label="Paragraph area"/>)}
