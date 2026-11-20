@@ -25,6 +25,8 @@ pub struct WorkspaceReplacementIntent {
 #[serde(rename_all="camelCase")]
 pub struct WorkspaceReplacementMatch {
     pub match_index:usize,pub overlay_id:Option<String>,pub rects:Vec<AnnotationRect>,pub selected:bool,pub blocker:Option<String>,
+    #[serde(skip_serializing_if="Option::is_none")]
+    pub(super) blocker_code:Option<TextReplacementBlocker>,
     #[serde(skip_serializing_if="Vec::is_empty")]
     pub(super) paragraph_spans:Vec<super::replacement_plan::ReplacementParagraphSpan>,
     #[serde(skip_serializing_if="Option::is_none")]
@@ -308,11 +310,13 @@ impl WorkerRuntime {
                 let ordinal = rows.len();
                 let clipped = !match_fits_crop(&found.rects, viewport);
                 let selected=chosen(&page.id,ordinal);
+                let blocker_code=found.blocker.filter(|code|!clipped&&*code==TextReplacementBlocker::MissingFontCharacter);
                 rows.push(WorkspaceReplacementMatch {
                     match_index: ordinal, overlay_id: None, rects: found.rects, selected,
-                    blocker: if clipped { Some(CLIPPED_MATCH.into()) } else if found.blocker==Some(TextReplacementBlocker::MissingFontCharacter) {
+                    blocker: if clipped { Some(CLIPPED_MATCH.into()) } else if blocker_code.is_some() {
                         found.source_reason.or_else(||found.blocker.map(blocker))
                     } else { found.blocker.map(blocker) },
+                    blocker_code,
                     paragraph_spans: if include_paragraph_spans && !clipped { found.paragraph_spans } else { vec![] },
                     snippet: if clipped { None } else { found.snippet },
                     source_object_path: if found.changes_source && !clipped && found.blocker.is_none(){found.source_range.map(|range|range.object_path)}else{None},

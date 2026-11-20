@@ -1204,7 +1204,7 @@ it.each([true,false])('rechecks a refused replacement after navigating to its PD
  expect(api.previewWorkspaceReplacement).toHaveBeenCalledOnce();
  expect(api.applyWorkspaceReplacement).not.toHaveBeenCalled();
 });
-it.each(['single','direct checked matches','keyboard multiline','partial suggestion','wrong inspected pieces','exact inspection refused','mixed formatting','bad mapping','selected matches','later match omitted from suggestion','selected matches then duplicate','different paragraphs','preview refused','batch preview refused','reported preview refused','back to replace','within checked paragraph','edit during setup','stop setup','escape setup','resume after apply','apply and continue'])('opens only verified occurrences in one paragraph (%s)',async mode=>{
+it.each(['single','direct checked matches','keyboard multiline','font recovery button','font recovery shortcut','font recovery with multiple groups','partial suggestion','wrong inspected pieces','exact inspection refused','mixed formatting','bad mapping','selected matches','later match omitted from suggestion','selected matches then duplicate','different paragraphs','preview refused','batch preview refused','reported preview refused','back to replace','within checked paragraph','edit during setup','stop setup','escape setup','resume after apply','apply and continue'])('opens only verified occurrences in one paragraph (%s)',async mode=>{
  const duplicate=mode==='selected matches then duplicate';
  const laterOmitted=mode==='later match omitted from suggestion';
  const back=mode==='back to replace';
@@ -1214,6 +1214,8 @@ it.each(['single','direct checked matches','keyboard multiline','partial suggest
  const previewRefused=mode.endsWith('preview refused');
  const direct=mode==='direct checked matches';
  const multiline=mode==='keyboard multiline';
+ const fontRecovery=mode.startsWith('font recovery');
+ const multipleFontGroups=mode==='font recovery with multiple groups';
  const canApply=previewRefused||direct;
  const reported=mode==='reported preview refused';
  const batch=direct||multiline||mode==='selected matches'||laterOmitted||duplicate||mode==='different paragraphs'||mode==='batch preview refused'||reported||back||scoped;
@@ -1229,7 +1231,7 @@ it.each(['single','direct checked matches','keyboard multiline','partial suggest
   runs:mixed?[{text:'Alpha ',styleId:0},{text:text.slice(6),styleId:1}]:[{text,styleId:0}],
   styles:mixed?fixture.styles:[{...fixture.styles[0],objectIndices:[0,1]}],
  };
- const split=laterOmitted?17:6;
+ const split=fontRecovery?22:laterOmitted?17:6;
  const runs=[{objectIndex:0,text:text.slice(0,split),fontName:'Helvetica',fontSize:12,bounds:{x:30,y:40,width:30,height:12},supported:true},
   {objectIndex:1,text:text.slice(split),fontName:'Helvetica',fontSize:12,bounds:{x:60,y:40,width:140,height:12},supported:true},
   {objectIndex:2,text:'Alpha Beta',fontName:'Helvetica',fontSize:12,bounds:{x:30,y:140,width:70,height:12},supported:true}];
@@ -1244,12 +1246,17 @@ it.each(['single','direct checked matches','keyboard multiline','partial suggest
   sourceId,pageIndex,objectIndices,paragraphText,anchorIndex,sourceText,sourceStart:0,sourceEnd:sourceText.length,
   paragraphStart:anchorIndex===0?0:badMapping?0:split,paragraphEnd:anchorIndex===0?split:badMapping?26:32,
  }));
- const blocker=multiline?'This replacement needs paragraph layout.':'This match spans separate PDF text objects.';
+ const blocker=fontRecovery?'The original font cannot encode U+03A9 (Ω).':multiline?'This replacement needs paragraph layout.':'This match spans separate PDF text objects.';
  const match={matchIndex:0,overlayId:null,rects:[{x:30,y:40,width:63,height:12}],selected:true,blocker:canApply||scoped||laterOmitted?null:blocker,
   paragraphSpans:laterOmitted?[{objectIndex:0,start:0,end:10}]:[{objectIndex:0,start:0,end:6},{objectIndex:1,start:0,end:4}]};
  const secondSpans=laterOmitted?[{objectIndex:0,start:11,end:split},{objectIndex:1,start:0,end:21-split}]
   :[mode==='different paragraphs'?{objectIndex:2,start:0,end:10}:{objectIndex:1,start:5,end:15}];
- const matches=batch?[match,{...match,matchIndex:1,blocker:scoped||laterOmitted?blocker:null,paragraphSpans:secondSpans},
+ const matches=fontRecovery?[
+  {...match,blockerCode:'missingFontCharacter',paragraphSpans:[{objectIndex:0,start:0,end:10}]},
+  {...match,matchIndex:1,blockerCode:'missingFontCharacter',paragraphSpans:[{objectIndex:0,start:11,end:21}]},
+  {...match,matchIndex:2,blocker:null,paragraphSpans:[{objectIndex:1,start:0,end:10}]},
+  ...(multipleFontGroups?[{...match,matchIndex:3,blockerCode:'missingFontCharacter',paragraphSpans:[{objectIndex:2,start:0,end:10}]}]:[]),
+ ]:batch?[match,{...match,matchIndex:1,blocker:scoped||laterOmitted?blocker:null,paragraphSpans:secondSpans},
   {...match,matchIndex:2,selected:false,blocker:null,paragraphSpans:[{objectIndex:1,start:22-split,end:32-split}]}]:[match];
  const scopedMatches=[...matches,{...match,matchIndex:3,blocker:null,paragraphSpans:[{objectIndex:2,start:0,end:10}]}];
  const planResponse=async(_session:string,intent:any)=>({
@@ -1258,7 +1265,7 @@ it.each(['single','direct checked matches','keyboard multiline','partial suggest
    ...(scoped?[{pageId:pages[0].id,matches:[{...match,blocker:null}]}]:[]),
    {pageId:pages[1].id,matches:(scoped?scopedMatches:matches).map(row=>({...row,selected:intent.selected==null||intent.selected.some((id:any)=>id.pageId===pages[1].id&&id.matchIndex===row.matchIndex)}))},
   ],
-  selectedCount:intent.selected?.length??(scoped?5:matches.length),blockedCount:canApply?0:1,affectedPageIds:canApply?[pages[1].id]:[],batchBlocker:null,canApply,
+  selectedCount:intent.selected?.length??(scoped?5:matches.length),blockedCount:fontRecovery?(multipleFontGroups?3:2):canApply?0:1,affectedPageIds:canApply?[pages[1].id]:[],batchBlocker:null,canApply,
  });
  api.planWorkspaceReplacement.mockImplementationOnce(planResponse);
  const preview=afterApply?vi.spyOn(nativeAdapter as Required<typeof nativeAdapter>,'previewStyledParagraphOccurrence').mockResolvedValue({
@@ -1272,6 +1279,33 @@ it.each(['single','direct checked matches','keyboard multiline','partial suggest
   fireEvent.change(within(dialog).getByLabelText('Page range'),{target:{value:'1,2'}});
  }
  fireEvent.click(within(dialog).getByRole('button',{name:'Check matches'}));
+ if(fontRecovery){
+  const controls=within(dialog);
+  const all=`${matches.length} matches · ${matches.length} selected · ${multipleFontGroups?3:2} blocked`;
+  await controls.findByText(all);
+  const field=controls.getByLabelText('Replace with');
+  const action='Edit 2 matches blocked by the font on page 2 in paragraph…';
+  if(multipleFontGroups){
+   expect(controls.queryByRole('button',{name:action})).not.toBeInTheDocument();
+   fireEvent.keyDown(field,{key:'Enter',ctrlKey:true});
+   expect(controls.getByRole('region',{name:'Replacement matches'})).toHaveFocus();
+   fireEvent.click(controls.getByRole('button',{name:'Edit 2 blocked matches including match 2 on page 2 in paragraph'}));
+  }else{
+   const recovery=controls.getByRole('button',{name:action});
+   if(mode==='font recovery shortcut')fireEvent.keyDown(field,{key:'Enter',ctrlKey:true});
+   else fireEvent.click(recovery);
+  }
+  expect(await screen.findByRole('textbox',{name:'Paragraph text'})).toHaveTextContent(/^New text New text Alpha Beta$/);
+  expect(api.planWorkspaceReplacement).toHaveBeenCalledTimes(1);
+  expect(api.previewWorkspaceReplacement).not.toHaveBeenCalled();
+  api.planWorkspaceReplacement.mockImplementationOnce(planResponse);
+  fireEvent.click(screen.getByRole('button',{name:'Back to Replace'}));
+  const returned=within(await screen.findByRole('dialog',{name:'Replace text'}));
+  await returned.findByText(all);
+  expect(returned.getByRole('checkbox',{name:/Page 2, match 3/})).toBeChecked();
+  expect(currentPages()).toEqual(before);
+  return;
+ }
  if(canApply)await within(dialog).findByText(`${matches.length} match${batch?'es':''} · ${matches.length} selected · 0 blocked`);
  else await within(dialog).findByText(blocker);
  if(batch){

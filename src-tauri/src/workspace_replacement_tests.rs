@@ -31,6 +31,23 @@ fn workspace_whole_text_piece_removal_exports_its_verified_paragraph_range() {
         panic!("Expected one verified source text span");
     };
     assert_eq!((span.object_index, span.start, span.end), (0, 0, 5));
+    assert!(serde_json::to_value(&matches[0]).unwrap().get("blockerCode").is_none());
+}
+
+#[test]
+fn workspace_replacement_exports_font_blocker_and_routed_spans_for_checked_matches() {
+    let mut rt=runtime();
+    let info=rt.register_generated_document(fixture("Alpha Alpha",1.),"Authored.pdf").unwrap();
+    let pages=[page(&info.id,"page",1.)];
+    let result=plan(&mut rt,&pages,&intent("Alpha","Ω")).unwrap();
+    let rows=&result.pages[0].matches;
+    assert_eq!(rows.len(),2);
+    for (row,start) in rows.iter().zip([0,6]) {
+        let json=serde_json::to_value(row).unwrap();
+        assert_eq!(json["blockerCode"],"missingFontCharacter");
+        assert!(json["blocker"].as_str().unwrap().contains("U+03A9"));
+        assert_eq!(json["paragraphSpans"],serde_json::json!([{ "objectIndex":0, "start":start, "end":start+5 }]));
+    }
 }
 
 #[test]

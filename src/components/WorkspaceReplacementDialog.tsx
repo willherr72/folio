@@ -14,6 +14,12 @@ import './workspace-replacement.css';
 interface Props {request:WorkspaceReplacementRequest;query:string;initialReplacement?:string;initialSelection?:WorkspaceReplacementIntent['selected'];currentPageId?:string;initialScopePageId?:string;initialPageRange?:string;initialResultView?:ReplacementResultView;initialPageRefusal?:ReplacementPageRefusal;editedPageId?:string;recheckOnOpen?:boolean;options:WorkspaceReplacementIntent['options'];isCurrent():boolean;borrowedIds():Iterable<string>;onApply(result:WorkspaceReplacementResult,draft:WorkspaceReplacementDraft,checkRemaining:boolean):boolean;onCancel(draft?:WorkspaceReplacementDraft):void;onLocate?(pageId:string,rect:SearchRect,draft:WorkspaceReplacementDraft):boolean;onReviewRemoval?(areas:readonly MatchRemovalArea[],draft:WorkspaceReplacementDraft):boolean;onEditParagraph?(pageId:string,matches:readonly (readonly ReplacementParagraphSpan[])[],draft:WorkspaceReplacementDraft,isCurrent:()=>boolean,scope?:'anchor-paragraph'):Promise<boolean>}
 const message=(error:unknown)=>error instanceof Error?error.message:String(error);
 const wholePieceRemoval='This replacement would remove an entire PDF text piece.';
+function fontRecoveryKey(pageId:string,match:WorkspaceReplacementMatch):string|undefined {
+ const spans=match.paragraphSpans;
+ if(match.blockerCode==='missingFontCharacter'&&match.selected&&spans?.length===1){
+  return JSON.stringify([pageId,spans[0].objectIndex]);
+ }
+}
 const revoke=(url:string)=>{if(url.startsWith('blob:'))URL.revokeObjectURL(url);};
 const MATCHES_PER_PAGE=100;
 const RECENT_COMPARISON_PAGES=2;
@@ -353,12 +359,19 @@ export function WorkspaceReplacementDialog(props:Props){
   if(matchPage!==visibleMatchPage)setMatchPage(visibleMatchPage);
  },[matchFilter,matchPage,matchPageNumber,visibleMatchPage]);
  const checkedSpansByPage=new Map<string,ReplacementParagraphSpan[][]>();
+ const fontGroups=new Map<string,{pageId:string;spans:ReplacementParagraphSpan[][]}>();
  if(props.onEditParagraph&&!recheckReason){
   for(const {pageId,match} of checked){
    if(!match.paragraphSpans)continue;
    const spans=checkedSpansByPage.get(pageId);
    if(spans)spans.push(match.paragraphSpans);
    else checkedSpansByPage.set(pageId,[match.paragraphSpans]);
+   const fontKey=fontRecoveryKey(pageId,match);
+   if(fontKey!==undefined){
+    const group=fontGroups.get(fontKey);
+    if(group)group.spans.push(match.paragraphSpans);
+    else fontGroups.set(fontKey,{pageId,spans:[match.paragraphSpans]});
+   }
   }
  }
  let smallerBatchSize=0;
@@ -373,7 +386,9 @@ export function WorkspaceReplacementDialog(props:Props){
  const checkedPageSpans=checkedSpansByPage.get(checkedPage);
  const offerParagraphForChecked=!recheckReason&&(previewFailure!==null||props.recheckOnOpen||(!preview&&plan?.canApply));
  const allCheckedMapped=checkedPageSpans?.length===checked.length;
- const canEditChecked=allCheckedMapped&&checked.length>1&&(offerParagraphForChecked||checked.some(row=>row.match.blocker));
+ const fontParagraph=fontGroups.size===1?[...fontGroups.values()][0]:undefined;
+ const canEditChecked=allCheckedMapped&&checked.length>1&&fontParagraph?.spans.length!==checked.length
+  &&(offerParagraphForChecked||checked.some(row=>row.match.blocker));
  const multilineParagraph=!canPreview&&allCheckedMapped&&intent.replacement.includes('\n')?checkedPageSpans:undefined;
  function chooseMatches(selected:WorkspaceReplacementIntent['selected']){
   version.current++;flow.current?.invalidate();setPreview(null);setError(null);setIntent(value=>({...value,selected}));
@@ -471,6 +486,7 @@ export function WorkspaceReplacementDialog(props:Props){
   if(event.repeat||!canCheck||preview)return;
   if(!plan||recheckReason)void prepare();
   else if(multiline&&reportedParagraph)editReportedParagraph();
+  else if(multiline&&fontParagraph)void editParagraph(fontParagraph.pageId,fontParagraph.spans);
   else if(canPreview)void prepare(true);
   else if(multiline&&multilineParagraph)void editParagraph(checkedPage,multilineParagraph);
   else matchResults.current?.focus();
@@ -563,10 +579,14 @@ export function WorkspaceReplacementDialog(props:Props){
     <button type="button" disabled={!!busy||pageMatches.every(({match})=>!match.selected)} onClick={()=>selectPageMatches(false)}>Uncheck all on page {pageNumbers.get(pageFilterId)}</button>
    </div>}
    {canEditChecked&&checkedPageSpans&&<button type="button" disabled={!!busy} onClick={()=>void editParagraph(checkedPage,checkedPageSpans)}>Edit selected in paragraph…</button>}
+   {fontParagraph&&<button type="button" title="Ctrl+Enter in Replace with" disabled={!!busy}
+    onClick={()=>void editParagraph(fontParagraph.pageId,fontParagraph.spans)}>
+    Edit {fontParagraph.spans.length===1?'one match':`${fontParagraph.spans.length} matches`} blocked by the font on page {pageNumbers.get(fontParagraph.pageId)} in paragraph…
+   </button>}
    {canReviewRemovalBatch&&<button type="button" disabled={!!busy} onClick={()=>reviewRemoval(checked.map(({pageId,match})=>({pageId,rects:match.rects})))}>
     Review removal of {checked.length} checked matches…
    </button>}
-   {(reportedParagraph||multilineParagraph)&&!busy&&<p role="status">Press Ctrl+Enter in Replace with to open the paragraph preview.</p>}
+   {(reportedParagraph||fontParagraph||multilineParagraph)&&!busy&&<p role="status">Press Ctrl+Enter in Replace with to open the paragraph preview.</p>}
    {needsRecheck&&<p role="status">{!canPreview?'Select a match to preview replacements.'
     :replacementChanged?'Replacement text changed. Preview will check the new text.'
     :recheckReason==='preview-discarded'?'Your checked matches are still selected. Preview will recheck them.'
@@ -580,6 +600,8 @@ export function WorkspaceReplacementDialog(props:Props){
     const checkedSpans=checkedSpansByPage.get(pageId);
     const blocker=replacementChanged?null:match.blocker;
     const canEditParagraph=props.onEditParagraph&&spans&&(blocker||(offerParagraphForChecked&&match.selected));
+    const fontKey=fontGroups.size>1?fontRecoveryKey(pageId,match):undefined;
+    const fontGroup=fontKey===undefined?undefined:fontGroups.get(fontKey);
     const canReview=match.selected&&rect&&preview?.affectedPageIds.includes(pageId);
     return <div className="replacement-match-row" key={JSON.stringify([pageId,match.matchIndex])}><label>
     <input type="checkbox" checked={match.selected} disabled={!!busy} onChange={event=>selectMatch(pageId,match.matchIndex,event.target.checked)}/>
@@ -602,6 +624,9 @@ export function WorkspaceReplacementDialog(props:Props){
       aria-label={`Skip match ${match.matchIndex+1} on page ${number} and preview remaining matches`}
       onClick={()=>skipRefusedMatches(pageId,new Set([match.matchIndex]))}>Skip this match and preview</button>}
      {canEditParagraph&&spans&&<button type="button" disabled={!!busy} aria-label={`Edit match ${match.matchIndex+1} on page ${number} in paragraph`} onClick={()=>void editParagraph(pageId,[spans])}>Edit in paragraph…</button>}
+     {fontGroup&&fontGroup.spans.length>1&&<button type="button" disabled={!!busy}
+      aria-label={`Edit ${fontGroup.spans.length} blocked matches including match ${match.matchIndex+1} on page ${number} in paragraph`}
+      onClick={()=>void editParagraph(pageId,fontGroup.spans)}>Edit blocked matches together…</button>}
      {canEditParagraph&&match.selected&&spans&&checkedSpans&&checkedSpans.length>1&&
       <button type="button" disabled={!!busy} aria-label={`Edit checked matches in paragraph of match ${match.matchIndex+1} on page ${number}`}
        onClick={()=>void editParagraph(pageId,[spans,...checkedSpans.filter(item=>item!==spans)],'anchor-paragraph')}>Edit checked in this paragraph…</button>}

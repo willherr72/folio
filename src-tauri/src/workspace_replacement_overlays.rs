@@ -232,7 +232,7 @@ impl WorkerRuntime{
                 let blocker = if clipped { Some(CLIPPED_MATCH.into()) } else {
                     (!annotate).then(|| "This PDF does not permit changes to added text annotations.".into())
                 };
-                rows.push(WorkspaceReplacementMatch{match_index:index,overlay_id:Some(text.id.clone()),rects,selected,blocker,paragraph_spans:vec![],snippet,source_object_path:None});
+                rows.push(WorkspaceReplacementMatch{match_index:index,overlay_id:Some(text.id.clone()),rects,selected,blocker,blocker_code:None,paragraph_spans:vec![],snippet,source_object_path:None});
                 if rows.len()>1000{return Err(invalid());}
             }
             if edits.is_empty()||!annotate{continue;}

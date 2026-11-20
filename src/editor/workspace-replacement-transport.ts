@@ -7,7 +7,7 @@ export interface ReplacementResultView {filter:'all'|'checked'|'blocked';pageId?
 export interface ReplacementPageRefusal {pageId:string;message:string;matchIndices?:number[]}
 export type WorkspaceReplacementDraft=WorkspaceReplacementIntent&{pageRange?:string;resultView?:ReplacementResultView;pageRefusal?:ReplacementPageRefusal};
 export interface ReplacementParagraphSpan {objectIndex:number;start:number;end:number}
-export interface WorkspaceReplacementMatch {matchIndex:number;overlayId:string|null;rects:AnnotationRect[];selected:boolean;blocker:string|null;paragraphSpans?:ReplacementParagraphSpan[];snippet?:{before:string;matched:string;after:string}}
+export interface WorkspaceReplacementMatch {matchIndex:number;overlayId:string|null;rects:AnnotationRect[];selected:boolean;blocker:string|null;blockerCode?:'missingFontCharacter';paragraphSpans?:ReplacementParagraphSpan[];snippet?:{before:string;matched:string;after:string}}
 export interface WorkspaceReplacementPlan {
  planId:string;query:string;replacement:string;options:PageSearchOptions;
  pages:Array<{pageId:string;matches:WorkspaceReplacementMatch[]}>;
