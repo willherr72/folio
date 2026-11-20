@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.74.0-dev.28 — Windows development candidate (2026-11-19)
+
+- Wrap an existing-text edit as a paragraph when the original PDF clip blocks line growth.
+- Carry checked groups beyond the 1,000-character line limit into paragraph editing.
+- Open eligible checked pieces in the paragraph editor when merging them would shift glyph positions.
+
 ## 0.74.0-dev.27 — Windows development candidate (2026-11-19)
 
 - Open a checked group of existing text as a paragraph without changing the wording first. The text selection carries over for formatting.
