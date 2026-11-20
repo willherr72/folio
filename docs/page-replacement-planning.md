@@ -13,8 +13,10 @@ document. The current-page scope treats a duplicate as its own page.
 
 For source text that needs paragraph layout, **Edit in paragraph…** preserves
 the replacement draft. Use **Edit selected in paragraph…** when the checked
-matches belong to one paragraph. **Back to Replace** rechecks the previous
-selection and discards the unapplied paragraph draft.
+matches belong to one paragraph. If the suggestion misses a piece of a checked
+match, Folio checks the combined selection before it opens the draft.
+**Back to Replace** rechecks the previous selection and discards the unapplied
+paragraph draft.
 
 ## Document automation
 

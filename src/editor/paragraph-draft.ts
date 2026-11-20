@@ -39,7 +39,7 @@ export interface ParagraphDraftMapping {
 export interface PreparedParagraphDraft {
  readonly kind:"styled";
  readonly editor:StyledEditorState;
- readonly selectionOnly?:"capacity"|"checked-group"|"matched-pieces";
+ readonly selectionOnly?:"capacity"|"checked-group"|"matched-pieces"|"matched-batch";
  readonly beforeFit?:StyledEditorState;
  readonly font:FontInfo|null;
  readonly fitFeedback?:ParagraphDraftFitFeedback;
@@ -220,12 +220,17 @@ export async function prepareReplacementParagraph(adapter:FolioAdapter,page:Page
  if(!anchor)return reject();
  let selection=structuredClone(await adapter.suggestOccurrenceStyledParagraph!(sourceId,pageIndex,anchor.objectIndex,anchor.text));
  if(!isCurrent()||!Array.isArray(selection?.objectIndices)||!selection.objectIndices.includes(anchor.objectIndex))return reject();
- const matchIndices=firstMatch.map(span=>span.objectIndex);
- const useExact=matchIndices.some(index=>!selection.objectIndices.includes(index));
+ const allChecked=matches.length>1&&scope!=="anchor-paragraph";
+ const matchIndices=allChecked?[...requestedObjects]:firstMatch.map(span=>span.objectIndex);
+ const suggestedObjects=new Set(selection.objectIndices);
+ const useExact=matchIndices.some(index=>!suggestedObjects.has(index));
  if(useExact){
   if(matchIndices.some(index=>!sourceRuns.get(index)))return reject();
-  selection=structuredClone(await adapter.inspectOccurrenceStyledParagraph!(sourceId,pageIndex,[...matchIndices]));
-  if(!isCurrent()||!hasExactParagraphMembership(selection,matchIndices))return reject();
+  // For a checked batch, keep the suggested paragraph context and let native
+  // inspection verify that the extra pieces belong to the same selection.
+  const indices=allChecked?[...new Set([...suggestedObjects,...matchIndices])].sort((a,b)=>a-b):matchIndices;
+  selection=structuredClone(await adapter.inspectOccurrenceStyledParagraph!(sourceId,pageIndex,[...indices]));
+  if(!isCurrent()||!hasExactParagraphMembership(selection,indices))return reject();
  }
  const selectedObjects=new Set(selection.objectIndices);
  const inParagraph=(spans:readonly ReplacementParagraphSpan[])=>spans.every(span=>selectedObjects.has(span.objectIndex));
@@ -264,5 +269,6 @@ export async function prepareReplacementParagraph(adapter:FolioAdapter,page:Page
  const editor=editStyledEditor(original,{type:"replace-many",expectedText:selection.text,ranges,text:intent.replacement});
  const fitted=await fitTransferredParagraphDraft(adapter,sourceId,pageIndex,editor,{width:page.width,height:page.height,crop:page.crop,isCurrent});
  if(!isCurrent())return reject();
- return {anchor,draft:{kind:"styled",...fitted,...(useExact?{selectionOnly:"matched-pieces" as const}:{}),beforeFit:fitted.fitFeedback?.kind==="fitted"?editor:undefined,font:null}};
+ const selectionOnly=useExact?(allChecked?"matched-batch":"matched-pieces"):undefined;
+ return {anchor,draft:{kind:"styled",...fitted,selectionOnly,beforeFit:fitted.fitFeedback?.kind==="fitted"?editor:undefined,font:null}};
 }

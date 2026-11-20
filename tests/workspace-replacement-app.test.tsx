@@ -947,14 +947,15 @@ it('locates a blocked match without editing and restores the Replace draft when 
  expect(within(reopened).getByLabelText('Replace with')).toHaveValue('New words');
  expect(within(reopened).getByRole('button',{name:'Preview replacements'})).toBeDisabled();
 });
-it.each(['single','partial suggestion','wrong inspected pieces','exact inspection refused','mixed formatting','bad mapping','selected matches','selected matches then duplicate','different paragraphs','preview refused','batch preview refused','back to replace','within checked paragraph','edit during setup','stop setup','escape setup','resume after apply','apply and continue'])('opens only verified occurrences in one paragraph (%s)',async mode=>{
+it.each(['single','partial suggestion','wrong inspected pieces','exact inspection refused','mixed formatting','bad mapping','selected matches','later match omitted from suggestion','selected matches then duplicate','different paragraphs','preview refused','batch preview refused','back to replace','within checked paragraph','edit during setup','stop setup','escape setup','resume after apply','apply and continue'])('opens only verified occurrences in one paragraph (%s)',async mode=>{
  const duplicate=mode==='selected matches then duplicate';
+ const laterOmitted=mode==='later match omitted from suggestion';
  const back=mode==='back to replace';
  const continueAfterApply=mode==='apply and continue';
  const afterApply=mode==='resume after apply'||continueAfterApply;
  const scoped=mode==='within checked paragraph'||afterApply;
  const previewRefused=mode.endsWith('preview refused');
- const batch=mode==='selected matches'||duplicate||mode==='different paragraphs'||mode==='batch preview refused'||back||scoped;
+ const batch=mode==='selected matches'||laterOmitted||duplicate||mode==='different paragraphs'||mode==='batch preview refused'||back||scoped;
  const badMapping=mode==='bad mapping';
  const inspectRefused=mode==='exact inspection refused';
  const wrongInspected=mode==='wrong inspected pieces';
@@ -967,24 +968,28 @@ it.each(['single','partial suggestion','wrong inspected pieces','exact inspectio
   runs:mixed?[{text:'Alpha ',styleId:0},{text:text.slice(6),styleId:1}]:[{text,styleId:0}],
   styles:mixed?fixture.styles:[{...fixture.styles[0],objectIndices:[0,1]}],
  };
- const runs=[{objectIndex:0,text:'Alpha ',fontName:'Helvetica',fontSize:12,bounds:{x:30,y:40,width:30,height:12},supported:true},
-  {objectIndex:1,text:'Beta Alpha Beta Alpha Beta',fontName:'Helvetica',fontSize:12,bounds:{x:60,y:40,width:140,height:12},supported:true},
+ const split=laterOmitted?17:6;
+ const runs=[{objectIndex:0,text:text.slice(0,split),fontName:'Helvetica',fontSize:12,bounds:{x:30,y:40,width:30,height:12},supported:true},
+  {objectIndex:1,text:text.slice(split),fontName:'Helvetica',fontSize:12,bounds:{x:60,y:40,width:140,height:12},supported:true},
   {objectIndex:2,text:'Alpha Beta',fontName:'Helvetica',fontSize:12,bounds:{x:30,y:140,width:70,height:12},supported:true}];
  const listRuns=vi.spyOn(nativeAdapter as Required<typeof nativeAdapter>,'listOccurrenceTextRuns').mockResolvedValue({runs});
- vi.spyOn(nativeAdapter as Required<typeof nativeAdapter>,'suggestOccurrenceStyledParagraph').mockResolvedValue(partial?
-  {...selection,text:'Alpha',objectIndices:[0],runs:[{text:'Alpha',styleId:0}],styles:[{...fixture.styles[0],objectIndices:[0]}]}:selection);
+ const suggestedText=laterOmitted?text.slice(0,split).trimEnd():'Alpha';
+ vi.spyOn(nativeAdapter as Required<typeof nativeAdapter>,'suggestOccurrenceStyledParagraph').mockResolvedValue(partial||laterOmitted?
+  {...selection,text:suggestedText,objectIndices:[0],runs:[{text:suggestedText,styleId:0}],styles:[{...fixture.styles[0],objectIndices:[0]}]}:selection);
  const inspect=vi.spyOn(nativeAdapter as Required<typeof nativeAdapter>,'inspectOccurrenceStyledParagraph').mockResolvedValue(wrongInspected?
   {...selection,objectIndices:[0,2]}:selection);
  if(inspectRefused)inspect.mockRejectedValue(new Error('The matching pieces could not be reflowed together.'));
  vi.spyOn(nativeAdapter as Required<typeof nativeAdapter>,'mapParagraphDraft').mockImplementation(async(sourceId,pageIndex,objectIndices,paragraphText,anchorIndex,sourceText)=>({
   sourceId,pageIndex,objectIndices,paragraphText,anchorIndex,sourceText,sourceStart:0,sourceEnd:sourceText.length,
-  paragraphStart:anchorIndex===0?0:badMapping?0:6,paragraphEnd:anchorIndex===0?6:badMapping?26:32,
+  paragraphStart:anchorIndex===0?0:badMapping?0:split,paragraphEnd:anchorIndex===0?split:badMapping?26:32,
  }));
  const blocker='This match spans separate PDF text objects.';
- const match={matchIndex:0,overlayId:null,rects:[{x:30,y:40,width:63,height:12}],selected:true,blocker:previewRefused||scoped?null:blocker,
-  paragraphSpans:[{objectIndex:0,start:0,end:6},{objectIndex:1,start:0,end:4}]};
- const matches=batch?[match,{...match,matchIndex:1,blocker:scoped?blocker:null,paragraphSpans:[mode==='different paragraphs'?{objectIndex:2,start:0,end:10}:{objectIndex:1,start:5,end:15}]},
-  {...match,matchIndex:2,selected:false,blocker:null,paragraphSpans:[{objectIndex:1,start:16,end:26}]}]:[match];
+ const match={matchIndex:0,overlayId:null,rects:[{x:30,y:40,width:63,height:12}],selected:true,blocker:previewRefused||scoped||laterOmitted?null:blocker,
+  paragraphSpans:laterOmitted?[{objectIndex:0,start:0,end:10}]:[{objectIndex:0,start:0,end:6},{objectIndex:1,start:0,end:4}]};
+ const secondSpans=laterOmitted?[{objectIndex:0,start:11,end:split},{objectIndex:1,start:0,end:21-split}]
+  :[mode==='different paragraphs'?{objectIndex:2,start:0,end:10}:{objectIndex:1,start:5,end:15}];
+ const matches=batch?[match,{...match,matchIndex:1,blocker:scoped||laterOmitted?blocker:null,paragraphSpans:secondSpans},
+  {...match,matchIndex:2,selected:false,blocker:null,paragraphSpans:[{objectIndex:1,start:22-split,end:32-split}]}]:[match];
  const scopedMatches=[...matches,{...match,matchIndex:3,blocker:null,paragraphSpans:[{objectIndex:2,start:0,end:10}]}];
  const planResponse=async(_session:string,intent:any)=>({
   planId:'blocked-plan',query:intent.query,replacement:intent.replacement,options:intent.options,
@@ -1062,6 +1067,7 @@ it.each(['single','partial suggestion','wrong inspected pieces','exact inspectio
  if(badMapping||mode==='different paragraphs'||inspectRefused||wrongInspected){
   expect(await within(dialog).findByRole('alert')).toHaveTextContent(badMapping?'could not be matched':inspectRefused?'could not be reflowed together':'could not be mapped to one paragraph');
   if(partial)expect(inspect.mock.calls).toEqual([['replacement-source',1,[0,1]]]);
+  if(mode==='different paragraphs')expect(inspect.mock.calls).toEqual([['replacement-source',1,[0,1,2]]]);
   expect(within(dialog).getByLabelText('Replace with')).toHaveValue('New text');
   expect(screen.queryByRole('textbox',{name:'Paragraph text'})).not.toBeInTheDocument();
   expect(currentPages()).toEqual(before);
@@ -1070,9 +1076,9 @@ it.each(['single','partial suggestion','wrong inspected pieces','exact inspectio
  }
  const paragraph=await screen.findByRole('textbox',{name:'Paragraph text'});
  expect(paragraph).toHaveTextContent(mixed?'Alpha new Beta Alpha Beta Alpha Beta':batch?'New text New text Alpha Beta':'New text Alpha Beta Alpha Beta');
- if(partial){
+ if(partial||laterOmitted){
   expect(inspect.mock.calls).toEqual([['replacement-source',1,[0,1]]]);
-  expect(screen.getByText('The paragraph editor opened the pieces containing this match.')).toBeVisible();
+  expect(screen.getByText(laterOmitted?'The paragraph editor verified the pieces containing the selected matches.':'The paragraph editor opened the pieces containing this match.')).toBeVisible();
  }
  if(mixed){
   expect(paragraph.querySelector('[data-style-id="0"]')?.textContent).toBe('Alpha new ');
