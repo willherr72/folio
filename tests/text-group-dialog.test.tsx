@@ -6,6 +6,48 @@ const runs: EditableTextRun[] = ["Hello ", "world", "!"].map((text, objectIndex)
 const preview: TextGroupPreview = {objectIndices:[0,1],text:"Hello world",fontName:"Helvetica",fontSize:12};
 const options=()=>({anchor:runs[0],runs,busy:false,error:null,onInspect:vi.fn().mockResolvedValue(preview),onApply:vi.fn(),onCancel:vi.fn()});
 afterEach(cleanup);
+it.each(["before check","pending check","refused check"])("restores the reviewed group when cancelling a selection adjustment (%s)",async phase=>{
+ const candidate={url:"data:image/png;base64,AA",apply:vi.fn(),release:vi.fn().mockResolvedValue(undefined)};
+ const props=options(),onPreview=vi.fn().mockResolvedValue(candidate);
+ render(<TextGroupDialog {...props} onPreview={onPreview}/>);
+ fireEvent.click(screen.getByRole("checkbox",{name:"world"}));
+ fireEvent.click(screen.getByRole("button",{name:"Check selection"}));
+ const field=await screen.findByRole<HTMLInputElement>("textbox",{name:"Replacement text"});
+ fireEvent.change(field,{target:{value:"Keep this"}});
+ fireEvent.click(screen.getByRole("button",{name:"Preview on page"}));
+ const image=await screen.findByAltText("Rendered PDF page with replacement text");
+ fireEvent.load(image);
+ field.setSelectionRange(3,8,"backward");
+ const added=screen.getByRole("checkbox",{name:"!"});
+ fireEvent.click(added);
+ expect(screen.queryByRole("textbox",{name:"Replacement text"})).not.toBeInTheDocument();
+ expect(screen.queryByRole("button",{name:"Apply changes"})).not.toBeInTheDocument();
+ const cancel=screen.getByRole("button",{name:"Cancel adjustment"});
+ const next={...preview,objectIndices:[0,1,2],text:"Hello world!"};
+ let finish:((result:TextGroupPreview)=>void)|undefined;
+ if(phase!=="before check"){
+  if(phase==="pending check")props.onInspect.mockReturnValueOnce(new Promise(resolve=>{finish=resolve;}));
+  else props.onInspect.mockRejectedValueOnce(new Error("This selection changes the layout."));
+  fireEvent.click(screen.getByRole("button",{name:"Check selection"}));
+  if(phase==="refused check")expect(await screen.findByRole("alert")).toHaveTextContent("changes the layout");
+ }
+ if(phase==="pending check"){
+  expect(cancel).toHaveFocus();
+  fireEvent.keyDown(cancel,{key:"Escape"});
+ }
+ else fireEvent.click(cancel);
+ if(finish)await act(async()=>finish?.(next));
+ expect(added).not.toBeChecked();
+ expect(field).toHaveFocus();
+ expect(field).toHaveValue("Keep this");
+ expect([field.selectionStart,field.selectionEnd,field.selectionDirection]).toEqual([3,8,"backward"]);
+ expect(screen.getByRole("img",{name:"Rendered PDF page with replacement text"})).toBe(image);
+ expect(candidate.release).not.toHaveBeenCalled();
+ fireEvent.click(screen.getByRole("button",{name:"Apply changes"}));
+ expect(candidate.apply).toHaveBeenCalledOnce();
+ expect(props.onCancel).not.toHaveBeenCalled();
+ expect(props.onApply).not.toHaveBeenCalled();
+});
 it("preserves the draft for paragraph preview after a recheck blocks line editing",async()=>{
  const candidate={url:"data:image/png;base64,AA",apply:vi.fn(),release:vi.fn().mockResolvedValue(undefined)};
  const props=options(),onEditParagraph=vi.fn(),onPreview=vi.fn().mockResolvedValue(candidate);

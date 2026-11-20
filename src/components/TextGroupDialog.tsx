@@ -60,8 +60,11 @@ export function TextGroupDialog({anchor,runs,busy,error,loading=false,onInspect,
   const alive=useRef(true);
   const applying=useRef(false);
   const input=useRef<HTMLInputElement>(null);
+  const cancelAdjustmentButton=useRef<HTMLButtonElement>(null);
   const checkedDraft=useRef<{indices:readonly number[];text:string;draft:GroupDraft}|null>(null);
   const desiredSelection=useRef<GroupDraft["selection"]|null>(null);
+  const adjusting=!!preview&&(selected.length!==preview.objectIndices.length
+    ||selected.some((index,position)=>index!==preview.objectIndices[position]));
   const hintId=useId();
   const errorId=useId();
   const pasteHintId=useId();
@@ -75,12 +78,12 @@ export function TextGroupDialog({anchor,runs,busy,error,loading=false,onInspect,
   useEffect(()=>{alive.current=true;return ()=>{alive.current=false;request.current++;releasePage();};},[]);
   useLayoutEffect(()=>{if(suspended&&!pageReady)clearPage();},[suspended]);
   useEffect(()=>{
-    if(!preview||suspended||pickerOpen)return;
+    if(!preview||suspended||pickerOpen||adjusting)return;
     const range=desiredSelection.current;
     input.current?.focus({preventScroll:true});
     if(range)input.current?.setSelectionRange(range.start,range.end,range.direction);
     else input.current?.select();
-  },[preview,suspended,pickerOpen]);
+  },[preview,suspended,pickerOpen,adjusting]);
   const currentSelection=():GroupDraft["selection"]=>({
     start:input.current?.selectionStart??0,
     end:input.current?.selectionEnd??0,
@@ -99,35 +102,46 @@ export function TextGroupDialog({anchor,runs,busy,error,loading=false,onInspect,
     : /[\u0000-\u001f\u007f-\u009f]/.test(replacement) ? "Use a single line without control characters." : null;
   const exceedsLineLimit=replacement.length>MAX_SINGLE_LINE_LENGTH;
   const invalid=invalidText ?? (exceedsLineLimit ? SINGLE_LINE_LENGTH_ERROR : null);
-  const message=pasteError ?? checkError ?? error ?? (preview && replacement!==preview.text ? invalid : null);
+  const message=pasteError ?? checkError ?? error ?? (!adjusting && preview && replacement!==preview.text ? invalid : null);
   const renderingCurrent=pendingRender===renderGeneration.current;
-  const paragraphSetupAvailable=!busy&&!checking&&!suspended&&!paragraphSetupAtCapacity;
+  const paragraphSetupAvailable=!busy&&!checking&&!suspended&&!adjusting&&!paragraphSetupAtCapacity;
   const validLine=!!preview&&!preview.lineEditRefusal&&!renderingCurrent&&!composing&&!invalid;
   const validParagraphDraft=!!preview&&!renderingCurrent&&!composing&&!invalidText&&isBoundedParagraphText(replacement);
-  const canEdit=validLine&&!busy&&!checking&&!suspended&&!paragraphInsertion&&replacement!==preview.text;
+  const canEdit=validLine&&!busy&&!checking&&!suspended&&!adjusting&&!paragraphInsertion&&replacement!==preview.text;
   const canApply=canEdit&&(!checkedPage.current||pageReady);
   const canEditParagraph=!!preview&&paragraphSetupAvailable&&(!!paragraphInsertion||validParagraphDraft);
-  const offerWrap=!!preview&&!!onEditParagraph&&!paragraphInsertion&&!invalid&&replacement!==preview.text&&isTextEditLayoutRefusal(message);
-  const offerSubstitute=!!preview&&!!onEditParagraph&&!paragraphInsertion&&!invalid&&replacement!==preview.text&&isTextEditFontRefusal(message);
+  const offerWrap=!!preview&&!adjusting&&!!onEditParagraph&&!paragraphInsertion&&!invalid&&replacement!==preview.text&&isTextEditLayoutRefusal(message);
+  const offerSubstitute=!!preview&&!adjusting&&!!onEditParagraph&&!paragraphInsertion&&!invalid&&replacement!==preview.text&&isTextEditFontRefusal(message);
+  const invalidateSelectionCheck=()=>{
+    request.current++;setChecking(false);setCheckError(null);setPasteError(null);onDraftChange?.();
+  };
   const toggle=(index:number)=>{
-    if(busy || applying.current || index===anchor.objectIndex)return;
+    if(busy || suspended || applying.current || index===anchor.objectIndex)return;
     if(!selected.includes(index) && selected.length>=8)return;
-    remember();
-    previewPosition.current={zoomed:false};
+    if(!adjusting&&preview){
+      remember();
+      desiredSelection.current=checkedDraft.current!.draft.selection;
+    }
     automaticPreview.consume();setComposing(false);
-    clearPage();
-    setParagraphInsertion(null);
-    request.current++;setChecking(false);setPreview(null);setCheckError(null);setPasteError(null);onDraftChange?.();
+    if(!pageReady)clearPage();
+    invalidateSelectionCheck();
     setSelected(value=>value.includes(index) ? value.filter(item=>item!==index) : [...value,index].sort((a,b)=>a-b));
+  };
+  const cancelAdjustment=()=>{
+    if(!preview||!adjusting||busy||suspended||applying.current)return;
+    invalidateSelectionCheck();
+    setSelected([...preview.objectIndices]);
   };
   const check=async()=>{
     if(!canCheck||applying.current)return;
-    remember();const indices=[...selected];
+    if(adjusting)cancelAdjustmentButton.current?.focus({preventScroll:true});
+    else remember();
+    const indices=[...selected];
     automaticPreview.consume();setComposing(false);
     // Leave the comparison visible during a recheck, with editing and Apply
     // blocked until the native result confirms the same group.
     const retained=checkedPage.current?preview:null;
-    if(!retained){clearPage();setPreview(null);}
+    if(!adjusting&&!retained)clearPage();
     setPasteError(null);
     const token=++request.current;setChecking(true);setCheckError(null);onDraftChange?.();
     try {
@@ -137,14 +151,21 @@ export function TextGroupDialog({anchor,runs,busy,error,loading=false,onInspect,
       const same=previous&&previous.indices.length===indices.length&&previous.indices.every((id,i)=>id===indices[i]);
       if(same&&previous.text!==result.text)throw new Error("The checked source text changed. Back to Edit text keeps your original draft.");
       const draft=same?previous.draft:initialDraft&&initialDraft.replacement!==initialDraft.originalText?transferGroupDraft(anchor,runs,result,initialDraft):null;
-      if(retained&&(!same||retained.fontName!==result.fontName||retained.fontSize!==result.fontSize||
+      if(!same){
+        clearPage();
+        previewPosition.current={zoomed:false};
+        setParagraphInsertion(null);
+      }else if(retained&&(retained.fontName!==result.fontName||retained.fontSize!==result.fontSize||
         retained.fontDisplayName!==result.fontDisplayName||retained.displayFontSize!==result.displayFontSize||
         retained.lineEditRefusal!==result.lineEditRefusal))clearPage();
       desiredSelection.current=draft?.selection??null;
       checkedDraft.current={indices:result.objectIndices,text:result.text,draft:draft??{replacement:result.text,selection:{start:0,end:result.text.length,direction:"forward"}}};
       setPreview(result);setReplacement(draft?.replacement??result.text);
     } catch(error) {
-      if(alive.current && token===request.current){clearPage();setPreview(null);setCheckError(error instanceof Error ? error.message : String(error));}
+      if(alive.current && token===request.current){
+        if(!adjusting){clearPage();setPreview(null);}
+        setCheckError(error instanceof Error ? error.message : String(error));
+      }
     } finally {if(alive.current && token===request.current)setChecking(false);}
   };
   const cancel=()=>{
@@ -218,7 +239,7 @@ export function TextGroupDialog({anchor,runs,busy,error,loading=false,onInspect,
     catch(error) {if(alive.current)setCheckError(error instanceof Error ? error.message : String(error));}
     finally {applying.current=false;}
   };
-  return <><Modal active={!suspended&&!pickerOpen} title="Edit text together" className={`existing-text-dialog${pageUrl?" has-page-preview":""}`} onClose={cancel} onEscape={paragraphInsertion&&!busy?discardInsertion:cancel}>
+  return <><Modal active={!suspended&&!pickerOpen} title="Edit text together" className={`existing-text-dialog${pageUrl&&!adjusting?" has-page-preview":""}`} onClose={cancel} onEscape={adjusting?cancelAdjustment:paragraphInsertion&&!busy?discardInsertion:cancel}>
     <form aria-busy={busy || checking || loading || renderingCurrent} onSubmit={event=>{event.preventDefault();void submit();}}>
       <div className="existing-text-preview-body">
       <div className="existing-text-fields">
@@ -233,11 +254,12 @@ export function TextGroupDialog({anchor,runs,busy,error,loading=false,onInspect,
         </fieldset>}
         {!consecutive && <p>Select consecutive pieces, including the text between them.</p>}
         <button type="button" className="button text-group-check" disabled={!canCheck} onClick={()=>void check()}>{checking ? "Checking selection…" : "Check selection"}</button>
-        {preview && <>
+        {adjusting&&<button ref={cancelAdjustmentButton} type="button" className="button text-group-check" disabled={busy} onClick={cancelAdjustment}>Cancel adjustment</button>}
+        {preview && <div className="text-group-draft" hidden={adjusting}>
           {preview.lineEditRefusal&&<p role="status">{preview.lineEditRefusal}{onEditParagraph&&" Use Edit as paragraph to preview these pieces together."}</p>}
           <p className="existing-text-font">{preview.fontDisplayName??preview.fontName} · {Number((preview.displayFontSize??preview.fontSize).toFixed(2))} pt</p>
           <p className="existing-text-original" aria-label="Original text">{preview.text}</p>
-          <label>Replacement text<input ref={input} value={replacement} maxLength={MAX_SINGLE_LINE_LENGTH} readOnly={busy||checking||suspended} aria-describedby={`${hintId}${paragraphInsertion ? ` ${pasteHintId}` : ""}${message ? ` ${errorId}` : ""}`} aria-invalid={!!message}
+          <label>Replacement text<input ref={input} value={replacement} maxLength={MAX_SINGLE_LINE_LENGTH} readOnly={busy||checking||suspended||adjusting} aria-describedby={`${hintId}${paragraphInsertion ? ` ${pasteHintId}` : ""}${message ? ` ${errorId}` : ""}`} aria-invalid={!!message}
             onCompositionStart={()=>setComposing(true)} onCompositionEnd={()=>setComposing(false)}
             onKeyDown={event=>{
               if(composing||!isParagraphBreakShortcut(event.nativeEvent))return;
@@ -246,9 +268,9 @@ export function TextGroupDialog({anchor,runs,busy,error,loading=false,onInspect,
                 stageParagraphInsertion("\n",true);
               }
             }}
-            onChange={event=>{if(!busy&&!checking&&!suspended){clearPage();setReplacement(event.target.value);setParagraphInsertion(null);setPasteError(null);setCheckError(null);automaticPreview.queueDraft();onDraftChange?.();}}}
+            onChange={event=>{if(!busy&&!checking&&!suspended&&!adjusting){clearPage();setReplacement(event.target.value);setParagraphInsertion(null);setPasteError(null);setCheckError(null);automaticPreview.queueDraft();onDraftChange?.();}}}
             onPaste={event=>{
-              if(busy||checking||suspended){event.preventDefault();return;}
+              if(busy||checking||suspended||adjusting){event.preventDefault();return;}
               const text=event.clipboardData.getData("text/plain");
               const tooLong=singleLinePasteExceedsLimit(event.currentTarget,text);
               if(onEditParagraph&&(/[\r\n]/.test(text)||tooLong)){
@@ -273,23 +295,25 @@ export function TextGroupDialog({anchor,runs,busy,error,loading=false,onInspect,
               : "This paste exceeds the single-line limit. Use Paste as paragraph to keep the full text."}</p>
             <button type="button" className="existing-text-original-button" disabled={busy||checking} onClick={discardInsertion}>{paragraphInsertion.lineBreak?"Discard line break":"Discard paste"}</button>
           </div>}
-        </>}
+        </div>}
         {message && <p id={errorId} className="existing-text-error" role="alert">{message}</p>}
         {offerSubstitute&&<div><button type="button" className="button" aria-describedby={errorId} disabled={!canEditParagraph} onClick={openFontPicker}>Choose substitute font…</button></div>}
         {offerSubstitute&&<div><button type="button" className="button" aria-describedby={errorId} disabled={!canEditParagraph} onClick={()=>editParagraph()}>Change font for individual characters…</button></div>}
         {renderingCurrent&&<p role="status">Rendering page preview… You can keep editing or cancel.</p>}
       </div>
-      {pageUrl&&checkedPage.current&&<TextPageComparison key={renderGeneration.current}
-        candidate={checkedPage.current} previewPage={previewPage} bounds={previewBounds} position={previewPosition} busy={busy||checking||suspended}
+      {pageUrl&&checkedPage.current&&<div className="text-group-draft" hidden={adjusting}><TextPageComparison key={renderGeneration.current}
+        candidate={checkedPage.current} previewPage={previewPage} bounds={previewBounds} position={previewPosition} busy={busy||checking||suspended||adjusting}
         canLoadImage={pendingImages===0}
         onEditedReady={setPageReady} onDiscardPreview={()=>{clearPage();input.current?.focus({preventScroll:true});}}
-        onImagePendingChange={delta=>{if(alive.current)setPendingImages(count=>count+delta);}}/>}
+        onImagePendingChange={delta=>{if(alive.current)setPendingImages(count=>count+delta);}}/></div>}
       </div>
       <footer className="dialog-actions">{onBack&&<button type="button" className="button" disabled={busy} onClick={back}>Back to Edit text</button>}<button type="button" className="button" disabled={busy&&!onCancelParagraphSetup} onClick={cancel}>{onCancelParagraphSetup?"Cancel paragraph setup":"Cancel"}</button>
-        {preview && onPreview && <button type="button" className="button" disabled={!canEdit || pendingRender!==null} onClick={()=>void renderPage(true)}>Preview on page</button>}
-        {preview&&onPreview&&<label><input type="checkbox" checked={automaticPreview.automatic} disabled={busy||checking||suspended||!!preview.lineEditRefusal} onChange={event=>automaticPreview.setAutomatic(event.target.checked)}/>Preview as you edit</label>}
-        {preview && onEditParagraph && !offerSubstitute && <button type="button" className="button" aria-describedby={offerWrap?errorId:undefined} disabled={!canEditParagraph} onClick={()=>editParagraph()}>{paragraphInsertion?.lineBreak?"Continue in paragraph…":paragraphInsertion?"Paste as paragraph":offerWrap?"Wrap in paragraph…":"Edit as paragraph…"}</button>}
-        {preview && <button type="submit" className="button primary" disabled={!canApply}>{busy ? "Applying…" : "Apply changes"}</button>}
+        {preview&&!adjusting&&<>
+          {onPreview && <button type="button" className="button" disabled={!canEdit || pendingRender!==null} onClick={()=>void renderPage(true)}>Preview on page</button>}
+          {onPreview&&<label><input type="checkbox" checked={automaticPreview.automatic} disabled={busy||checking||suspended||!!preview.lineEditRefusal} onChange={event=>automaticPreview.setAutomatic(event.target.checked)}/>Preview as you edit</label>}
+          {onEditParagraph && !offerSubstitute && <button type="button" className="button" aria-describedby={offerWrap?errorId:undefined} disabled={!canEditParagraph} onClick={()=>editParagraph()}>{paragraphInsertion?.lineBreak?"Continue in paragraph…":paragraphInsertion?"Paste as paragraph":offerWrap?"Wrap in paragraph…":"Edit as paragraph…"}</button>}
+          <button type="submit" className="button primary" disabled={!canApply}>{busy ? "Applying…" : "Apply changes"}</button>
+        </>}
       </footer>
     </form>
   </Modal>{pickerOpen&&!suspended&&preview&&<FontPicker title="Choose a substitute font" text={replacement}
