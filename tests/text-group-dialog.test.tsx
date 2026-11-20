@@ -510,13 +510,65 @@ it.each(["before","after"])("keeps the draft and caret when adding a checked pie
  expect(candidate.apply).not.toHaveBeenCalled();
  const apply=screen.getByRole("button",{name:"Apply changes"});
  expect(apply).toBeDisabled();
- expect(screen.getByText("Preview the expanded group before applying.")).toBeVisible();
+ expect(screen.getByText("Preview the adjusted group before applying.")).toBeVisible();
  fireEvent.click(screen.getByRole("button",{name:"Preview on page"}));
  expect(onPreview).toHaveBeenLastCalledWith(expanded,expected,expect.any(AbortSignal));
  expect(apply).toBeDisabled();
  fireEvent.load(await screen.findByAltText("Rendered PDF page with replacement text"));
  fireEvent.click(apply);
  expect(expandedCandidate.apply).toHaveBeenCalledOnce();
+});
+it.each([true,false])("handles a draft when removing a checked piece (removed text unchanged: %s)",async unchanged=>{
+ const props=options();
+ const original={...preview,objectIndices:[0,1,2],text:"Hello world!"};
+ const smaller={...preview,objectIndices:[1,2],text:"world!"};
+ props.onInspect.mockResolvedValueOnce(original).mockResolvedValue(smaller);
+ render(<TextGroupDialog {...props} anchor={runs[1]}/>);
+ const hello=screen.getByRole("checkbox",{name:"Hello"});
+ fireEvent.click(hello);
+ fireEvent.click(screen.getByRole("checkbox",{name:"!"}));
+ const check=screen.getByRole("button",{name:"Check selection"});
+ fireEvent.click(check);
+ const field=await screen.findByRole<HTMLInputElement>("textbox",{name:"Replacement text"});
+ const draft=unchanged?"Hello new world!":"Hi new world!";
+ fireEvent.change(field,{target:{value:draft}});
+ field.setSelectionRange(7,9,"backward");
+ fireEvent.click(hello);
+ fireEvent.click(check);
+ if(unchanged){
+  const kept=await screen.findByRole<HTMLInputElement>("textbox",{name:"Replacement text"});
+  expect(kept).toHaveValue("new world!");
+  expect([kept.selectionStart,kept.selectionEnd,kept.selectionDirection]).toEqual([1,3,"backward"]);
+ }else{
+  await screen.findByText("The new selection cannot keep this draft. Cancel the adjustment to keep editing it, or discard the draft and check the selection.");
+  fireEvent.click(screen.getByRole("button",{name:"Cancel adjustment"}));
+  expect(field).toHaveValue(draft);
+  fireEvent.click(hello);
+  fireEvent.click(check);
+  fireEvent.click(await screen.findByRole("button",{name:"Discard draft and check selection"}));
+  expect(await screen.findByRole("textbox",{name:"Replacement text"})).toHaveValue("world!");
+  expect(props.onApply).not.toHaveBeenCalled();
+ }
+});
+it("offers a draft reset after a failed check hid the old group",async()=>{
+ const props=options();
+ const original={...preview,objectIndices:[0,1,2],text:"Hello world!"};
+ const smaller={...preview,objectIndices:[1,2],text:"world!"};
+ props.onInspect.mockResolvedValueOnce(original).mockRejectedValueOnce(new Error("Try again")).mockResolvedValue(smaller);
+ render(<TextGroupDialog {...props} anchor={runs[1]}/>);
+ const hello=screen.getByRole("checkbox",{name:"Hello"});
+ fireEvent.click(hello);
+ fireEvent.click(screen.getByRole("checkbox",{name:"!"}));
+ const check=screen.getByRole("button",{name:"Check selection"});
+ fireEvent.click(check);
+ fireEvent.change(await screen.findByRole("textbox",{name:"Replacement text"}),{target:{value:"Hi new world!"}});
+ fireEvent.click(check);
+ expect(await screen.findByRole("alert")).toHaveTextContent("Try again");
+ fireEvent.click(hello);
+ fireEvent.click(check);
+ expect(await screen.findByRole("alert")).toHaveTextContent("Recheck the previous selection to keep editing");
+ fireEvent.click(screen.getByRole("button",{name:"Discard draft and check selection"}));
+ expect(await screen.findByRole("textbox",{name:"Replacement text"})).toHaveValue("world!");
 });
 it("keeps the reviewed page and exact draft when a same-group recheck succeeds",async()=>{
  const props=options();

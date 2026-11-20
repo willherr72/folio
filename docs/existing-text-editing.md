@@ -368,8 +368,10 @@ resource bounds and refusal without source mutation.
 Choose **Edit text**, click a piece, then choose **Edit together…**. Select 2–8
 consecutive pieces from the nearby-text list and choose **Check selection**.
 When the check succeeds, edit the combined **Replacement text** and apply.
-If you add neighboring pieces, Folio keeps your draft and text selection once
-it verifies the expanded group. Preview the new group before applying.
+If you change the selection, Folio keeps your draft when the removed pieces
+still match the original text. If the new selection cannot keep the draft,
+cancel the adjustment to continue editing it or explicitly discard it. Preview
+the adjusted group before applying.
 `examples/Edit text together.pdf` provides split words and phrases to practice on.
 
 Membership is explicit. The pieces must use the same underlying PDF font,

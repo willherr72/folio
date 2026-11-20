@@ -21,7 +21,7 @@ export function ownGroupPreview(value:TextGroupPreview,indices:readonly number[]
 
 export interface GroupDraft {readonly replacement:string;readonly selection:StyledEditorRange}
 
-function groupSourcePieces(runs:readonly EditableTextRun[],preview:TextGroupPreview):string[] {
+function groupSourcePieces(runs:readonly EditableTextRun[],preview:{objectIndices:readonly number[];text:string}):string[] {
  const pieces=preview.objectIndices.map(id=>{
   const members=runs.filter(run=>run.objectIndex===id);
   if(members.length!==1||members[0].objectPath)fail();
@@ -33,17 +33,25 @@ function groupSourcePieces(runs:readonly EditableTextRun[],preview:TextGroupPrev
  return pieces;
 }
 
-/** Retain a draft only if the new native group contains all its original pieces in order. */
-export function expandGroupDraft(previous:{indices:readonly number[];text:string;draft:GroupDraft},runs:readonly EditableTextRun[],preview:TextGroupPreview):GroupDraft|undefined {
- const first=preview.objectIndices.indexOf(previous.indices[0]),end=first+previous.indices.length;
- if(first<0||preview.objectIndices.length<=previous.indices.length
-  ||!previous.indices.every((id,index)=>preview.objectIndices[first+index]===id))return;
- const pieces=groupSourcePieces(runs,preview);
- if(pieces.slice(first,end).join('')!==previous.text)fail();
- const prefix=pieces.slice(0,first).join(''),suffix=pieces.slice(end).join(''),range=previous.draft.selection;
- const replacement=prefix+previous.draft.replacement+suffix;
- if(new TextEncoder().encode(replacement).length>MAX_PARAGRAPH_TEXT_BYTES)throw new Error('The expanded draft exceeds 4,096 UTF-8 bytes. Cancel the adjustment and shorten your draft.');
- return Object.freeze({replacement,selection:Object.freeze({...range,start:prefix.length+range.start,end:prefix.length+range.end})});
+/** Checked membership is consecutive. Trim only unchanged text at its removed edges. */
+export function resizeGroupDraft(previous:{indices:readonly number[];text:string;draft:GroupDraft},runs:readonly EditableTextRun[],preview:TextGroupPreview):GroupDraft|undefined {
+ const oldFirst=previous.indices[0],newFirst=preview.objectIndices[0];
+ const first=Math.max(oldFirst,newFirst);
+ const end=Math.min(oldFirst+previous.indices.length,newFirst+preview.objectIndices.length);
+ if(first>=end)return;
+ const oldPieces=groupSourcePieces(runs,{objectIndices:previous.indices,text:previous.text});
+ const newPieces=groupSourcePieces(runs,preview);
+ const removedPrefix=oldPieces.slice(0,first-oldFirst).join('');
+ const removedSuffix=oldPieces.slice(end-oldFirst).join('');
+ const {replacement:oldDraft,selection}=previous.draft;
+ if(oldDraft.length<removedPrefix.length+removedSuffix.length
+  ||!oldDraft.startsWith(removedPrefix)||!oldDraft.endsWith(removedSuffix))return;
+ const kept=oldDraft.slice(removedPrefix.length,oldDraft.length-removedSuffix.length);
+ const prefix=newPieces.slice(0,first-newFirst).join(''),suffix=newPieces.slice(end-newFirst).join('');
+ const replacement=prefix+kept+suffix;
+ if(new TextEncoder().encode(replacement).length>MAX_PARAGRAPH_TEXT_BYTES)throw new Error('The adjusted draft exceeds 4,096 UTF-8 bytes. Cancel the adjustment and shorten your draft.');
+ const offset=(position:number)=>prefix.length+Math.max(0,Math.min(kept.length,position-removedPrefix.length));
+ return Object.freeze({replacement,selection:Object.freeze({...selection,start:offset(selection.start),end:offset(selection.end)})});
 }
 
 /** Suggest a checkbox only. Native inspection decides whether the pieces can edit together. */
