@@ -58,3 +58,49 @@ it("uses complete-source fitting when the prepared adapter supplies both routes"
  const prepared=await prepareParagraphDraft({...adapter,fitOccurrenceStyledParagraph:complete},"source",0,anchor,changed(),viewport);
  expect(complete).toHaveBeenCalledOnce();expect(fit).not.toHaveBeenCalled();expect(prepared.editor.present.bounds.width).toBe(140);
 });
+
+it.each(["fits", "exact fit refused", "wrong membership", "stale", "font refusal"])(
+ "recovers a transferred draft from an obstructed suggested paragraph only with verified fit (%s)",
+ async mode=>{
+  const exact=selection();
+  const broad={...exact,objectIndices:[0,1],text:"Short\nBelow",
+   runs:[{text:"Short\nBelow",styleId:0}],styles:[{...exact.styles[0],objectIndices:[0,1]}]};
+  const fitError="invalid request: No clear area on this page can fit the paragraph at its current font sizes.";
+  const broadError=mode==="font refusal"?"The standard font cannot encode this character.":fitError;
+  const fittedArea={x:20,y:29,width:104,height:23};
+  const fit=vi.fn(async(_source,_page,request)=>{
+   if(request.objectIndices.length>1)throw broadError;
+   if(mode==="exact fit refused")throw fitError;
+   return fittedArea;
+  });
+  const {adapter,anchor}=setup(fit);
+  adapter.suggestStyledParagraph.mockResolvedValue(broad);
+  let active=true;
+  adapter.inspectStyledParagraph.mockImplementation(async()=>{
+   if(mode==="stale")active=false;
+   return mode==="wrong membership"?broad:exact;
+  });
+  const mapParagraphDraft=vi.fn(async(_source,_page,objectIndices,paragraphText)=>{
+   return {sourceId:"source",pageIndex:0,objectIndices,anchorIndex:0,sourceText:"Short",paragraphText,
+    sourceStart:0,sourceEnd:5,paragraphStart:0,paragraphEnd:5};
+  });
+  const input=changed();
+  const prepared=await prepareParagraphDraft({...adapter,mapParagraphDraft},"source",0,anchor,input,{...viewport,isCurrent:()=>active});
+  const request=styledEditorRequest(prepared.editor);
+  expect(request.objectIndices).toEqual(mode==="fits"?[0]:[0,1]);
+  if(mode==="fits"){
+   expect(prepared.selectionOnly).toBe("fit");
+   expect(request).toMatchObject({expectedText:"Short",runs:[{text:"Short plus more",styleId:0}],bounds:fittedArea});
+   expect(prepared.editor.present.selection).toEqual(input.selection);
+   expect(prepared.beforeFit?.present.bounds).toEqual(exact.bounds);
+  }else{
+   expect(prepared.selectionOnly).toBeUndefined();
+   expect(prepared.fitFeedback?.message).toContain(broadError);
+   expect(request.runs.map(run=>run.text).join("")).toBe("Short plus more\nBelow");
+  }
+  if(mode==="font refusal")expect(adapter.inspectStyledParagraph).not.toHaveBeenCalled();
+  else expect(adapter.inspectStyledParagraph).toHaveBeenCalledWith("source",0,[0]);
+  expect(fit).toHaveBeenCalledTimes(mode==="fits"||mode==="exact fit refused"?2:1);
+  expect(adapter.previewStyledParagraph).not.toHaveBeenCalled();
+ },
+);

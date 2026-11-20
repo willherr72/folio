@@ -39,7 +39,7 @@ export interface ParagraphDraftMapping {
 export interface PreparedParagraphDraft {
  readonly kind:"styled";
  readonly editor:StyledEditorState;
- readonly selectionOnly?:"capacity"|"checked-group"|"matched-pieces"|"matched-batch";
+ readonly selectionOnly?:"capacity"|"fit"|"checked-group"|"matched-pieces"|"matched-batch";
  readonly beforeFit?:StyledEditorState;
  readonly font:FontInfo|null;
  readonly fitFeedback?:ParagraphDraftFitFeedback;
@@ -197,7 +197,22 @@ export async function prepareParagraphDraft(adapter:FolioAdapter,sourceId:string
    catch{throw error;}
   }
  }
- const fitted=ownedFitContext?await fitTransferredParagraphDraft(adapter,sourceId,pageIndex,editor,ownedFitContext):{editor};
+ let fitted=ownedFitContext?await fitTransferredParagraphDraft(adapter,sourceId,pageIndex,editor,ownedFitContext):{editor};
+ const feedback=fitted.fitFeedback;
+ if(ownedFitContext&&!selectionOnly&&selection.objectIndices.length>indices.length
+  &&feedback?.kind==="unavailable"
+  &&/^(?:invalid request: )?No clear area (?:on this page|inside the visible crop) can fit the paragraph at its current font sizes\./.test(feedback.message)){
+  try{
+   const exact=await transferExact();
+   const fit=await fitTransferredParagraphDraft(adapter,sourceId,pageIndex,exact,ownedFitContext);
+   if(fit.fitFeedback&&fit.fitFeedback.kind!=="unavailable"){
+    editor=exact;fitted=fit;selectionOnly="fit";
+   }
+  }catch{
+   // Keep the original draft available for manual layout when the smaller
+   // selection cannot be verified and fitted independently.
+  }
+ }
  return Object.freeze({kind,...fitted,...(selectionOnly?{selectionOnly}:{}),beforeFit:fitted.fitFeedback?.kind==="fitted"?editor:undefined,font:draft.font});
 }
 

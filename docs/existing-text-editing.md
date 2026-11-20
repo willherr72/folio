@@ -376,6 +376,8 @@ If a group check or line preview reports a layout problem, **Ctrl+Enter** can
 open the draft in the paragraph editor and start a preview. This also works
 from the single-line editor when it offers **Wrap in paragraph…**, and for
 staged multiline pastes and valid drafts beyond the single-line limit.
+If the suggested paragraph cannot fit around nearby content, Folio can open
+just the selected text when that selection independently passes the fit check.
 `examples/Edit text together.pdf` provides split words and phrases to practice on.
 
 Membership is explicit. The pieces must use the same underlying PDF font,
