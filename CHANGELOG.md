@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.74.0-dev.31 — Windows development candidate (2026-11-20)
+
+- Preview an existing-text replacement with Ctrl+Enter and apply a ready preview with Ctrl+Shift+Enter.
+- Suggest the following text piece after a neighboring-text collision.
+- Check grouped text with Ctrl+Enter and stop a pending check without losing the selection.
+- Stop a pending line preview with Escape or Stop preview and keep the replacement.
+
 ## 0.74.0-dev.30 — Windows development candidate (2026-11-20)
 
 - Keep font and layout recovery available when returning to an existing-text draft.
