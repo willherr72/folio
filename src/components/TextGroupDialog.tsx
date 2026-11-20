@@ -142,6 +142,7 @@ export function TextGroupDialog({anchor,runs,busy,error,paragraphSetupError,load
   const canEditParagraph=!!preview&&paragraphSetupAvailable&&(!!paragraphInsertion||validParagraphDraft);
   const offerWrap=!!preview&&!adjusting&&!!onEditParagraph&&!paragraphInsertion&&!invalid&&replacement!==preview.text&&isTextEditLayoutRefusal(lineError);
   const offerSubstitute=!!preview&&!adjusting&&!!onEditParagraph&&!paragraphInsertion&&!invalid&&replacement!==preview.text&&isTextEditFontRefusal(lineError);
+  const previewParagraph=offerWrap||!!preview?.lineEditRefusal&&!!onEditParagraph&&!offerSubstitute&&!paragraphInsertion&&!invalidText&&withinParagraphLimit&&replacement!==preview.text;
   const recoveryReason=message!==lineError&&(offerWrap||offerSubstitute)?lineError:null;
   const invalidateSelectionCheck=()=>{
     request.current++;
@@ -255,7 +256,7 @@ export function TextGroupDialog({anchor,runs,busy,error,paragraphSetupError,load
     desiredSelection.current=draft.selection;
     automaticPreview.consume();if(!checkedPage.current)clearPage();setPasteError(null);
     const transfer={...(prepared??draft),originalText:preview.text,font};
-    if(font||(!prepared&&(offerWrap||offerSubstitute)))onEditParagraph(preview,transfer,true);
+    if(font||(!prepared&&(previewParagraph||offerSubstitute)))onEditParagraph(preview,transfer,true);
     else onEditParagraph(preview,transfer);
   };
   const openFontPicker=()=>{
@@ -340,7 +341,7 @@ export function TextGroupDialog({anchor,runs,busy,error,paragraphSetupError,load
         {adjusting&&<button ref={cancelAdjustmentButton} type="button" className="button text-group-check" disabled={busy} onClick={cancelAdjustment}>Cancel adjustment</button>}
         {draftResetAvailable&&<button type="button" className="button text-group-check" disabled={!canCheck} onClick={()=>void check(true)}>Discard draft and check selection</button>}
         {preview && <div className="text-group-draft" hidden={adjusting}>
-          {preview.lineEditRefusal&&<p role="status">{preview.lineEditRefusal}{onEditParagraph&&" Use Edit as paragraph to preview these pieces together."}</p>}
+          {preview.lineEditRefusal&&<p role="status">{preview.lineEditRefusal}{onEditParagraph&&" You can edit these pieces as a paragraph."}</p>}
           <p className="existing-text-font">{preview.fontDisplayName??preview.fontName} · {Number((preview.displayFontSize??preview.fontSize).toFixed(2))} pt</p>
           <p className="existing-text-original" aria-label="Original text">{preview.text}</p>
           <label>Replacement text<input ref={input} value={replacement} maxLength={onEditParagraph?MAX_PARAGRAPH_TEXT_BYTES:MAX_SINGLE_LINE_LENGTH} readOnly={busy||checking||suspended||adjusting} aria-describedby={`${hintId}${paragraphInsertion ? ` ${pasteHintId}` : ""}${message ? ` ${errorId}` : ""}`} aria-invalid={!!message}
@@ -395,9 +396,9 @@ export function TextGroupDialog({anchor,runs,busy,error,paragraphSetupError,load
       </div>
       <footer className="dialog-actions">{onBack&&<button type="button" className="button" disabled={busy} onClick={back}>Back to Edit text</button>}<button type="button" className="button" disabled={busy&&!onCancelParagraphSetup} onClick={cancel}>{onCancelParagraphSetup?"Cancel paragraph setup":"Cancel"}</button>
         {preview&&!adjusting&&<>
-          {onPreview && <button ref={shortcuts.previewButton} aria-keyshortcuts="Control+Enter" title="Ctrl+Enter" type="button" className="button" disabled={!canEdit || pendingRender!==null} onClick={()=>void renderPage(true)}>Preview on page</button>}
+          {onPreview && <button ref={previewParagraph?undefined:shortcuts.previewButton} aria-keyshortcuts={previewParagraph?undefined:"Control+Enter"} title={previewParagraph?undefined:"Ctrl+Enter"} type="button" className="button" disabled={!canEdit || pendingRender!==null} onClick={()=>void renderPage(true)}>Preview on page</button>}
           {onPreview&&<label><input type="checkbox" checked={automaticPreview.automatic} disabled={busy||checking||suspended||!!preview.lineEditRefusal} onChange={event=>automaticPreview.setAutomatic(event.target.checked)}/>Preview as you edit</label>}
-          {onEditParagraph && !offerSubstitute && <button type="button" className="button" aria-describedby={offerWrap?errorId:undefined} disabled={!canEditParagraph} onClick={()=>editParagraph()}>{paragraphInsertion?.lineBreak?"Continue in paragraph…":paragraphInsertion?"Paste as paragraph":offerWrap?"Wrap in paragraph…":"Edit as paragraph…"}</button>}
+          {onEditParagraph && !offerSubstitute && <button ref={previewParagraph?shortcuts.previewButton:undefined} aria-keyshortcuts={previewParagraph?"Control+Enter":undefined} title={previewParagraph?"Ctrl+Enter":undefined} type="button" className="button" aria-describedby={offerWrap?errorId:undefined} disabled={!canEditParagraph} onClick={()=>editParagraph()}>{paragraphInsertion?.lineBreak?"Continue in paragraph…":paragraphInsertion?"Paste as paragraph":offerWrap?"Wrap in paragraph…":previewParagraph?"Preview as paragraph…":"Edit as paragraph…"}</button>}
           <button ref={shortcuts.applyButton} aria-keyshortcuts={onPreview?"Control+Shift+Enter":undefined} title={onPreview?"Ctrl+Shift+Enter after preview":undefined} type="submit" className="button primary" disabled={!canApply}>{busy ? "Applying…" : "Apply changes"}</button>
         </>}
       </footer>

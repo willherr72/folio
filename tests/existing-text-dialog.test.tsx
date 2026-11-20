@@ -312,7 +312,11 @@ describe("existing text dialog", () => {
     fireEvent.click(screen.getByRole("button",{name:"Preview on page"}));
     expect(await screen.findByRole("alert")).toHaveTextContent(refusal);
     expect(screen.queryByRole("button",{name:"Edit paragraph…"})).not.toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button",{name:"Wrap in paragraph…"}));
+    if(refusal==="The replacement would overlap neighboring text."){
+      fireEvent.keyDown(input,{key:"Enter",ctrlKey:true});
+      expect(props.onPreview).toHaveBeenCalledOnce();
+      expect(screen.getByRole("button",{name:"Wrap in paragraph…"})).toHaveAttribute("aria-keyshortcuts","Control+Enter");
+    }else fireEvent.click(screen.getByRole("button",{name:"Wrap in paragraph…"}));
     expect(onEditParagraph).toHaveBeenCalledWith({originalText:run.text,replacement:"Original this text",selection:{start:9,end:13,direction:"backward"},font:null},true);
     view.rerender(<ExistingTextDialog {...props} suspended/>);
     view.rerender(<ExistingTextDialog {...props}/>);

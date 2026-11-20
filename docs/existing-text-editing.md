@@ -372,6 +372,9 @@ If you change the selection, Folio keeps your draft when the removed pieces
 still match the original text. If the new selection cannot keep the draft,
 cancel the adjustment to continue editing it or explicitly discard it. Preview
 the adjusted group before applying.
+If a group check or line preview reports a layout problem, **Ctrl+Enter** can
+open the draft in the paragraph editor and start a preview. This also works
+from the single-line editor when it offers **Wrap in paragraph…**.
 `examples/Edit text together.pdf` provides split words and phrases to practice on.
 
 Membership is explicit. The pieces must use the same underlying PDF font,

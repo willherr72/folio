@@ -307,7 +307,7 @@ export function ExistingTextDialog({ run, busy, error, paragraphSetupError, onAp
         {message && <p id={errorId} className="existing-text-error" role="alert">{message}{recoveryReason&&<><br/>{recoveryReason}</>}</p>}
         {offerSubstitute && <div><button type="button" className="button" aria-describedby={errorId} disabled={busy||suspended} onClick={openFontPicker}>Choose substitute font…</button></div>}
         {offerCharacterFont && <div><button type="button" className="button" aria-describedby={errorId} disabled={busy||suspended||paragraphSetupAtCapacity} onClick={()=>editParagraph(undefined,true)}>Change font for individual characters…</button></div>}
-        {offerWrap && <div><button type="button" className="button" aria-describedby={errorId} disabled={busy||paragraphSetupAtCapacity} onClick={()=>editParagraph(undefined,true)}>Wrap in paragraph…</button></div>}
+        {offerWrap && <div><button ref={shortcuts.previewButton} aria-keyshortcuts="Control+Enter" title="Ctrl+Enter" type="button" className="button" aria-describedby={errorId} disabled={busy||paragraphSetupAtCapacity} onClick={()=>editParagraph(undefined,true)}>Wrap in paragraph…</button></div>}
         {font&&onEditTogether&&!run.objectPath&&<p>Edit together keeps the original font. Use original font, or Edit paragraph to keep your chosen substitute.</p>}
         {previewing&&!previewUrl&&<><p role="status">Rendering page preview… You can keep editing.</p>
           <button type="button" className="button" disabled={busy} onClick={stopPreview}>Stop preview</button></>}
@@ -325,7 +325,7 @@ export function ExistingTextDialog({ run, busy, error, paragraphSetupError, onAp
       </div>
       <footer className="dialog-actions">
         {editable&&onPreview&&<label><input type="checkbox" checked={automaticPreview.automatic} disabled={busy||suspended} onChange={event=>automaticPreview.setAutomatic(event.target.checked)}/>Preview as you edit</label>}
-        {onPreview&&<button ref={shortcuts.previewButton} aria-keyshortcuts="Control+Enter" title="Ctrl+Enter" type="button" className="button" disabled={!canPreview} onClick={()=>void requestPreview(true)}>Preview on page</button>}
+        {onPreview&&<button ref={offerWrap?undefined:shortcuts.previewButton} aria-keyshortcuts={offerWrap?undefined:"Control+Enter"} title={offerWrap?undefined:"Ctrl+Enter"} type="button" className="button" disabled={!canPreview} onClick={()=>void requestPreview(true)}>Preview on page</button>}
         {onEditParagraph && !offerWrap && !offerCharacterFont && <button type="button" className="button" disabled={busy||paragraphSetupAtCapacity||paragraphDraftTooLong} onClick={()=>editParagraph(paragraphInsertion?.prepared)}>{paragraphInsertion?.lineBreak?"Continue in paragraph…":paragraphInsertion?"Paste as paragraph":"Edit paragraph…"}</button>}
         {onEditTogether && !run.objectPath && <button type="button" className="button" disabled={busy||!!paragraphInsertion||!!font} onClick={editTogether}>Edit together…</button>}
         <button type="button" className="button" disabled={busy&&!onCancelParagraphSetup} onClick={cancel}>{onCancelParagraphSetup?"Cancel paragraph setup":"Cancel"}</button>

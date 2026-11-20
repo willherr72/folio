@@ -200,10 +200,11 @@ it("preserves the draft for paragraph preview after a recheck blocks line editin
  expect(candidate.release).toHaveBeenCalledOnce();
  expect(screen.getByRole("button",{name:"Preview on page"})).toBeDisabled();
  expect(screen.getByRole("button",{name:"Apply changes"})).toBeDisabled();
- fireEvent.click(screen.getByRole("button",{name:"Edit as paragraph…"}));
+ fireEvent.keyDown(field,{key:"Enter",ctrlKey:true});
  expect(onEditParagraph).toHaveBeenCalledWith(expect.objectContaining({text:preview.text}),{
   originalText:preview.text,replacement:"New text",selection:{start:0,end:3,direction:"backward"},font:null,
- });
+ },true);
+ expect(screen.getByRole("button",{name:"Preview as paragraph…"})).toHaveAttribute("aria-keyshortcuts","Control+Enter");
  expect(onPreview).toHaveBeenCalledOnce();
  expect(candidate.apply).not.toHaveBeenCalled();
  expect(props.onApply).not.toHaveBeenCalled();
