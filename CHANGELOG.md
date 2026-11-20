@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.74.0-dev.37 — Windows development candidate (2026-11-20)
+
+- Clear a piece, checked group, or verified paragraph to review removal of existing PDF text. Return to the edit draft or apply the removal in one Undo step.
+- Review empty replacements for checked Find and Replace matches across pages, including split matches that can be verified in the paragraph editor.
+- Preserve source padding during replacement and recognize pieces that become blank.
+
 ## 0.74.0-dev.36 — Windows development candidate (2026-11-20)
 
 - Keep typed grouped edits when changing the selected pieces, and preserve verified source text when the PDF reader adds a separator.
