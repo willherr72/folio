@@ -203,7 +203,7 @@ export function PageOrganizerDialog({document,adapter,onClose,onApply,onExtract,
   onClose={()=>{retainImports(state.current);closePdf();}}
   onInsert={(insertion,position)=>{commitAction(pdfRequest.replacement?{type:"replace",insertion}:{type:"insert",insertion,position});closePdf();}}/>}
  {previewIndex!==null&&<OrganizerPagePreview adapter={adapter} pages={frame.document.pages} initialIndex={previewIndex}
-  onClose={()=>{focusRequested.current=true;setPreviewIndex(null);}}/>}
+  onClose={pageId=>{choose(pageId,{focusOnly:true},true);setPreviewIndex(null);}}/>}
  {creation==="blank"&&<BlankPageDialog inserting organizing onClose={closeCreation}
   onCreate={({width,height,position})=>createPages(position,1,source=>source.createBlankDocument!(width,height))}/>}
  {creation==="images"&&<ImagePagesDialog inserting organizing onClose={closeCreation} onPick={()=>adapter.pickImages!()}

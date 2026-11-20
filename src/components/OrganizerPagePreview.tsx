@@ -9,7 +9,7 @@ interface Props {
  pages:readonly PagePlan[];
  initialIndex:number;
  selection?:{ids:ReadonlySet<string>;onToggle(pageId:string):void;onClear():void};
- onClose():void;
+ onClose(pageId:string):void;
 }
 
 export function OrganizerPagePreview({adapter,pages,initialIndex,selection,onClose}:Props){
@@ -21,23 +21,24 @@ export function OrganizerPagePreview({adapter,pages,initialIndex,selection,onClo
  const subject=selection?"source":"draft";
  const pageLabel=`${selection?"Source":"Draft"} page ${index+1} of ${pages.length}`;
  const goTo=(index:number)=>{setIndex(index);setJump(String(index+1));};
+ const close=()=>onClose(page.id);
  useLayoutEffect(()=>{
   if(viewport.current){viewport.current.scrollTop=0;viewport.current.scrollLeft=0;}
  },[index]);
 
- return <Modal className="organizer-preview-dialog" title={selection?"Source PDF preview":"Draft page preview"} onClose={onClose} initialFocusRef={viewport}>
+ return <Modal className="organizer-preview-dialog" title={selection?"Source PDF preview":"Draft page preview"} onClose={close} initialFocusRef={viewport}>
   <div className="organizer-preview-controls">
    <button className="button" aria-label="Previous page" disabled={index===0} onClick={()=>goTo(index-1)}>Previous</button>
    <span role="status">{pageLabel}</span>
    <button className="button" aria-label="Next page" disabled={index===pages.length-1} onClick={()=>goTo(index+1)}>Next</button>
-   {selection&&<form className="organizer-preview-jump" onSubmit={event=>{
+   <form className="organizer-preview-jump" onSubmit={event=>{
     event.preventDefault();
     const number=Number(jump);
     if(Number.isInteger(number)&&number>=1&&number<=pages.length)goTo(number-1);
    }}>
-    <input type="number" aria-label="Source page number" min={1} max={pages.length} required value={jump} onChange={event=>setJump(event.target.value)}/>
+    <input type="number" aria-label={selection?"Source page number":"Draft page number"} min={1} max={pages.length} required value={jump} onChange={event=>setJump(event.target.value)}/>
     <button className="button" type="submit">Go to page</button>
-   </form>}
+   </form>
    <label>Zoom <select aria-label="Preview zoom" value={zoom} onChange={event=>setZoom(Number(event.target.value))}>
     <option value={0}>Fit page</option>
     <option value={1}>Fit width</option>
@@ -56,6 +57,6 @@ export function OrganizerPagePreview({adapter,pages,initialIndex,selection,onClo
    {!preview.url&&preview.loading&&<p role="status">Rendering {subject} page…</p>}
    {preview.error&&<p role="alert" className="error-note">Couldn’t render this {subject} page. <button className="button" onClick={preview.retry}>Try again</button></p>}
   </div>
-  <div className="dialog-actions"><button className="button" onClick={onClose}>{selection?"Done browsing":"Close preview"}</button></div>
+  <div className="dialog-actions"><button className="button" onClick={close}>{selection?"Done browsing":"Close preview"}</button></div>
  </Modal>;
 }

@@ -97,12 +97,42 @@ it("previews staged pages in draft order and restores the organizer selection",a
  expect(renderPagePlan).toHaveBeenLastCalledWith(pages[4],1800);
  fireEvent.keyDown(preview,{key:"Escape"});
  expect(screen.getAllByRole("dialog")).toHaveLength(1);
- expect(option(5)).toHaveFocus();
+ expect(option(4)).toHaveFocus();
+ expect(option(4)).toHaveAttribute("aria-selected","false");
  expect(option(5)).toHaveAttribute("aria-selected","true");
  expect(onApply).not.toHaveBeenCalled();
  fireEvent.click(screen.getByRole("button",{name:"Undo page action"}));
  fireEvent.click(screen.getByRole("button",{name:"Undo page action"}));
  expect(screen.getByRole("button",{name:"Apply arrangement"})).toBeDisabled();
+});
+it("jumps to a distant draft page and returns focus without changing the selection or history",async()=>{
+ const pages=Array.from({length:100},(_,i)=>({...document.pages[0],id:`p${i}`,pageIndex:i}));
+ const onApply=vi.fn(),renderPagePlan=vi.fn().mockResolvedValue("data:image/png;base64,AA");
+ render(<PageOrganizerDialog document={{...document,pages}} adapter={{...createDemoAdapter(),renderPagePlan}}
+  onClose={vi.fn()} onApply={onApply} onExtract={vi.fn()}/>);
+ const first=screen.getByRole("option",{name:"Page 1 of 100"});
+ fireEvent.click(screen.getByRole("option",{name:"Page 2 of 100"}),{ctrlKey:true});
+ fireEvent.click(screen.getByRole("button",{name:"Preview page"}));
+ const jump=screen.getByRole("spinbutton",{name:"Draft page number"});
+ const go=screen.getByRole("button",{name:"Go to page"});
+ fireEvent.change(jump,{target:{value:"101"}});
+ fireEvent.submit(go.closest("form")!);
+ await screen.findByRole("img",{name:"Draft page 2 of 100"});
+ fireEvent.change(jump,{target:{value:"89"}});
+ fireEvent.click(go);
+ await screen.findByRole("img",{name:"Draft page 89 of 100"});
+ expect(renderPagePlan).toHaveBeenLastCalledWith(pages[88],900);
+ fireEvent.click(screen.getByRole("button",{name:"Close preview"}));
+ const viewed=screen.getByRole("option",{name:"Page 89 of 100"});
+ expect(viewed).toHaveFocus();
+ expect(viewed).toHaveAttribute("aria-selected","false");
+ expect(first).toHaveAttribute("aria-selected","true");
+ expect(screen.getByText("2 of 100 pages selected")).toBeVisible();
+ expect(screen.getByRole("button",{name:"Undo page action"})).toBeDisabled();
+ expect(screen.getByRole("button",{name:"Apply arrangement"})).toBeDisabled();
+ expect(onApply).not.toHaveBeenCalled();
+ fireEvent.click(screen.getByRole("button",{name:"Preview page"}));
+ await screen.findByRole("img",{name:"Draft page 89 of 100"});
 });
 it("requires a readable current page number preview and retries a failed image",async()=>{
  render(<PageOrganizerDialog document={document}
