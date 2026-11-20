@@ -508,7 +508,9 @@ fn owner_image_lease_case(recovered_draft: bool) {
     let temp=tempfile::tempdir().unwrap();
     let engine=PdfEngine::start(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("resources/pdfium/pdfium.dll")).unwrap();
     let mut png=std::io::Cursor::new(Vec::new());
-    image::DynamicImage::ImageRgba8(image::RgbaImage::from_pixel(4,2,image::Rgba([211,30,80,180])))
+    // The shared image registry deduplicates identical imports from concurrent tests.
+    let red = if recovered_draft { 212 } else { 211 };
+    image::DynamicImage::ImageRgba8(image::RgbaImage::from_pixel(4,2,image::Rgba([red,30,80,180])))
         .write_to(&mut png,image::ImageFormat::Png).unwrap();
     let image_path=temp.path().join("photo.png");fs::write(&image_path,png.into_inner()).unwrap();
     let image=engine.import_image(&image_path).unwrap();
