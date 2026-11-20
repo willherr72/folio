@@ -38,8 +38,14 @@ part of the preserved document. Original source files are not overwritten.
 Matching is literal Unicode text, including case-fold matching where enabled;
 replacement strings do not interpret regular-expression captures. Native font,
 layout, neighboring-content and permission checks still govern existing PDF text.
-If an embedded subset cannot represent a replacement, use the existing Edit text
-or paragraph font-choice workflow for that edit. Form answers use Fill forms.
+When **Check matches** identifies a character the original font cannot encode,
+use the paragraph action for those matches when it appears. Ctrl+Enter in
+**Replace with** opens the paragraph when Folio can
+identify a single group. Choose a substitute font in the paragraph editor.
+**Back to Replace** restores the checked selection. After a paragraph edit,
+**Apply and check remaining matches** keeps untouched matches checked when Folio
+can identify them again. You can review the results before requesting the next
+preview. Form answers use **Fill forms**.
 An empty replacement may remove added text; deleting a whole existing text object
 can require the separate Remove text workflow.
 

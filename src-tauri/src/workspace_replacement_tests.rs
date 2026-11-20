@@ -409,7 +409,7 @@ fn workspace_replacement_measures_each_page_without_serializing_the_growing_plan
     assert!(plan.can_apply);
     assert!(plan.pages.iter().all(|page|page.matches[0].snippet.is_some()));
     let measured_pages=PLANNING_PAGE_SERIALIZATIONS.with(std::cell::Cell::get);
-    assert!(measured_pages<=2*pages.len(),"40 pages caused {measured_pages} page serializations");
+    assert_eq!(measured_pages,pages.len(),"Each page should be measured only once when the plan fits.");
 }
 #[test]
 fn workspace_replacement_plan_budget_counts_json_separators_escapes_and_the_exact_limit() {
@@ -430,19 +430,44 @@ fn workspace_replacement_plan_budget_counts_json_separators_escapes_and_the_exac
     assert!(bounded(&plan,MAX_PLAN_BYTES).is_err());
     assert!(!budget.fits(&mut plan));
 
-    let mut include_spans=true;
-    let mut include_snippets=true;
-    budget.check(&mut plan,&mut include_spans,&mut include_snippets).unwrap();
-    assert!(!include_snippets&&include_spans);
-    assert!(plan.pages.iter().all(|page|page.matches[0].snippet.is_none()));
+    budget.check(&mut plan).unwrap();
+    assert!(!budget.details.match_identities()&&budget.details.snippets()&&budget.details.paragraph_spans());
+    assert!(plan.pages.iter().all(|page|page.matches[0].match_identity.is_none()));
     assert!(budget.fits(&mut plan));
     assert!(bounded(&plan,MAX_PLAN_BYTES).is_ok());
+}
+#[test]
+fn workspace_replacement_keeps_paragraph_spans_when_match_identities_exceed_the_budget(){
+    let mut rt=runtime();let info=source(&mut rt,1.);
+    let mut p=plan(&mut rt,&[page(&info.id,"one",1.)],&intent("Alpha","New")).unwrap();
+    let row=&mut p.pages[0].matches[0];
+    let identity=row.match_identity.take().unwrap();
+    let expected=serde_json::to_value(&row.paragraph_spans).unwrap();
+    assert!(row.snippet.is_some());
+    let exact_without_identity=json_size(&p).unwrap();
+    p.replacement.push_str(&"x".repeat(MAX_PLAN_BYTES-exact_without_identity));
+    assert_eq!(json_size(&p).unwrap(),MAX_PLAN_BYTES);
+    p.pages[0].matches[0].match_identity=Some(identity);
+    assert!(json_size(&p).is_err());
+
+    let mut budget=PlanJsonBudget::default();
+    budget.remeasure_pages(&p.pages);
+    budget.affected_bytes=json_size(&p.affected_page_ids).unwrap()-2;
+    budget.check(&mut p).unwrap();
+    let row=&p.pages[0].matches[0];
+    assert!(row.match_identity.is_none());
+    assert!(row.snippet.is_some());
+    assert_eq!(serde_json::to_value(&row.paragraph_spans).unwrap(),expected);
+    assert_eq!(json_size(&p).unwrap(),MAX_PLAN_BYTES);
+    assert!(p.can_apply);
+    assert_eq!(p.native_edits.len(),1);
 }
 #[test]
 fn workspace_replacement_keeps_the_plan_when_optional_handoff_data_exceeds_its_limit(){
     let mut rt=runtime();let info=source(&mut rt,1.);
     let mut p=plan(&mut rt,&[page(&info.id,"one",1.)],&intent("Alpha","New")).unwrap();
     let spans=std::mem::take(&mut p.pages[0].matches[0].paragraph_spans);
+    p.pages[0].matches[0].match_identity=None;
     let snippet=p.pages[0].matches[0].snippet.take().unwrap();
     let original_size=serde_json::to_vec(&p).unwrap().len();
     let row=&mut p.pages[0].matches[0];
@@ -450,14 +475,19 @@ fn workspace_replacement_keeps_the_plan_when_optional_handoff_data_exceeds_its_l
     assert!(bounded(&p,4*1024*1024).is_ok());
     p.pages[0].matches[0].snippet=Some(snippet);
     assert!(bounded(&p,4*1024*1024).is_err());
-    let mut include=true;let mut include_snippets=true;
-    bound_workspace_plan(&mut p,&mut include,&mut include_snippets).unwrap();
-    assert!(!include_snippets&&include&&p.pages[0].matches[0].snippet.is_none());
+    let mut budget=PlanJsonBudget::default();
+    budget.remeasure_pages(&p.pages);
+    budget.affected_bytes=json_size(&p.affected_page_ids).unwrap()-2;
+    budget.check(&mut p).unwrap();
+    assert!(!budget.details.snippets()&&budget.details.paragraph_spans()&&p.pages[0].matches[0].snippet.is_none());
     p.pages[0].matches[0].paragraph_spans=spans;
     assert!(bounded(&p,4*1024*1024).is_err());
-    bound_workspace_plan(&mut p,&mut include,&mut include_snippets).unwrap();
-    assert!(!include&&p.pages[0].matches[0].paragraph_spans.is_empty());
+    budget.remeasure_pages(&p.pages);
+    budget.check(&mut p).unwrap();
+    assert!(!budget.details.paragraph_spans()&&p.pages[0].matches[0].paragraph_spans.is_empty());
     assert!(p.pages[0].matches[0].blocker.is_some());
+    p.replacement.push_str("more than the remaining space in the response");
+    assert!(budget.check(&mut p).is_err());
 }
 #[test]
 fn workspace_replacement_snippet_stops_at_the_visible_crop_and_line_break() {
