@@ -12,7 +12,7 @@ export interface TextRemovalDialogProps {request:RemovalRequest;isCurrent():bool
 const message=(error:unknown)=>{const value=error instanceof Error?error.message:String(error);return value.includes('This PDF is outside the private structural redaction subset.')?'These selections cannot yet be removed safely from this PDF. No changes were applied.':value;};
 const labels={x:'Left (pt)',y:'Top (pt)',width:'Width (pt)',height:'Height (pt)'};
 type Fields=Record<keyof typeof labels,string>;
-type MarkGesture=Point&{id:number;original:AnnotationRect|null};
+type MarkGesture=Point&{id:number;original:AnnotationRect|null;resize:boolean};
 const fieldsFor=({x,y,width,height}:AnnotationRect):Fields=>({x:String(x),y:String(y),width:String(width),height:String(height)});
 export function TextRemovalDialog(props:TextRemovalDialogProps){
  const combined=props.request.mode==='content';
@@ -27,6 +27,7 @@ export function TextRemovalDialog(props:TextRemovalDialogProps){
  const firstField=useRef<HTMLInputElement>(null);
  const editButton=useRef<HTMLButtonElement|null>(null);
  const draftMark=useRef<SVGRectElement>(null);
+ const resizeHandle=useRef<SVGCircleElement>(null);
  const [pageIndex,setPageIndex]=useState(()=>Math.max(0,props.request.document.pages.findIndex(p=>p.id===props.request.document.selectedPageId)));
  const [pageInput,setPageInput]=useState(String(pageIndex+1));
  const [busy,setBusy]=useState<'prepare'|'preview'|'apply'|null>('prepare'),[error,setError]=useState<string|null>(null);
@@ -70,6 +71,7 @@ export function TextRemovalDialog(props:TextRemovalDialogProps){
  },[editing,fieldsReady]);
  const draft={x:Number(fields.x),y:Number(fields.y),width:Number(fields.width),height:Number(fields.height)};
  const validDraft=Object.values(fields).every(v=>v.trim()!=='')&&Object.values(draft).every(Number.isFinite)&&draft.x>=0&&draft.y>=0&&draft.width>0&&draft.height>0&&draft.x+draft.width<=dimensions.width&&draft.y+draft.height<=dimensions.height;
+ const draftRect=editing!==null&&pageIndex===editingPage?(drag??(validDraft?draft:marks[editing].rect)):null;
  const invalidate=()=>{flow.current?.invalidate();setPreview(null);setAck(false);setError(null);setImageError('');};
  const changeMarks=(next:TextRemovalMark[])=>{invalidate();setMarks(next);};
  const saveSelection=()=>{
@@ -94,19 +96,25 @@ export function TextRemovalDialog(props:TextRemovalDialogProps){
  const gestureRect=(start:MarkGesture,end:Point):AnnotationRect=>{
   const original=start.original;
   if(!original)return {x:Math.min(start.x,end.x),y:Math.min(start.y,end.y),width:Math.abs(start.x-end.x),height:Math.abs(start.y-end.y)};
+  const dx=end.x-start.x,dy=end.y-start.y;
+  if(start.resize)return {...original,
+   width:Math.max(Math.min(1,original.width),Math.min(dimensions.width-original.x,original.width+dx)),
+   height:Math.max(Math.min(1,original.height),Math.min(dimensions.height-original.y,original.height+dy)),
+  };
   return {...original,
-   x:Math.max(0,Math.min(dimensions.width-original.width,original.x+end.x-start.x)),
-   y:Math.max(0,Math.min(dimensions.height-original.height,original.y+end.y-start.y)),
+   x:Math.max(0,Math.min(dimensions.width-original.width,original.x+dx)),
+   y:Math.max(0,Math.min(dimensions.height-original.height,original.y+dy)),
   };
  };
  const beginDrag=(event:PointerEvent<SVGSVGElement>)=>{
   if(event.button!==0||gesture.current||locked||!sourceReady)return;
   const adjusting=editing!==null;
-  if(adjusting?(!fieldsReady||!validDraft||event.target!==draftMark.current):marks.length>=64)return;
+  const resize=event.target===resizeHandle.current;
+  if(adjusting?(!fieldsReady||!validDraft||(!resize&&event.target!==draftMark.current)):marks.length>=64)return;
   const point=position(event);
   if(!Object.values(point).every(Number.isFinite))return;
   event.preventDefault();
-  const start={id:event.pointerId,...point,original:adjusting?draft:null};
+  const start={id:event.pointerId,...point,original:adjusting?draft:null,resize};
   gesture.current=start;
   setDrag(gestureRect(start,point));
   try{event.currentTarget.setPointerCapture(event.pointerId);}catch{/* Synthetic pointers may not own capture. */}
@@ -149,13 +157,15 @@ export function TextRemovalDialog(props:TextRemovalDialogProps){
   {busy&&<p role="status">{busy==='prepare'?'Preparing your current edits…':busy==='preview'?'Preparing removal preview…':'Applying removal…'}</p>}
   {error&&<p role="alert" className="error-note">{error} Refresh the working copy if it has expired.</p>}
   <div className="text-removal-views">
-   <figure><figcaption>{editing===null?`Current page · drag to select ${combined?'content':'text'}`:'Current page · drag the outlined selection to move it'}</figcaption><div className="text-removal-page" style={viewStyle}>
+   <figure><figcaption>{editing===null?`Current page · drag to select ${combined?'content':'text'}`:'Current page · drag the selection to move it or drag its corner to resize'}</figcaption><div className="text-removal-page" style={viewStyle}>
     {original.url&&<img key={original.key} src={original.url} alt="Current edited page" onLoad={()=>setSourceLoaded(original.key)} onError={()=>failedImage(original.key)}/>}
     {combined?paired.disclosure&&<img key={paired.disclosure} className="text-removal-disclosure" src={paired.disclosure} alt="Removal bounds and rendering influence" onLoad={()=>setDisclosureLoaded(paired.disclosure!)} onError={()=>failedImage(paired.disclosure!)}/>:<TextRemovalGlyphMask workflow={workflow} preview={preview&&!isContentRemoval(preview)?preview:null} pageIndex={pageIndex} width={dimensions.width} height={dimensions.height} onReady={maskReady}/>}
     <svg aria-label={combined?'Select content to remove':'Select text to remove'} viewBox={`0 0 ${dimensions.width} ${dimensions.height}`} onPointerDown={beginDrag} onPointerMove={moveDrag} onPointerUp={event=>finish(event)} onPointerCancel={event=>finish(event,true)} onLostPointerCapture={event=>finish(event,true)}>
      {marks.map((mark,index)=>mark.pageIndex===pageIndex&&editing!==index?<rect key={index} {...mark.rect} className="text-removal-mark"/>:null)}
-     {editing!==null&&pageIndex===editingPage&&<rect ref={draftMark} {...(drag??(validDraft?draft:marks[editing].rect))}
+     {draftRect&&<rect ref={draftMark} {...draftRect}
       className={`text-removal-mark${fieldsReady&&validDraft?' text-removal-draft':''}`} strokeDasharray="4 3" data-testid="removal-selection-draft"/>}
+     {draftRect&&fieldsReady&&validDraft&&<circle ref={resizeHandle} cx={draftRect.x+draftRect.width} cy={draftRect.y+draftRect.height} r={0.5}
+      className="text-removal-resize" data-testid="removal-resize-handle" aria-hidden="true"/>}
      {drag&&editing===null&&<rect {...drag} className="text-removal-mark" strokeDasharray="4 3" data-testid="removal-drag"/>}
     </svg>
    </div>{original.loading&&<p role="status">Rendering current page…</p>}{(original.error||imageError===original.key)&&<p role="alert">{original.error||'The current page image could not be displayed.'}</p>}</figure>
