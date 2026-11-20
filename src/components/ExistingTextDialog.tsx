@@ -182,7 +182,8 @@ export function ExistingTextDialog({ run, busy, error, onApply, onPreview, previ
     automaticPreview.consume();
     setPasteError(null);
     returnSelection.current=replacementSelection();
-    invalidatePreview();
+    if(!paste||!checkedPreview.current)invalidatePreview();
+    else setPreviewError(null);
     const draft=snapshotDraft(paste);
     if(previewOnOpen)onEditParagraph?.(draft,true);
     else onEditParagraph?.(draft);
@@ -195,6 +196,7 @@ export function ExistingTextDialog({ run, busy, error, onApply, onPreview, previ
   const discardInsertion=()=>{
     if(busy||suspended||!paragraphInsertion)return;
     const previous=paragraphInsertion.before;setPendingInsertion(null);setPasteError(null);
+    onDraftChange?.();
     inputRef.current?.focus({preventScroll:true});inputRef.current?.setSelectionRange(previous.start,previous.end,previous.direction);
   };
   const stageParagraphInsertion=(input:HTMLInputElement,text:string,lineBreak=false)=>{
@@ -203,11 +205,16 @@ export function ExistingTextDialog({ run, busy, error, onApply, onPreview, previ
       const prepared=prepareParagraphPaste(replacement,before,text);
       setPendingInsertion({owner:run,text:replacement,before,prepared,lineBreak});onDraftChange?.();
       if(lineBreak)editParagraph(prepared);
-      else{automaticPreview.consume();invalidatePreview();setPasteError(null);}
+      else{
+        automaticPreview.consume();
+        if(!checkedPreview.current)invalidatePreview();
+        else setPreviewError(null);
+        setPasteError(null);
+      }
     }catch(cause){setPasteError(cause instanceof Error?cause.message:String(cause));}
   };
   // Keep the input and its native typing history attached while the picker has focus.
-  return <><Modal active={!suspended&&!pickerOpen} title="Edit existing text" onClose={cancel} className={`existing-text-dialog${previewUrl?" has-page-preview":""}`} initialFocusRef={editable ? inputRef : undefined}>
+  return <><Modal active={!suspended&&!pickerOpen} title="Edit existing text" onClose={cancel} onEscape={paragraphInsertion&&!busy?discardInsertion:cancel} className={`existing-text-dialog${previewUrl?" has-page-preview":""}`} initialFocusRef={editable ? inputRef : undefined}>
     <form aria-busy={busy||previewing} onSubmit={event => { event.preventDefault(); submit(); }}>
       <div className="existing-text-preview-body">
       <div className="existing-text-fields">

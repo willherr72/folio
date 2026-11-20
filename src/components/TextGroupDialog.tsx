@@ -1,4 +1,4 @@
-import {useEffect, useId, useMemo, useRef, useState} from "react";
+import {useEffect, useId, useLayoutEffect, useMemo, useRef, useState} from "react";
 import type {EditableTextRun, PagePlan, TextGroupPreview} from "../editor/types";
 import {Modal} from "./Modal";
 import {FontPicker} from "./FontPicker";
@@ -73,6 +73,7 @@ export function TextGroupDialog({anchor,runs,busy,error,loading=false,onInspect,
   };
   const clearPage=()=>{releasePage();setPageUrl(null);setPageReady(false);};
   useEffect(()=>{alive.current=true;return ()=>{alive.current=false;request.current++;releasePage();};},[]);
+  useLayoutEffect(()=>{if(suspended)clearPage();},[suspended]);
   useEffect(()=>{
     if(!preview||suspended||pickerOpen)return;
     const range=desiredSelection.current;
@@ -151,7 +152,7 @@ export function TextGroupDialog({anchor,runs,busy,error,loading=false,onInspect,
     if(!font)remember();
     const draft=checkedDraft.current!.draft;
     desiredSelection.current=draft.selection;
-    automaticPreview.consume();clearPage();setPasteError(null);setCheckError(null);
+    automaticPreview.consume();if(!prepared||!checkedPage.current)clearPage();setPasteError(null);setCheckError(null);
     const transfer={...(prepared??draft),originalText:preview.text,font};
     if(font||(!prepared&&(offerWrap||offerSubstitute)))onEditParagraph(preview,transfer,true);
     else onEditParagraph(preview,transfer);
@@ -165,6 +166,7 @@ export function TextGroupDialog({anchor,runs,busy,error,loading=false,onInspect,
     if(busy||suspended||!paragraphInsertion)return;
     const {before}=paragraphInsertion;
     setParagraphInsertion(null);setPasteError(null);
+    onDraftChange?.();
     input.current?.focus({preventScroll:true});
     input.current?.setSelectionRange(before.start,before.end,before.direction);
   };
@@ -174,7 +176,7 @@ export function TextGroupDialog({anchor,runs,busy,error,loading=false,onInspect,
       const prepared=prepareParagraphPaste(replacement,before,text);
       setParagraphInsertion({prepared,before,lineBreak});onDraftChange?.();
       if(lineBreak)editParagraph(null,prepared);
-      else{automaticPreview.consume();clearPage();setPasteError(null);setCheckError(null);}
+      else{automaticPreview.consume();if(!checkedPage.current)clearPage();setPasteError(null);setCheckError(null);}
     }catch(error){setPasteError(error instanceof Error?error.message:String(error));}
   };
   const renderPage=async(manual=false)=>{
@@ -206,7 +208,7 @@ export function TextGroupDialog({anchor,runs,busy,error,loading=false,onInspect,
     catch(error) {if(alive.current)setCheckError(error instanceof Error ? error.message : String(error));}
     finally {applying.current=false;}
   };
-  return <><Modal active={!suspended&&!pickerOpen} title="Edit text together" className={`existing-text-dialog${pageUrl?" has-page-preview":""}`} onClose={cancel}>
+  return <><Modal active={!suspended&&!pickerOpen} title="Edit text together" className={`existing-text-dialog${pageUrl?" has-page-preview":""}`} onClose={cancel} onEscape={paragraphInsertion&&!busy?discardInsertion:cancel}>
     <form aria-busy={busy || checking || loading || renderingCurrent} onSubmit={event=>{event.preventDefault();void submit();}}>
       <div className="existing-text-preview-body">
       <div className="existing-text-fields">

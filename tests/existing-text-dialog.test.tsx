@@ -613,6 +613,29 @@ it("discards the staged paste and restores its input selection without losing ty
  expect([input.selectionStart,input.selectionEnd,input.selectionDirection]).toEqual([5,9,"backward"]);
  expect(screen.queryByRole("button",{name:"Paste as paragraph"})).toBeNull();expect(screen.getByRole("button",{name:"Apply changes"})).toBeEnabled();
 });
+it("keeps the checked preview through a refused paragraph paste and discards only the paste on Escape",async()=>{
+ const candidate={url:"data:image/png;base64,AA",apply:vi.fn(),release:vi.fn().mockResolvedValue(undefined)};
+ const props={...options(),onPreview:vi.fn().mockResolvedValue(candidate),onEditParagraph:vi.fn()};
+ const view=render(<ExistingTextDialog {...props}/>);
+ const input=screen.getByRole<HTMLInputElement>("textbox",{name:"Replacement text"});
+ fireEvent.change(input,{target:{value:"keep THIS tail"}});
+ fireEvent.click(screen.getByRole("button",{name:"Preview on page"}));
+ const image=await screen.findByAltText("Rendered PDF page with replacement text");
+ fireEvent.load(image);input.setSelectionRange(5,9,"backward");pasteLines(input);
+ const apply=screen.getByRole("button",{name:"Apply changes"});
+ expect(apply).toBeDisabled();
+ expect(image).toBeInTheDocument();
+ fireEvent.click(screen.getByRole("button",{name:"Paste as paragraph"}));
+ view.rerender(<ExistingTextDialog {...props} error="Paragraph mapping refused."/>);
+ expect(screen.getByRole("alert")).toHaveTextContent("Paragraph mapping refused.");
+ fireEvent.keyDown(input,{key:"Escape"});
+ expect(props.onCancel).not.toHaveBeenCalled();
+ expect(input).toHaveFocus();expect(input).toHaveValue("keep THIS tail");
+ expect([input.selectionStart,input.selectionEnd,input.selectionDirection]).toEqual([5,9,"backward"]);
+ expect(screen.queryByRole("button",{name:"Paste as paragraph"})).not.toBeInTheDocument();
+ expect(image).toBeInTheDocument();expect(candidate.release).not.toHaveBeenCalled();
+ fireEvent.click(apply);expect(candidate.apply).toHaveBeenCalledOnce();expect(props.onApply).not.toHaveBeenCalled();
+});
 it("clears stale staged content when the user types or pastes a new single line",()=>{
  render(<ExistingTextDialog {...options()} onEditParagraph={vi.fn()}/>);const input=screen.getByRole("textbox",{name:"Replacement text"}) as HTMLInputElement;
  pasteLines(input);fireEvent.change(input,{target:{value:"changed"}});expect(screen.queryByRole("button",{name:"Paste as paragraph"})).toBeNull();

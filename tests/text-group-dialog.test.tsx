@@ -155,6 +155,48 @@ it("rejects a paste that would silently truncate the checked group draft",async(
  expect(paste(995)).toBe(true);
  expect(screen.queryByRole("alert")).not.toBeInTheDocument();
 });
+it("keeps the reviewed group and selection when Escape discards a staged line break",async()=>{
+ const candidate={url:"data:image/png;base64,AA",apply:vi.fn(),release:vi.fn().mockResolvedValue(undefined)};
+ const props={...options(),onPreview:vi.fn().mockResolvedValue(candidate),onEditParagraph:vi.fn()};
+ const view=render(<TextGroupDialog {...props}/>);
+ fireEvent.click(screen.getByRole("checkbox",{name:"world"}));
+ fireEvent.click(screen.getByRole("button",{name:"Check selection"}));
+ const input=await screen.findByRole<HTMLInputElement>("textbox",{name:"Replacement text"});
+ fireEvent.change(input,{target:{value:"Keep draft"}});
+ fireEvent.click(screen.getByRole("button",{name:"Preview on page"}));
+ const image=await screen.findByAltText("Rendered PDF page with replacement text");
+ fireEvent.load(image);input.setSelectionRange(5,10,"backward");
+ fireEvent.keyDown(input,{key:"Enter",shiftKey:true});
+ view.rerender(<TextGroupDialog {...props} error="Paragraph mapping refused."/>);
+ expect(props.onEditParagraph).toHaveBeenCalledOnce();
+ const apply=screen.getByRole("button",{name:"Apply changes"});expect(apply).toBeDisabled();
+ fireEvent.keyDown(input,{key:"Escape"});
+ expect(props.onCancel).not.toHaveBeenCalled();
+ expect(input).toHaveFocus();expect(input).toHaveValue("Keep draft");
+ expect([input.selectionStart,input.selectionEnd,input.selectionDirection]).toEqual([5,10,"backward"]);
+ expect(screen.queryByRole("button",{name:"Discard line break"})).not.toBeInTheDocument();
+ expect(image).toBeInTheDocument();expect(candidate.release).not.toHaveBeenCalled();
+ fireEvent.click(apply);expect(candidate.apply).toHaveBeenCalledOnce();expect(props.onApply).not.toHaveBeenCalled();
+});
+it("releases the retained line preview when the paragraph editor takes over",async()=>{
+ const candidate={url:"data:image/png;base64,AA",apply:vi.fn(),release:vi.fn().mockResolvedValue(undefined)};
+ const props={...options(),onPreview:vi.fn().mockResolvedValue(candidate),onEditParagraph:vi.fn()};
+ const view=render(<TextGroupDialog {...props}/>);
+ fireEvent.click(screen.getByRole("checkbox",{name:"world"}));
+ fireEvent.click(screen.getByRole("button",{name:"Check selection"}));
+ const input=await screen.findByRole("textbox",{name:"Replacement text"});
+ fireEvent.change(input,{target:{value:"Keep draft"}});
+ fireEvent.click(screen.getByRole("button",{name:"Preview on page"}));
+ fireEvent.load(await screen.findByAltText("Rendered PDF page with replacement text"));
+ fireEvent.keyDown(input,{key:"Enter",shiftKey:true});
+ expect(candidate.release).not.toHaveBeenCalled();
+ view.rerender(<TextGroupDialog {...props} suspended/>);
+ expect(candidate.release).toHaveBeenCalledOnce();
+ view.rerender(<TextGroupDialog {...props}/>);
+ expect(input).toHaveValue("Keep draft");
+ expect(screen.queryByAltText("Rendered PDF page with replacement text")).not.toBeInTheDocument();
+ expect(screen.getByRole("button",{name:"Discard line break"})).toBeEnabled();
+});
 it("uses Shift+Enter on an unchanged checked group and preserves its single-line draft",async()=>{
  const props=options(),onEditParagraph=vi.fn();
  render(<TextGroupDialog {...props} onEditParagraph={onEditParagraph}/>);
