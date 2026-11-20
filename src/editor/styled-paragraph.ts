@@ -120,6 +120,10 @@ export function diffParagraphText(source:string,replacement:string){
  flush();return changes;
 }
 
+export class ParagraphReplacementCapacityError extends Error {
+ constructor(){super("Use at most 4096 UTF-8 bytes for a paragraph.");}
+}
+
 /** Compose final runs from original coordinates; no partially edited snapshot. */
 export function replaceStyledRanges(doc:StyledParagraph,ranges:readonly {start:number;end:number}[],text:string):StyledParagraph {
  if(ranges.length>MAX_PARAGRAPH_TEXT_BYTES)fail("Use at most 4096 paragraph matches.");
@@ -132,7 +136,7 @@ export function replaceStyledRanges(doc:StyledParagraph,ranges:readonly {start:n
  if(!changes.length)return doc;
  const insertedBytes=encoder.encode(text).length;
  const finalBytes=encoder.encode(original).length+changes.reduce((sum,item)=>sum+insertedBytes-encoder.encode(original.slice(item.start,item.end)).length,0);
- if(finalBytes>MAX_PARAGRAPH_TEXT_BYTES)fail("Use at most 4096 UTF-8 bytes for a paragraph.");
+ if(finalBytes>MAX_PARAGRAPH_TEXT_BYTES)throw new ParagraphReplacementCapacityError();
  const runs:StyledRun[]=[];
  const append=(run:StyledRun)=>{if(!run.text)return;const last=runs.at(-1);if(last?.styleId===run.styleId)runs[runs.length-1]={text:last.text+run.text,styleId:run.styleId};else runs.push(run);};
  let consumed=0,runIndex=0,runStart=0,emptyStyle=doc.runs[0].styleId;

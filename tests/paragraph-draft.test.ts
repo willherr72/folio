@@ -7,6 +7,38 @@ import {styledEditorFixture} from "./fixtures/styled-editor-data";
 const selected=()=>({...styledEditorFixture(),text:"one one",runs:[{text:"one ",styleId:0},{text:"one",styleId:1}]});
 const mapping=(change:Partial<ParagraphDraftMapping>={}):ParagraphDraftMapping=>({sourceId:"source",pageIndex:0,objectIndices:[0,1],anchorIndex:1,paragraphText:"one one",sourceText:"one",sourceStart:0,sourceEnd:3,paragraphStart:4,paragraphEnd:7,...change});
 const draft=(replacement:string,originalText="one"):ExistingTextDraft=>({originalText,replacement,selection:{start:replacement.length,end:replacement.length,direction:"forward"},font:null});
+it.each(["single","checked batch","refused","still too large"])("recovers an oversized Find and Replace paragraph with verified match coverage (%s)",async mode=>{
+ const batch=mode!=="single";
+ const pieces=["unselected ".repeat(90),"Old", " bridge ","Old"," tail".repeat(20)];
+ const fixture=styledEditorFixture();
+ const selection=(indices:number[])=>{
+  const text=indices.map(index=>pieces[index]).join("").trim();
+  return {...fixture,text,objectIndices:indices,runs:[{text,styleId:0}],styles:[{...fixture.styles[0],objectIndices:indices}]};
+ };
+ const broad=selection([0,1,2,3,4]);
+ const exact=vi.fn().mockResolvedValue(selection(batch?[1,2,3]:[1]));
+ if(mode==="refused")exact.mockRejectedValue(new Error("Unsafe exact selection."));
+ const runs=pieces.map((text,objectIndex)=>({objectIndex,text,fontName:"Courier",fontSize:12,bounds:fixture.bounds,supported:true}));
+ const map=vi.fn(async(sourceId:string,pageIndex:number,objectIndices:number[],paragraphText:string,anchorIndex:number,sourceText:string)=>{
+  const paragraphStart=objectIndices.slice(0,objectIndices.indexOf(anchorIndex)).map(index=>pieces[index]).join("").length;
+  return {sourceId,pageIndex,objectIndices,paragraphText,anchorIndex,sourceText,sourceStart:0,sourceEnd:sourceText.length,paragraphStart,paragraphEnd:paragraphStart+sourceText.length};
+ });
+ const adapter={...createDemoAdapter(),listOccurrenceTextRuns:async()=>({runs}),suggestOccurrenceStyledParagraph:async()=>broad,
+  inspectOccurrenceStyledParagraph:exact,previewStyledParagraphOccurrence:vi.fn(),mapParagraphDraft:map};
+ const page={id:"page",sourceId:"source",pageIndex:0,width:400,height:500,rotation:0 as const,overlays:[]};
+ const matches=(batch?[1,3]:[1]).map(objectIndex=>[{objectIndex,start:0,end:3}]);
+ const replacement="é".repeat(mode==="still too large"?1024:batch?850:1800);
+ const prepared=prepareReplacementParagraph(adapter,page,matches,{query:"Old",replacement,options:{matchCase:true,wholeWords:false}},()=>true);
+ if(mode==="refused"||mode==="still too large")await expect(prepared).rejects.toThrow(/4096 UTF-8 bytes/);
+ else{
+  const {draft}=await prepared;
+  expect(draft.selectionOnly).toBe("capacity");
+  expect(styledEditorRequest(draft.editor).runs.map(run=>run.text).join("")).toBe(batch?replacement+pieces[2]+replacement:replacement);
+  expect(draft.editor.past).toHaveLength(1);
+ }
+ expect(exact.mock.calls).toEqual([["source",0,batch?[1,2,3]:[1]]]);
+ expect(adapter.previewStyledParagraphOccurrence).not.toHaveBeenCalled();
+});
 it.each(["verified","wrong membership","native refusal","canceled"])("verifies connected split matches in the chosen paragraph (%s)",async mode=>{
  const fragments=["Old ","1. Old ","1. Old ","1.","Old 1."];
  const bounds=selected().bounds;

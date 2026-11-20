@@ -7,7 +7,7 @@ import {paragraphEditorKind,supportsOccurrenceParagraph} from "./paragraph-trans
 import {normalizeSearchQuery} from "./search-matching";
 import type {ReplacementParagraphSpan,WorkspaceReplacementIntent} from "./workspace-replacement-transport";
 import {createStyledEditor,editStyledEditor,type StyledEditorRange,type StyledEditorState} from "./styled-paragraph-editor";
-import {diffParagraphText,MAX_PARAGRAPH_TEXT_BYTES,snapStyledCaret,styledRangeStyle,type StyledRun} from "./styled-paragraph";
+import {diffParagraphText,MAX_PARAGRAPH_TEXT_BYTES,ParagraphReplacementCapacityError,snapStyledCaret,styledRangeStyle,type StyledRun} from "./styled-paragraph";
 export interface ExistingTextDraft {
  readonly originalText:string;readonly replacement:string;
  readonly selection:StyledEditorRange;readonly font:FontInfo|null;
@@ -244,51 +244,68 @@ export async function prepareReplacementParagraph(adapter:FolioAdapter,page:Page
  const matchIndices=scoped?connectedMatchPieces(matches,[...suggestedObjects,...firstIndices]):allChecked?[...requestedObjects]:firstIndices;
  const missingPieces=matchIndices.filter(index=>!suggestedObjects.has(index));
  const useExact=missingPieces.length>0;
+ const inspect=async(indices:number[])=>{
+  const checked=structuredClone(await adapter.inspectOccurrenceStyledParagraph!(sourceId,pageIndex,[...indices]));
+  if(!isCurrent()||!hasExactParagraphMembership(checked,indices))return reject();
+  return checked;
+ };
  if(useExact){
   if(matchIndices.some(index=>requestedObjects.has(index)&&!sourceRuns.get(index)))return reject();
   // For a checked batch, keep the suggested paragraph context and let native
   // inspection verify that the extra pieces belong to the same selection.
   const indices=allChecked||scoped?[...suggestedObjects,...missingPieces].sort((a,b)=>a-b):matchIndices;
-  selection=structuredClone(await adapter.inspectOccurrenceStyledParagraph!(sourceId,pageIndex,[...indices]));
-  if(!isCurrent()||!hasExactParagraphMembership(selection,indices))return reject();
+  selection=await inspect(indices);
  }
  const selectedObjects=new Set(selection.objectIndices);
  const inParagraph=(spans:readonly ReplacementParagraphSpan[])=>spans.every(span=>selectedObjects.has(span.objectIndex));
  const paragraphMatches=scoped?matches.filter(inParagraph):matches;
  const required=new Set(paragraphMatches.flatMap(spans=>spans.map(span=>span.objectIndex)));
  if([...required].some(index=>!selectedObjects.has(index)))return reject();
- const original=createStyledEditor(selection);
- const mappings=new Map<number,{text:string;boundaries:ReturnType<typeof edges>;map:ReturnType<typeof validateParagraphMapping>}>();
- for(const index of required){
-  const run=sourceRuns.get(index);
-  if(!run)return reject();
-  const text=run.sourceText??run.text;
-  const owner={sourceId,pageIndex,objectIndices:selection.objectIndices,anchorIndex:index,paragraphText:selection.text,sourceText:text};
-  const map=validateParagraphMapping(await adapter.mapParagraphDraft(sourceId,pageIndex,[...owner.objectIndices],owner.paragraphText,owner.anchorIndex,text,"styled"),owner);
-  if(!isCurrent())return reject();
-  mappings.set(index,{text,boundaries:edges(text),map});
- }
  const query=normalizeSearchQuery(intent.query,intent.options);
- const ranges=paragraphMatches.map(spans=>{
-  let start:number|undefined,end=0;
-  for(const span of spans){
-   const mapping=mappings.get(span.objectIndex);
-   if(!mapping||span.start>=span.end||!mapping.boundaries.has(span.start)||!mapping.boundaries.has(span.end))return reject();
-   const {map,text}=mapping;
-   const from=Math.max(span.start,map.sourceStart),to=Math.min(span.end,map.sourceEnd);
-   if(from>=to||(span.start<from&&text.slice(span.start,from).trim())||(span.end>to&&text.slice(to,span.end).trim()))return reject();
-   const position=map.paragraphStart+from-map.sourceStart;
-   if(start===undefined)start=position;
-   else if(position<end||selection.text.slice(end,position).trim())return reject();
-   end=map.paragraphStart+to-map.sourceStart;
+ const transfer=async(checked:StyledParagraphSelection)=>{
+  const original=createStyledEditor(checked);
+  const mappings=new Map<number,{text:string;boundaries:ReturnType<typeof edges>;map:ParagraphDraftMapping}>();
+  for(const index of required){
+   const run=sourceRuns.get(index);
+   if(!run)return reject();
+   const text=run.sourceText??run.text;
+   const owner={sourceId,pageIndex,objectIndices:checked.objectIndices,anchorIndex:index,paragraphText:checked.text,sourceText:text};
+   const map=validateParagraphMapping(await adapter.mapParagraphDraft!(sourceId,pageIndex,[...owner.objectIndices],owner.paragraphText,owner.anchorIndex,text,"styled"),owner);
+   if(!isCurrent())return reject();
+   mappings.set(index,{text,boundaries:edges(text),map});
   }
-  if(start===undefined||normalizeSearchQuery(selection.text.slice(start,end),intent.options)!==query)return reject();
-  return {start,end};
- });
- if(scoped)ranges.sort((a,b)=>a.start-b.start);
- const editor=editStyledEditor(original,{type:"replace-many",expectedText:selection.text,ranges,text:intent.replacement});
+  const ranges=paragraphMatches.map(spans=>{
+   let start:number|undefined,end=0;
+   for(const span of spans){
+    const mapping=mappings.get(span.objectIndex);
+    if(!mapping||span.start>=span.end||!mapping.boundaries.has(span.start)||!mapping.boundaries.has(span.end))return reject();
+    const {map,text}=mapping;
+    const from=Math.max(span.start,map.sourceStart),to=Math.min(span.end,map.sourceEnd);
+    if(from>=to||(span.start<from&&text.slice(span.start,from).trim())||(span.end>to&&text.slice(to,span.end).trim()))return reject();
+    const position=map.paragraphStart+from-map.sourceStart;
+    if(start===undefined)start=position;
+    else if(position<end||checked.text.slice(end,position).trim())return reject();
+    end=map.paragraphStart+to-map.sourceStart;
+   }
+   if(start===undefined||normalizeSearchQuery(checked.text.slice(start,end),intent.options)!==query)return reject();
+   return {start,end};
+  });
+  if(scoped)ranges.sort((a,b)=>a.start-b.start);
+  return editStyledEditor(original,{type:"replace-many",expectedText:checked.text,ranges,text:intent.replacement});
+ };
+ let editor:StyledEditorState;
+ let selectionOnly:PreparedParagraphDraft["selectionOnly"]=useExact?(paragraphMatches.length>1?"matched-batch":"matched-pieces"):undefined;
+ try{editor=await transfer(selection);}
+ catch(error){
+  if(!(error instanceof ParagraphReplacementCapacityError)||!isCurrent())throw error;
+  const first=Math.min(...required),last=Math.max(...required);
+  // Retain all pieces between the matches, even when they are not replaced.
+  const indices=selection.objectIndices.filter(index=>index>=first&&index<=last);
+  if(indices.length===selection.objectIndices.length)throw error;
+  try{editor=await transfer(await inspect(indices));selectionOnly="capacity";}
+  catch{throw error;}
+ }
  const fitted=await fitTransferredParagraphDraft(adapter,sourceId,pageIndex,editor,{width:page.width,height:page.height,crop:page.crop,isCurrent});
  if(!isCurrent())return reject();
- const selectionOnly=useExact?(paragraphMatches.length>1?"matched-batch":"matched-pieces"):undefined;
  return {anchor,draft:{kind:"styled",...fitted,selectionOnly,beforeFit:fitted.fitFeedback?.kind==="fitted"?editor:undefined,font:null}};
 }
