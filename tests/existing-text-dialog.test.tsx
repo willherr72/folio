@@ -346,18 +346,24 @@ describe("existing text dialog", () => {
     expect(screen.getByRole("textbox",{name:"Replacement text"})).toHaveValue("Original café");
     expect(screen.getByRole<HTMLInputElement>("textbox",{name:"Replacement text"}).selectionDirection).toBe("backward");
   });
-  it("can recover an individual missing character without substituting the full run",async()=>{
+  it.each(["button","keyboard"])("can recover an individual missing character without substituting the full run (%s)",async method=>{
     const error="The standard font cannot encode this character. Choose an explicit substitute font for U+03A9.";
     const props=options(),onEditParagraph=vi.fn();
-    render(<ExistingTextDialog {...props} run={{...run,canSubstitute:true}} onEditParagraph={onEditParagraph} onPreview={vi.fn().mockRejectedValue(new Error(error))}/>);
+    const onPreview=vi.fn().mockRejectedValue(new Error(error));
+    render(<ExistingTextDialog {...props} run={{...run,canSubstitute:true}} onEditParagraph={onEditParagraph} onPreview={onPreview}/>);
     const field=screen.getByRole<HTMLInputElement>("textbox",{name:"Replacement text"});
     fireEvent.change(field,{target:{value:"Original text Ω"}});field.setSelectionRange(9,13,"backward");
     fireEvent.click(screen.getByRole("button",{name:"Preview on page"}));
     const selective=await screen.findByRole("button",{name:"Change font for individual characters…"});
     expect(selective).toHaveAccessibleDescription(error);
     expect(screen.getByRole("button",{name:"Choose substitute font…"})).toBeEnabled();
-    fireEvent.click(selective);
+    if(method==="keyboard"){
+      fireEvent.keyDown(field,{key:"Enter",ctrlKey:true,repeat:true});
+      expect(onEditParagraph).not.toHaveBeenCalled();
+      fireEvent.keyDown(field,{key:"Enter",ctrlKey:true});
+    }else fireEvent.click(selective);
     expect(onEditParagraph).toHaveBeenCalledWith({originalText:run.text,replacement:"Original text Ω",selection:{start:9,end:13,direction:"backward"},font:null},true);
+    expect(onPreview).toHaveBeenCalledOnce();
     expect(props.onApply).not.toHaveBeenCalled();
   });
   it("keeps the same replacement input mounted when entering and cancelling the font picker",()=>{

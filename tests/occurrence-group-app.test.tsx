@@ -125,9 +125,9 @@ it.each(["verified","different membership","native refusal"])("opens only a veri
  expect(plans()).toEqual(before);
 });
 
-it.each(["manual","unchanged","mismatch","reviewed mismatch","wrap mismatch","preview overflow","apply overflow","annotation overlap","font recovery","individual character recovery","keyboard line break","keyboard line break mismatch"])("transfers only a verified group and preserves its draft on return (%s)",async mode=>{
+it.each(["manual","unchanged","mismatch","reviewed mismatch","wrap mismatch","preview overflow","apply overflow","annotation overlap","font recovery","individual character recovery","keyboard character recovery","keyboard line break","keyboard line break mismatch"])("transfers only a verified group and preserves its draft on return (%s)",async mode=>{
  const keyboard=mode.startsWith("keyboard"),mismatched=mode.endsWith("mismatch"),wrap=mode.endsWith("overflow")||mode==="annotation overlap"||mode==="wrap mismatch",recoverFont=mode==="font recovery";
- const selectiveFont=mode==="individual character recovery",missingGlyph=recoverFont||selectiveFont;
+ const selectiveFont=mode.endsWith("character recovery"),missingGlyph=recoverFont||selectiveFont;
  const replacement=mode==="unchanged"?"Old words":missingGlyph?"New café":"New text";
  const font={id:"7".repeat(64),name:"Full Serif",weight:400,italic:false,coverage:[[32,126],[233,233]] as [number,number][]};
  const text=mismatched?"Old words words":"Old words\nNext line.";
@@ -173,7 +173,14 @@ it.each(["manual","unchanged","mismatch","reviewed mismatch","wrap mismatch","pr
    fireEvent.click(screen.getByRole("button",{name:"Choose substitute font…"}));
    fireEvent.click(await screen.findByRole("button",{name:font.name}));
    const applyFont=screen.getByRole("button",{name:"Apply font"});await waitFor(()=>expect(applyFont).toBeEnabled());fireEvent.click(applyFont);
-  }else fireEvent.click(await screen.findByRole("button",{name:selectiveFont?"Change font for individual characters…":"Wrap in paragraph…"}));
+  }else{
+   const action=await screen.findByRole("button",{name:selectiveFont?"Change font for individual characters…":"Wrap in paragraph…"});
+   if(keyboard){
+    fireEvent.keyDown(field,{key:"Enter",ctrlKey:true,repeat:true});
+    expect(map).not.toHaveBeenCalled();
+    fireEvent.keyDown(field,{key:"Enter",ctrlKey:true});
+   }else fireEvent.click(action);
+  }
  }else if(keyboard)fireEvent.keyDown(field,{key:"Enter",shiftKey:true});
  else fireEvent.click(screen.getByRole("button",{name:"Edit as paragraph…"}));
  if(mismatched){
@@ -198,6 +205,7 @@ it.each(["manual","unchanged","mismatch","reviewed mismatch","wrap mismatch","pr
   }else if(selectiveFont){
    expect(await screen.findByRole("alert")).toHaveTextContent("U+00E9");
    expect(nativeAdapter.previewStyledParagraphOccurrence).toHaveBeenCalledOnce();
+   expect(nativeAdapter.replaceTextGroupOccurrence).toHaveBeenCalledOnce();
    expect(vi.mocked(nativeAdapter.previewStyledParagraphOccurrence!).mock.lastCall?.[3].styleChanges).toBeUndefined();
    expect(screen.getByRole("button",{name:"Select unsupported character"})).toBeEnabled();
    expect(screen.getByRole("button",{name:"Apply paragraph"})).toBeDisabled();

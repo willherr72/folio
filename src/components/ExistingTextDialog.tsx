@@ -136,11 +136,11 @@ export function ExistingTextDialog({ run, busy, error, paragraphSetupError, onAp
   const offerWrap = !!onEditParagraph && !paragraphInsertion && !invalid && changed
     && isTextEditLayoutRefusal(lineError);
   const previewTransferredParagraph=canTransferDraft&&(paragraphOnly&&changed||!!paragraphInsertion&&!invalid);
-  const paragraphPreviewShortcut=offerWrap||previewTransferredParagraph;
   const originalFontRefused = !font && !paragraphInsertion && replacement !== originalText
     && isTextEditFontRefusal(lineError);
   const offerSubstitute = !!canSubstitute && originalFontRefused;
   const offerCharacterFont = !!onEditParagraph && !invalid && originalFontRefused;
+  const paragraphPreviewShortcut=offerCharacterFont||offerWrap||previewTransferredParagraph;
   const recoveryReason=message!==lineError&&(offerWrap||offerSubstitute||offerCharacterFont)?lineError:null;
   const cancel = () => {
     if(suspended||applying.current)return;
@@ -317,7 +317,7 @@ export function ExistingTextDialog({ run, busy, error, paragraphSetupError, onAp
         </div>}
         {message && <p id={errorId} className="existing-text-error" role="alert">{message}{recoveryReason&&<><br/>{recoveryReason}</>}</p>}
         {offerSubstitute && <div><button type="button" className="button" aria-describedby={errorId} disabled={busy||suspended} onClick={openFontPicker}>Choose substitute font…</button></div>}
-        {offerCharacterFont && <div><button type="button" className="button" aria-describedby={errorId} disabled={busy||suspended||paragraphSetupAtCapacity} onClick={()=>editParagraph(undefined,true)}>Change font for individual characters…</button></div>}
+        {offerCharacterFont && <div><button ref={shortcuts.previewButton} aria-keyshortcuts="Control+Enter" title="Ctrl+Enter" type="button" className="button" aria-describedby={errorId} disabled={busy||suspended||paragraphSetupAtCapacity} onClick={()=>editParagraph(undefined,true)}>Change font for individual characters…</button></div>}
         {offerWrap && <div><button ref={shortcuts.previewButton} aria-keyshortcuts="Control+Enter" title="Ctrl+Enter" type="button" className="button" aria-describedby={errorId} disabled={busy||paragraphSetupAtCapacity} onClick={()=>editParagraph(undefined,true)}>Wrap in paragraph…</button></div>}
         {font&&onEditTogether&&!run.objectPath&&<p>Edit together keeps the original font. Use original font, or Edit paragraph to keep your chosen substitute.</p>}
         {previewing&&!previewUrl&&<><p role="status">Rendering page preview… You can keep editing.</p>

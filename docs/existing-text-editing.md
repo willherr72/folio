@@ -155,7 +155,8 @@ verified font mapping, including after a line break. A ligature that cannot be
 split into individually encoded pieces still requires reviewing the selection.
 When a single-piece or grouped replacement hits this missing-glyph error, choose
 **Change font for individual characters…** to keep the draft and preview a font
-change only where you need it.
+change only where you need it. Press **Ctrl+Enter** in the replacement field to
+open the same preview from the keyboard.
 An imported font travels inside the saved PDF. Preview failures retain the
 draft. Editing is bounded to 4096 UTF-8 bytes and 64 styles; changed manual
 selections support at most 64 pieces. Larger saved selections require verified
