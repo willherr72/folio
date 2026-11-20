@@ -187,6 +187,7 @@ export function StyledParagraphDialog({adapter:baseAdapter,occurrence,canvas,sou
  const canCheckDraft=!!editor&&!choosing&&!provisionalInput&&dimensionsValid&&!invalid.size&&!fontError&&!!text.trim();
  const canPreview=canCheckDraft&&areaVisible;
  const canOfferFit=!!adapter.fitStyledParagraph&&!!editor&&!choosing;
+ const selectionOnly=!choosing&&initialDraft?.selectionOnly&&editor?.original===initialDraft.editor.original;
  const fieldError=!choosing&&editor?(invalid.size?"Complete the numeric fields with values in their allowed range.":!dimensionsValid?"Keep the entire paragraph area inside the page.":!areaVisible?"Keep the entire paragraph area inside the visible crop.":null):null;
  // A retained draft is hidden during selection adjustment. Report failures of
  // the active operation there; restore draft validation when editing resumes.
@@ -369,7 +370,7 @@ export function StyledParagraphDialog({adapter:baseAdapter,occurrence,canvas,sou
    </div>}
   </div>{!canvas&&<ParagraphPagePreview crop={crop} adapter={adapter} sourceId={sourceId} pageIndex={pageIndex} pageWidth={pageWidth} pageHeight={pageHeight} overlays={overlays} runs={runs} selected={selected} selectable={choosing&&!loading&&!working} forceOriginal={choosing} onToggle={toggle} bounds={!choosing?snapshot?.bounds:undefined} candidateUrl={preview?.url} onBoundsChange={!choosing&&dimensionsValid&&!working?bounds=>transact({type:"area",bounds}):undefined} onDraggingChange={setDragging}/>}</div>
   <footer className="dialog-actions paragraph-editor-footer">
-   {(canOfferFit||working||fitNotice||feedbackError)&&<div className="paragraph-feedback" tabIndex={feedbackError?0:undefined}>
+   {(canOfferFit||working||fitNotice||feedbackError||selectionOnly)&&<div className="paragraph-feedback" tabIndex={feedbackError?0:undefined}>
     {feedbackError&&<p id={frameErrorId} role="alert" className="existing-text-error">{feedbackError}</p>}
     {fitRecovery&&fitRecovery===feedbackError&&canOfferFit&&canPreview&&<button className="button" aria-describedby={frameErrorId} disabled={working||dragging} onClick={()=>{focusText();void makePreview(true,true);}}>Fit and preview paragraph</button>}
     {fontRefusal&&<div id={fontRecoveryHintId}>{unsupportedCharacter
@@ -379,6 +380,7 @@ export function StyledParagraphDialog({adapter:baseAdapter,occurrence,canvas,sou
       <button className="button" disabled={working||dragging} onClick={()=>recoverUnsupportedCharacter("select")}>Select unsupported character</button>
      </div>
      : <p>Select the characters you want to change, then choose a substitute font.</p>}</div>}
+    {selectionOnly&&<p role="status">Only the selected text was opened because the full paragraph exceeds the text limit.</p>}
     {working&&<p role="status">Checking the PDF…</p>}{fitNotice&&<p role="status">{fitNotice}</p>}
     {canOfferFit&&<p id={fitHelpId} className="paragraph-fit-help">Preview can automatically fit edited text. Fit area to text also adjusts the area without changing fonts or sizes.</p>}
    </div>}

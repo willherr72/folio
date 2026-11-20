@@ -36,6 +36,7 @@ export interface ParagraphDraftMapping {
 export interface PreparedParagraphDraft {
  readonly kind:"styled";
  readonly editor:StyledEditorState;
+ readonly selectionOnly?:true;
  readonly beforeFit?:StyledEditorState;
  readonly font:FontInfo|null;
  readonly fitFeedback?:ParagraphDraftFitFeedback;
@@ -45,6 +46,11 @@ type MappingOwner=Pick<ParagraphDraftMapping,"sourceId"|"pageIndex"|"objectIndic
 function fail():never{throw new Error("The paragraph draft could not be matched to the selected source text. Your replacement is still available.");}
 const utf8=new TextEncoder(),segmenter=new Intl.Segmenter(undefined,{granularity:"grapheme"});
 const edges=(s:string)=>new Set([0,s.length,...Array.from(segmenter.segment(s),p=>p.index)]);
+class ParagraphDraftCapacityError extends Error {
+ constructor(excess:number){
+  super(`With the surrounding text, the paragraph exceeds the 4,096-byte limit. Shorten the replacement by at least ${excess.toLocaleString()} UTF-8 ${excess===1?"byte":"bytes"}.`);
+ }
+}
 export function isBoundedParagraphText(text:unknown):text is string {
  return typeof text==="string"&&text.length<=MAX_PARAGRAPH_TEXT_BYTES&&utf8.encode(text).length<=MAX_PARAGRAPH_TEXT_BYTES;
 }
@@ -79,6 +85,8 @@ export function transferStyledDraft(selection:StyledParagraphSelection,mapping:P
  while(trailing<suffix.length&&trailing<draft.replacement.length-leading&&suffix[suffix.length-1-trailing]===draft.replacement[draft.replacement.length-1-trailing])trailing++;
  if(!edges(draft.replacement).has(leading)||!edges(draft.replacement).has(draft.replacement.length-trailing))fail();
  const replacement=draft.replacement.slice(leading,draft.replacement.length-trailing);
+ const byteCount=utf8.encode(selection.text.slice(0,map.paragraphStart)+replacement+selection.text.slice(map.paragraphEnd)).length;
+ if(byteCount>MAX_PARAGRAPH_TEXT_BYTES)throw new ParagraphDraftCapacityError(byteCount-MAX_PARAGRAPH_TEXT_BYTES);
  const changes=diffParagraphText(draft.originalText.slice(map.sourceStart,map.sourceEnd),replacement);
  const project=(at:number)=>map.paragraphStart+at;
  // Compose against the original runs and validate only the final draft.
@@ -147,20 +155,38 @@ export async function prepareParagraphDraft(adapter:FolioAdapter,sourceId:string
  const selection=JSON.parse(JSON.stringify(result)) as StyledParagraphSelection;
  createStyledEditor(selection);
  if(!selection.objectIndices.includes(anchor.objectIndex))fail();
- const owner={sourceId,pageIndex,objectIndices:selection.objectIndices,anchorIndex:anchor.objectIndex,paragraphText:selection.text,sourceText:draft.originalText};
- let map:ParagraphDraftMapping;
- if(grouped)map=await mapGroupedParagraphDraft(adapter,owner,grouped,ownedFitContext?.isCurrent);
- else if(adapter.mapParagraphDraft){map=await adapter.mapParagraphDraft(sourceId,pageIndex,[...selection.objectIndices],selection.text,anchor.objectIndex,draft.originalText,kind);}
- else {
-  if(selection.objectIndices.length!==1)fail();
-  const start=draft.originalText.length-draft.originalText.trimStart().length,end=draft.originalText.trimEnd().length;
-  if(draft.originalText.slice(start,end)!==selection.text)fail();
-  map={sourceId,pageIndex,objectIndices:[...selection.objectIndices],anchorIndex:anchor.objectIndex,paragraphText:selection.text,sourceText:draft.originalText,sourceStart:start,sourceEnd:end,paragraphStart:0,paragraphEnd:selection.text.length};
+ const transfer=async(checked:StyledParagraphSelection)=>{
+  const owner={sourceId,pageIndex,objectIndices:checked.objectIndices,anchorIndex:anchor.objectIndex,paragraphText:checked.text,sourceText:draft.originalText};
+  let map:ParagraphDraftMapping;
+  if(grouped)map=await mapGroupedParagraphDraft(adapter,owner,grouped,ownedFitContext?.isCurrent);
+  else if(adapter.mapParagraphDraft){map=await adapter.mapParagraphDraft(sourceId,pageIndex,[...checked.objectIndices],checked.text,anchor.objectIndex,draft.originalText,kind);}
+  else {
+   if(checked.objectIndices.length!==1)fail();
+   const start=draft.originalText.length-draft.originalText.trimStart().length,end=draft.originalText.trimEnd().length;
+   if(draft.originalText.slice(start,end)!==checked.text)fail();
+   map={...owner,sourceStart:start,sourceEnd:end,paragraphStart:0,paragraphEnd:checked.text.length};
+  }
+  return transferStyledDraft(checked,validateParagraphMapping(map,owner),draft);
+ };
+ let editor:StyledEditorState,selectionOnly=false;
+ try{editor=await transfer(selection);}
+ catch(error){
+  const inspect=adapter.inspectOccurrenceStyledParagraph??adapter.inspectStyledParagraph;
+  const indices=grouped?.group.objectIndices??[anchor.objectIndex];
+  if(!(error instanceof ParagraphDraftCapacityError)||!inspect
+   ||selection.objectIndices.length<=indices.length||ownedFitContext?.isCurrent?.()===false)throw error;
+  try{
+   const result=await inspect(sourceId,pageIndex,[...indices]);
+   const checked=JSON.parse(JSON.stringify(result)) as StyledParagraphSelection;
+   if(ownedFitContext?.isCurrent?.()===false||checked.objectIndices.length!==indices.length
+    ||checked.objectIndices.some((index,i)=>index!==indices[i]))throw error;
+   createStyledEditor(checked);
+   editor=await transfer(checked);
+   selectionOnly=true;
+  }catch{throw error;}
  }
- map=validateParagraphMapping(map,owner);
- const editor=transferStyledDraft(selection,map,draft);
  const fitted=ownedFitContext?await fitTransferredParagraphDraft(adapter,sourceId,pageIndex,editor,ownedFitContext):{editor};
- return Object.freeze({kind,...fitted,beforeFit:fitted.fitFeedback?.kind==="fitted"?editor:undefined,font:draft.font});
+ return Object.freeze({kind,...fitted,...(selectionOnly?{selectionOnly:true as const}:{}),beforeFit:fitted.fitFeedback?.kind==="fitted"?editor:undefined,font:draft.font});
 }
 
 export async function prepareReplacementParagraph(adapter:FolioAdapter,page:PagePlan,matches:readonly (readonly ReplacementParagraphSpan[])[],intent:Pick<WorkspaceReplacementIntent,"query"|"replacement"|"options">,isCurrent:()=>boolean,scope?:"anchor-paragraph"):Promise<{anchor:EditableTextRun;draft:PreparedParagraphDraft}>{

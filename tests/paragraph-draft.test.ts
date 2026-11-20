@@ -75,7 +75,45 @@ it("keeps changed leading and trailing whitespace without claiming generated sep
 });
 it("rejects draft growth beyond 4096 bytes before installing it",()=>{
  const selection={...selected(),text:"x".repeat(4092)+" one",runs:[{text:"x".repeat(4092)+" ",styleId:0},{text:"one",styleId:1}]};
- expect(()=>transferStyledDraft(selection,mapping({paragraphText:selection.text,paragraphStart:4093,paragraphEnd:4096}),draft("one this"))).toThrow("4096");
+ expect(()=>transferStyledDraft(selection,mapping({paragraphText:selection.text,paragraphStart:4093,paragraphEnd:4096}),draft("one this"))).toThrow("Shorten the replacement by at least 5 UTF-8 bytes");
+});
+
+it.each(["single","group","other membership","invalid styles","refused exact selection","canceled"])("retries an oversized paragraph with only the checked pieces (%s)",async mode=>{
+ const broadText="x".repeat(4090)+" oner";
+ const broad={...selected(),text:broadText,objectIndices:[0,1,2],runs:[{text:broadText,styleId:0}],
+  styles:[{...selected().styles[0],objectIndices:[0,1,2]}]};
+ const ids=mode==="group"?[1,2]:[1];
+ const exactText=mode==="group"?"oner":"one";
+ const exact={...broad,text:exactText,objectIndices:mode==="other membership"?[2]:ids,runs:[{text:exactText,styleId:0}],
+  styles:mode==="invalid styles"?[]:[{...broad.styles[0],objectIndices:ids}]};
+ const anchor={objectIndex:1,text:"one",fontName:"Helvetica",fontSize:20,bounds:broad.bounds,supported:true};
+ const inspect=vi.fn().mockResolvedValue(exact);
+ if(mode==="refused exact selection")inspect.mockRejectedValue(new Error("Unsafe exact selection"));
+ let active=true;
+ const map=vi.fn(async(sourceId:string,pageIndex:number,objectIndices:number[],paragraphText:string,anchorIndex:number,sourceText:string)=>{
+  if(mode==="canceled")active=false;
+  const paragraphStart=paragraphText===broadText?4091+3*(anchorIndex-1):3*(anchorIndex-1);
+  return {sourceId,pageIndex,objectIndices,paragraphText,anchorIndex,sourceText,sourceStart:0,sourceEnd:sourceText.length,paragraphStart,paragraphEnd:paragraphStart+sourceText.length};
+ });
+ const adapter={...createDemoAdapter(),listTextRuns:async()=>({runs:[]}),inspectStyledParagraph:inspect,
+  suggestStyledParagraph:async()=>broad,previewStyledParagraph:vi.fn(),mapParagraphDraft:map};
+ const grouped=mode==="group"?{group:{objectIndices:ids,text:exactText,fontName:"Helvetica",fontSize:20},
+  runs:[anchor,{...anchor,objectIndex:2,text:"r"}]}:undefined;
+ const promise=prepareParagraphDraft(adapter,"source",0,anchor,draft("one other words",exactText),
+  {width:1000,height:1000,isCurrent:()=>active},grouped);
+ if(mode==="other membership"||mode==="invalid styles"||mode==="refused exact selection"||mode==="canceled"){
+  await expect(promise).rejects.toThrow("4,096-byte");
+  expect(map).toHaveBeenCalledOnce();
+  if(mode==="canceled")expect(inspect).not.toHaveBeenCalled();
+  else expect(inspect).toHaveBeenCalledOnce();
+ }else{
+  const prepared=await promise;
+  expect(prepared.selectionOnly).toBe(true);
+  expect(styledEditorRequest(prepared.editor)).toMatchObject({objectIndices:ids,expectedText:exactText,runs:[{text:"one other words",styleId:0}]});
+  expect(inspect).toHaveBeenCalledOnce();
+  expect(inspect).toHaveBeenCalledWith("source",0,ids);
+ }
+ expect(adapter.previewStyledParagraph).not.toHaveBeenCalled();
 });
 
 it("transfers hard and blank lines while preserving siblings and one local Undo",()=>{
