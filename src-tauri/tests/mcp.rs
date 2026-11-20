@@ -3,6 +3,59 @@ use serde_json::{json, Value};
 mod review_inspection;
 
 #[test]
+fn preview_comment_posts_and_removes_replies_with_dependency_checks() {
+    let dir = tempfile::tempdir().unwrap();
+    let input = dir.path().join("thread.pdf");
+    let bytes = review_inspection::fixture(0, "Original reply");
+    std::fs::write(&input, &bytes).unwrap();
+    let output = dir.path().join("out");
+    std::fs::create_dir(&output).unwrap();
+    let mut s = Session::start(&input, &output);
+    let original = success(call(&mut s,1,"folio_inspect_comments",json!({"documentId":"document-1","page":1})));
+    let remove=json!({"kind":"remove"});
+    let blocked=call(&mut s,2,"folio_preview_comment",json!({"documentId":"document-1","page":1,
+        "selectionId":original["items"][0]["selectionId"],"action":remove}));
+    assert_eq!(blocked["result"]["isError"],true);
+    let reply=json!({"kind":"reply","text":"New nested reply","author":"Reviewer two"});
+    let preview=success(call(&mut s,3,"folio_preview_comment",json!({"documentId":"document-1","page":1,
+        "selectionId":original["items"][1]["selectionId"],"action":reply})));
+    assert_eq!(preview["commentAction"],reply);
+    assert_eq!(std::fs::read(preview["before"].as_str().unwrap()).unwrap(),std::fs::read(preview["after"].as_str().unwrap()).unwrap());
+    let applied=success(call(&mut s,4,"folio_apply_preview",json!({"previewId":preview["previewId"]})));
+    let document=&applied["documentId"];
+    let notes=success(call(&mut s,5,"folio_inspect_comments",json!({"documentId":document,"page":1})));
+    assert_eq!(notes["items"][2]["text"],"New nested reply");
+    assert_eq!(notes["items"][2]["replyTo"],notes["items"][1]["annotationIndex"]);
+    let preview=success(call(&mut s,6,"folio_preview_comment",json!({"documentId":document,"page":1,
+        "selectionId":notes["items"][2]["selectionId"],"action":remove})));
+    assert_eq!(preview["commentAction"],remove);
+    let saved=success(call(&mut s,7,"folio_save_preview",json!({"previewId":preview["previewId"]})));
+    let reopened=lopdf::Document::load(saved["path"].as_str().unwrap()).unwrap();
+    assert_eq!(reopened.get_page_annotations(reopened.get_pages()[&1]).unwrap().len(),3);
+    let applied=success(call(&mut s,8,"folio_apply_preview",json!({"previewId":preview["previewId"]})));
+    let document=&applied["documentId"];
+    let notes=success(call(&mut s,9,"folio_inspect_comments",json!({"documentId":document,"page":1})));
+    let preview=success(call(&mut s,10,"folio_preview_comment",json!({"documentId":document,"page":1,
+        "selectionId":notes["items"][1]["selectionId"],"action":remove})));
+    let saved=success(call(&mut s,11,"folio_save_preview",json!({"previewId":preview["previewId"]})));
+    let reopened=lopdf::Document::load(saved["path"].as_str().unwrap()).unwrap();
+    let annotations=reopened.get_page_annotations(reopened.get_pages()[&1]).unwrap();
+    assert_eq!(annotations.len(),2);
+    assert!(annotations.iter().all(|annotation|annotation.get(b"Subtype").unwrap().as_name().unwrap()==b"Highlight"));
+    let applied=success(call(&mut s,12,"folio_apply_preview",json!({"previewId":preview["previewId"]})));
+    let document=&applied["documentId"];
+    let notes=success(call(&mut s,13,"folio_inspect_comments",json!({"documentId":document,"page":1})));
+    assert_eq!(notes["items"][0]["kind"],"native");
+    assert_eq!(notes["items"][0]["text"],"Review this");
+    assert!(notes["items"][0]["deleteReason"].is_null());
+    let mixed=call(&mut s,14,"folio_preview_comment",json!({"documentId":document,"page":1,
+        "selectionId":notes["items"][0]["selectionId"],"text":"unexpected","action":remove}));
+    assert_eq!(mixed["result"]["isError"],true);
+    s.stop();
+    assert_eq!(std::fs::read(&input).unwrap(),bytes);
+}
+
+#[test]
 fn preview_comment_applies_a_reply_edit_and_keeps_the_original_live() {
     let dir = tempfile::tempdir().unwrap();
     let input = dir.path().join("thread.pdf");

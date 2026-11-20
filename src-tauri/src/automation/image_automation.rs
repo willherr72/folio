@@ -67,7 +67,7 @@ pub(super) fn preview(engine:&PdfEngine,info:&DocumentInfo,edit:ImageEdit,parent
     text_preview::publish(engine,info,changed,text_preview::PreviewDescription{
         unchanged_input:unchanged.then_some(original),source_fingerprint:source.iter().map(|b|format!("{b:02x}")).collect(),
         page:edit.page,selection_id:edit.selection_id,old_text:String::new(),replacement:String::new(),
-        substitute_font:None,paragraph:None,form:None,image:Some(metadata),
+        substitute_font:None,paragraph:None,form:None,image:Some(metadata),comment_action:None,
     },parent,password)
 }
 

@@ -442,6 +442,7 @@ pub(super) fn preview(
         paragraph: Some(paragraph),
         form: None,
         image:None,
+        comment_action:None,
     };
     text_preview::publish(engine, info, changed, description, parent, password)
 }

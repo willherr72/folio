@@ -89,6 +89,38 @@ fn editable_highlight_with_an_existing_reply_stays_native_across_save_reopen() {
     let reply = notes.iter().find(|note| note.text == "Original note").unwrap();
     assert_eq!(reply.reply_to, Some(root.annotation_index));
     assert!(root.delete_reason.is_some());
+    let cleared = e.delete_native_comment(&source.id, DeleteNativeCommentRequest {
+        page_index: 0,
+        annotation_index: reply.annotation_index,
+        expected_text: reply.text.clone(),
+    }).unwrap();
+    let remaining = e.list_native_comments(&cleared.id).unwrap();
+    assert_eq!(remaining.len(), 1);
+    assert_eq!(remaining[0].text, root.text);
+    assert_eq!(remaining[0].markup, root.markup);
+    assert!(remaining[0].delete_reason.is_none());
+    let cleared_path = dir.path().join("final-reply-removed.pdf");
+    fs::write(&cleared_path, e.source_bytes(&cleared.id).unwrap()).unwrap();
+    let opened = e.open_document(&cleared_path).unwrap();
+    assert_eq!(opened.pages[0].overlays.len(), 1);
+    let remaining = e.list_native_comments(&opened.id).unwrap();
+    assert_eq!(remaining.len(), 1);
+    assert_eq!(remaining[0].text, root.text);
+    e.close_document(&opened.id).unwrap();
+    let page = serde_json::json!({"id":"p","sourceId":cleared.id,"pageIndex":0,"width":size.width,"height":size.height,"rotation":0,"overlays":size.overlays});
+    let workspace = serde_json::json!({"version":1,"activeId":"tab","tabs":[{"id":"tab","savedDigest":"","dirty":true,"zoom":100,
+        "scrollPosition":{"top":0,"left":0},"document":{"name":"existing-thread.pdf","pages":[page],"selectedPageId":"p","selectedOverlayId":null}}]});
+    let recovery = folio_engine::RecoveryStore::new(dir.path().join("recovery")).unwrap();
+    recovery.save(&e, workspace).unwrap();
+    e.close_document(&cleared.id).unwrap();
+    let restored = recovery.load(&e).unwrap().unwrap();
+    let page = &restored["tabs"][0]["document"]["pages"][0];
+    assert_eq!(page["overlays"].as_array().unwrap().len(), 1);
+    let recovered = page["sourceId"].as_str().unwrap();
+    let remaining = e.list_native_comments(recovered).unwrap();
+    assert_eq!(remaining.len(), 1);
+    assert_eq!(remaining[0].text, root.text);
+    e.close_document(recovered).unwrap();
     let updated = e.edit_native_comment(&source.id, EditNativeCommentRequest {
         text: "Reviewed independently".into(),
         annotation_index: reply.annotation_index,

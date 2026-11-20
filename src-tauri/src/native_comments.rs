@@ -3,6 +3,8 @@ use super::*;
 use lopdf::{dictionary, Dictionary, Document, Object, ObjectId, StringFormat};
 use serde::{Deserialize, Serialize};
 
+pub(super) const REVIEW_OWNERSHIP: &[u8] = b"FolioNativeReview";
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum NativeMarkupKind {
@@ -557,6 +559,9 @@ pub(super) fn preserve_geometry(
                     .is_some_and(|v| !matches!(v, Object::Null));
                 let mut entries = Dictionary::new();
                 entries.set("Rect", rect);
+                if matches!(data.get(REVIEW_OWNERSHIP), Ok(Object::Boolean(true))) {
+                    entries.set(REVIEW_OWNERSHIP, true);
+                }
                 set_entries(output, &mut destination[output_annotation], entries)?;
                 if remove_ap {
                     let target = if let Some(id) =
@@ -821,6 +826,10 @@ fn delete(
     let target = annotations(&doc, page)?[request.annotation_index].clone();
     let target_id = terminal_reference(&doc, &target)?;
     let data = resolve(&doc, &target)?.as_dict().map_err(bad)?;
+    let review_parent = note.reply_to.and_then(|_| text_reply_parent(&doc,data)).filter(|parent| {
+        doc.get_dictionary(*parent).is_ok_and(|data| data.get(b"Subtype").is_ok_and(|kind|
+            resolve(&doc,kind).is_ok_and(|v|v.as_name().ok()==Some(b"Highlight"))))
+    });
     let mut popup_ids = HashSet::new();
     if let Ok(popup) = data.get(b"Popup") {
         if !matches!(resolve(&doc, popup)?, Object::Null) {
@@ -913,6 +922,14 @@ fn delete(
         doc.get_dictionary_mut(page)
             .map_err(bad)?
             .set("Annots", kept);
+    }
+    // The parent already belongs to native Review. Its final reply being
+    // removed must not turn it into an overlay the current editor never owned.
+    // Keep that ownership when the PDF is reopened or restored from recovery.
+    if let Some(parent) = review_parent {
+        if !reply_targets(&doc)?.contains(&parent) {
+            doc.get_dictionary_mut(parent).map_err(bad)?.set(REVIEW_OWNERSHIP, true);
+        }
     }
     let output = crate::pdf_output::save(&mut doc)?;
     let verified = load(&output)?;

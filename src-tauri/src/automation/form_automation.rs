@@ -223,6 +223,7 @@ pub(super) fn preview(
             paragraph: None,
             form: Some(metadata),
             image:None,
+            comment_action:None,
         },
         parent,
         password,

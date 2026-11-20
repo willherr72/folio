@@ -163,14 +163,25 @@ pub(crate) struct PreviewManifest {
     #[serde(default,skip_serializing_if="Option::is_none",deserialize_with="paragraph_preview::non_null")]
     pub image:Option<super::image_automation::ImageMetadata>,
     #[serde(default,skip_serializing_if="Option::is_none",deserialize_with="paragraph_preview::non_null")]
+    pub comment_action:Option<super::comment_inspection::CommentAction>,
+    #[serde(default,skip_serializing_if="Option::is_none",deserialize_with="paragraph_preview::non_null")]
     pub batch:Option<super::text_batch_preview::BatchMetadata>,
     pub candidate: FileProof,
     pub before: FileProof,
     pub after: FileProof,
 }
 impl PreviewManifest {
-    pub fn manifest_limit(&self)->u64 {match self.version{3=>form_automation::MAX_MANIFEST as u64,6=>super::text_batch_preview::MAX_MANIFEST as u64,7=>super::image_automation::MAX_MANIFEST as u64,8=>super::comment_inspection::MAX_MANIFEST,_=>MAX_MANIFEST}}
-    pub fn request_limit(&self)->u64 {match self.version{3=>form_automation::MAX_REQUEST as u64,6=>super::text_batch_preview::MAX_REQUEST as u64,8=>super::comment_inspection::MAX_REQUEST,_=>32*1024}}
+    pub(crate) fn add_comment_response(&self, response: &mut Value) {
+        if matches!(self.version,8|9) {response["selectionId"]=json!(self.selection_id);}
+        if let Some(action)=&self.comment_action {
+            let fields=response.as_object_mut().unwrap();
+            fields.remove("oldText");
+            fields.remove("replacement");
+            fields.insert("commentAction".into(),json!(action));
+        }
+    }
+    pub fn manifest_limit(&self)->u64 {match self.version{3=>form_automation::MAX_MANIFEST as u64,6=>super::text_batch_preview::MAX_MANIFEST as u64,7=>super::image_automation::MAX_MANIFEST as u64,8|9=>super::comment_inspection::MAX_MANIFEST,_=>MAX_MANIFEST}}
+    pub fn request_limit(&self)->u64 {match self.version{3=>form_automation::MAX_REQUEST as u64,6=>super::text_batch_preview::MAX_REQUEST as u64,8|9=>super::comment_inspection::MAX_REQUEST,_=>32*1024}}
     pub fn file_proofs(&self)->Vec<(String,&FileProof,u64)>{
         let mut files=vec![("candidate.pdf".into(),&self.candidate,MAX_BUNDLE)];
         if let Some(batch)=&self.batch{
@@ -182,6 +193,9 @@ impl PreviewManifest {
         self.file_proofs().iter().fold(0u64,|n,(_,proof,_)|n.saturating_add(proof.bytes))
     }
     pub(super) fn validate(&self) -> EngineResult<()> {
+        if self.version != 9 && self.comment_action.is_some() {
+            return Err(invalid("Review action metadata requires preview version 9."));
+        }
         if self.version==7{
             let image=self.image.as_ref().ok_or_else(||invalid("Missing image preview metadata."))?;image.validate()?;
             if self.paragraph.is_some()||self.form.is_some()||self.batch.is_some()||self.substitute_font.is_some()
@@ -200,6 +214,14 @@ impl PreviewManifest {
             font.validate()?;
         }
         match (self.version, &self.paragraph, &self.form) {
+            (9,None,None)=>{
+                let action=self.comment_action.as_ref().ok_or_else(||invalid("Missing review action metadata."))?;
+                super::comment_inspection::validate_edit(self.page,&self.selection_id,&self.replacement)?;
+                if !self.old_text.is_empty() || !self.replacement.is_empty() {
+                    return Err(invalid("Review actions cannot include replacement text."));
+                }
+                action.validate()?;
+            }
             (8,None,None)=>super::comment_inspection::validate_edit(self.page,&self.selection_id,&self.replacement)?,
             (7,None,None)=>{},
             (6,None,None)=>{},
@@ -319,6 +341,7 @@ pub(super) fn preview(
             paragraph: None,
             form: None,
             image:None,
+            comment_action:None,
         },
         parent,
         password,
@@ -337,6 +360,7 @@ pub(super) struct PreviewDescription<'a> {
     pub paragraph: Option<ParagraphMetadata>,
     pub form: Option<FormMetadata>,
     pub image:Option<super::image_automation::ImageMetadata>,
+    pub comment_action:Option<super::comment_inspection::CommentAction>,
 }
 
 pub(super) fn publish(
@@ -401,7 +425,7 @@ pub(super) fn publish(
         file.sync_all().map_err(io)?;
     }
     let manifest = PreviewManifest {
-        version: if comment_preview {8}else if description.image.is_some(){7}else if description.form.is_some() {3} else if description.paragraph.is_some() {
+        version: if description.comment_action.is_some() {9}else if comment_preview {8}else if description.image.is_some(){7}else if description.form.is_some() {3} else if description.paragraph.is_some() {
             if paragraph_preview::valid_nested_paragraph(&description.selection_id) {5} else {2}
         } else if nested_inspection::valid_selection(&description.selection_id) {
             4
@@ -417,6 +441,7 @@ pub(super) fn publish(
         paragraph: description.paragraph,
         form: description.form,
         image:description.image,
+        comment_action:description.comment_action,
         batch:None,
         candidate: candidate_proof,
         before: copy_hash(&folder.join("before.png"), MAX_PNG, std::io::sink())?,
@@ -438,7 +463,7 @@ pub(super) fn publish(
         result["paragraph"] = json!(paragraph);
     }
     if let Some(font) = &manifest.substitute_font { result["substituteFont"] = json!(font); }
-    if manifest.version==8 {result["selectionId"]=json!(manifest.selection_id);}
+    manifest.add_comment_response(&mut result);
     if let Some(form)=&manifest.form {result.as_object_mut().unwrap().remove("oldText");result.as_object_mut().unwrap().remove("replacement");result["fieldId"]=json!(manifest.selection_id);result["form"]=json!(form);}
     if let Some(image)=&manifest.image{result.as_object_mut().unwrap().remove("oldText");result.as_object_mut().unwrap().remove("replacement");result["selectionId"]=json!(manifest.selection_id);result["image"]=json!(image);}
     result = path_result(result, "folder", folder);

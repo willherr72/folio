@@ -2616,6 +2616,7 @@ fn parse_annotation_metadata(bytes: &[u8]) -> Result<SourceAnnotationMetadata, l
             // Overlays cannot carry PDF reply targets or review state. Keep
             // both ends native so the original annotation identities survive.
             let has_review_relationship = id.is_some_and(|id| reply_targets.contains(&id))
+                || matches!(dictionary.get(native_comments::REVIEW_OWNERSHIP), Ok(lopdf::Object::Boolean(true)))
                 || [b"IRT".as_slice(), b"RT", b"State", b"StateModel"].iter().any(|key| dictionary.has(key));
             let semantic_editable = !has_review_relationship
                 && (!structured_source || inspection.is_some())

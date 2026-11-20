@@ -1,6 +1,6 @@
-//! Inspection and faithful text editing of native Review notes.
+//! Inspection and preview of changes to native Review notes.
 use super::{inspection::bounded_json, invalid, text_preview};
-use crate::{AnnotationRect, DocumentInfo, EditNativeCommentRequest, EngineError, EngineResult, NativeComment, Overlay, PageContentReplacement, PdfEngine};
+use crate::{AnnotationRect, DeleteNativeCommentRequest, DocumentInfo, EditNativeCommentRequest, EngineError, EngineResult, NativeComment, Overlay, PageContentReplacement, PdfEngine, ReplyNativeCommentRequest};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
@@ -13,16 +13,50 @@ pub(crate) const MAX_REQUEST: u64 = 128 * 1024;
 pub(crate) const MAX_MANIFEST: u64 = 256 * 1024;
 
 #[derive(Debug, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "camelCase", deny_unknown_fields)]
+pub(crate) enum CommentAction {
+    Reply {
+        text: String,
+        #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "super::paragraph_preview::non_null")]
+        author: Option<String>,
+    },
+    Remove {},
+}
+
+impl CommentAction {
+    pub(super) fn validate(&self) -> EngineResult<()> {
+        if let Self::Reply { text, author } = self {
+            if text.trim().is_empty() || text.len() > MAX_TEXT || text.contains('\0')
+                || author.as_ref().is_some_and(|author| author.len() > MAX_TEXT || author.contains('\0'))
+            {
+                return Err(invalid("Enter nonblank reply text and an optional author within their byte limits."));
+            }
+        }
+        Ok(())
+    }
+}
+
+#[derive(Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub(crate) struct CommentEdit {
     pub page: u32,
     pub selection_id: String,
-    pub text: String,
+    #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "super::paragraph_preview::non_null")]
+    pub text: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "super::paragraph_preview::non_null")]
+    pub action: Option<CommentAction>,
 }
 
 impl CommentEdit {
     pub fn validate(&self) -> EngineResult<()> {
-        validate_edit(self.page, &self.selection_id, &self.text)?;
+        match (&self.text, &self.action) {
+            (Some(text), None) => validate_edit(self.page, &self.selection_id, text)?,
+            (None, Some(action)) => {
+                validate_edit(self.page, &self.selection_id, "")?;
+                action.validate()?;
+            }
+            _ => return Err(invalid("Provide either replacement text or one review action.")),
+        }
         bounded_json(self, MAX_REQUEST as usize).map_err(|_| invalid("The review request exceeds its byte limit."))?;
         Ok(())
     }
@@ -49,8 +83,12 @@ fn source_hash(engine: &PdfEngine, info: &DocumentInfo) -> EngineResult<String> 
     Ok(text_preview::hex(&Sha256::digest(engine.source_bytes(&info.id)?.as_ref())))
 }
 
+fn editable(note: &NativeComment) -> bool {
+    note.reason.is_none() && note.text.len() <= MAX_TEXT && !note.text.contains('\0')
+}
+
 fn selection(hash: &str, page: u32, note: &NativeComment) -> Option<String> {
-    if note.reason.is_some() || note.text.len() > MAX_TEXT || note.text.contains('\0') {
+    if !editable(note) && !note.can_reply && note.delete_reason.is_some() {
         return None;
     }
     let mut digest = Sha256::new();
@@ -148,7 +186,7 @@ pub(super) fn inspect(
 pub(super) fn preview(
     engine: &PdfEngine,
     info: &DocumentInfo,
-    edit: CommentEdit,
+    mut edit: CommentEdit,
     parent: &Path,
     password: Option<&str>,
 ) -> EngineResult<Value> {
@@ -163,17 +201,36 @@ pub(super) fn preview(
     let note = engine.list_native_comments(&info.id)?.into_iter()
         .find(|note| note.page_index == index && selection(&hash, edit.page, note).as_deref() == Some(edit.selection_id.as_str()))
         .ok_or_else(|| invalid("The review selection is stale or unavailable. Inspect this PDF again."))?;
-    if note.text == edit.text {
-        return Err(invalid("Enter a change to the review note."));
-    }
-    let mut changed = engine.edit_native_comment(&info.id, EditNativeCommentRequest {
-        page_index: index,
-        annotation_index: note.annotation_index,
-        expected_text: note.text.clone(),
-        text: edit.text.clone(),
-        position: None,
-        color: None,
-    })?;
+    let (mut changed, old_text, replacement) = match (edit.text, &mut edit.action) {
+        (Some(text), None) => {
+            if !editable(&note) {
+                return Err(invalid("This review note is not eligible for text editing."));
+            }
+            if note.text == text {
+                return Err(invalid("Enter a change to the review note."));
+            }
+            let changed = engine.edit_native_comment(&info.id, EditNativeCommentRequest {
+                page_index: index, annotation_index: note.annotation_index, expected_text: note.text.clone(),
+                text: text.clone(), position: None, color: None,
+            })?;
+            (changed, note.text, text)
+        }
+        (None, Some(CommentAction::Reply { text, author })) => {
+            *author = author.as_deref().map(str::trim).filter(|value| !value.is_empty()).map(str::to_owned);
+            let changed = engine.reply_native_comment(&info.id, ReplyNativeCommentRequest {
+                page_index: index, annotation_index: note.annotation_index, expected_text: note.text,
+                text: text.clone(), author: author.clone(),
+            })?;
+            (changed, String::new(), String::new())
+        }
+        (None, Some(CommentAction::Remove {})) => {
+            let changed = engine.delete_native_comment(&info.id, DeleteNativeCommentRequest {
+                page_index: index, annotation_index: note.annotation_index, expected_text: note.text,
+            })?;
+            (changed, String::new(), String::new())
+        }
+        _ => return Err(invalid("Provide either replacement text or one review action.")),
+    };
     // Native source replacement keeps overlay ownership with the caller.
     for (page, old_page) in changed.pages.iter_mut().zip(&info.pages) {
         page.overlays.clone_from(&old_page.overlays);
@@ -186,12 +243,13 @@ pub(super) fn preview(
         source_fingerprint: hash,
         page: edit.page,
         selection_id: edit.selection_id,
-        old_text: note.text,
-        replacement: edit.text,
+        old_text,
+        replacement,
         substitute_font: None,
         paragraph: None,
         form: None,
         image: None,
+        comment_action: edit.action,
     }, parent, password)
 }
 
