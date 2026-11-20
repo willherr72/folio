@@ -29,6 +29,33 @@ fn native_replacement_planning_root_binds_exact_source_without_registering_a_can
     let result=apply(&mut rt,&info.id,&plan.edits);assert!(rt.extract_text(&result.document.id,0).unwrap().contains("First"));assert!(rt.extract_text(&info.id,0).unwrap().contains("Alpha"));rt.discard_unpublished_source(&result.document.id);
 }
 #[test]
+fn native_replacement_planning_keeps_an_exact_match_in_a_long_source_run_unchanged(){
+    let mut pdf=Document::load_mem(&fixture(0,1.)).unwrap();
+    let page=pdf.get_pages()[&1];
+    let original=format!("cat{}", "x".repeat(4100));
+    let contents=pdf.add_object(Stream::new(dictionary!{},format!(
+        "BT /F1 1 Tf 1 0 0 1 30 330 Tm ({original}) Tj ET BT /F1 12 Tf 1 0 0 1 30 280 Tm (CAT) Tj ET"
+    ).into_bytes()));
+    let dictionary=pdf.get_object_mut(page).unwrap().as_dict_mut().unwrap();
+    dictionary.set("Contents",contents);
+    dictionary.set("MediaBox",vec![0.into(),0.into(),3000.into(),500.into()]);
+    let bytes=crate::pdf_output::save(&mut pdf).unwrap();
+    let mut rt=runtime();
+    let info=rt.register_generated_document(bytes.clone(),"Oversized.pdf").unwrap();
+    let plan=rt.plan_text_replacement_page_raw(&info.id,0,"cat","cat",Default::default(),None).unwrap();
+    assert_eq!((plan.selected_count,plan.blocked_count),(2,0),"{:?}",plan.matches);
+    assert!(plan.matches[0].source_range.is_some());
+    assert!(plan.matches[0].paragraph_spans.is_empty());
+    assert!(plan.can_apply);
+    assert_eq!(plan.edits.len(),1);
+    assert_eq!(plan.edits[0].expected_text,"CAT");
+    let candidate=apply(&mut rt,&info.id,&plan.edits);
+    let text=rt.extract_text(&candidate.document.id,0).unwrap();
+    assert!(text.contains(&original));
+    assert!(text.trim_end().ends_with("cat"));
+    assert_eq!(rt.document(&info.id).unwrap().bytes().unwrap().as_ref(),bytes.as_slice());
+}
+#[test]
 fn native_replacement_planning_reads_ordinary_glyphs_once() {
     let mut rt=runtime();
     let info=rt.register_generated_document(fixture(0,1.),"Shared.pdf").unwrap();

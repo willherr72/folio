@@ -257,8 +257,15 @@ fn plan_page_matches(characters:&[OwnedCharacter],runs:&[PlanningRun],ranges:Vec
         matches.push(map_match(range,characters,runs,&overlaps,selected));
     }
     let mut grouped:BTreeMap<usize,Vec<usize>>=BTreeMap::new();
-    for(index,found)in matches.iter().enumerate(){
-        if found.selected&&found.blocker.is_none(){grouped.entry(found.source.as_ref().unwrap().run_index).or_default().push(index);}
+    for (index,found) in matches.iter_mut().enumerate() {
+        if !found.selected {continue;}
+        let Some(source)=&found.source else {continue;};
+        if runs[source.run_index].text.get(source.start..source.end)==Some(replacement) {
+            // Exact no-ops require a verified source range, but no writable run.
+            found.blocker=None;
+        } else if found.blocker.is_none() {
+            grouped.entry(source.run_index).or_default().push(index);
+        }
     }
     let mut edits=Vec::new();let mut batch_blocker=None;let mut bytes=0usize;
     for(run_index,mut indices)in grouped {
@@ -305,6 +312,27 @@ mod tests {
         let subset=plan_page(&c,&r,"cat","dog",PageSearchOptions::default(),Some(&[1])).unwrap();
         assert_eq!(subset.edits[0].replacement,"before cat dog cat after");assert_eq!(subset.selected_count,1);
         assert_eq!(c[7].text,"c");assert_eq!(r[0].text,"before cat CAT cat after");
+    }
+    #[test]
+    fn unchanged_matches_in_an_oversized_run_do_not_block_other_edits(){
+        let long=format!("cat{} CAT", "x".repeat(4094));
+        let (characters,mut runs)=data(&[&long," CAT"]);
+        let options=PageSearchOptions::default();
+        for (supported,blocker) in [(true,Blocker::ReplacementTooLong),(false,Blocker::Ineligible)] {
+            runs[0].supported=supported;
+            let subset=plan_page(&characters,&runs,"cat","cat",options,Some(&[0,2])).unwrap();
+            assert_eq!((subset.selected_count,subset.blocked_count),(2,0));
+            assert!(subset.can_apply);
+            assert_eq!(subset.edits.len(),1);
+            assert_eq!(subset.edits[0].object_path,vec![1]);
+            assert_eq!(subset.edits[0].replacement," cat");
+
+            let all=plan_page(&characters,&runs,"cat","cat",options,None).unwrap();
+            assert_eq!((all.selected_count,all.blocked_count),(3,1));
+            assert_eq!(all.matches[0].blocker,None);
+            assert_eq!(all.matches[1].blocker,Some(blocker));
+            assert!(!all.can_apply);
+        }
     }
     #[test]
     fn canonical_matches_replace_only_the_checked_original_byte_range(){

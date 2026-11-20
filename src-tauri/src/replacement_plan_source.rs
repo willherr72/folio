@@ -156,7 +156,8 @@ impl WorkerRuntime {
         let planned=plan_page_matches(&owned,&runs,ranges,replacement,selected.as_deref())?;
         let matches=planned.matches.into_iter().zip(rects).enumerate().map(|(index,(found,rects))|{
             let source_reason=if found.blocker==Some(Blocker::Ineligible){found.source.as_ref().and_then(|range|bindings[range.run_index].reason.clone())}else{None};
-            let ranges=if matches!(found.blocker,None|Some(Blocker::NeedsParagraphLayout)){found.source.as_slice()}else{&found.paragraph_ranges};
+            let editable_source=found.source.as_ref().is_some_and(|range|runs[range.run_index].supported);
+            let ranges=if editable_source&&matches!(found.blocker,None|Some(Blocker::NeedsParagraphLayout)){found.source.as_slice()}else{&found.paragraph_ranges};
             let paragraph_spans=ranges.iter().map(|range|{
                 let run=&runs[range.run_index];
                 if run.object_path.len()!=1{return None;}
