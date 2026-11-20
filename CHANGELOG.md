@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.74.0-dev.23 — Windows development candidate (2026-11-19)
+
+- Cancel a removal adjustment with Escape and preserve the coordinates for the next mark.
+- Keep the reviewed removal preview when an adjustment leaves the mark unchanged.
+
 ## 0.74.0-dev.22 — Windows development candidate (2026-11-19)
 
 - Remove content from PDFs with supported trim, bleed and art boxes and preserve those boxes in the saved copy.
