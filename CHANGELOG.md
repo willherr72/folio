@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.74.0-dev.24 — Windows development candidate (2026-11-19)
+
+- Press Escape to discard a staged paragraph paste or line break and keep your edited line, selection, and reviewed page preview.
+
 ## 0.74.0-dev.23 — Windows development candidate (2026-11-19)
 
 - Cancel a removal adjustment with Escape and preserve the coordinates for the next mark.
