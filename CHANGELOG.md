@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.74.0-dev.35 — Windows development candidate (2026-11-20)
+
+- Fit and preview a paragraph from the keyboard, including split matches and batches that need a smaller paragraph selection.
+- Identify the checked replacement that failed when the native edit can be traced to one match. Open that match in the paragraph editor or skip it and retry the others.
+- Restore the warning and checked selection after inspecting a match on the PDF. Review refreshed matches on the edited page after applying a paragraph edit.
+- Explain empty searches and unchanged replacements, and stop a preview if the plan omits a checked match.
+- Keep exact no-ops from blocking valid edits or hiding which match failed.
+
 ## 0.74.0-dev.34 — Windows development candidate (2026-11-20)
 
 - Navigate existing PDF text outlines with arrows, Home and End. Open a piece with Enter or Space.
