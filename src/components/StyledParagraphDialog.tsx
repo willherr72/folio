@@ -11,7 +11,7 @@ import type {AnnotationRect,DocumentInfo,PageContentReplacement,EditableTextRun,
 import {createStyledEditor,editStyledEditor,redoStyledEditor,styledEditorFontIds,styledEditorRequest,undoStyledEditor,type StyledEditorState,type StyledEditorTransaction} from "../editor/styled-paragraph-editor";
 import {matchingStyledGraphemes,snapStyledCaret,styledRangeStyle,styledText} from "../editor/styled-paragraph";
 import {customTextProblem,holdCustomFont,type FontInfo} from "../editor/custom-fonts";
-import {MAX_PARAGRAPH_PIECES,NO_PARAGRAPH_OVERLAYS,renderParagraphPage,validParagraphBounds} from "../editor/paragraph-preview";
+import {MAX_PARAGRAPH_PIECES,NO_PARAGRAPH_OVERLAYS,paragraphFitSeed,renderParagraphPage,validParagraphBounds} from "../editor/paragraph-preview";
 import {Modal} from "./Modal";
 import {ParagraphPagePreview} from "./ParagraphPagePreview";
 import {ParagraphTextEditor} from "./ParagraphTextEditor";
@@ -188,6 +188,7 @@ export function StyledParagraphDialog({adapter:baseAdapter,occurrence,canvas,sou
  const canCheckDraft=!!editor&&!choosing&&!provisionalInput&&dimensionsValid&&!invalid.size&&!fontError&&!!text.trim();
  const canPreview=canCheckDraft&&areaVisible;
  const canOfferFit=!!adapter.fitStyledParagraph&&!!editor&&!choosing;
+ const fitSeed=canOfferFit&&canCheckDraft&&snapshot?paragraphFitSeed(snapshot.bounds,pageWidth,pageHeight,crop):null;
  const selectionOnly=!choosing&&initialDraft&&editor?.original===initialDraft.editor.original?initialDraft.selectionOnly:undefined;
  const fieldError=!choosing&&editor?(invalid.size?"Complete the numeric fields with values in their allowed range.":!dimensionsValid?"Keep the entire paragraph area inside the page.":!areaVisible?"Keep the entire paragraph area inside the visible crop.":null):null;
  // A retained draft is hidden during selection adjustment. Report failures of
@@ -223,9 +224,9 @@ export function StyledParagraphDialog({adapter:baseAdapter,occurrence,canvas,sou
   else setPicker({token:generation.current,state:next,previewAfterChoice:true,matchingGraphemes:action==="choose-matching"});
  };
  const fitArea=async()=>{
-  if(pending.current||dragging||!canPreview||!editor||!adapter.fitStyledParagraph)return;
+  if(pending.current||dragging||!fitSeed||!editor||!adapter.fitStyledParagraph)return;
   if(transferredFit.current)invalidate();
-  const request=styledEditorRequest(editor);stop();const token=generation.current;pending.current=true;setWorking(true);
+  const request={...styledEditorRequest(editor),bounds:fitSeed};stop();const token=generation.current;pending.current=true;setWorking(true);
   const held=[...new Set(request.styleChanges?.flatMap(style=>style.fontId?[style.fontId]:[])??[])].map(id=>holdCustomFont(id));
   try{
    const result=await (crop?adapter.fitStyledParagraph(sourceId,pageIndex,request,crop):adapter.fitStyledParagraph(sourceId,pageIndex,request));
@@ -259,7 +260,7 @@ export function StyledParagraphDialog({adapter:baseAdapter,occurrence,canvas,sou
   if(notice)setFitNotice(notice);
  };
  const makePreview=async(manual=false,retryFit=false):Promise<void>=>{
-  if(picker||(canvas&&flight.current)||pending.current||dragging||!canPreview||!editor)return;
+  if(picker||(canvas&&flight.current)||pending.current||dragging||!(retryFit?fitSeed:canPreview)||!editor)return;
     canvasPreview.consume();
     if(manual&&canvas)canvasPreview.setComparison("edited");
   let proposedFit=automaticFitEnabled.current&&!retryFit?transferredFit.current:null;
@@ -268,8 +269,9 @@ export function StyledParagraphDialog({adapter:baseAdapter,occurrence,canvas,sou
   const held=[...requestIds].map(id=>holdCustomFont(id));let owned:ParagraphPreview|null=null,url:string|null=null;
   let fittedAlready=retryFit||!!proposedFit,checkingFrame=false;
   try{
-   if(retryFit&&adapter.fitStyledParagraph){
-    const result=await (crop?adapter.fitStyledParagraph(sourceId,pageIndex,request,crop):adapter.fitStyledParagraph(sourceId,pageIndex,request));
+   if(retryFit&&fitSeed&&adapter.fitStyledParagraph){
+    const fitRequest={...request,bounds:fitSeed};
+    const result=await (crop?adapter.fitStyledParagraph(sourceId,pageIndex,fitRequest,crop):adapter.fitStyledParagraph(sourceId,pageIndex,fitRequest));
     if(!alive.current||token!==generation.current||!current.current)return;
     const bounds=checkedParagraphFitBounds(result,{width:pageWidth,height:pageHeight,crop});
     proposedFit={bounds,mode:"explicit"};
@@ -373,7 +375,7 @@ export function StyledParagraphDialog({adapter:baseAdapter,occurrence,canvas,sou
   <footer className="dialog-actions paragraph-editor-footer">
    {(canOfferFit||working||fitNotice||feedbackError||selectionOnly)&&<div className="paragraph-feedback" tabIndex={feedbackError?0:undefined}>
     {feedbackError&&<p id={frameErrorId} role="alert" className="existing-text-error">{feedbackError}</p>}
-    {fitRecovery&&fitRecovery===feedbackError&&canOfferFit&&canPreview&&<button className="button" aria-describedby={frameErrorId} disabled={working||dragging} onClick={()=>{focusText();void makePreview(true,true);}}>Fit and preview paragraph</button>}
+    {fitSeed&&(!areaVisible||(fitRecovery&&fitRecovery===feedbackError))&&<button className="button" aria-describedby={frameErrorId} disabled={working||dragging} onClick={()=>{focusText();void makePreview(true,true);}}>Fit and preview paragraph</button>}
     {fontRefusal&&<div id={fontRecoveryHintId}>{unsupportedCharacter
      ? <div className="paragraph-selection-actions">
       <button className="button" disabled={working||dragging} onClick={()=>recoverUnsupportedCharacter("choose")}>Choose font for unsupported character…</button>
@@ -396,7 +398,7 @@ export function StyledParagraphDialog({adapter:baseAdapter,occurrence,canvas,sou
       canvasPreview.queue();
      }else if(enabled&&!awaitingFit&&editor?.present.needsFit)invalidate();
     }}/>Automatically fit edited text</label>}
-    {canOfferFit&&<button className="button" aria-describedby={fitHelpId} disabled={!canPreview||working||dragging} onClick={()=>void fitArea()}>Fit area to text</button>}
+    {canOfferFit&&<button className="button" aria-describedby={fitHelpId} disabled={!fitSeed||working||dragging} onClick={()=>void fitArea()}>Fit area to text</button>}
     <div className="paragraph-commit-actions">
      {onBackToReplacement&&<button className="button" onClick={()=>leave(onBackToReplacement)}>Back to Replace</button>}
      <button className="button" onClick={cancel}>Cancel</button>

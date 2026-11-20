@@ -229,6 +229,50 @@ it("keeps a styled draft when numeric placement moves it outside the crop",async
  await preview();
  expect(h.adapter.previewStyledParagraph).toHaveBeenLastCalledWith("source",0,expect.objectContaining({bounds:{...original.bounds,x:45}}));
 });
+it.each(["fit and preview","fit only","native refusal"])("recovers an overlapping crop frame without losing the draft (%s)",async mode=>{
+ const crop={x:15,y:15,width:230,height:200};
+ const inside={...original.bounds,width:225};
+ const fit=vi.fn().mockResolvedValue(inside);
+ if(mode==="native refusal")fit.mockRejectedValueOnce(new Error("No room in the visible crop."));
+ const h=setup({fitStyledParagraph:fit},crop);
+ await edit();
+ fireEvent.change(field("Area width (pt)"),{target:{value:"280"}});
+ expect(screen.getByRole("alert")).toHaveTextContent("Keep the entire paragraph area inside the visible crop.");
+ expect(screen.getByRole("button",{name:"Preview paragraph"})).toBeDisabled();
+ const recovery=mode==="fit and preview"?"Fit and preview paragraph":"Fit area to text";
+ expect(screen.getByRole("button",{name:recovery})).toBeEnabled();
+ click(recovery);
+ expect(fit.mock.calls).toEqual([["source",0,expect.objectContaining({bounds:inside,baselineAnchor:original.baselineAnchor}),crop]]);
+ if(mode==="native refusal"){
+  expect(await screen.findByText("No room in the visible crop.")).toBeVisible();
+  expect(field("Area width (pt)")).toHaveValue(280);
+  expect(input()).toHaveTextContent("one longer");
+  expect(h.adapter.previewStyledParagraph).not.toHaveBeenCalled();
+  expect(screen.getByRole("button",{name:"Apply paragraph"})).toBeDisabled();
+  return;
+ }
+ await waitFor(()=>expect(field("Area width (pt)")).toHaveValue(225));
+ if(mode==="fit only"){
+  expect(h.adapter.previewStyledParagraph).not.toHaveBeenCalled();
+  await preview();
+ }else await waitFor(()=>expect(screen.getByRole("button",{name:"Apply paragraph"})).toBeEnabled());
+ expect(h.adapter.previewStyledParagraph).toHaveBeenCalledWith("source",0,expect.objectContaining({bounds:inside,baselineAnchor:original.baselineAnchor}));
+ click("Undo");
+ expect(field("Area width (pt)")).toHaveValue(280);
+ expect(input()).toHaveTextContent("one longer");
+ expect(screen.getByRole("button",{name:"Apply paragraph"})).toBeDisabled();
+});
+it("requires a visible portion of the frame before offering crop recovery",async()=>{
+ const h=setup({}, {x:15,y:15,width:230,height:200});
+ await edit();
+ fireEvent.change(field("Area width (pt)"),{target:{value:"80"}});
+ fireEvent.change(field("Left (pt)"),{target:{value:"260"}});
+ expect(screen.getByRole("button",{name:"Fit area to text"})).toBeDisabled();
+ expect(screen.queryByRole("button",{name:"Fit and preview paragraph"})).not.toBeInTheDocument();
+ expect(screen.getByRole("button",{name:"Preview paragraph"})).toBeDisabled();
+ expect(h.adapter.fitStyledParagraph).not.toHaveBeenCalled();
+ expect(input()).toHaveTextContent("one longer");
+});
 it("restores the original area and baseline without discarding a formatted draft",async()=>{
  const h=setup({}, {x:15,y:15,width:230,height:200});
  await edit();

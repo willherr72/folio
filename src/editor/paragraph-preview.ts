@@ -10,6 +10,15 @@ export function validParagraphBounds(bounds:AnnotationRect,pageWidth:number,page
   && (!crop||(validParagraphBounds(crop,pageWidth,pageHeight)&&bounds.x>=crop.x&&bounds.y>=crop.y
    &&bounds.x+bounds.width<=crop.x+crop.width&&bounds.y+bounds.height<=crop.y+crop.height));
 }
+/** The native fitter needs a starting frame fully within the retained page. */
+export function paragraphFitSeed(bounds:AnnotationRect,pageWidth:number,pageHeight:number,crop?:Readonly<AnnotationRect>):AnnotationRect|null {
+ if(!validParagraphBounds(bounds,pageWidth,pageHeight))return null;
+ if(!crop||validParagraphBounds(bounds,pageWidth,pageHeight,crop))return bounds;
+ const x=Math.max(bounds.x,crop.x),y=Math.max(bounds.y,crop.y);
+ const inside={x,y,width:Math.min(bounds.x+bounds.width,crop.x+crop.width)-x,
+  height:Math.min(bounds.y+bounds.height,crop.y+crop.height)-y};
+ return validParagraphBounds(inside,pageWidth,pageHeight,crop)?inside:null;
+}
 export function paragraphMovementFrame(bounds:AnnotationRect,pageWidth:number,pageHeight:number,crop?:Readonly<AnnotationRect>):Readonly<AnnotationRect> {
  // Keep a previously clipped area movable so the user can bring it back into view.
  return crop&&validParagraphBounds(bounds,pageWidth,pageHeight,crop)?crop:{x:0,y:0,width:pageWidth,height:pageHeight};
