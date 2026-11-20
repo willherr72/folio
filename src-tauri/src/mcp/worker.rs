@@ -34,6 +34,7 @@ enum Kind {
     InspectImages,
     PreviewImage,
     PreviewForm,
+    PreviewComment,
     Text,
     Render,
     Preview,
@@ -141,6 +142,7 @@ impl Worker {
             Call::InspectImages {document,..}=>(*document,Kind::InspectImages),
             Call::PreviewImage {document,..}=>(*document,Kind::PreviewImage),
             Call::PreviewForm {document,..}=>(*document,Kind::PreviewForm),
+            Call::PreviewComment {document,..}=>(*document,Kind::PreviewComment),
             Call::Info { document } => (*document, Kind::Info),
             Call::InspectParagraph {document,..} => (*document,Kind::InspectParagraph),
             Call::InspectNestedText {document,..}=>(*document,Kind::InspectNestedText),
@@ -199,7 +201,7 @@ impl Worker {
         };
         let directory = if matches!(
             kind,
-            Kind::PlanReplacement | Kind::PreviewReplacement | Kind::Info | Kind::InspectForms | Kind::InspectComments | Kind::PreviewForm | Kind::InspectImages | Kind::PreviewImage | Kind::InspectText | Kind::InspectNestedText | Kind::InspectParagraph | Kind::Preview | Kind::PreviewBatch | Kind::PreviewParagraph | Kind::Apply | Kind::OrganizePages | Kind::MergeDocuments
+            Kind::PlanReplacement | Kind::PreviewReplacement | Kind::Info | Kind::InspectForms | Kind::InspectComments | Kind::PreviewForm | Kind::PreviewComment | Kind::InspectImages | Kind::PreviewImage | Kind::InspectText | Kind::InspectNestedText | Kind::InspectParagraph | Kind::Preview | Kind::PreviewBatch | Kind::PreviewParagraph | Kind::Apply | Kind::OrganizePages | Kind::MergeDocuments
         ) {
             tempfile::tempdir()
         } else {
@@ -220,6 +222,7 @@ impl Worker {
             Kind::InspectImages => "inspect-images",
             Kind::PreviewImage => "preview-image",
             Kind::PreviewForm => "preview-form",
+            Kind::PreviewComment => "preview-comment",
             Kind::InspectText => "inspect-text",
             Kind::InspectNestedText => "inspect-nested-text",
             Kind::InspectParagraph => "inspect-paragraph",
@@ -285,6 +288,12 @@ impl Worker {
                 let request=directory.path().join("edit.json");
                 let bytes=serde_json::to_vec(&edit).map_err(|_|"Cannot serialize the form request.")?;
                 std::fs::write(&request,bytes).map_err(|_|"Cannot store the form request.")?;
+                command.arg("--request").arg(request).arg("--out-dir").arg(directory.path());
+            }
+            Call::PreviewComment {edit,..}=>{
+                let request=directory.path().join("edit.json");
+                let bytes=serde_json::to_vec(&edit).map_err(|_|"Cannot serialize the review request.")?;
+                std::fs::write(&request,bytes).map_err(|_|"Cannot store the review request.")?;
                 command.arg("--request").arg(request).arg("--out-dir").arg(directory.path());
             }
             Call::PreviewParagraph {edit,..} => {
@@ -525,7 +534,7 @@ impl Worker {
                             }
                         }
                     }
-                    Kind::PreviewReplacement | Kind::Preview | Kind::PreviewBatch | Kind::PreviewParagraph | Kind::PreviewForm | Kind::PreviewImage => {
+                    Kind::PreviewReplacement | Kind::Preview | Kind::PreviewBatch | Kind::PreviewParagraph | Kind::PreviewForm | Kind::PreviewComment | Kind::PreviewImage => {
                       let Some(protected)=result["protected"].as_bool()else{return Some(self.failure("worker_failed","Invalid preview protection status."))};
                       let credential=if protected{self.credential.clone()}else{None};
                       match previews.adopt_authenticated(self.directory.take().unwrap(), result,credential) {

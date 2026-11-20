@@ -3,6 +3,72 @@ use serde_json::Value;
 mod review_inspection;
 
 #[test]
+fn preview_comment_saves_an_edited_reply_and_rejects_stale_selections() {
+    let dir = tempfile::tempdir().unwrap();
+    let input = dir.path().join("notes.pdf");
+    let bytes = review_inspection::fixture(0, "Original reply");
+    std::fs::write(&input, &bytes).unwrap();
+    let page = &[OsStr::new("--page"), OsStr::new("1")];
+    let notes = success(invoke("inspect-comments", &input, page, None));
+    let id = notes["items"][1]["selectionId"].as_str().expect("editable reply selection");
+    assert!(notes["items"][2].get("selectionId").is_none());
+    let request = dir.path().join("edit.json");
+    std::fs::write(&request, serde_json::to_vec(&serde_json::json!({
+        "page":1,"selectionId":id,"text":"Reviewed café 日本語\nSecond line"
+    })).unwrap()).unwrap();
+    let args = &[OsStr::new("--request"),request.as_os_str(),OsStr::new("--out-dir"),dir.path().as_os_str()];
+    let stale = dir.path().join("stale.pdf");
+    std::fs::write(&stale, review_inspection::fixture(0, "Modified elsewhere")).unwrap();
+    let count = std::fs::read_dir(dir.path()).unwrap().count();
+    failure(invoke("preview-comment", &stale, args, None), 1, "invalid_request");
+    assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), count);
+    let preview = success(invoke("preview-comment", &input, args, None));
+    assert_eq!(preview["oldText"], "Original reply");
+    assert_eq!(preview["selectionId"], id);
+    assert_eq!(std::fs::read(preview["before"].as_str().unwrap()).unwrap(), std::fs::read(preview["after"].as_str().unwrap()).unwrap());
+    let output = dir.path().join("saved.pdf");
+    success(invoke("save-text-preview", std::path::Path::new(preview["folder"].as_str().unwrap()),
+        &[OsStr::new("--manifest-sha256"),OsStr::new(preview["manifestSha256"].as_str().unwrap()),OsStr::new("--out"),output.as_os_str()], None));
+    let saved = success(invoke("inspect-comments", &output, page, None));
+    assert_eq!(saved["items"][1]["text"], "Reviewed café 日本語\nSecond line");
+    assert_eq!(saved["items"][1]["replyTo"], saved["items"][0]["annotationIndex"]);
+    assert_eq!(saved["items"][2]["text"], "Standalone highlight");
+    assert_eq!(std::fs::read(&input).unwrap(), bytes);
+}
+
+#[test]
+fn preview_comment_preserves_passwords_and_requires_annotation_permission() {
+    use lopdf::encryption::Permissions;
+    let dir = tempfile::tempdir().unwrap();
+    let restricted = dir.path().join("copy-only.pdf");
+    let allowed = dir.path().join("copy-and-annotate.pdf");
+    let original = review_inspection::fixture(0, "Protected reply");
+    let protected = protected_fixture::encrypt(&original, Permissions::COPYABLE | Permissions::ANNOTABLE);
+    std::fs::write(&allowed, &protected).unwrap();
+    std::fs::write(&restricted, protected_fixture::encrypt(&original, Permissions::COPYABLE)).unwrap();
+    let page = &[OsStr::new("--page"), OsStr::new("1"), OsStr::new("--password-stdin")];
+    let inspect = |path: &std::path::Path| success(invoke("inspect-comments", path, page, Some(b"reader")));
+    let notes = inspect(&allowed);
+    let id = notes["items"][1]["selectionId"].as_str().unwrap();
+    assert!(inspect(&restricted)["items"][1].get("selectionId").is_none());
+    assert_eq!(inspect(&allowed)["items"][1]["selectionId"], id);
+    let request = dir.path().join("change.json");
+    std::fs::write(&request, serde_json::json!({"page":1,"selectionId":id,"text":"Reviewed protected reply"}).to_string()).unwrap();
+    let args = &[OsStr::new("--request"),request.as_os_str(),OsStr::new("--out-dir"),dir.path().as_os_str(),OsStr::new("--password-stdin")];
+    failure(invoke("preview-comment", &restricted, args, Some(b"reader")), 1, "permission_denied");
+    let preview = success(invoke("preview-comment", &allowed, args, Some(b"reader")));
+    assert_eq!(preview["protected"], true);
+    let output = dir.path().join("saved-protected.pdf");
+    success(invoke("save-text-preview", std::path::Path::new(preview["folder"].as_str().unwrap()),
+        &[OsStr::new("--manifest-sha256"),OsStr::new(preview["manifestSha256"].as_str().unwrap()),OsStr::new("--out"),output.as_os_str()], None));
+    failure(invoke("inspect-comments", &output, &[OsStr::new("--page"),OsStr::new("1")], None), 1, "password_required");
+    let saved = inspect(&output);
+    assert_eq!(saved["items"][1]["text"], "Reviewed protected reply");
+    assert_eq!(saved["items"][1]["replyTo"], saved["items"][0]["annotationIndex"]);
+    assert_eq!(std::fs::read(&allowed).unwrap(), protected);
+}
+
+#[test]
 fn inspect_comments_returns_threaded_and_overlay_notes_with_page_local_pagination() {
     let dir = tempfile::tempdir().unwrap();
     let input = dir.path().join("notes.pdf");

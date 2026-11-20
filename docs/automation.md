@@ -536,6 +536,7 @@ over its standard streams; do not put passwords or conversational text on stdin.
 
 | `folio_inspect_forms` | `{ "documentId":"document-1", "page":1 }` | Existing fields, current answers, options and stable field IDs; follow nextOffset |
 | `folio_inspect_comments` | `{ "documentId":"document-1", "page":1 }` | Existing review notes, replies and highlight geometry. Follow `nextOffset`. |
+| `folio_preview_comment` | `{ "documentId":"document-1", "page":1, "selectionId":"comment-v1-…", "text":"Reviewed" }` | Preview a text edit to an existing native note or reply. |
 
 | `folio_preview_form` | `{ "documentId":"document-1", "page":1, "fieldId":"field-v1-…", "value":{"kind":"text","text":"Answer"} }` | Native fill preview and preview ID for Apply/Save |
 
@@ -663,6 +664,24 @@ the same page. Both indices start at 0 and refer to the open PDF's annotations.
 Highlights and comments imported as editable overlays include their note and
 geometry. Geometry uses displayed-page points. An oversized note returns an
 error at its offset. These commands inspect the PDF without writing a copy.
+
+Native notes eligible for text editing include a `selectionId` tied to the
+inspected document version. To preview an edit, provide that ID, the page, and
+up to 16,384 UTF-8 bytes of text. A reply requires nonblank text. Previewing
+requires permission to copy and annotate.
+
+```json
+{"page":1,"selectionId":"comment-v1-<hash from inspect-comments>","text":"Reviewed"}
+```
+
+```powershell
+.\folio-cli.exe preview-comment "C:\Documents\Reviewed.pdf" --request review-edit.json --out-dir "C:\Documents\Previews"
+```
+
+Use `save-text-preview` with the returned folder and manifest fingerprint to
+save the candidate PDF. In MCP, use `folio_save_preview` to export a copy,
+`folio_apply_preview` to continue editing as a new document, or
+`folio_discard_preview` to release the preview.
 
 ## Inspect existing text for editing
 

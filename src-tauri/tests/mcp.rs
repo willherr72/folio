@@ -3,6 +3,34 @@ use serde_json::{json, Value};
 mod review_inspection;
 
 #[test]
+fn preview_comment_applies_a_reply_edit_and_keeps_the_original_live() {
+    let dir = tempfile::tempdir().unwrap();
+    let input = dir.path().join("thread.pdf");
+    let bytes = review_inspection::fixture(0, "Original");
+    std::fs::write(&input, &bytes).unwrap();
+    let output = dir.path().join("out");
+    std::fs::create_dir(&output).unwrap();
+    let mut s = Session::start(&input, &output);
+    let original = success(call(&mut s,1,"folio_inspect_comments",json!({"documentId":"document-1","page":1})));
+    let selection = &original["items"][1]["selectionId"];
+    assert!(selection.is_string());
+    let preview = success(call(&mut s,2,"folio_preview_comment",json!({
+        "documentId":"document-1","page":1,"selectionId":selection,"text":"New note"
+    })));
+    assert_eq!(preview["selectionId"], *selection);
+    let applied = success(call(&mut s,3,"folio_apply_preview",json!({"previewId":preview["previewId"]})));
+    let revised = success(call(&mut s,4,"folio_inspect_comments",json!({"documentId":applied["documentId"],"page":1})));
+    assert_eq!(revised["items"][1]["text"], "New note");
+    assert_eq!(revised["items"][1]["replyTo"], revised["items"][0]["annotationIndex"]);
+    let stale=call(&mut s,5,"folio_preview_comment",json!({"documentId":applied["documentId"],"page":1,"selectionId":selection,"text":"Stale"}));
+    assert_eq!(stale["result"]["isError"],true);
+    assert_eq!(success(call(&mut s,6,"folio_inspect_comments",json!({"documentId":"document-1","page":1}))), original);
+    s.stop();
+    assert_eq!(std::fs::read(&input).unwrap(), bytes);
+    assert_eq!(std::fs::read_dir(output).unwrap().count(), 0);
+}
+
+#[test]
 fn inspect_comments_uses_the_authorized_document_and_publishes_no_files() {
     let dir = tempfile::tempdir().unwrap();
     let input = dir.path().join("thread.pdf");
@@ -298,7 +326,7 @@ fn current_discovery_tools_and_metadata_validation() {
         .contains(&json!("2026-07-28")));
     let v = s.request(2, "tools/list", json!({}));
     let tools = v["result"]["tools"].as_array().unwrap();
-    assert_eq!(tools.len(), 27);
+    assert_eq!(tools.len(), 28);
     let batch=tools.iter().find(|tool|tool["name"]=="folio_preview_text_batch").unwrap();
     assert_eq!(batch["inputSchema"]["properties"]["edits"]["maxItems"],64);
     assert_eq!(batch["annotations"]["readOnlyHint"],false);
@@ -344,7 +372,7 @@ fn legacy_handshake_and_modern_requests_do_not_share_version_state() {
     s.send(json!({"jsonrpc":"2.0","method":"notifications/initialized"}));
     s.send(json!({"jsonrpc":"2.0","id":2,"method":"tools/list"}));
     let v = s.receive();
-    assert_eq!(v["result"]["tools"].as_array().unwrap().len(), 27);
+    assert_eq!(v["result"]["tools"].as_array().unwrap().len(), 28);
     assert!(v["result"]["tools"].as_array().unwrap().iter().any(|tool|tool["name"]=="folio_preview_text_batch"));
     assert!(v["result"].get("resultType").is_none());
     let v = s.request(3, "tools/list", json!({}));

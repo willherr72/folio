@@ -25,6 +25,7 @@ folio-cli preview-image INPUT.pdf --request EDIT.json --out-dir EXISTING_DIR [--
 folio-cli inspect-images INPUT.pdf --page N [--offset N] [options]\n\
 folio-cli inspect-forms INPUT.pdf --page N [--offset N] [options]\n\
 folio-cli inspect-comments INPUT.pdf --page N [--offset N] [options]\n\
+folio-cli preview-comment INPUT.pdf --request EDIT.json --out-dir EXISTING_DIR [options]\n\
 folio-cli preview-form INPUT.pdf --request EDIT.json --out-dir EXISTING_DIR [options]\n\
 folio-cli inspect-text INPUT.pdf --page N [--offset N] [options]\n\
 folio-cli inspect-nested-text INPUT.pdf --page N [--offset N] [options]\n\
@@ -96,7 +97,7 @@ fn parse(args: Vec<OsString>) -> Result<Action, &'static str> {
     }
     if (args.len() == 1 && args[0] == "--help")
         || (args.len() == 2
-            && matches!(args[0].to_str(), Some("preview-image" | "images" | "inspect-images" | "plan-replacement" | "preview-replacement" | "fonts" | "info" | "export-pages" | "compose-pages" | "text" | "render" | "inspect-nested-text" | "inspect-text" | "inspect-paragraph" | "preview-text" | "preview-text-batch" | "preview-paragraph" | "preview-form" | "inspect-forms" | "inspect-comments" | "save-text-preview"))
+            && matches!(args[0].to_str(), Some("preview-image" | "images" | "inspect-images" | "plan-replacement" | "preview-replacement" | "fonts" | "info" | "export-pages" | "compose-pages" | "text" | "render" | "inspect-nested-text" | "inspect-text" | "inspect-paragraph" | "preview-text" | "preview-text-batch" | "preview-paragraph" | "preview-form" | "preview-comment" | "inspect-forms" | "inspect-comments" | "save-text-preview"))
             && args[1] == "--help")
     {
         return Ok(Action::Help);
@@ -128,7 +129,7 @@ fn parse(args: Vec<OsString>) -> Result<Action, &'static str> {
         return Ok(Action::Fonts(paths));
     }
     if command=="compose-pages"{return parse_compose(&args);}
-    if !matches!(command, "preview-image" | "inspect-images" | "plan-replacement" | "preview-replacement" | "info" | "export-pages" | "text" | "render" | "inspect-nested-text" | "inspect-text" | "inspect-paragraph" | "preview-text" | "preview-text-batch" | "preview-paragraph" | "preview-form" | "inspect-forms" | "inspect-comments" | "save-text-preview") {
+    if !matches!(command, "preview-image" | "inspect-images" | "plan-replacement" | "preview-replacement" | "info" | "export-pages" | "text" | "render" | "inspect-nested-text" | "inspect-text" | "inspect-paragraph" | "preview-text" | "preview-text-batch" | "preview-paragraph" | "preview-form" | "preview-comment" | "inspect-forms" | "inspect-comments" | "save-text-preview") {
         return Err("Unknown command. See --help.");
     }
     let input = args
@@ -162,8 +163,8 @@ fn parse(args: Vec<OsString>) -> Result<Action, &'static str> {
             || (flag=="--image" && command=="preview-image")
             || (flag=="--font" && matches!(command,"preview-text"|"preview-text-batch"|"preview-paragraph"))
             || (flag == "--out" && matches!(command,"text"|"save-text-preview"|"export-pages"))
-            || (flag == "--out-dir" && matches!(command,"preview-image"|"preview-replacement"|"render"|"preview-text"|"preview-text-batch"|"preview-paragraph"|"preview-form"))
-            || (flag == "--request" && matches!(command,"preview-image"|"plan-replacement"|"preview-replacement"|"preview-text"|"preview-text-batch"|"preview-paragraph"|"preview-form"|"export-pages"))
+            || (flag == "--out-dir" && matches!(command,"preview-image"|"preview-replacement"|"render"|"preview-text"|"preview-text-batch"|"preview-paragraph"|"preview-form"|"preview-comment"))
+            || (flag == "--request" && matches!(command,"preview-image"|"plan-replacement"|"preview-replacement"|"preview-text"|"preview-text-batch"|"preview-paragraph"|"preview-form"|"preview-comment"|"export-pages"))
             || (flag == "--manifest-sha256" && command=="save-text-preview")
             || (flag == "--page" && matches!(command,"inspect-images"|"text"|"render"|"inspect-nested-text"|"inspect-text"|"inspect-paragraph"|"inspect-forms"|"inspect-comments"))
             || (flag == "--selection-id" && command == "inspect-paragraph")
@@ -224,6 +225,7 @@ fn parse(args: Vec<OsString>) -> Result<Action, &'static str> {
         "inspect-images"=>Request::InspectImages{input,page:page.ok_or("Image inspection requires --page N.")?,offset:offset as usize},
         "inspect-forms"=>Request::InspectForms {input,page:page.ok_or("Form inspection requires --page N.")?,offset:offset as usize},
         "inspect-comments"=>Request::InspectComments {input,page:page.ok_or("Review inspection requires --page N.")?,offset:offset as usize},
+        "preview-comment"=>Request::PreviewComment {input,request_file:request_file.ok_or("Review preview requires --request EDIT.json.")?,parent:parent.ok_or("Review preview requires --out-dir EXISTING_DIR.")?},
         "preview-form"=>Request::PreviewForm {input,request_file:request_file.ok_or("Form preview requires --request EDIT.json.")?,parent:parent.ok_or("Form preview requires --out-dir EXISTING_DIR.")?},
         "preview-paragraph"=>Request::PreviewParagraph {input,request_file:request_file.ok_or("Paragraph preview requires --request EDIT.json.")?,parent:parent.ok_or("Paragraph preview requires --out-dir EXISTING_DIR.")?},
         "preview-text"=>Request::PreviewText {input,request_file:request_file.ok_or("Text preview requires --request EDIT.json.")?,parent:parent.ok_or("Text preview requires --out-dir EXISTING_DIR.")?},

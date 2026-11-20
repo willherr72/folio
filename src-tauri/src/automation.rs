@@ -37,6 +37,7 @@ pub enum Request {
     InspectNestedText {input:PathBuf,page:u32,offset:usize},
     InspectForms {input:PathBuf,page:u32,offset:usize},
     InspectComments {input:PathBuf,page:u32,offset:usize},
+    PreviewComment {input:PathBuf,request_file:PathBuf,parent:PathBuf},
     PreviewForm {input:PathBuf,request_file:PathBuf,parent:PathBuf},
     PreviewParagraph {input:PathBuf,request_file:PathBuf,parent:PathBuf},
     InspectParagraph {input:PathBuf,page:u32,selection_id:String},
@@ -75,6 +76,7 @@ impl Request {
             Self::InspectNestedText {..}=>"inspect-nested-text",
             Self::InspectForms {..}=>"inspect-forms",
             Self::InspectComments {..}=>"inspect-comments",
+            Self::PreviewComment {..}=>"preview-comment",
             Self::PreviewForm {..}=>"preview-form",
             Self::InspectParagraph {..}=>"inspect-paragraph",
             Self::PreviewParagraph {..}=>"preview-paragraph",
@@ -94,7 +96,7 @@ impl Request {
             Self::PlanReplacement{input,..}|Self::PreviewReplacement{input,..}=>input,
             Self::ExportPages {input,..}=>input,
             Self::InspectNestedText {input,..} | Self::InspectForms {input,..} | Self::PreviewForm {input,..} | Self::Info { input } | Self::Text { input, .. } | Self::Render { input, .. }
-            | Self::InspectText { input, .. } | Self::InspectParagraph {input,..} | Self::InspectComments {input,..} => input,
+            | Self::InspectText { input, .. } | Self::InspectParagraph {input,..} | Self::InspectComments {input,..} | Self::PreviewComment {input,..} => input,
             Self::PreviewParagraph {input,..}|Self::PreviewTextBatch {input,..}|Self::PreviewText {input,..}|Self::SaveTextPreview {input,..}=>input,
         }
     }
@@ -170,7 +172,7 @@ pub(crate) fn execute_with_assets(
     let image_edit=if let Request::PreviewImage{request_file,..}=&request{Some(image_automation::ImageEdit::read(request_file)?)}else{None};
     // Keep the exact input (including ciphertext) for a validated no-op. Native
     // opening and eventual no-op publication use the same private snapshot.
-    let original = if matches!(&request, Request::PreviewImage{..} | Request::PreviewReplacement{..} | Request::PreviewText { .. } | Request::PreviewTextBatch {..} | Request::PreviewParagraph { .. } | Request::ExportPages {..}) {
+    let original = if matches!(&request, Request::PreviewImage{..} | Request::PreviewReplacement{..} | Request::PreviewText { .. } | Request::PreviewTextBatch {..} | Request::PreviewParagraph { .. } | Request::PreviewComment {..} | Request::ExportPages {..}) {
         Some(original_snapshot::OriginalSnapshot::capture(request.input())?)
     } else {
         None
@@ -194,6 +196,7 @@ pub(crate) fn execute_with_assets(
         Request::InspectNestedText {page,offset,..}=>nested_inspection::inspect(engine,info,page,offset),
         Request::InspectForms {page,offset,..}=>form_automation::inspect(engine,info,page,offset),
         Request::InspectComments {page,offset,..}=>comment_inspection::inspect(engine,info,page,offset),
+        Request::PreviewComment {request_file,parent,..}=>comment_inspection::preview(engine,info,comment_inspection::CommentEdit::read(&request_file)?,&parent,password),
         Request::PreviewForm {request_file,parent,..}=>form_automation::preview(engine,info,form_automation::FormEdit::read(&request_file)?,&parent,password),
         Request::InspectParagraph {page,selection_id,..}=>paragraph_inspection::inspect(engine,info,page,&selection_id),
         Request::PreviewParagraph {request_file,parent,..}=>paragraph_preview::preview(engine,info,paragraph_preview::ParagraphEdit::read(&request_file)?,&parent,password,original.as_ref().ok_or_else(||invalid("Missing immutable preview input."))?,fonts),

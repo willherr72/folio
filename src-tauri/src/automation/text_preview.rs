@@ -86,7 +86,7 @@ mod batch_preview_tests{
         fs::remove_file(folder.join("page-2-before.png")).unwrap();assert!(validate_bundle(folder,&hash).is_err());
     }
 }
-fn hex(bytes: &[u8]) -> String {
+pub(super) fn hex(bytes: &[u8]) -> String {
     bytes.iter().map(|b| format!("{b:02x}")).collect()
 }
 fn open_regular(path: &Path) -> EngineResult<File> {
@@ -169,8 +169,8 @@ pub(crate) struct PreviewManifest {
     pub after: FileProof,
 }
 impl PreviewManifest {
-    pub fn manifest_limit(&self)->u64 {match self.version{3=>form_automation::MAX_MANIFEST as u64,6=>super::text_batch_preview::MAX_MANIFEST as u64,7=>super::image_automation::MAX_MANIFEST as u64,_=>MAX_MANIFEST}}
-    pub fn request_limit(&self)->u64 {match self.version{3=>form_automation::MAX_REQUEST as u64,6=>super::text_batch_preview::MAX_REQUEST as u64,_=>32*1024}}
+    pub fn manifest_limit(&self)->u64 {match self.version{3=>form_automation::MAX_MANIFEST as u64,6=>super::text_batch_preview::MAX_MANIFEST as u64,7=>super::image_automation::MAX_MANIFEST as u64,8=>super::comment_inspection::MAX_MANIFEST,_=>MAX_MANIFEST}}
+    pub fn request_limit(&self)->u64 {match self.version{3=>form_automation::MAX_REQUEST as u64,6=>super::text_batch_preview::MAX_REQUEST as u64,8=>super::comment_inspection::MAX_REQUEST,_=>32*1024}}
     pub fn file_proofs(&self)->Vec<(String,&FileProof,u64)>{
         let mut files=vec![("candidate.pdf".into(),&self.candidate,MAX_BUNDLE)];
         if let Some(batch)=&self.batch{
@@ -200,6 +200,7 @@ impl PreviewManifest {
             font.validate()?;
         }
         match (self.version, &self.paragraph, &self.form) {
+            (8,None,None)=>super::comment_inspection::validate_edit(self.page,&self.selection_id,&self.replacement)?,
             (7,None,None)=>{},
             (6,None,None)=>{},
             (version @ (1 | 4), None, None) => {
@@ -381,6 +382,10 @@ pub(super) fn publish(
         engine,
         info: reopened,
     };
+    let comment_preview = description.selection_id.starts_with("comment-v1-");
+    if comment_preview {
+        super::comment_inspection::verify_saved_notes(engine, &candidate.info.id, &reopened.info.id)?;
+    }
     for (name, source) in [("before.png", info), ("after.png", &reopened.info)] {
         let plan = selected(source, Some(description.page))?.remove(0);
         let png = engine.render_page_plan(plan, 1200)?;
@@ -396,7 +401,7 @@ pub(super) fn publish(
         file.sync_all().map_err(io)?;
     }
     let manifest = PreviewManifest {
-        version: if description.image.is_some(){7}else if description.form.is_some() {3} else if description.paragraph.is_some() {
+        version: if comment_preview {8}else if description.image.is_some(){7}else if description.form.is_some() {3} else if description.paragraph.is_some() {
             if paragraph_preview::valid_nested_paragraph(&description.selection_id) {5} else {2}
         } else if nested_inspection::valid_selection(&description.selection_id) {
             4
@@ -433,6 +438,7 @@ pub(super) fn publish(
         result["paragraph"] = json!(paragraph);
     }
     if let Some(font) = &manifest.substitute_font { result["substituteFont"] = json!(font); }
+    if manifest.version==8 {result["selectionId"]=json!(manifest.selection_id);}
     if let Some(form)=&manifest.form {result.as_object_mut().unwrap().remove("oldText");result.as_object_mut().unwrap().remove("replacement");result["fieldId"]=json!(manifest.selection_id);result["form"]=json!(form);}
     if let Some(image)=&manifest.image{result.as_object_mut().unwrap().remove("oldText");result.as_object_mut().unwrap().remove("replacement");result["selectionId"]=json!(manifest.selection_id);result["image"]=json!(image);}
     result = path_result(result, "folder", folder);
