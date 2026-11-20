@@ -22,7 +22,7 @@ export function TextRemovalDialog(props:TextRemovalDialogProps){
  const [source,setSource]=useState<TextRemovalSource|null>(null),[preview,setPreview]=useState<RemovalPreview|null>(null);
  const [expansionAck,setExpansionAck]=useState(false),[disclosureLoaded,setDisclosureLoaded]=useState('');
  const [reviewed,setReviewed]=useState<Set<string>>(()=>new Set());
- const [marks,setMarks]=useState<TextRemovalMark[]>([]);
+ const [marks,setMarks]=useState<TextRemovalMark[]>(()=>[...(props.request.initialMarks??[])]);
  const [addFields,setAddFields]=useState<Fields>({x:'20',y:'40',width:'60',height:'20'});
  const [editing,setEditing]=useState<number|null>(null);
  const [adjustmentFields,setAdjustmentFields]=useState<Fields>(addFields);
@@ -33,7 +33,7 @@ export function TextRemovalDialog(props:TextRemovalDialogProps){
  const draftMark=useRef<SVGRectElement>(null);
  const resizeHandle=useRef<SVGCircleElement>(null);
  const comparison=useRef<HTMLDivElement>(null);
- const [pageIndex,setPageIndex]=useState(()=>Math.max(0,props.request.document.pages.findIndex(p=>p.id===props.request.document.selectedPageId)));
+ const [pageIndex,setPageIndex]=useState(()=>props.request.initialMarks?.[0]?.pageIndex??Math.max(0,props.request.document.pages.findIndex(p=>p.id===props.request.document.selectedPageId)));
  const [pageInput,setPageInput]=useState(String(pageIndex+1));
  const [busy,setBusy]=useState<'prepare'|'preview'|'apply'|null>('prepare'),[error,setError]=useState<string|null>(null);
  const [closed,setClosed]=useState(false),[applied,setApplied]=useState(false),[ack,setAck]=useState(false),[expired,setExpired]=useState(false);
@@ -176,6 +176,7 @@ export function TextRemovalDialog(props:TextRemovalDialogProps){
    <button className="button" disabled={locked} onClick={()=>{clearGesture();flow.current?.dispose();setRefresh(value=>value+1);}}>Refresh working copy</button>
   </div>
   {busy&&<p role="status">{busy==='prepare'?'Preparing your current edits…':busy==='preview'?'Preparing removal preview…':'Applying removal…'}</p>}
+  {props.request.initialMarks&&<p>Find and Replace added the match area. Preview the removal and check the highlighted glyphs before applying.</p>}
   {error&&<p role="alert" className="error-note">{error} Refresh the working copy if it has expired.</p>}
   <div ref={comparison} role="group" aria-label="Removal page comparison" tabIndex={-1} className="text-removal-views">
    <figure><figcaption>{editing===null?`Current page · drag to select ${combined?'content':'text'}`:'Current page · drag the selection to move it or drag its corner to resize'}</figcaption><div className="text-removal-page" style={viewStyle}>
@@ -218,6 +219,6 @@ export function TextRemovalDialog(props:TextRemovalDialogProps){
    </div>
    {expanded&&<label className="text-removal-ack"><input type="checkbox" checked={expansionAck} disabled={locked} onChange={event=>setExpansionAck(event.target.checked)}/>I understand that removal extends beyond the drawn marks.</label>}
   </>:<p>{preview.removedCharacters} characters removed on {preview.pages.length} page{preview.pages.length===1?'':'s'}: {preview.pages.map(p=>p.pageIndex+1).join(', ')}. Red shading shows the selected glyphs.</p>}{mask.key===maskKey&&mask.error&&<p role="alert" className="error-note">{mask.error}</p>}{expired&&<p role="alert">This preview expired. Preview the selections again, or refresh the working copy.</p>}{preview.omittedMetadata.length>0&&<><p>The resulting copy also omits:</p><ul>{preview.omittedMetadata.map(item=><li key={item}>{item}</li>)}</ul><label className="text-removal-ack"><input type="checkbox" checked={ack} disabled={locked} onChange={event=>setAck(event.target.checked)}/>I understand that the listed information will be omitted.</label></>}</section>}
-  <div className="dialog-actions"><button className="button" onClick={cancel}>Cancel</button><button className="button" disabled={locked||!!drag||editing!==null||!sourceReady||!marks.length} onClick={()=>void preparePreview()}>Preview removal</button><button className="button primary" disabled={!canApply} onClick={()=>void apply()}>Apply removal</button></div>
+  <div className="dialog-actions"><button className="button" onClick={cancel}>{props.request.initialMarks?'Back to Replace':'Cancel'}</button><button className="button" disabled={locked||!!drag||editing!==null||!sourceReady||!marks.length} onClick={()=>void preparePreview()}>Preview removal</button><button className="button primary" disabled={!canApply} onClick={()=>void apply()}>Apply removal</button></div>
  </Modal>;
 }

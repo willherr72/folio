@@ -46,6 +46,45 @@ const currentPages=()=>JSON.parse(screen.getByTestId('plans').textContent!);
 async function open(){render(<App initialDemo={false}/>);fireEvent.click(screen.getByRole('button',{name:'Open a PDF'}));await screen.findByRole('tab',{name:'Original.pdf'});}
 async function enter(){fireEvent.click(screen.getByRole('button',{name:'Find'}));fireEvent.change(screen.getByRole('searchbox'),{target:{value:'Alpha'}});fireEvent.click(screen.getByRole('button',{name:'Replace text'}));return screen.findByRole('dialog',{name:'Replace text'});}
 async function preview(){const dialog=await enter();fireEvent.change(within(dialog).getByLabelText('Replace with'),{target:{value:'New'}});fireEvent.click(within(dialog).getByRole('button',{name:'Check matches'}));await waitFor(()=>expect(within(dialog).getByRole('button',{name:'Preview replacements'})).toBeEnabled());fireEvent.click(within(dialog).getByRole('button',{name:'Preview replacements'}));fireEvent.load(await within(dialog).findByAltText('Page before replacement'));fireEvent.load(await within(dialog).findByAltText('Page after replacement'));await waitFor(()=>expect(within(dialog).getByRole('button',{name:'Apply replacements'})).toBeEnabled());return dialog;}
+it('opens the matched area for removal review and returns to the same checked search on cancel',async()=>{
+ const rect={x:30,y:40,width:30,height:12};
+ const selected=[{pageId:'',matchIndex:0}];
+ api.planWorkspaceReplacement.mockImplementation(async(_session:string,intent:WorkspaceReplacementIntent)=>{
+  selected[0].pageId=pages[1].id;
+  return {planId:'remove-mapped-piece',query:intent.query,replacement:intent.replacement,options:intent.options,
+   pages:[{pageId:pages[1].id,matches:[{matchIndex:0,selected:true,overlayId:null,rects:[rect],
+    blocker:'This replacement would remove an entire PDF text piece.'}]}],selectedCount:1,blockedCount:1,affectedPageIds:[],batchBlocker:null,canApply:false};
+ });
+ const adapter=nativeAdapter as Required<typeof nativeAdapter>;
+ vi.spyOn(HTMLCanvasElement.prototype,'getContext').mockReturnValue({clearRect:vi.fn()} as unknown as CanvasRenderingContext2D);
+ vi.spyOn(adapter,'beginTextRemovalSession').mockResolvedValue('removal-session');
+ vi.spyOn(adapter,'prepareTextRemovalSource').mockResolvedValue({document:{id:'working',name:'Working.pdf',pages:[size,size]},omittedMetadata:[]});
+ const preview=vi.spyOn(adapter,'previewSourceTextRemoval').mockRejectedValue(new Error('Stop after checking the removal area.'));
+ vi.spyOn(adapter,'releaseTextRemovalSession').mockResolvedValue();
+ await open();
+ const before=currentPages();
+ const replace=within(await enter());
+ const check=replace.getByRole('button',{name:'Check matches'});
+ await waitFor(()=>expect(check).toBeEnabled());
+ fireEvent.click(check);
+ const review=await replace.findByRole('button',{name:'Review removal of match 1 on page 2'});
+ fireEvent.click(review);
+ const removal=within(await screen.findByRole('dialog',{name:'Remove text'}));
+ expect(removal.getByLabelText('Removal page')).toHaveValue(2);
+ expect(removal.getByText('1 of 64 selections')).toBeVisible();
+ expect(preview).not.toHaveBeenCalled();
+ expect(removal.getByRole('button',{name:'Apply removal'})).toBeDisabled();
+ fireEvent.load(await removal.findByAltText('Current edited page'));
+ fireEvent.click(removal.getByRole('button',{name:'Preview removal'}));
+ await waitFor(()=>expect(preview).toHaveBeenCalledWith('removal-session','working',[{pageIndex:1,rect}]));
+ await removal.findByRole('alert');
+ fireEvent.click(removal.getByRole('button',{name:'Back to Replace'}));
+ const returned=within(await screen.findByRole('dialog',{name:'Replace text'}));
+ expect(await returned.findByRole('checkbox',{name:/Page 2, match 1/})).toBeChecked();
+ expect(returned.getByLabelText('Replace with')).toHaveValue('');
+ expect(api.planWorkspaceReplacement.mock.lastCall?.[1]).toMatchObject({query:'Alpha',replacement:'',selected});
+ expect(currentPages()).toEqual(before);
+});
 it('checks and previews with the keyboard without applying from a text field',async()=>{
  await open();
  const before=currentPages(), dialog=within(await enter());

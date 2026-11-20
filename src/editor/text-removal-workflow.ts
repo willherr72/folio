@@ -1,7 +1,7 @@
 import type {AnnotationRect,DocumentInfo,EditorDocument} from './types';
 import type {DocumentSession} from './workspace';
 import type {FolioAdapter} from './adapter';
-import {pageVisibleRect} from './geometry';
+import {pageVisibleRect,toDisplayPoint} from './geometry';
 import {commit} from './model';
 import {importBookmarks} from './bookmarks';
 import {isContentRemoval,type ContentRemovalAdapter,type RemovalPreview,type TextRemovalAdapter,type TextRemovalMark,type TextRemovalSource,type TextRemovalBounds} from './text-removal';
@@ -13,6 +13,7 @@ export interface RemovalRequest {
  readonly adapter:FolioAdapter;
  readonly history:DocumentSession['history'];
  readonly document:EditorDocument;
+ readonly initialMarks?:readonly TextRemovalMark[];
 }
 const clone=<T>(value:T):T=>structuredClone(value);
 function frozen<T>(value:T):T {
@@ -75,6 +76,24 @@ export function captureTextRemoval(session:DocumentSession,mode:'text'|'content'
  requireValue(document.pages.length>0&&document.pages.length<=1000,'Text removal supports documents with 1 to 1000 pages.');
  requireValue(document.pages.every(page=>!page.protection),'Text removal is not available for protected PDFs.');
  return Object.freeze({mode,tabId:session.id,adapter:session.adapter,history:session.history,document:frozen(clone(document))});
+}
+/** Find results use source coordinates. Removal marks use the composed page. */
+export function captureMatchRemoval(session:DocumentSession,pageId:string,rects:readonly AnnotationRect[]):RemovalRequest {
+ const request=captureTextRemoval(session);
+ const pageIndex=request.document.pages.findIndex(page=>page.id===pageId);
+ const page=request.document.pages[pageIndex];
+ requireValue(page&&rects.length>0&&rects.length<=64,'This match does not have a usable removal area.');
+ const crop=page.crop??{x:0,y:0,width:page.width,height:page.height};
+ const visible=pageVisibleRect(page);
+ const marks=rects.map(rect=>{
+  requireValue(rectValid({...rect,x:rect.x-crop.x,y:rect.y-crop.y},crop.width,crop.height),
+   'Keep the whole match inside the visible page before reviewing removal.');
+  const start=toDisplayPoint(rect,page.width,page.height,page.rotation);
+  const end=toDisplayPoint({x:rect.x+rect.width,y:rect.y+rect.height},page.width,page.height,page.rotation);
+  return {pageIndex,rect:{x:Math.min(start.x,end.x)-visible.x,y:Math.min(start.y,end.y)-visible.y,
+   width:Math.abs(end.x-start.x),height:Math.abs(end.y-start.y)}};
+ });
+ return Object.freeze({...request,initialMarks:frozen(marks)});
 }
 function validateDocument(info:DocumentInfo,request:RemovalRequest):void {
  requireValue(info&&validId(info.id)&&typeof info.name==='string'&&!info.protection&&!info.bookmarkError);

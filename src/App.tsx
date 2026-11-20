@@ -5,7 +5,7 @@ import {captureWorkspaceReplacement,commitWorkspaceReplacement,type WorkspaceRep
 import {supportsWorkspaceReplacement} from './editor/workspace-replacement-workflow';
 import type {WorkspaceReplacementDraft,WorkspaceReplacementIntent} from './editor/workspace-replacement-transport';
 import type {PageSearchOptions} from './editor/types';
-import {captureTextRemoval,commitTextRemoval,supportsTextRemoval,supportsContentRemoval,type RemovalRequest} from './editor/text-removal-workflow';
+import {captureMatchRemoval,captureTextRemoval,commitTextRemoval,supportsTextRemoval,supportsContentRemoval,type RemovalRequest} from './editor/text-removal-workflow';
 import type {CanvasParagraphView} from "./editor/paragraph-canvas";
 import type {CanvasImageView} from "./editor/existing-image-canvas";
 import {ImageReplacementDialog} from "./components/ImageReplacementDialog";
@@ -1459,7 +1459,15 @@ export function App({ initialDemo = new URLSearchParams(location.search).get("de
     {textRemoval&&<TextRemovalDialog request={textRemoval} isCurrent={()=>{
       const value=workspaceCurrent.current,tab=value.tabs.find(tab=>tab.id===textRemoval.tabId);
       return mounted.current&&value.activeId===textRemoval.tabId&&tab?.adapter===textRemoval.adapter&&tab.history===textRemoval.history;
-    }} isBorrowed={id=>workspaceCurrent.current.tabs.some(tab=>tab.sourceIds.includes(id))} onCancel={()=>setTextRemoval(null)} onApply={info=>{
+    }} isBorrowed={id=>workspaceCurrent.current.tabs.some(tab=>tab.sourceIds.includes(id))} onCancel={()=>{
+      setTextRemoval(null);
+      if(!textRemoval.initialMarks)return;
+      const value=workspaceCurrent.current,tab=value.tabs.find(tab=>tab.id===textRemoval.tabId);
+      const resume=tab&&replacementDrafts.current.get(tab.id);
+      if(tab&&resume&&value.activeId===tab.id&&tab.adapter===textRemoval.adapter&&tab.history===textRemoval.history){
+        showWorkspaceReplacement(tab,resume.query,resume.options,resume.scopePageId??tab.history.present.selectedPageId??undefined,true);
+      }
+    }} onApply={info=>{
       const value=workspaceCurrent.current,session=value.tabs.find(tab=>tab.id===textRemoval.tabId);
       if(!mounted.current||operation.current||value.activeId!==textRemoval.tabId||!session||value.tabs.some(tab=>tab.sourceIds.includes(info.id)))return false;
       const next=commitTextRemoval(session,textRemoval,info),updated=updateSession(value,textRemoval.tabId,()=>next);
@@ -1477,7 +1485,18 @@ export function App({ initialDemo = new URLSearchParams(location.search).get("de
       navigateReading(pageId,rect);
       setReplacementRequest(null);
       return true;
-    }} onEditParagraph={supportsOccurrenceParagraph(replacementRequest.request.adapter,"styled")&&replacementRequest.request.adapter.mapParagraphDraft?async(pageId,matches,draft,isCurrent,scope)=>{
+    }} onReviewRemoval={supportsTextRemoval(replacementRequest.request.adapter)&&!replacementRequest.request.document.bookmarkError&&
+      replacementRequest.request.document.pages.length<=1000&&replacementRequest.request.document.pages.every(page=>!page.protection&&pageAllows(page,'editContent')&&pageAllows(page,'copyContent'))?(pageId,rects,draft)=>{
+      const {request}=replacementRequest;
+      if(operation.current||!replacementIsCurrent(request))return false;
+      const tab=workspaceCurrent.current.tabs.find(tab=>tab.id===request.tabId);
+      if(!tab)return false;
+      const removal=captureMatchRemoval(tab,pageId,rects);
+      rememberReplacement(tab.id,tab.history.present.pages,draft,true);
+      setTextRemoval(removal);
+      setReplacementRequest(null);
+      return true;
+    }:undefined} onEditParagraph={supportsOccurrenceParagraph(replacementRequest.request.adapter,"styled")&&replacementRequest.request.adapter.mapParagraphDraft?async(pageId,matches,draft,isCurrent,scope)=>{
       const {request}=replacementRequest,document=request.history.present;
       const page=document.pages.find(value=>value.id===pageId);
       if(!page||!pageAllows(page,"editContent")||operation.current||!isCurrent())return false;

@@ -1,5 +1,5 @@
 import {expect,it,vi} from 'vitest';
-import {captureTextRemoval,commitTextRemoval,TextRemovalWorkflow} from '../src/editor/text-removal-workflow';
+import {captureMatchRemoval,captureTextRemoval,commitTextRemoval,TextRemovalWorkflow} from '../src/editor/text-removal-workflow';
 import type {TextRemovalPreview} from '../src/editor/text-removal';
 import {createSession} from '../src/editor/workspace';
 import {createDemoAdapter,type FolioAdapter} from '../src/editor/adapter';
@@ -15,6 +15,16 @@ function fixture(){
  const result:DocumentInfo={id:'candidate',name:'Text removal preview.pdf',pages:[{width:100,height:200},{width:500,height:300}],bookmarks:[]};
  return {tab,adapter,result};
 }
+it('translates every match rectangle into cropped and rotated removal-page coordinates',()=>{
+ const {tab}=fixture(),page=tab.history.present.pages[0];
+ const rects=[{x:20,y:35,width:30,height:12},{x:70,y:35,width:18,height:12}];
+ const expected=[{pageIndex:0,rect:{x:73,y:10,width:12,height:30}},{pageIndex:0,rect:{x:73,y:60,width:12,height:18}}];
+ const request=captureMatchRemoval(tab,page.id,rects);
+ rects[0].x=90;
+ expect(request.initialMarks).toEqual(expected);
+ expect(()=>captureMatchRemoval(tab,page.id,[{x:9,y:35,width:30,height:12}])).toThrow(/whole match/);
+ expect(()=>captureMatchRemoval(tab,'missing',rects)).toThrow(/usable removal area/);
+});
 it('adopts the complete source once, preserves page identity and all inputs, and exactly undoes/redoes',()=>{
  const {tab,result}=fixture(),before=tab.history.present,request=captureTextRemoval(tab);
  const next=commitTextRemoval(tab,request,result);

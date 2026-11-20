@@ -20,7 +20,10 @@ For a multiline replacement with mapped matches on one page, press
 preview the replacement in the paragraph editor with its line breaks.
 To delete a whole PDF text piece, leave **Replace with** blank and choose
 **Edit in paragraph…** if the surrounding paragraph still contains text.
-Use **Remove text…** to remove an entire paragraph.
+When a checked match fills an entire PDF text piece, **Review removal…** opens
+**Remove text** with the match area selected. Preview the result and check the
+highlighted glyphs before applying. **Back to Replace** restores the checked
+search.
 If the full paragraph exceeds its text limit or cannot fit around nearby
 content, Folio can open the verified pieces from the first checked match to the
 last. Text between those matches stays in the draft.

@@ -10,8 +10,9 @@ import {pageVisibleRect} from '../editor/geometry';
 import type {PagePlan} from '../editor/types';
 import './workspace-replacement.css';
 
-interface Props {request:WorkspaceReplacementRequest;query:string;initialReplacement?:string;initialSelection?:WorkspaceReplacementIntent['selected'];currentPageId?:string;initialScopePageId?:string;initialPageRange?:string;initialResultView?:ReplacementResultView;initialPageRefusal?:ReplacementPageRefusal;editedPageId?:string;recheckOnOpen?:boolean;options:WorkspaceReplacementIntent['options'];isCurrent():boolean;borrowedIds():Iterable<string>;onApply(result:WorkspaceReplacementResult,draft:WorkspaceReplacementDraft,checkRemaining:boolean):boolean;onCancel(draft?:WorkspaceReplacementDraft):void;onLocate?(pageId:string,rect:SearchRect,draft:WorkspaceReplacementDraft):boolean;onEditParagraph?(pageId:string,matches:readonly (readonly ReplacementParagraphSpan[])[],draft:WorkspaceReplacementDraft,isCurrent:()=>boolean,scope?:'anchor-paragraph'):Promise<boolean>}
+interface Props {request:WorkspaceReplacementRequest;query:string;initialReplacement?:string;initialSelection?:WorkspaceReplacementIntent['selected'];currentPageId?:string;initialScopePageId?:string;initialPageRange?:string;initialResultView?:ReplacementResultView;initialPageRefusal?:ReplacementPageRefusal;editedPageId?:string;recheckOnOpen?:boolean;options:WorkspaceReplacementIntent['options'];isCurrent():boolean;borrowedIds():Iterable<string>;onApply(result:WorkspaceReplacementResult,draft:WorkspaceReplacementDraft,checkRemaining:boolean):boolean;onCancel(draft?:WorkspaceReplacementDraft):void;onLocate?(pageId:string,rect:SearchRect,draft:WorkspaceReplacementDraft):boolean;onReviewRemoval?(pageId:string,rects:readonly SearchRect[],draft:WorkspaceReplacementDraft):boolean;onEditParagraph?(pageId:string,matches:readonly (readonly ReplacementParagraphSpan[])[],draft:WorkspaceReplacementDraft,isCurrent:()=>boolean,scope?:'anchor-paragraph'):Promise<boolean>}
 const message=(error:unknown)=>error instanceof Error?error.message:String(error);
+const wholePieceRemoval='This replacement would remove an entire PDF text piece.';
 const revoke=(url:string)=>{if(url.startsWith('blob:'))URL.revokeObjectURL(url);};
 const MATCHES_PER_PAGE=100;
 const RECENT_COMPARISON_PAGES=2;
@@ -421,6 +422,14 @@ export function WorkspaceReplacementDialog(props:Props){
   if(busy||!props.isCurrent())return;
   if(props.onLocate?.(pageId,rect,draft()))flow.current?.dispose();
  };
+ const reviewRemoval=(pageId:string,rects:readonly SearchRect[])=>{
+  if(busy||recheckReason||!props.isCurrent())return;
+  const saved=draft();
+  const selected=checked.map(({pageId,match})=>({pageId,matchIndex:match.matchIndex}));
+  try{
+   if(props.onReviewRemoval?.(pageId,rects,{...saved,selected}))flow.current?.dispose();
+  }catch(cause){setError(message(cause));}
+ };
  const editParagraph=async(pageId:string,matches:readonly (readonly ReplacementParagraphSpan[])[],scope?:'anchor-paragraph')=>{
   const value=flow.current,edit=props.onEditParagraph;
   if(!value||busy||!edit||!props.isCurrent())return;
@@ -549,6 +558,8 @@ export function WorkspaceReplacementDialog(props:Props){
     const checkedSpans=checkedSpansByPage.get(pageId);
     const blocker=replacementChanged?null:match.blocker;
     const canEditParagraph=props.onEditParagraph&&spans&&(blocker||(offerParagraphForChecked&&match.selected));
+    const canReviewRemoval=props.onReviewRemoval&&!recheckReason&&match.selected&&!match.overlayId&&blocker===wholePieceRemoval
+      &&match.rects.length>0&&match.rects.length<=64;
     const canReview=match.selected&&rect&&preview?.affectedPageIds.includes(pageId);
     return <div className="replacement-match-row" key={JSON.stringify([pageId,match.matchIndex])}><label>
     <input type="checkbox" checked={match.selected} disabled={!!busy} onChange={event=>selectMatch(pageId,match.matchIndex,event.target.checked)}/>
@@ -565,6 +576,8 @@ export function WorkspaceReplacementDialog(props:Props){
       previewPicker.current?.focus();
      }}>Review change</button>}
      {props.onLocate&&rect&&<button type="button" disabled={!!busy} aria-label={`Go to match ${match.matchIndex+1} on page ${number}`} onClick={()=>locate(pageId,rect)}>Go to match</button>}
+     {canReviewRemoval&&<button type="button" disabled={!!busy} aria-label={`Review removal of match ${match.matchIndex+1} on page ${number}`}
+      onClick={()=>reviewRemoval(pageId,match.rects)}>Review removal…</button>}
      {pageId===refusedPageId&&match.selected&&checkedOnRefusedPage.length>1&&<button type="button" disabled={!!busy}
       aria-label={`Skip match ${match.matchIndex+1} on page ${number} and preview remaining matches`}
       onClick={()=>skipRefusedMatch(pageId,match.matchIndex)}>Skip this match and preview</button>}
