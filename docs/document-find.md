@@ -23,8 +23,9 @@ join controls. Internal straight/curly apostrophes stay within a word; hyphens
 separate words. Contiguous CJK letters form one token. This is a deterministic
 word-character filter. Dictionary segmentation and accent removal are separate
 work. Whitespace in document queries is collapsed,
-so phrases can span source line breaks. Paragraph Find/Replace retains its
-existing draft-specific matching and replacement behavior.
+so phrases can span source line breaks. Paragraph Find and Replace uses the same
+Unicode spelling and case comparison while keeping spaces and line breaks
+literal. Draft replacements use the original character boundaries and styles.
 
 Protected documents use the native find-only service. Extracted protected text
 stays native; results contain locations and status. Long queries report an error

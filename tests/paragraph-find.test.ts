@@ -15,14 +15,32 @@ it("finds literal nonoverlapping text with case and hard-line options",()=>{
  expect(matches("one\n\ntwo","one\r\n\r\ntwo")).toEqual([{start:0,end:8}]);
  expect(matches("text","")).toEqual([]);
 });
-it("uses Unicode word and grapheme boundaries without canonical normalization",()=>{
+it("keeps Unicode word and grapheme boundaries with canonical matching",()=>{
  expect(matches("cat cats cat's cat", "cat",{wholeWords:true})).toEqual([{start:0,end:3},{start:15,end:18}]);
  expect(matches("αβ αβγ αβ", "αβ",{wholeWords:true})).toEqual([{start:0,end:2},{start:7,end:9}]);
  expect(matches("é e\u0301 👩‍💻", "e")).toEqual([]);
- expect(matches("é e\u0301", "é")).toEqual([{start:0,end:1}]);
+ expect(matches("é e\u0301", "é")).toEqual([{start:0,end:1},{start:2,end:4}]);
  expect(matches("👩‍💻", "👩")).toEqual([]);
  expect(matches("𐐀 𐐨", "𐐨")).toEqual([{start:0,end:2},{start:3,end:5}]);
  expect(matches("---", "-",{wholeWords:true})).toEqual([]);
+});
+it("uses document case folding without relaxing literal spaces or edit boundaries",()=>{
+ expect(matches("Café  au lait Cafe\u0301 au lait", "Café au lait")).toEqual([{start:14,end:27}]);
+ expect(matches("X café Cafe\u0301", "Café",{matchCase:true})).toEqual([{start:7,end:12}]);
+ expect(matches("é e\u0301", "\u0301")).toEqual([]);
+ expect(matches("Straße STRASSE", "STRASSE",{wholeWords:true})).toEqual([{start:0,end:6},{start:7,end:14}]);
+ expect(matches("ßs", "s")).toEqual([{start:1,end:2}]);
+ expect(findParagraphMatches("é e\u0301 é","é",options,2)).toEqual([{start:2,end:4},{start:5,end:6}]);
+});
+it("replaces both spellings as one undo step without normalizing surrounding styles or source text",()=>{
+ const source={...styledEditorFixture(),text:"Café — Cafe\u0301 e\u0301",runs:[
+  {text:"Café — ",styleId:0},{text:"Cafe\u0301 e\u0301",styleId:1},
+ ]};
+ const before=createStyledEditor(source),changed=replace(before,"Café","Tea");
+ expect(styledEditorRequest(changed).expectedText).toBe(source.text);
+ expect(styledEditorRequest(changed).runs).toEqual([{text:"Tea — ",styleId:0},{text:"Tea e\u0301",styleId:1}]);
+ expect(changed.past).toHaveLength(1);
+ expect(undoStyledEditor(changed).present).toBe(before.present);
 });
 it("scans forward from a checked boundary without losing surrounding word context",()=>{
  expect(findParagraphMatches("aaaaa","aa",options,1)).toEqual([{start:1,end:3},{start:3,end:5}]);

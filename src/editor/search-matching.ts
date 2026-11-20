@@ -68,6 +68,11 @@ function matchSpelling(decomposed:string,matchCase:boolean):string {
  for(const scalar of ordered)for(const part of foldSearchScalar(scalar))folded.push(decompose(part));
  return canonicalOrder(folded.join(""));
 }
+/** Canonical spelling for literal text. No search whitespace or word rules. */
+export function canonicalSearchSpelling(value:string,matchCase:boolean):string {
+ if(value.length===1&&value.charCodeAt(0)<128)return matchSpelling(value,matchCase);
+ return matchSpelling(Array.from(value,decompose).join(""),matchCase);
+}
 function normalize(parts:Iterable<string>,matchCase:boolean,findMarks=false){
  const pieces:string[]=[],glyphs:number[]=[],edges=new Set([0]);let length=0,glyph=0,space=false;
  let segment="",first=0,last=0,previousScalar=0;

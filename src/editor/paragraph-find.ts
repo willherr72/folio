@@ -1,3 +1,5 @@
+import {canonicalSearchSpelling} from "./search-matching";
+
 export interface ParagraphMatch {readonly start:number;readonly end:number}
 export interface ParagraphFindOptions {readonly matchCase:boolean;readonly wholeWords:boolean}
 const graphemes=new Intl.Segmenter(undefined,{granularity:"grapheme"});
@@ -15,22 +17,35 @@ export function paragraphFindText(text:string):string {
 export function findParagraphMatches(text:string,query:string,options:ParagraphFindOptions,from=0):readonly ParagraphMatch[]{
  query=paragraphFindText(query);if(!query)return Object.freeze([]);
  if(text.length>4096||encoder.encode(text).length>4096)throw new Error("Use a bounded paragraph draft.");
- const edges=new Set([0,text.length,...Array.from(graphemes.segment(text),part=>part.index)]);
- if(!edges.has(from))throw new Error("Start searching at a paragraph character boundary.");
+ // Normalize only for comparison. Both match endpoints must map to edges in
+ // the unchanged draft so replacement uses complete graphemes and original styles.
+ const pieces:string[]=[],edges=new Map<number,number>();
+ let length=0,offset:number|undefined;
+ for(const {segment,index} of graphemes.segment(text)){
+  edges.set(length,index);
+  if(index===from)offset=length;
+  const piece=canonicalSearchSpelling(segment,options.matchCase);
+  pieces.push(piece);length+=piece.length;
+ }
+ edges.set(length,text.length);
+ if(from===text.length)offset=length;
+ if(offset===undefined)throw new Error("Start searching at a paragraph character boundary.");
  const segments=options.wholeWords?Array.from(words.segment(text)):[];
  const starts=new Set(segments.filter(part=>part.isWordLike).map(part=>part.index));
  const ends=new Set(segments.filter(part=>part.isWordLike).map(part=>part.index+part.segment.length));
- const expression=new RegExp(query.replace(/[.*+?^${}()|[\]\\]/g,"\\$&"),options.matchCase?"gu":"giu");
- // Keep word and grapheme checks in document context even for a forward scan.
- expression.lastIndex=from;
+ const comparison=pieces.join(""),needle=canonicalSearchSpelling(query,options.matchCase);
  const matches:ParagraphMatch[]=[];
- let match:RegExpExecArray|null;
- while((match=expression.exec(text))){
-  const start=match.index,end=start+match[0].length;
-  if(edges.has(start)&&edges.has(end)&&(!options.wholeWords||(starts.has(start)&&ends.has(end))))matches.push(Object.freeze({start,end}));
-  // Only accepted matches consume their full range. A rejected candidate may
-  // overlap a later whole-word/grapheme-safe start.
-  else expression.lastIndex=start+(text.codePointAt(start)!>0xffff?2:1);
+ while(offset<comparison.length){
+  const found=comparison.indexOf(needle,offset);
+  if(found<0)break;
+  const normalizedEnd=found+needle.length;
+  const start=edges.get(found),end=edges.get(normalizedEnd);
+  if(start!==undefined&&end!==undefined&&(!options.wholeWords||(starts.has(start)&&ends.has(end)))){
+   matches.push(Object.freeze({start,end}));offset=normalizedEnd;
+  }else{
+   // A rejected candidate can overlap a later valid match.
+   offset=found+(comparison.codePointAt(found)!>0xffff?2:1);
+  }
  }
  return Object.freeze(matches);
 }
