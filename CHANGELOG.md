@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.74.0-dev.25 — Windows development candidate (2026-11-19)
+
+- Find and Replace matches composed and decomposed spellings of accented text while retaining the original glyph ranges.
+- Press Escape to stop a Find and Replace check, preview, or paragraph setup and keep your draft.
+
 ## 0.74.0-dev.24 — Windows development candidate (2026-11-19)
 
 - Press Escape to discard a staged paragraph paste or line break and keep your edited line, selection, and reviewed page preview.
