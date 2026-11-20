@@ -27,10 +27,11 @@ interface Props {
   canLoadImage:boolean;
   onImagePendingChange(delta:1|-1):void;
   onEditedReady(ready:boolean):void;
+  onStopPreview():void;
   onDiscardPreview():void;
 }
 
-export function TextPageComparison({candidate,previewPage,bounds,position,busy,canLoadImage,onImagePendingChange,onEditedReady,onDiscardPreview}:Props){
+export function TextPageComparison({candidate,previewPage,bounds,position,busy,canLoadImage,onImagePendingChange,onEditedReady,onStopPreview,onDiscardPreview}:Props){
   const [previewUrl,setPreviewUrl]=useState<string|null>(candidate.url);
   const retryUrl=useRef<string|null>(null),retrying=useRef(false);
   const [editedLoading,setEditedLoading]=useState(true),[editedError,setEditedError]=useState(false);
@@ -135,7 +136,8 @@ export function TextPageComparison({candidate,previewPage,bounds,position,busy,c
     </button>}
     {(originalLoading||(showOriginal&&!beforeUrl))&&<p role="status">Loading original page…</p>}
     {originalError&&<p role="alert">The original page could not be displayed. Try showing it again.</p>}
-    {editedLoading&&<p role="status">Loading edited page…</p>}
+    {editedLoading&&<><p role="status">Loading edited page…</p>
+      <button type="button" className="button" disabled={busy} onClick={onStopPreview}>Stop preview</button></>}
     {editedError&&<>
       <p role="alert">The edited page could not be displayed.</p>
       {candidate.renderEdited&&<button type="button" className="button" disabled={busy||!canLoadImage} onClick={()=>void retryEdited()}>Retry edited preview</button>}
@@ -144,7 +146,7 @@ export function TextPageComparison({candidate,previewPage,bounds,position,busy,c
     <div ref={previewPane} role="region" aria-label="PDF preview image" tabIndex={previewZoom?0:undefined} onScroll={event=>rememberPosition(event.currentTarget)}>
       <div className={`existing-text-preview-raster${previewZoom?' is-text-zoomed':''}`}>
         {previewUrl&&<img aria-hidden={showOriginal||undefined} src={previewUrl} alt="Rendered PDF page with replacement text"
-          onLoad={()=>{setEditedLoading(false);onEditedReady(true);restorePosition();}} onError={failEdited}/>}
+          onLoad={()=>{if(alive.current){setEditedLoading(false);onEditedReady(true);restorePosition();}}} onError={failEdited}/>}
         {beforeUrl&&<img className={previewUrl?"existing-text-preview-original":undefined} aria-hidden={!showOriginal||undefined} src={beforeUrl} alt="Original PDF page"
           onLoad={event=>{if(event.currentTarget.getAttribute('src')===originalUrl.current&&loadingOriginal.current){finishOriginal();changeView(true);}}}
           onError={event=>{if(event.currentTarget.getAttribute('src')===originalUrl.current)failOriginal();}}/>}

@@ -125,6 +125,7 @@ export function ExistingTextDialog({ run, busy, error, paragraphSetupError, onAp
   const canEdit = (run.supported || (!!canSubstitute && !!font)) && !busy && !previewing && !suspended && !pickerOpen && !composing && !paragraphInsertion && !invalid && (replacement !== originalText || !!font);
   const canApply = canEdit && (previewReady || (!needsFontPreview && !checkedPreview.current));
   const canPreview = canEdit && pendingPreviews < maxPendingPreviews;
+  const pendingEditedPreview=previewing||(!!previewUrl&&!previewReady);
   const lineError=previewError ?? error;
   const message = pasteError ?? paragraphSetupError ?? lineError ?? (!paragraphOnly && (paragraphInsertion || replacement !== originalText) ? invalid : null);
   const offerWrap = !!onEditParagraph && !paragraphInsertion && !invalid && replacement !== originalText
@@ -151,7 +152,10 @@ export function ExistingTextDialog({ run, busy, error, paragraphSetupError, onAp
   };
   const requestPreview=async(manual=false)=>{
     if(!canPreview||!onPreview||applying.current)return;
-    if(manual)previewPosition.current.original=false;
+    if(manual){
+      previewPosition.current.original=false;
+      if(document.activeElement===shortcuts.previewButton.current)inputRef.current?.focus({preventScroll:true});
+    }
     automaticPreview.consume();setPasteError(null);
     resetPreview();const token=previewGeneration.current;setPreviewing(true);setPendingPreviews(count=>count+1);onDraftChange?.();
     const releaseFont=font?holdCustomFont(font.id):null;let received:TextPagePreview|undefined;
@@ -174,6 +178,12 @@ export function ExistingTextDialog({ run, busy, error, paragraphSetupError, onAp
     }
   };
   const automaticPreview=usePreviewQueue(!!onPreview,canPreview,requestPreview);
+  const stopPreview=()=>{
+    if(!pendingEditedPreview||busy||suspended||applying.current)return;
+    automaticPreview.consume();
+    invalidatePreview();
+    inputRef.current?.focus({preventScroll:true});
+  };
   const replacementSelection = (): ExistingTextDraft["selection"] => {
     const input=inputRef.current;
     return Object.freeze({
@@ -232,7 +242,7 @@ export function ExistingTextDialog({ run, busy, error, paragraphSetupError, onAp
     }catch(cause){setPasteError(cause instanceof Error?cause.message:String(cause));}
   };
   // Keep the input and its native typing history attached while the picker has focus.
-  return <><Modal active={!suspended&&!pickerOpen} title="Edit existing text" onClose={cancel} onEscape={paragraphInsertion&&!busy?discardInsertion:cancel} onKeyDown={shortcuts.onKeyDown} className={`existing-text-dialog${previewUrl?" has-page-preview":""}`} initialFocusRef={editable ? inputRef : undefined}>
+  return <><Modal active={!suspended&&!pickerOpen} title="Edit existing text" onClose={cancel} onEscape={paragraphInsertion&&!busy?discardInsertion:pendingEditedPreview&&!busy?stopPreview:cancel} onKeyDown={shortcuts.onKeyDown} className={`existing-text-dialog${previewUrl?" has-page-preview":""}`} initialFocusRef={editable ? inputRef : undefined}>
     <form aria-busy={busy||previewing} onSubmit={event => { event.preventDefault(); submit(); }}>
       <div className="existing-text-preview-body">
       <div className="existing-text-fields">
@@ -294,7 +304,8 @@ export function ExistingTextDialog({ run, busy, error, paragraphSetupError, onAp
         {offerCharacterFont && <div><button type="button" className="button" aria-describedby={errorId} disabled={busy||suspended||paragraphSetupAtCapacity} onClick={()=>editParagraph(undefined,true)}>Change font for individual characters…</button></div>}
         {offerWrap && <div><button type="button" className="button" aria-describedby={errorId} disabled={busy||paragraphSetupAtCapacity} onClick={()=>editParagraph(undefined,true)}>Wrap in paragraph…</button></div>}
         {font&&onEditTogether&&!run.objectPath&&<p>Edit together keeps the original font. Use original font, or Edit paragraph to keep your chosen substitute.</p>}
-        {previewing&&<p role="status">Rendering page preview… You can keep editing or cancel.</p>}
+        {previewing&&!previewUrl&&<><p role="status">Rendering page preview… You can keep editing.</p>
+          <button type="button" className="button" disabled={busy} onClick={stopPreview}>Stop preview</button></>}
         {needsFontPreview&&!previewing&&!previewUrl&&!message&&<p role="status">A page preview is required for this font change.</p>}
         {canApply&&onPreview&&!canPreview&&<p role="status">Waiting for earlier previews to finish. You can still apply your changes.</p>}
         {onEditParagraph&&paragraphSetupAtCapacity&&!busy&&<p role="status">Waiting for earlier paragraph checks to finish.</p>}
@@ -303,6 +314,7 @@ export function ExistingTextDialog({ run, busy, error, paragraphSetupError, onAp
         candidate={checkedPreview.current.candidate} previewPage={previewPage} bounds={run.bounds} position={previewPosition} busy={busy||suspended}
         canLoadImage={pendingPreviews<maxPendingPreviews}
         onEditedReady={ready=>{setPreviewReady(ready);if(ready)setNeedsFontPreview(false);}}
+        onStopPreview={stopPreview}
         onDiscardPreview={()=>{resetPreview();setNeedsFontPreview(false);inputRef.current?.focus({preventScroll:true});}}
         onImagePendingChange={delta=>{if(alive.current)setPendingPreviews(count=>count+delta);}}/>}
       </div>

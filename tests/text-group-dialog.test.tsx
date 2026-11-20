@@ -54,6 +54,32 @@ it("stops a keyboard check without losing the selected pieces or accepting a lat
  expect(await screen.findByRole("textbox",{name:"Replacement text"})).toHaveValue("Hello world");
  expect(props.onInspect).toHaveBeenCalledTimes(2);
 });
+it("stops a pending grouped page preview and retries with the same checked draft",async()=>{
+ const props=options(),candidate={url:"data:image/png;base64,AA",apply:vi.fn(),release:vi.fn().mockResolvedValue(undefined)};
+ const next={...candidate,apply:vi.fn(),release:vi.fn().mockResolvedValue(undefined)};
+ let finish!:(result:typeof candidate)=>void;
+ const onPreview=vi.fn().mockReturnValueOnce(new Promise(resolve=>{finish=resolve;})).mockResolvedValueOnce(next);
+ render(<TextGroupDialog {...props} onPreview={onPreview}/>);
+ const piece=screen.getByRole("checkbox",{name:"world"});
+ fireEvent.click(piece);fireEvent.keyDown(piece,{key:"Enter",ctrlKey:true});
+ const field=await screen.findByRole<HTMLInputElement>("textbox",{name:"Replacement text"});
+ fireEvent.change(field,{target:{value:"Updated group"}});field.setSelectionRange(2,8,"backward");
+ fireEvent.keyDown(field,{key:"Enter",ctrlKey:true});
+ fireEvent.click(screen.getByRole("button",{name:"Stop preview"}));
+ await act(async()=>finish(candidate));
+ expect(props.onCancel).not.toHaveBeenCalled();
+ expect(candidate.release).toHaveBeenCalledOnce();
+ expect(screen.queryByRole("img")).not.toBeInTheDocument();
+ expect(piece).toBeChecked();
+ expect(field).toHaveValue("Updated group");
+ expect(field).toHaveFocus();
+ expect([field.selectionStart,field.selectionEnd,field.selectionDirection]).toEqual([2,8,"backward"]);
+ fireEvent.keyDown(field,{key:"Enter",ctrlKey:true});
+ fireEvent.load(await screen.findByRole("img",{name:"Rendered PDF page with replacement text"}));
+ fireEvent.keyDown(field,{key:"Enter",ctrlKey:true,shiftKey:true});
+ expect(next.apply).toHaveBeenCalledOnce();
+ expect(props.onInspect).toHaveBeenCalledOnce();
+});
 it("restores the caret and exact reviewed page when stopping a same-group recheck",async()=>{
  const props=options(),candidate={url:"data:image/png;base64,AA",apply:vi.fn(),release:vi.fn().mockResolvedValue(undefined)};
  render(<TextGroupDialog {...props} onPreview={vi.fn().mockResolvedValue(candidate)}/>);

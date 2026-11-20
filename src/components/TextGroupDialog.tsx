@@ -128,6 +128,7 @@ export function TextGroupDialog({anchor,runs,busy,error,paragraphSetupError,load
   const message=checking ? null : adjusting ? adjustmentError
     : pasteError ?? paragraphSetupError ?? lineError ?? (!paragraphOnly && preview && replacement!==preview.text ? invalid : null);
   const renderingCurrent=pendingRender===renderGeneration.current;
+  const pendingEditedPreview=renderingCurrent||(!!pageUrl&&!pageReady);
   const paragraphSetupAvailable=!busy&&!checking&&!suspended&&!adjusting&&!paragraphSetupAtCapacity;
   const validLine=!!preview&&!preview.lineEditRefusal&&!renderingCurrent&&!composing&&!invalid;
   const validParagraphDraft=!!preview&&!renderingCurrent&&!composing&&!invalidText&&withinParagraphLimit;
@@ -253,7 +254,10 @@ export function TextGroupDialog({anchor,runs,busy,error,paragraphSetupError,load
   };
   const renderPage=async(manual=false)=>{
     if(!canEdit || !preview || !onPreview || rendering.current || applying.current)return;
-    if(manual)previewPosition.current.original=false;
+    if(manual){
+      previewPosition.current.original=false;
+      if(document.activeElement===shortcuts.previewButton.current)input.current?.focus({preventScroll:true});
+    }
     automaticPreview.consume();clearPage();setPasteError(null);setCheckError(null);onDraftChange?.();
     const token=renderGeneration.current;
     rendering.current=true;setPendingRender(token);
@@ -272,6 +276,12 @@ export function TextGroupDialog({anchor,runs,busy,error,paragraphSetupError,load
     }
   };
   const automaticPreview=usePreviewQueue(!!onPreview,canEdit&&!pickerOpen&&pendingRender===null,renderPage);
+  const stopPreview=()=>{
+    if(!pendingEditedPreview||busy||checking||adjusting||suspended||applying.current)return;
+    automaticPreview.consume();
+    clearPage();
+    input.current?.focus({preventScroll:true});
+  };
   const submit=async()=>{
     if(!canApply || !preview || applying.current)return;
     applying.current=true;automaticPreview.consume();
@@ -280,7 +290,7 @@ export function TextGroupDialog({anchor,runs,busy,error,paragraphSetupError,load
     catch(error) {if(alive.current)setCheckError(error instanceof Error ? error.message : String(error));}
     finally {applying.current=false;}
   };
-  return <><Modal active={!suspended&&!pickerOpen} title="Edit text together" className={`existing-text-dialog${pageUrl&&!adjusting?" has-page-preview":""}`} onClose={cancel} onEscape={adjusting?cancelAdjustment:checking?stopCheck:paragraphInsertion&&!busy?discardInsertion:cancel} onKeyDown={shortcuts.onKeyDown}>
+  return <><Modal active={!suspended&&!pickerOpen} title="Edit text together" className={`existing-text-dialog${pageUrl&&!adjusting?" has-page-preview":""}`} onClose={cancel} onEscape={adjusting?cancelAdjustment:checking?stopCheck:paragraphInsertion&&!busy?discardInsertion:pendingEditedPreview&&!busy?stopPreview:cancel} onKeyDown={shortcuts.onKeyDown}>
     <form aria-busy={busy || checking || loading || renderingCurrent} onSubmit={event=>{event.preventDefault();void submit();}}>
       <div className="existing-text-preview-body">
       <div className="existing-text-fields">
@@ -343,12 +353,13 @@ export function TextGroupDialog({anchor,runs,busy,error,paragraphSetupError,load
         {message && <p id={errorId} className="existing-text-error" role="alert">{message}{recoveryReason&&<><br/>{recoveryReason}</>}</p>}
         {offerSubstitute&&<div><button type="button" className="button" aria-describedby={errorId} disabled={!canEditParagraph} onClick={openFontPicker}>Choose substitute font…</button></div>}
         {offerSubstitute&&<div><button type="button" className="button" aria-describedby={errorId} disabled={!canEditParagraph} onClick={()=>editParagraph()}>Change font for individual characters…</button></div>}
-        {renderingCurrent&&<p role="status">Rendering page preview… You can keep editing or cancel.</p>}
+        {renderingCurrent&&!pageUrl&&<><p role="status">Rendering page preview… You can keep editing.</p>
+          <button type="button" className="button" disabled={busy||checking} onClick={stopPreview}>Stop preview</button></>}
       </div>
       {pageUrl&&checkedPage.current&&<div className="text-group-draft" hidden={adjusting}><TextPageComparison key={renderGeneration.current}
         candidate={checkedPage.current} previewPage={previewPage} bounds={previewBounds} position={previewPosition} busy={busy||checking||suspended||adjusting}
         canLoadImage={pendingImages===0}
-        onEditedReady={setPageReady} onDiscardPreview={()=>{clearPage();input.current?.focus({preventScroll:true});}}
+        onEditedReady={setPageReady} onStopPreview={stopPreview} onDiscardPreview={()=>{clearPage();input.current?.focus({preventScroll:true});}}
         onImagePendingChange={delta=>{if(alive.current)setPendingImages(count=>count+delta);}}/></div>}
       </div>
       <footer className="dialog-actions">{onBack&&<button type="button" className="button" disabled={busy} onClick={back}>Back to Edit text</button>}<button type="button" className="button" disabled={busy&&!onCancelParagraphSetup} onClick={cancel}>{onCancelParagraphSetup?"Cancel paragraph setup":"Cancel"}</button>

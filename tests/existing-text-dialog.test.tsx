@@ -213,6 +213,33 @@ describe("existing text dialog", () => {
     expect(screen.getByRole("button",{name:"Apply changes"})).toBeDisabled();fireEvent.click(screen.getByRole("button",{name:"Cancel"}));expect(props.onCancel).toHaveBeenCalledOnce();
     await act(async()=>finish(candidate));expect(candidate.release).toHaveBeenCalledOnce();expect(screen.queryByRole("img")).not.toBeInTheDocument();
   });
+  it.each(["native render","image load"])("stops a pending single-line preview without closing the editor (%s)",async phase=>{
+    const props=options(),candidate={url:"data:image/png;base64,AA",apply:vi.fn(),release:vi.fn().mockResolvedValue(undefined)};
+    const next={...candidate,apply:vi.fn(),release:vi.fn().mockResolvedValue(undefined)};
+    let finish!:(result:typeof candidate)=>void;
+    const onPreview=vi.fn().mockResolvedValueOnce(candidate).mockResolvedValueOnce(next);
+    if(phase==="native render")onPreview.mockReset().mockReturnValueOnce(new Promise(resolve=>{finish=resolve;})).mockResolvedValueOnce(next);
+    render(<ExistingTextDialog {...props} onPreview={onPreview}/>);
+    const field=screen.getByRole<HTMLInputElement>("textbox",{name:"Replacement text"});
+    fireEvent.change(field,{target:{value:"Updated text"}});
+    field.setSelectionRange(2,8,"backward");
+    fireEvent.keyDown(field,{key:"Enter",ctrlKey:true});
+    if(phase==="image load")await screen.findByRole("img",{name:"Rendered PDF page with replacement text"});
+    expect(screen.getByRole("button",{name:"Stop preview"})).toBeEnabled();
+    fireEvent.keyDown(field,{key:"Escape"});
+    if(finish)await act(async()=>finish(candidate));
+    expect(props.onCancel).not.toHaveBeenCalled();
+    expect(candidate.release).toHaveBeenCalledOnce();
+    expect(candidate.apply).not.toHaveBeenCalled();
+    expect(screen.queryByRole("img")).not.toBeInTheDocument();
+    expect(field).toHaveValue("Updated text");
+    expect(field).toHaveFocus();
+    expect([field.selectionStart,field.selectionEnd,field.selectionDirection]).toEqual([2,8,"backward"]);
+    fireEvent.keyDown(field,{key:"Enter",ctrlKey:true});
+    fireEvent.load(await screen.findByRole("img",{name:"Rendered PDF page with replacement text"}));
+    fireEvent.keyDown(field,{key:"Enter",ctrlKey:true,shiftKey:true});
+    expect(next.apply).toHaveBeenCalledOnce();
+  });
   it.each(["draft","suspend","unmount"])("rejects a late preview after %s while preserving the typed input",async(mode)=>{
     const props=options(),candidate={url:"data:image/png;base64,AA",apply:vi.fn(),release:vi.fn().mockResolvedValue(undefined)};let finish!:(value:typeof candidate)=>void;const onPreview=vi.fn(()=>new Promise<typeof candidate>(resolve=>finish=resolve));
     const view=render(<ExistingTextDialog {...props} onPreview={onPreview}/>);const input=screen.getByRole("textbox",{name:"Replacement text"});fireEvent.change(input,{target:{value:"First"}});fireEvent.click(screen.getByRole("button",{name:"Preview on page"}));
