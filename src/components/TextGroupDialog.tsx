@@ -3,7 +3,7 @@ import type {EditableTextRun, PagePlan, TextGroupPreview} from "../editor/types"
 import {Modal} from "./Modal";
 import {FontPicker} from "./FontPicker";
 import type {FontInfo} from "../editor/custom-fonts";
-import {ownGroupPreview,transferGroupDraft,type GroupDraft} from "../editor/group-draft";
+import {followingGroupPiece,ownGroupPreview,transferGroupDraft,type GroupDraft} from "../editor/group-draft";
 import {isBoundedParagraphText,isTextEditFontRefusal,isTextEditLayoutRefusal,PARAGRAPH_DRAFT_LENGTH_ERROR,PARAGRAPH_ONLY_DRAFT_HINT,type ExistingTextDraft} from "../editor/paragraph-draft";
 import {MAX_PARAGRAPH_TEXT_BYTES} from "../editor/styled-paragraph";
 import {MAX_SINGLE_LINE_LENGTH,SINGLE_LINE_LENGTH_ERROR,isParagraphBreakShortcut,prepareParagraphPaste,singleLinePasteExceedsLimit,type ParagraphPaste} from "../editor/paragraph-paste";
@@ -31,10 +31,13 @@ interface TextGroupDialogProps {
   onCancel(): void;
   onBack?(): void;
   initialDraft?: ExistingTextDraft;
+  suggestNext?: boolean;
 }
 
-export function TextGroupDialog({anchor,runs,busy,error,paragraphSetupError,loading=false,onInspect,onApply,onPreview,previewPage,onEditParagraph,onCancelParagraphSetup,paragraphSetupAtCapacity=false,suspended=false,onDraftChange,onCancel,onBack,initialDraft}: TextGroupDialogProps) {
-  const [selected,setSelected]=useState([anchor.objectIndex]);
+export function TextGroupDialog({anchor,runs,busy,error,paragraphSetupError,loading=false,onInspect,onApply,onPreview,previewPage,onEditParagraph,onCancelParagraphSetup,paragraphSetupAtCapacity=false,suspended=false,onDraftChange,onCancel,onBack,initialDraft,suggestNext=false}: TextGroupDialogProps) {
+  const [explicitSelection,setSelected]=useState<number[]|null>(null);
+  const suggestedNext=useMemo(()=>suggestNext&&!loading?followingGroupPiece(anchor,runs):undefined,[anchor,runs,suggestNext,loading]);
+  const selected=explicitSelection??(suggestedNext===undefined?[anchor.objectIndex]:[anchor.objectIndex,suggestedNext]);
   const [preview,setPreview]=useState<TextGroupPreview|null>(null);
   const [replacement,setReplacement]=useState("");
   const [checking,setChecking]=useState(false);
@@ -138,7 +141,10 @@ export function TextGroupDialog({anchor,runs,busy,error,paragraphSetupError,load
     if(!pageReady)clearPage();
     invalidateSelectionCheck();
     if(!preview){setCheckError(null);setPasteError(null);onDraftChange?.();}
-    setSelected(value=>value.includes(index) ? value.filter(item=>item!==index) : [...value,index].sort((a,b)=>a-b));
+    setSelected(value=>{
+      const indices=value??selected;
+      return indices.includes(index) ? indices.filter(item=>item!==index) : [...indices,index].sort((a,b)=>a-b);
+    });
   };
   const cancelAdjustment=()=>{
     if(!preview||!adjusting||busy||suspended||applying.current)return;
@@ -268,6 +274,7 @@ export function TextGroupDialog({anchor,runs,busy,error,paragraphSetupError,load
             <span>{run.text || "(Empty text)"}</span>{run.objectIndex===anchor.objectIndex && <small>Starting piece</small>}
           </label>)}
         </fieldset>}
+        {!explicitSelection&&suggestedNext!==undefined&&!preview&&<p>Folio suggested the next piece. Check the selection or change it.</p>}
         {!consecutive && <p>Select consecutive pieces, including the text between them.</p>}
         <button type="button" className="button text-group-check" disabled={!canCheck} onClick={()=>void check()}>{checking ? "Checking selection…" : "Check selection"}</button>
         {adjusting&&<button ref={cancelAdjustmentButton} type="button" className="button text-group-check" disabled={busy} onClick={cancelAdjustment}>Cancel adjustment</button>}

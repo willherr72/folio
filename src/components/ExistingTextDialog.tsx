@@ -5,7 +5,7 @@ import type { EditableTextRun, PagePlan } from "../editor/types";
 import {TextPageComparison,type TextPagePreview,type TextPreviewPosition} from "./TextPageComparison";
 import {usePreviewQueue} from "./usePreviewQueue";
 import {usePreviewCommitShortcuts} from "./usePreviewCommitShortcuts";
-import {isBoundedParagraphText,isTextEditFontRefusal,isTextEditLayoutRefusal,PARAGRAPH_DRAFT_LENGTH_ERROR,PARAGRAPH_ONLY_DRAFT_HINT,type ExistingTextDraft} from "../editor/paragraph-draft";
+import {isBoundedParagraphText,isTextEditFontRefusal,isTextEditLayoutRefusal,isTextEditNeighborRefusal,PARAGRAPH_DRAFT_LENGTH_ERROR,PARAGRAPH_ONLY_DRAFT_HINT,type ExistingTextDraft} from "../editor/paragraph-draft";
 import {MAX_PARAGRAPH_TEXT_BYTES} from "../editor/styled-paragraph";
 import {MAX_SINGLE_LINE_LENGTH,SINGLE_LINE_LENGTH_ERROR,isParagraphBreakShortcut,prepareParagraphPaste,singleLinePasteExceedsLimit,type ParagraphPaste} from "../editor/paragraph-paste";
 import { Modal } from "./Modal";
@@ -23,7 +23,7 @@ interface ExistingTextDialogProps {
   onPreview?(replacement:string,fontId?:string):Promise<TextPagePreview>;
   previewPage?: Pick<PagePlan,"width"|"height"|"rotation"|"crop">;
   onDraftChange?(): void;
-  onEditTogether?(draft:ExistingTextDraft): void;
+  onEditTogether?(draft:ExistingTextDraft,suggestNext?:boolean): void;
   suspended?: boolean;
   onEditParagraph?(draft:ExistingTextDraft,previewOnOpen?:boolean): void;
   supportsParagraphDraft?:boolean;
@@ -208,7 +208,9 @@ export function ExistingTextDialog({ run, busy, error, paragraphSetupError, onAp
     automaticPreview.consume();
     const draft=snapshotDraft();
     if(!previewReady)invalidatePreview();
-    returnSelection.current=draft.selection;onEditTogether?.(draft);
+    returnSelection.current=draft.selection;
+    if(isTextEditNeighborRefusal(lineError))onEditTogether?.(draft,true);
+    else onEditTogether?.(draft);
   };
   const discardInsertion=()=>{
     if(busy||suspended||!paragraphInsertion)return;

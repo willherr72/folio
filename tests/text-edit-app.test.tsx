@@ -33,6 +33,32 @@ it("carries an uncommitted replacement into the checked group",async()=>{
  expect(await screen.findByRole("textbox",{name:"Replacement text"})).toHaveValue("Original this suffix");
  expect(screen.getAllByRole("dialog")).toHaveLength(1);expect(nativeAdapter.replaceText).not.toHaveBeenCalled();
 });
+it.each([true,false])("suggests the following piece after a collision only on the same line (%s)",async sameLine=>{
+ const next={...run,objectIndex:3,text:" suffix",bounds:{...run.bounds,x:121,y:sameLine?40:65}};
+ vi.spyOn(nativeAdapter as Required<typeof nativeAdapter>,"listTextRuns").mockResolvedValue({runs:[run,next]});
+ const inspect=vi.spyOn(nativeAdapter as Required<typeof nativeAdapter>,"inspectTextGroup").mockResolvedValue({objectIndices:[2,3],text:"Original suffix",fontName:"Helvetica",fontSize:12});
+ vi.mocked(nativeAdapter.replaceText!).mockRejectedValueOnce(new Error("The replacement would overlap neighboring text."));
+ await open();fireEvent.click(screen.getByRole("button",{name:"Choose existing run"}));
+ const field=await screen.findByRole<HTMLInputElement>("textbox",{name:"Replacement text"});
+ fireEvent.change(field,{target:{value:"Original this"}});field.setSelectionRange(9,13,"backward");
+ fireEvent.click(screen.getByRole("button",{name:"Apply changes"}));
+ expect(await screen.findByRole("alert")).toHaveTextContent("overlap neighboring text");
+ fireEvent.click(screen.getByRole("button",{name:"Edit together…"}));
+ const piece=await screen.findByRole("checkbox",{name:"suffix"});
+ const check=screen.getByRole("button",{name:"Check selection"});
+ expect(inspect).not.toHaveBeenCalled();
+ if(sameLine){
+  expect(piece).toBeChecked();expect(check).toBeEnabled();
+  fireEvent.click(check);
+  const draft=await screen.findByRole<HTMLInputElement>("textbox",{name:"Replacement text"});
+  expect(inspect).toHaveBeenCalledWith("text-old",0,[2,3]);
+  expect(draft).toHaveValue("Original this suffix");
+  expect([draft.selectionStart,draft.selectionEnd,draft.selectionDirection]).toEqual([9,13,"backward"]);
+ }else{
+  expect(piece).not.toBeChecked();expect(check).toBeDisabled();
+ }
+ expect(screen.getByTestId("sources")).toHaveTextContent("text-old");
+});
 it("returns from a refused grouped selection to the original replacement and caret",async()=>{
  vi.spyOn(nativeAdapter as Required<typeof nativeAdapter>,"listTextRuns").mockRejectedValue(new Error("Nearby text unavailable"));
  await open();fireEvent.click(screen.getByRole("button",{name:"Choose existing run"}));

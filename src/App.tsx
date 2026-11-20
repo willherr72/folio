@@ -265,7 +265,7 @@ export function App({ initialDemo = new URLSearchParams(location.search).get("de
   const [securityCopy,setSecurityCopy]=useState<{pages:PagePlan[];bookmarks?:DocumentBookmark[];metadata?:EditorDocument["metadata"]}|null>(null);
   const [imageExport,setImageExport]=useState<{pages:PagePlan[];currentPageId:string|null}|null>(null);
   const [ocr,setOcr]=useState<{tabId:string;document:EditorDocument;adapter:FolioAdapter}|null>(null);
-  const [textGroup,setTextGroup] = useState<{tabId:string;document:EditorDocument;page:PagePlan;run:EditableTextRun;adapter:FolioAdapter;runs:EditableTextRun[];loading:boolean;draft:ExistingTextDraft}|null>(null);
+  const [textGroup,setTextGroup] = useState<{tabId:string;document:EditorDocument;page:PagePlan;run:EditableTextRun;adapter:FolioAdapter;runs:EditableTextRun[];loading:boolean;draft:ExistingTextDraft;suggestNext:boolean}|null>(null);
   const [textGroupError,setTextGroupError] = useState<string|null>(null);
   const groupGeneration=useRef(0);
   const [signatureOpen, setSignatureOpen] = useState(false);
@@ -1114,10 +1114,10 @@ export function App({ initialDemo = new URLSearchParams(location.search).get("de
     if(checkRemaining&&resume)showWorkspaceReplacement(next,resume.query,resume.options,resume.scopePageId??request.page.id,true);
     return true;
   };
-  const beginTextGroup = async (draft:ExistingTextDraft) => {
+  const beginTextGroup = async (draft:ExistingTextDraft,suggestNext=false) => {
     if(!textEdit || textEdit.run.objectPath || operation.current || !supportsTextGroup(textEdit.adapter))return;
     if(draft.font||draft.originalText!==(textEdit.run.sourceText??textEdit.run.text))return;
-    const request={...textEdit,draft,runs:[] as EditableTextRun[],loading:true};
+    const request={...textEdit,draft,suggestNext,runs:[] as EditableTextRun[],loading:true};
     const generation=++groupGeneration.current;
     setTextGroup(request);setTextGroupError(null);
     try {
@@ -1427,8 +1427,8 @@ export function App({ initialDemo = new URLSearchParams(location.search).get("de
       paragraphSetupError={paragraphSetupError?.owner===textEdit?paragraphSetupError.message:null}
       supportsParagraphDraft={!!textEdit.run.objectPath||paragraphEditorKind(textEdit.adapter)==="styled"}
       onDraftChange={()=>{setTextEditError(null);clearParagraphSetupError(textEdit);}}
-      onEditParagraph={(textEdit.run.objectPath?supportsFormParagraph(textEdit.adapter):paragraphEditorKind(textEdit.adapter)!==null) ? (draft,previewOnOpen)=>void beginTextParagraph(draft,previewOnOpen) : undefined} onEditTogether={!textEdit.run.objectPath && supportsTextGroup(textEdit.adapter) ? draft=>void beginTextGroup(draft) : undefined} onCancel={()=>{if(!operation.current){setTextEdit(null);setTextEditError(null);setParagraphSetupError(null);}}}/> }
-    {textGroup && <TextGroupDialog initialDraft={textGroup.draft} anchor={textGroup.run} runs={textGroup.runs} loading={textGroup.loading} busy={!!busy} error={textGroupError} previewPage={textGroup.page}
+      onEditParagraph={(textEdit.run.objectPath?supportsFormParagraph(textEdit.adapter):paragraphEditorKind(textEdit.adapter)!==null) ? (draft,previewOnOpen)=>void beginTextParagraph(draft,previewOnOpen) : undefined} onEditTogether={!textEdit.run.objectPath && supportsTextGroup(textEdit.adapter) ? (draft,suggestNext)=>void beginTextGroup(draft,suggestNext) : undefined} onCancel={()=>{if(!operation.current){setTextEdit(null);setTextEditError(null);setParagraphSetupError(null);}}}/> }
+    {textGroup && <TextGroupDialog initialDraft={textGroup.draft} suggestNext={textGroup.suggestNext} anchor={textGroup.run} runs={textGroup.runs} loading={textGroup.loading} busy={!!busy} error={textGroupError} previewPage={textGroup.page}
       onInspect={indices=>(supportsOccurrenceGroup(textGroup.adapter)?textGroup.adapter.inspectOccurrenceTextGroup!:textGroup.adapter.inspectTextGroup!)(textGroup.page.sourceId,textGroup.page.pageIndex,indices)} onApply={applyTextGroup} onPreview={previewTextGroup}
       paragraphSetupError={paragraphSetupError?.owner===textGroup?paragraphSetupError.message:null}
       onDraftChange={()=>{setTextGroupError(null);clearParagraphSetupError(textGroup);}}

@@ -20,6 +20,20 @@ export function ownGroupPreview(value:TextGroupPreview,indices:readonly number[]
 
 export interface GroupDraft {readonly replacement:string;readonly selection:StyledEditorRange}
 
+/** Suggest a checkbox only. Native inspection decides whether the pieces can edit together. */
+export function followingGroupPiece(anchor:EditableTextRun,runs:readonly EditableTextRun[]):number|undefined {
+ if(!anchor.supported||anchor.objectPath||anchor.objectIndex<0||!Number.isSafeInteger(anchor.objectIndex+1))return;
+ const successors=runs.filter(run=>run.objectIndex===anchor.objectIndex+1);
+ if(successors.length!==1)return;
+ const next=successors[0],a=anchor.bounds,b=next.bounds,text=next.sourceText??next.text;
+ if(!next.supported||next.objectPath||typeof text!=="string"||!text.trim()||!a||!b
+  ||next.fontName!==anchor.fontName||next.fontSize!==anchor.fontSize
+  ||![a.x,a.y,a.width,a.height,b.x,b.y,b.width,b.height].every(Number.isFinite)
+  ||a.width<=0||a.height<=0||b.width<=0||b.height<=0)return;
+ const overlap=Math.min(a.y+a.height,b.y+b.height)-Math.max(a.y,b.y);
+ if(b.x>=a.x+a.width/2&&overlap>=Math.min(a.height,b.height)*0.6)return next.objectIndex;
+}
+
 /** Map by object identity and exact source strings, never by substring search. */
 export function transferGroupDraft(anchor:EditableTextRun,runs:readonly EditableTextRun[],preview:TextGroupPreview,draft:ExistingTextDraft):GroupDraft {
  if(draft.font!==null)throw new Error('Grouped editing keeps the original font. Use Edit paragraph to keep a chosen substitute font.');
