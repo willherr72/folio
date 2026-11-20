@@ -417,6 +417,9 @@ Build a release executable and portable ZIP:
 powershell -NoProfile -ExecutionPolicy Bypass -File scripts/build-portable.ps1
 ```
 
+Use `-TargetDirectory` to reuse a Cargo build cache. Each package build uses its
+own executable output directory.
+
 `fetch-pdfium.ps1` verifies
 that dependency's DLL, patch and source-lock fingerprints; it refuses to replace
 it with the upstream binary that loses inherited form text state.

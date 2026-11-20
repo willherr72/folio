@@ -2,6 +2,7 @@ param([string]$TargetDirectory = '')
 $ErrorActionPreference = 'Stop'
 $folioRoot = Split-Path -Parent $PSScriptRoot
 $previousCargoTarget = $env:CARGO_TARGET_DIR
+$previousCargoBuildDir = $env:CARGO_BUILD_BUILD_DIR
 $folioVersion = (Get-Content -LiteralPath (Join-Path $folioRoot 'package.json') -Raw | ConvertFrom-Json).version
 if ($folioVersion -notmatch '^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$') { throw 'Invalid Folio version.' }
 $tauriVersion = (Get-Content -LiteralPath (Join-Path $folioRoot 'src-tauri/tauri.conf.json') -Raw | ConvertFrom-Json).version
@@ -19,11 +20,17 @@ foreach ($output in @($portableDir, $zip, ($zip + '.sha256'))) {
     if (Test-Path -LiteralPath $output) { throw "Preserving existing package: $output. Move it aside or increment the version before rebuilding." }
 }
 # Assemble out of sight of the launcher. An interrupted build cannot look complete.
-$stagingDir = Join-Path $folioRoot ('artifacts/portable-staging-' + [Guid]::NewGuid().ToString('N'))
+$artifactRoot = [IO.Path]::GetFullPath((Join-Path $folioRoot 'artifacts')).TrimEnd('\') + '\'
+$stagingDir = Join-Path $artifactRoot ('portable-staging-' + [Guid]::NewGuid().ToString('N'))
 if (!$TargetDirectory) { $TargetDirectory = Join-Path $folioRoot ('artifacts/build-target-v' + $folioVersion) }
-$env:CARGO_TARGET_DIR = [IO.Path]::GetFullPath($TargetDirectory)
+$buildCache = [IO.Path]::GetFullPath($TargetDirectory)
+$cargoOutput = Join-Path $stagingDir 'cargo-output'
 Push-Location $folioRoot
 try {
+    # Cargo can reuse intermediate artifacts in the caller's cache. Its final
+    # executables belong to this invocation, so a test build cannot replace Folio.exe.
+    $env:CARGO_BUILD_BUILD_DIR = $buildCache
+    $env:CARGO_TARGET_DIR = $cargoOutput
     & (Join-Path $PSScriptRoot 'fetch-pdfium.ps1')
     [IO.Directory]::CreateDirectory($stagingDir) | Out-Null
     & python (Join-Path $PSScriptRoot 'build-fingerprint.py') write $stagingDir
@@ -34,16 +41,23 @@ try {
     }
     & npm.cmd run tauri -- build --no-bundle --ci -- --locked --offline
     if ($LASTEXITCODE -ne 0) { throw 'Desktop release build failed.' }
+    Copy-Item -LiteralPath (Join-Path $cargoOutput 'release/folio.exe') -Destination (Join-Path $stagingDir 'Folio.exe')
     & cargo build --locked --offline --release --manifest-path src-tauri/Cargo.toml --bin folio-cli
     if ($LASTEXITCODE -ne 0) { throw 'CLI release build failed.' }
+    Copy-Item -LiteralPath (Join-Path $cargoOutput 'release/folio-cli.exe') -Destination (Join-Path $stagingDir 'folio-cli.exe')
+    $outputItem = Get-Item -LiteralPath $cargoOutput
+    $resolvedOutput = (Resolve-Path -LiteralPath $cargoOutput).ProviderPath
+    if ($resolvedOutput -ne $cargoOutput -or !$resolvedOutput.StartsWith($artifactRoot, [StringComparison]::OrdinalIgnoreCase) -or
+        ($outputItem.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+        throw 'Cargo output directory escaped package staging.'
+    }
+    Remove-Item -LiteralPath $resolvedOutput -Recurse -Force
     & python (Join-Path $PSScriptRoot 'build-fingerprint.py') check $stagingDir
     if ($LASTEXITCODE -ne 0) { throw 'Product or renderer changed during build.' }
     $finalDir = $portableDir
     $portableDir = $stagingDir
     [IO.Directory]::CreateDirectory($portableDir) | Out-Null
     [IO.Directory]::CreateDirectory((Join-Path $portableDir 'resources')) | Out-Null
-    Copy-Item -LiteralPath (Join-Path $env:CARGO_TARGET_DIR 'release/folio.exe') -Destination (Join-Path $portableDir 'Folio.exe') -Force
-    Copy-Item -LiteralPath (Join-Path $env:CARGO_TARGET_DIR 'release/folio-cli.exe') -Destination (Join-Path $portableDir 'folio-cli.exe') -Force
     Copy-Item -LiteralPath 'src-tauri/resources/pdfium' -Destination (Join-Path $portableDir 'resources') -Recurse -Force
     Copy-Item -LiteralPath 'patches/pdfium/form-text-state-inheritance.patch' -Destination (Join-Path $portableDir 'resources/pdfium/form-text-state-inheritance.patch')
     Copy-Item -LiteralPath 'patches/pdfium/fractional-horizontal-advances.patch' -Destination (Join-Path $portableDir 'resources/pdfium/fractional-horizontal-advances.patch')
@@ -111,7 +125,6 @@ try {
     [IO.File]::Move($stagedZip, $zip)
     [IO.File]::Move($stagedZip + '.sha256', $zip + '.sha256')
     # Rename within artifacts only after the app, resources, licenses and ZIP exist.
-    $artifactRoot = [IO.Path]::GetFullPath((Join-Path $folioRoot 'artifacts')).TrimEnd('\') + '\'
     foreach ($directory in @($portableDir, $finalDir)) {
         if (![IO.Path]::GetFullPath($directory).StartsWith($artifactRoot, [StringComparison]::OrdinalIgnoreCase)) {
             throw 'Portable directory escaped the artifacts workspace.'
@@ -122,5 +135,6 @@ try {
     Write-Host "Archive: $zip"
 } finally {
     $env:CARGO_TARGET_DIR = $previousCargoTarget
+    $env:CARGO_BUILD_BUILD_DIR = $previousCargoBuildDir
     Pop-Location
 }

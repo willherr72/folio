@@ -1,6 +1,7 @@
 """Exercise the real verifier against isolated package and ZIP bytes."""
 import hashlib
 import json
+import os
 from pathlib import Path
 import subprocess
 import sys
@@ -179,18 +180,71 @@ class PortableVerificationTests(unittest.TestCase):
     def test_missing_empty_directory(self):
         (self.root/'empty').mkdir();self.refuses('Empty package directory is absent')
 
-    @unittest.skipUnless(sys.platform=='win32','PowerShell packaging preflight is Windows-only')
-    def test_crlf_cargo_manifest_refuses_before_building(self):
+    def packaging_project(self, manifest):
         project=self.cwd/'source';(project/'scripts').mkdir(parents=True);(project/'src-tauri').mkdir()
         builder=project/'scripts/build-portable.ps1'
         builder.write_bytes((SCRIPT.parent/'build-portable.ps1').read_bytes())
         for name in ['package.json','src-tauri/tauri.conf.json']:
             (project/name).write_text('{"version":"0.22.0-dev.1"}',encoding='utf-8')
-        manifest=b'[package]\r\nname = "folio"\r\nversion = "0.22.0-dev.1"\r\n'
         (project/'src-tauri/Cargo.toml').write_bytes(manifest)
+        return project,builder
+
+    @unittest.skipUnless(sys.platform=='win32','PowerShell packaging preflight is Windows-only')
+    def test_crlf_cargo_manifest_refuses_before_building(self):
+        manifest=b'[package]\r\nname = "folio"\r\nversion = "0.22.0-dev.1"\r\n'
+        project,builder=self.packaging_project(manifest)
         result=subprocess.run(['pwsh','-NoProfile','-File',str(builder)],cwd=self.cwd,capture_output=True,text=True,timeout=30)
         self.assertNotEqual(result.returncode,0);self.assertIn('Cargo.toml must use LF line endings',result.stderr)
         self.assertEqual((project/'src-tauri/Cargo.toml').read_bytes(),manifest)
         self.assertFalse((project/'artifacts').exists())
+
+    @unittest.skipUnless(sys.platform=='win32','Portable Windows build is Windows-only')
+    def test_portable_executables_survive_a_write_to_the_shared_cargo_directory(self):
+        project,builder=self.packaging_project(b'[package]\nname = "folio"\nversion = "0.22.0-dev.1"\n')
+        source=SCRIPT.parent.parent
+        names=[str(path.relative_to(source)).replace('\\','/') for path in (source/'patches/pdfium').glob('*.patch')]
+        names+=['scripts/pdfium-source-lock.json','src-tauri/resources/pdfium/provenance.json','src-tauri/resources/pdfium/pdfium.dll']
+        files={name:(b'{"variant":"fixture"}' if name.endswith('.json') else name.encode()) for name in names}
+        files.update({'docs/guide.md':b'guide','examples/sample.json':b'{}','public/ocr/manifest.json':b'{}',
+                      **{name:b'fixture' for name in ('LICENSE','THIRD_PARTY_NOTICES.md','README.md','CHANGELOG.md')}})
+        for name,data in files.items():
+            path=project/name;path.parent.mkdir(parents=True,exist_ok=True);path.write_bytes(data)
+        (project/'node_modules').mkdir()
+        (project/'scripts/fetch-pdfium.ps1').write_text('',encoding='utf-8')
+        (project/'scripts/collect-licenses.ps1').write_text('param($Destination)\n',encoding='utf-8')
+        fingerprint={'files':{name:digest(files[name]) for name in names},'fingerprint':'fixture'}
+        (project/'scripts/build-fingerprint.py').write_text(
+            'import sys\nfrom pathlib import Path\n'
+            f'if sys.argv[1] == "write": (Path(sys.argv[2])/"build-source-fingerprint.json").write_text({json.dumps(fingerprint)!r})\n',encoding='utf-8')
+        fake_tools=self.cwd/'fake-build-tools';fake_tools.mkdir()
+        mock=fake_tools/'build.py'
+        mock.write_text('''import os,sys
+from pathlib import Path
+target=Path(os.environ['CARGO_TARGET_DIR'])/'release'
+target.mkdir(parents=True,exist_ok=True)
+if sys.argv[1]=='desktop':
+    (target/'folio.exe').write_bytes(b'compiled production desktop')
+else:
+    shared=Path(os.environ['FIXTURE_SHARED_CARGO'])/'release'
+    shared.mkdir(parents=True,exist_ok=True)
+    (shared/'folio.exe').write_bytes(b'overwritten by ordinary native tests')
+    (target/'folio-cli.exe').write_bytes(b'compiled CLI')
+    Path('observed-cache.txt').write_text(os.environ.get('CARGO_BUILD_BUILD_DIR',''))
+''',encoding='utf-8')
+        for command,mode in [('npm','desktop'),('cargo','cli')]:
+            (fake_tools/f'{command}.cmd').write_text(f'@"{sys.executable}" "{mock}" {mode}\n',encoding='utf-8')
+        shared=self.cwd/'shared cache'
+        env={**os.environ,'PATH':str(fake_tools)+os.pathsep+os.environ['PATH'],'FIXTURE_SHARED_CARGO':str(shared)}
+        result=subprocess.run(['pwsh','-NoProfile','-File',str(builder),'-TargetDirectory',str(shared)],
+                              cwd=self.cwd,env=env,capture_output=True,text=True,timeout=60)
+        self.assertEqual(result.returncode,0,result.stdout+result.stderr)
+        self.assertEqual((shared/'release/folio.exe').read_bytes(),b'overwritten by ordinary native tests')
+        package=project/'artifacts/Folio-v0.22.0-dev.1'
+        self.assertEqual((package/'Folio.exe').read_bytes(),b'compiled production desktop')
+        self.assertTrue(Path((project/'observed-cache.txt').read_text()).samefile(shared))
+        with zipfile.ZipFile(package.with_name(package.name+'-windows-x64.zip')) as archive:
+            self.assertEqual(archive.read('Folio.exe'),b'compiled production desktop')
+            self.assertEqual(archive.read('folio-cli.exe'),b'compiled CLI')
+            self.assertFalse(any('cargo-output' in name for name in archive.namelist()))
 
 if __name__=='__main__':unittest.main()
