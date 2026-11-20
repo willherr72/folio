@@ -50,14 +50,17 @@ it("keeps a transferred frame provisional through a failed raster and adopts it 
  expect(field("Area width (pt)")).toHaveValue(200);
  expect(input()).toHaveTextContent("one two");
 });
-it("fits and previews a refused fixed frame without changing the automatic-fit preference",async()=>{
+it("fits and previews a refused fixed frame by keyboard without changing the automatic-fit preference",async()=>{
  const preview=vi.fn().mockRejectedValueOnce(new Error("invalid request: The paragraph area would overlap neighboring text.")).mockResolvedValue(doc);
  const h=setup({previewStyledParagraph:preview});await edit();
  const toggle=screen.getByRole("checkbox",{name:"Automatically fit edited text"});fireEvent.click(toggle);
  click("Preview paragraph");
  expect(await screen.findByRole("alert")).toHaveTextContent("overlap neighboring text");
  expect(screen.getByRole("button",{name:"Apply paragraph"})).toBeDisabled();
- click("Fit and preview paragraph");
+ fireEvent.keyDown(input(),{key:"Enter",ctrlKey:true,shiftKey:true});
+ expect(h.props.onApply).not.toHaveBeenCalled();
+ fireEvent.keyDown(input(),{key:"Enter",ctrlKey:true});
+ expect(h.adapter.fitStyledParagraph).toHaveBeenCalledOnce();
  await waitFor(()=>expect(screen.getByRole("button",{name:"Apply paragraph"})).toBeEnabled());
  expect(h.adapter.fitStyledParagraph).toHaveBeenCalledOnce();
  expect(preview).toHaveBeenLastCalledWith("source",0,expect.objectContaining({bounds:fitted,baselineAnchor:original.baselineAnchor}));
@@ -229,7 +232,7 @@ it("keeps a styled draft when numeric placement moves it outside the crop",async
  await preview();
  expect(h.adapter.previewStyledParagraph).toHaveBeenLastCalledWith("source",0,expect.objectContaining({bounds:{...original.bounds,x:45}}));
 });
-it.each(["fit and preview","fit only","native refusal"])("recovers an overlapping crop frame without losing the draft (%s)",async mode=>{
+it.each(["fit and preview","keyboard fit and preview","fit only","native refusal"])("recovers an overlapping crop frame without losing the draft (%s)",async mode=>{
  const crop={x:15,y:15,width:230,height:200};
  const inside={...original.bounds,width:225};
  const fit=vi.fn().mockResolvedValue(inside);
@@ -239,9 +242,10 @@ it.each(["fit and preview","fit only","native refusal"])("recovers an overlappin
  fireEvent.change(field("Area width (pt)"),{target:{value:"280"}});
  expect(screen.getByRole("alert")).toHaveTextContent("Keep the entire paragraph area inside the visible crop.");
  expect(screen.getByRole("button",{name:"Preview paragraph"})).toBeDisabled();
- const recovery=mode==="fit and preview"?"Fit and preview paragraph":"Fit area to text";
+ const recovery=mode.endsWith("fit and preview")?"Fit and preview paragraph":"Fit area to text";
  expect(screen.getByRole("button",{name:recovery})).toBeEnabled();
- click(recovery);
+ if(mode==="keyboard fit and preview")fireEvent.keyDown(input(),{key:"Enter",ctrlKey:true});
+ else click(recovery);
  expect(fit.mock.calls).toEqual([["source",0,expect.objectContaining({bounds:inside,baselineAnchor:original.baselineAnchor}),crop]]);
  if(mode==="native refusal"){
   expect(await screen.findByText("No room in the visible crop.")).toBeVisible();

@@ -194,6 +194,7 @@ export function StyledParagraphDialog({adapter:baseAdapter,occurrence,canvas,sou
  // A retained draft is hidden during selection adjustment. Report failures of
  // the active operation there; restore draft validation when editing resumes.
  const feedbackError=error||(!choosing?fontError:null)||fieldError;
+ const fitAndPreview=!!fitSeed&&(!areaVisible||fitRecovery!==null&&fitRecovery===feedbackError);
  const position=/ \(Paragraph character ([0-9]{1,4}), U\+([0-9A-F]{4,6})\.\)$/.exec(error??"");
  const fontRefusal=!choosing&&(!!position||isTextEditFontRefusal(error)||(!error&&!!fontError));
  const refusedCharacter=fontRefusal?textEditRefusedCharacter(error):null;
@@ -375,7 +376,7 @@ export function StyledParagraphDialog({adapter:baseAdapter,occurrence,canvas,sou
   <footer className="dialog-actions paragraph-editor-footer">
    {(canOfferFit||working||fitNotice||feedbackError||selectionOnly)&&<div className="paragraph-feedback" tabIndex={feedbackError?0:undefined}>
     {feedbackError&&<p id={frameErrorId} role="alert" className="existing-text-error">{feedbackError}</p>}
-    {fitSeed&&(!areaVisible||(fitRecovery&&fitRecovery===feedbackError))&&<button className="button" aria-describedby={frameErrorId} disabled={working||dragging} onClick={()=>{focusText();void makePreview(true,true);}}>Fit and preview paragraph</button>}
+    {fitAndPreview&&<button ref={shortcuts.previewButton} aria-keyshortcuts="Control+Enter" title="Ctrl+Enter in paragraph text" className="button" aria-describedby={frameErrorId} disabled={working||dragging} onClick={()=>{focusText();void makePreview(true,true);}}>Fit and preview paragraph</button>}
     {fontRefusal&&<div id={fontRecoveryHintId}>{unsupportedCharacter
      ? <div className="paragraph-selection-actions">
       <button className="button" disabled={working||dragging} onClick={()=>recoverUnsupportedCharacter("choose")}>Choose font for unsupported character…</button>
@@ -402,7 +403,7 @@ export function StyledParagraphDialog({adapter:baseAdapter,occurrence,canvas,sou
     <div className="paragraph-commit-actions">
      {onBackToReplacement&&<button className="button" onClick={()=>leave(onBackToReplacement)}>Back to Replace</button>}
      <button className="button" onClick={cancel}>Cancel</button>
-     <button ref={shortcuts.previewButton} aria-keyshortcuts="Control+Enter" title="Ctrl+Enter in paragraph text" className="button" disabled={!canPreview||working||dragging} onClick={()=>void makePreview(true)}>Preview paragraph</button>
+     <button ref={fitAndPreview?undefined:shortcuts.previewButton} aria-keyshortcuts={fitAndPreview?undefined:"Control+Enter"} title={fitAndPreview?undefined:"Ctrl+Enter in paragraph text"} className="button" disabled={!canPreview||working||dragging} onClick={()=>void makePreview(true)}>Preview paragraph</button>
      <button ref={shortcuts.applyButton} aria-keyshortcuts="Control+Shift+Enter" title="Ctrl+Shift+Enter in paragraph text" className="button primary" disabled={!canPreview||!preview||working||dragging||!rasterReady} onClick={()=>apply()}>Apply paragraph</button>
      {onApplyAndContinue&&<button className="button" disabled={!canPreview||!preview||working||dragging||!rasterReady} onClick={()=>apply(onApplyAndContinue)}>Apply and check remaining matches</button>}
     </div>
