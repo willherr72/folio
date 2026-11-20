@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.74.0-dev.19 — Windows development candidate (2026-11-19)
+
+- Find skips hidden matches and navigates to visible text on reopened cropped PDFs.
+- Find and Replace respects the saved crop when checking which matches can change.
+
 ## 0.74.0-dev.18 — Windows development candidate (2026-11-19)
 
 - Apply a ready Find and Replace preview with Ctrl+Shift+Enter.
