@@ -220,6 +220,32 @@ describe("existing text dialog", () => {
     await act(async()=>finish(candidate));expect(candidate.release).toHaveBeenCalledOnce();expect(candidate.apply).not.toHaveBeenCalled();expect(screen.queryByRole("img")).not.toBeInTheDocument();
     if(mode==="draft")expect(input).toHaveValue("Second");
   });
+  it.each(["Edit paragraph…","Edit together…"])("restores the reviewed single line after returning from %s",async action=>{
+    const props=options(),candidate={url:"data:image/png;base64,AA",apply:vi.fn(),release:vi.fn().mockResolvedValue(undefined)};
+    const callbacks={onPreview:vi.fn().mockResolvedValue(candidate),onEditParagraph:vi.fn(),onEditTogether:vi.fn()};
+    const view=render(<ExistingTextDialog {...props} {...callbacks}/>);
+    const input=screen.getByRole<HTMLInputElement>("textbox",{name:"Replacement text"});
+    fireEvent.change(input,{target:{value:"Keep draft"}});
+    fireEvent.click(screen.getByRole("button",{name:"Preview on page"}));
+    const image=await screen.findByAltText("Rendered PDF page with replacement text");
+    fireEvent.load(image);
+    input.setSelectionRange(5,10,"backward");
+    fireEvent.click(screen.getByRole("button",{name:action}));
+    expect(candidate.release).not.toHaveBeenCalled();
+    view.rerender(<ExistingTextDialog {...props} {...callbacks} suspended/>);
+    expect(image).not.toBeVisible();
+    expect(candidate.release).not.toHaveBeenCalled();
+    view.rerender(<ExistingTextDialog {...props} {...callbacks}/>);
+    expect(screen.getByRole("img",{name:"Rendered PDF page with replacement text"})).toBe(image);
+    expect(input).toHaveFocus();
+    expect([input.selectionStart,input.selectionEnd,input.selectionDirection]).toEqual([5,10,"backward"]);
+    expect(screen.getByRole("button",{name:"Apply changes"})).toBeEnabled();
+    fireEvent.click(screen.getByRole("button",{name:"Apply changes"}));
+    expect(candidate.apply).toHaveBeenCalledOnce();
+    expect(props.onApply).not.toHaveBeenCalled();
+    view.unmount();
+    expect(candidate.release).toHaveBeenCalledOnce();
+  });
   it("keeps a refused preview draft editable and allows another preview",async()=>{
     const props=options(),candidate={url:"data:image/png;base64,AA",apply:vi.fn(),release:vi.fn().mockResolvedValue(undefined)},onPreview=vi.fn().mockRejectedValueOnce(new Error("Native refuses growth")).mockResolvedValue(candidate);
     render(<ExistingTextDialog {...props} onPreview={onPreview}/>);const input=screen.getByRole("textbox",{name:"Replacement text"});fireEvent.change(input,{target:{value:"Changed"}});fireEvent.click(screen.getByRole("button",{name:"Preview on page"}));expect(await screen.findByRole("alert")).toHaveTextContent("Native refuses growth");expect(input).toHaveValue("Changed");

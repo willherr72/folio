@@ -73,7 +73,7 @@ export function TextGroupDialog({anchor,runs,busy,error,loading=false,onInspect,
   };
   const clearPage=()=>{releasePage();setPageUrl(null);setPageReady(false);};
   useEffect(()=>{alive.current=true;return ()=>{alive.current=false;request.current++;releasePage();};},[]);
-  useLayoutEffect(()=>{if(suspended)clearPage();},[suspended]);
+  useLayoutEffect(()=>{if(suspended&&!pageReady)clearPage();},[suspended]);
   useEffect(()=>{
     if(!preview||suspended||pickerOpen)return;
     const range=desiredSelection.current;
@@ -280,7 +280,7 @@ export function TextGroupDialog({anchor,runs,busy,error,loading=false,onInspect,
         {renderingCurrent&&<p role="status">Rendering page preview… You can keep editing or cancel.</p>}
       </div>
       {pageUrl&&checkedPage.current&&<TextPageComparison key={renderGeneration.current}
-        candidate={checkedPage.current} previewPage={previewPage} bounds={previewBounds} position={previewPosition} busy={busy||checking}
+        candidate={checkedPage.current} previewPage={previewPage} bounds={previewBounds} position={previewPosition} busy={busy||checking||suspended}
         canLoadImage={pendingImages===0}
         onEditedReady={setPageReady} onDiscardPreview={()=>{clearPage();input.current?.focus({preventScroll:true});}}
         onImagePendingChange={delta=>{if(alive.current)setPendingImages(count=>count+delta);}}/>}

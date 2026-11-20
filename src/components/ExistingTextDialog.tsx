@@ -58,7 +58,11 @@ export function ExistingTextDialog({ run, busy, error, onApply, onPreview, previ
       void Promise.resolve(applying.current).catch(() => {}).then(() => release?.());
     } }); };
   }, []);
-  useLayoutEffect(()=>{if(suspended){invalidatePreview();automaticPreview.consume();setComposing(false);}},[suspended]);
+  useLayoutEffect(()=>{
+    if(!suspended)return;
+    if(!previewReady)invalidatePreview();
+    automaticPreview.consume();setComposing(false);
+  },[suspended]);
   const chooseFont = (info: FontInfo) => {
     if(suspended||busy)return;
     const previous = fontLease.current;
@@ -182,7 +186,7 @@ export function ExistingTextDialog({ run, busy, error, onApply, onPreview, previ
     automaticPreview.consume();
     setPasteError(null);
     returnSelection.current=replacementSelection();
-    if(!paste||!checkedPreview.current)invalidatePreview();
+    if(!checkedPreview.current||(!paste&&!previewReady))invalidatePreview();
     else setPreviewError(null);
     const draft=snapshotDraft(paste);
     if(previewOnOpen)onEditParagraph?.(draft,true);
@@ -191,7 +195,9 @@ export function ExistingTextDialog({ run, busy, error, onApply, onPreview, previ
   const editTogether=()=>{
     if(busy||suspended||font||paragraphInsertion)return;
     automaticPreview.consume();
-    const draft=snapshotDraft();invalidatePreview();returnSelection.current=draft.selection;onEditTogether?.(draft);
+    const draft=snapshotDraft();
+    if(!previewReady)invalidatePreview();
+    returnSelection.current=draft.selection;onEditTogether?.(draft);
   };
   const discardInsertion=()=>{
     if(busy||suspended||!paragraphInsertion)return;
@@ -281,7 +287,7 @@ export function ExistingTextDialog({ run, busy, error, onApply, onPreview, previ
         {onEditParagraph&&paragraphSetupAtCapacity&&!busy&&<p role="status">Waiting for earlier paragraph checks to finish.</p>}
       </div>
       {previewUrl&&checkedPreview.current&&<TextPageComparison key={previewGeneration.current}
-        candidate={checkedPreview.current.candidate} previewPage={previewPage} bounds={run.bounds} position={previewPosition} busy={busy}
+        candidate={checkedPreview.current.candidate} previewPage={previewPage} bounds={run.bounds} position={previewPosition} busy={busy||suspended}
         canLoadImage={pendingPreviews<maxPendingPreviews}
         onEditedReady={ready=>{setPreviewReady(ready);if(ready)setNeedsFontPreview(false);}}
         onDiscardPreview={()=>{invalidatePreview();setNeedsFontPreview(false);inputRef.current?.focus({preventScroll:true});}}

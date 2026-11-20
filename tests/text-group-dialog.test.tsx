@@ -231,7 +231,7 @@ it("keeps the reviewed group and selection when Escape discards a staged line br
  expect(image).toBeInTheDocument();expect(candidate.release).not.toHaveBeenCalled();
  fireEvent.click(apply);expect(candidate.apply).toHaveBeenCalledOnce();expect(props.onApply).not.toHaveBeenCalled();
 });
-it("releases the retained line preview when the paragraph editor takes over",async()=>{
+it("restores the reviewed group after returning from the paragraph editor",async()=>{
  const candidate={url:"data:image/png;base64,AA",apply:vi.fn(),release:vi.fn().mockResolvedValue(undefined)};
  const props={...options(),onPreview:vi.fn().mockResolvedValue(candidate),onEditParagraph:vi.fn()};
  const view=render(<TextGroupDialog {...props}/>);
@@ -240,15 +240,23 @@ it("releases the retained line preview when the paragraph editor takes over",asy
  const input=await screen.findByRole("textbox",{name:"Replacement text"});
  fireEvent.change(input,{target:{value:"Keep draft"}});
  fireEvent.click(screen.getByRole("button",{name:"Preview on page"}));
- fireEvent.load(await screen.findByAltText("Rendered PDF page with replacement text"));
+ const image=await screen.findByAltText("Rendered PDF page with replacement text");
+ fireEvent.load(image);
  fireEvent.keyDown(input,{key:"Enter",shiftKey:true});
  expect(candidate.release).not.toHaveBeenCalled();
  view.rerender(<TextGroupDialog {...props} suspended/>);
- expect(candidate.release).toHaveBeenCalledOnce();
+ expect(candidate.release).not.toHaveBeenCalled();
+ expect(image).not.toBeVisible();
  view.rerender(<TextGroupDialog {...props}/>);
  expect(input).toHaveValue("Keep draft");
- expect(screen.queryByAltText("Rendered PDF page with replacement text")).not.toBeInTheDocument();
- expect(screen.getByRole("button",{name:"Discard line break"})).toBeEnabled();
+ expect(screen.getByRole("img",{name:"Rendered PDF page with replacement text"})).toBe(image);
+ expect(screen.getByRole("button",{name:"Apply changes"})).toBeDisabled();
+ fireEvent.click(screen.getByRole("button",{name:"Discard line break"}));
+ fireEvent.click(screen.getByRole("button",{name:"Apply changes"}));
+ expect(candidate.apply).toHaveBeenCalledOnce();
+ expect(props.onApply).not.toHaveBeenCalled();
+ view.unmount();
+ expect(candidate.release).toHaveBeenCalledOnce();
 });
 it("uses Shift+Enter on an unchanged checked group and preserves its single-line draft",async()=>{
  const props=options(),onEditParagraph=vi.fn();
