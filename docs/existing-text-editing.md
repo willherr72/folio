@@ -148,6 +148,8 @@ for unsupported character…** opens the picker for that character alone and
 checks a new paragraph preview after you choose a font.
 If that character repeats in the same draft style, you can choose one font for
 the matching characters. The group changes in a single undoable step.
+After a missing-glyph refusal, **Ctrl+Enter** in **Paragraph text** opens the
+font chooser for the identified character or matching characters in its style.
 This recovery also works when you reopen a paragraph with a previously embedded
 Folio substitute and type a character that font cannot encode.
 For a source font with ligatures, Folio can identify a character absent from the

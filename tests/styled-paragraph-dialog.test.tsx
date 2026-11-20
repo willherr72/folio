@@ -147,7 +147,7 @@ it("opens font recovery for the reported copy of a repeated character after a su
  expect(request.runs.at(-2).text).toBe("two🙂Ω ");
 });
 
-it("recovers repeated characters in the refused style with one font choice and undo",async()=>{
+it.each(["button","keyboard"])("recovers repeated characters in the refused style with one font choice and undo (%s)",async method=>{
  const refusal="The standard font character is outside the supported Latin repertoire. (Paragraph character 10, U+03A9.)";
  const nativePreview=vi.fn().mockRejectedValueOnce(new Error(refusal)).mockResolvedValue(candidate);
  setup({previewStyledParagraph:nativePreview});
@@ -155,8 +155,14 @@ it("recovers repeated characters in the refused style with one font choice and u
  select(3);type("Ω");
  select(8);type(" Ω x Ω");
  click("Preview paragraph");await screen.findByRole("alert");
- click("Choose font for 2 matching characters…");
+ if(method==="keyboard"){
+  const field=await ready();
+  fireEvent.keyDown(field,{key:"Enter",ctrlKey:true,repeat:true});
+  expect(screen.queryByTestId("font-sample")).not.toBeInTheDocument();
+  fireEvent.keyDown(field,{key:"Enter",ctrlKey:true});
+ }else click("Choose font for 2 matching characters…");
  expect(screen.getByTestId("font-sample")).toHaveTextContent(/^Ω$/u);
+ expect(nativePreview).toHaveBeenCalledOnce();
  click("Choose symbol font");
  await waitFor(()=>expect(screen.getByRole("button",{name:"Apply paragraph"})).toBeEnabled());
  const request=nativePreview.mock.lastCall![2];
