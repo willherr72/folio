@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.74.0-dev.26 — Windows development candidate (2026-11-19)
+
+- Find and replace equivalent Unicode spellings in paragraph drafts while keeping spaces, line breaks and original text styles.
+
 ## 0.74.0-dev.25 — Windows development candidate (2026-11-19)
 
 - Find and Replace matches composed and decomposed spellings of accented text while retaining the original glyph ranges.
