@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.74.0-dev.27 — Windows development candidate (2026-11-19)
+
+- Open a checked group of existing text as a paragraph without changing the wording first. The text selection carries over for formatting.
+- Keep a reviewed grouped preview after an identical selection recheck or when paragraph setup fails or is canceled.
+- Jump directly to a draft page in the page organizer preview. Closing the preview returns focus to that page and preserves the page selection.
+
 ## 0.74.0-dev.26 — Windows development candidate (2026-11-19)
 
 - Find and replace equivalent Unicode spellings in paragraph drafts while keeping spaces, line breaks and original text styles.
