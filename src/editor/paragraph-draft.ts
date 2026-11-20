@@ -39,7 +39,7 @@ export interface ParagraphDraftMapping {
 export interface PreparedParagraphDraft {
  readonly kind:"styled";
  readonly editor:StyledEditorState;
- readonly selectionOnly?:true;
+ readonly selectionOnly?:"capacity"|"checked-group";
  readonly beforeFit?:StyledEditorState;
  readonly font:FontInfo|null;
  readonly fitFeedback?:ParagraphDraftFitFeedback;
@@ -171,25 +171,31 @@ export async function prepareParagraphDraft(adapter:FolioAdapter,sourceId:string
   }
   return transferStyledDraft(checked,validateParagraphMapping(map,owner),draft);
  };
- let editor:StyledEditorState,selectionOnly=false;
- try{editor=await transfer(selection);}
- catch(error){
-  const inspect=adapter.inspectOccurrenceStyledParagraph??adapter.inspectStyledParagraph;
-  const indices=grouped?.group.objectIndices??[anchor.objectIndex];
-  if(!(error instanceof ParagraphDraftCapacityError)||!inspect
-   ||selection.objectIndices.length<=indices.length||ownedFitContext?.isCurrent?.()===false)throw error;
-  try{
-   const result=await inspect(sourceId,pageIndex,[...indices]);
-   const checked=JSON.parse(JSON.stringify(result)) as StyledParagraphSelection;
-   if(ownedFitContext?.isCurrent?.()===false||checked.objectIndices.length!==indices.length
-    ||checked.objectIndices.some((index,i)=>index!==indices[i]))throw error;
-   createStyledEditor(checked);
-   editor=await transfer(checked);
-   selectionOnly=true;
-  }catch{throw error;}
+ const inspect=adapter.inspectOccurrenceStyledParagraph??adapter.inspectStyledParagraph;
+ const indices=grouped?.group.objectIndices??[anchor.objectIndex];
+ const transferExact=async()=>{
+  if(!inspect||ownedFitContext?.isCurrent?.()===false)fail();
+  const checked=structuredClone(await inspect(sourceId,pageIndex,[...indices]));
+  if(ownedFitContext?.isCurrent?.()===false||checked.objectIndices.length!==indices.length
+   ||checked.objectIndices.some((index,i)=>index!==indices[i]))fail();
+  createStyledEditor(checked);
+  return transfer(checked);
+ };
+ let editor:StyledEditorState,selectionOnly:PreparedParagraphDraft["selectionOnly"];
+ if(grouped&&indices.some(index=>!selection.objectIndices.includes(index))){
+  // The checked group can be valid even if the geometry-based suggestion omits a piece.
+  editor=await transferExact();
+  selectionOnly="checked-group";
+ }else{
+  try{editor=await transfer(selection);}
+  catch(error){
+   if(!(error instanceof ParagraphDraftCapacityError)||selection.objectIndices.length<=indices.length)throw error;
+   try{editor=await transferExact();selectionOnly="capacity";}
+   catch{throw error;}
+  }
  }
  const fitted=ownedFitContext?await fitTransferredParagraphDraft(adapter,sourceId,pageIndex,editor,ownedFitContext):{editor};
- return Object.freeze({kind,...fitted,...(selectionOnly?{selectionOnly:true as const}:{}),beforeFit:fitted.fitFeedback?.kind==="fitted"?editor:undefined,font:draft.font});
+ return Object.freeze({kind,...fitted,...(selectionOnly?{selectionOnly}:{}),beforeFit:fitted.fitFeedback?.kind==="fitted"?editor:undefined,font:draft.font});
 }
 
 export async function prepareReplacementParagraph(adapter:FolioAdapter,page:PagePlan,matches:readonly (readonly ReplacementParagraphSpan[])[],intent:Pick<WorkspaceReplacementIntent,"query"|"replacement"|"options">,isCurrent:()=>boolean,scope?:"anchor-paragraph"):Promise<{anchor:EditableTextRun;draft:PreparedParagraphDraft}>{

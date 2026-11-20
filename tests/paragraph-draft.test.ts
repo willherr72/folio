@@ -108,7 +108,7 @@ it.each(["single","group","other membership","invalid styles","refused exact sel
   else expect(inspect).toHaveBeenCalledOnce();
  }else{
   const prepared=await promise;
-  expect(prepared.selectionOnly).toBe(true);
+  expect(prepared.selectionOnly).toBe("capacity");
   expect(styledEditorRequest(prepared.editor)).toMatchObject({objectIndices:ids,expectedText:exactText,runs:[{text:"one other words",styleId:0}]});
   expect(inspect).toHaveBeenCalledOnce();
   expect(inspect).toHaveBeenCalledWith("source",0,ids);

@@ -188,7 +188,7 @@ export function StyledParagraphDialog({adapter:baseAdapter,occurrence,canvas,sou
  const canCheckDraft=!!editor&&!choosing&&!provisionalInput&&dimensionsValid&&!invalid.size&&!fontError&&!!text.trim();
  const canPreview=canCheckDraft&&areaVisible;
  const canOfferFit=!!adapter.fitStyledParagraph&&!!editor&&!choosing;
- const selectionOnly=!choosing&&initialDraft?.selectionOnly&&editor?.original===initialDraft.editor.original;
+ const selectionOnly=!choosing&&initialDraft&&editor?.original===initialDraft.editor.original?initialDraft.selectionOnly:undefined;
  const fieldError=!choosing&&editor?(invalid.size?"Complete the numeric fields with values in their allowed range.":!dimensionsValid?"Keep the entire paragraph area inside the page.":!areaVisible?"Keep the entire paragraph area inside the visible crop.":null):null;
  // A retained draft is hidden during selection adjustment. Report failures of
  // the active operation there; restore draft validation when editing resumes.
@@ -381,7 +381,7 @@ export function StyledParagraphDialog({adapter:baseAdapter,occurrence,canvas,sou
       <button className="button" disabled={working||dragging} onClick={()=>recoverUnsupportedCharacter("select")}>Select unsupported character</button>
      </div>
      : <p>Select the characters you want to change, then choose a substitute font.</p>}</div>}
-    {selectionOnly&&<p role="status">Only the selected text was opened because the full paragraph exceeds the text limit.</p>}
+    {selectionOnly&&<p role="status">{selectionOnly==="capacity"?"Only the selected text was opened because the full paragraph exceeds the text limit.":"The paragraph editor opened the pieces you checked."}</p>}
     {working&&<p role="status">Checking the PDF…</p>}{fitNotice&&<p role="status">{fitNotice}</p>}
     {canOfferFit&&<p id={fitHelpId} className="paragraph-fit-help">Preview can automatically fit edited text. Fit area to text also adjusts the area without changing fonts or sizes.</p>}
    </div>}

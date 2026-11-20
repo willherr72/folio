@@ -33,6 +33,43 @@ async function open(){render(<App initialDemo={false}/>);fireEvent.click(screen.
 async function enterDraft(){fireEvent.click(screen.getByRole("button",{name:"Choose text"}));fireEvent.click(screen.getByRole("button",{name:"Edit together…"}));fireEvent.click(await screen.findByRole("checkbox",{name:"words"}));fireEvent.click(screen.getByRole("button",{name:"Check selection"}));fireEvent.change(await screen.findByRole("textbox",{name:"Replacement text"}),{target:{value:"New text"}});}
 async function edit(){await enterDraft();fireEvent.click(screen.getByRole("button",{name:"Apply changes"}));}
 
+it.each(["verified","different membership","native refusal"])("opens only a verified checked group when the paragraph suggestion omits a piece (%s)",async mode=>{
+ const base=styledEditorFixture(),style=base.styles[0];
+ const selection=(objectIndices:number[],text:string)=>({...base,objectIndices,text,runs:[{text,styleId:0}],styles:[{...style,objectIndices}]});
+ vi.spyOn(nativeAdapter as Required<typeof nativeAdapter>,"suggestOccurrenceStyledParagraph").mockResolvedValue(selection([0],"Old"));
+ const inspect=vi.spyOn(nativeAdapter as Required<typeof nativeAdapter>,"inspectOccurrenceStyledParagraph")
+  .mockResolvedValue(selection(mode==="different membership"?[0,2]:[0,1],"Old words"));
+ if(mode==="native refusal")inspect.mockRejectedValue(new Error("The checked pieces cannot be reflowed together."));
+ const map=vi.spyOn(nativeAdapter as Required<typeof nativeAdapter>,"mapParagraphDraft").mockImplementation(async(sourceId,pageIndex,objectIndices,paragraphText,anchorIndex,sourceText)=>({
+  sourceId,pageIndex,objectIndices,paragraphText,anchorIndex,sourceText,sourceStart:anchorIndex===0?0:1,
+  sourceEnd:sourceText.length,paragraphStart:anchorIndex===0?0:4,paragraphEnd:anchorIndex===0?3:9,
+ }));
+ vi.spyOn(nativeAdapter as Required<typeof nativeAdapter>,"fitOccurrenceStyledParagraph").mockResolvedValue(base.bounds);
+ await open();await enterDraft();const before=plans();
+ const field=screen.getByRole<HTMLInputElement>("textbox",{name:"Replacement text"});
+ field.setSelectionRange(1,4,"backward");
+ fireEvent.click(screen.getByRole("button",{name:"Edit as paragraph…"}));
+ if(mode!=="verified"){
+  const detail=mode==="native refusal"?"The checked pieces cannot be reflowed together.":/could not be matched/;
+  expect(await screen.findByText(detail)).toHaveAttribute("role","alert");
+  expect(inspect.mock.calls).toEqual([["source",0,[0,1]]]);
+  expect(map).not.toHaveBeenCalled();
+  expect(screen.queryByRole("textbox",{name:"Paragraph text"})).not.toBeInTheDocument();
+  expect(field).toHaveValue("New text");
+  expect([field.selectionStart,field.selectionEnd,field.selectionDirection]).toEqual([1,4,"backward"]);
+  expect(plans()).toEqual(before);
+  return;
+ }
+ expect(await screen.findByRole("textbox",{name:"Paragraph text"})).toHaveTextContent("New text");
+ expect(inspect.mock.calls).toEqual([["source",0,[0,1]]]);
+ expect(map.mock.calls.map(call=>[call[2],call[4]])).toEqual([[[0,1],0],[[0,1],1]]);
+ expect(screen.getByText("The paragraph editor opened the pieces you checked.")).toBeVisible();
+ fireEvent.click(screen.getByRole("button",{name:"Cancel"}));
+ expect(field).toHaveFocus();expect(field).toHaveValue("New text");
+ expect([field.selectionStart,field.selectionEnd,field.selectionDirection]).toEqual([1,4,"backward"]);
+ expect(plans()).toEqual(before);
+});
+
 it.each(["manual","unchanged","mismatch","reviewed mismatch","wrap mismatch","preview overflow","apply overflow","annotation overlap","font recovery","individual character recovery","keyboard line break","keyboard line break mismatch"])("transfers only a verified group and preserves its draft on return (%s)",async mode=>{
  const keyboard=mode.startsWith("keyboard"),mismatched=mode.endsWith("mismatch"),wrap=mode.endsWith("overflow")||mode==="annotation overlap"||mode==="wrap mismatch",recoverFont=mode==="font recovery";
  const selectiveFont=mode==="individual character recovery",missingGlyph=recoverFont||selectiveFont;
