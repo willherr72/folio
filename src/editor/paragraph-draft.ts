@@ -39,7 +39,7 @@ export interface ParagraphDraftMapping {
 export interface PreparedParagraphDraft {
  readonly kind:"styled";
  readonly editor:StyledEditorState;
- readonly selectionOnly?:"capacity"|"checked-group";
+ readonly selectionOnly?:"capacity"|"checked-group"|"matched-pieces";
  readonly beforeFit?:StyledEditorState;
  readonly font:FontInfo|null;
  readonly fitFeedback?:ParagraphDraftFitFeedback;
@@ -47,6 +47,10 @@ export interface PreparedParagraphDraft {
 export interface GroupedParagraphSource {readonly group:TextGroupPreview;readonly runs:readonly EditableTextRun[]}
 type MappingOwner=Pick<ParagraphDraftMapping,"sourceId"|"pageIndex"|"objectIndices"|"anchorIndex"|"paragraphText"|"sourceText">;
 function fail():never{throw new Error("The paragraph draft could not be matched to the selected source text. Your replacement is still available.");}
+function hasExactParagraphMembership(selection:StyledParagraphSelection,indices:readonly number[]):boolean {
+ const actual=selection?.objectIndices;
+ return Array.isArray(actual)&&actual.length===indices.length&&indices.every((index,i)=>actual[i]===index);
+}
 const utf8=new TextEncoder(),segmenter=new Intl.Segmenter(undefined,{granularity:"grapheme"});
 const edges=(s:string)=>new Set([0,s.length,...Array.from(segmenter.segment(s),p=>p.index)]);
 class ParagraphDraftCapacityError extends Error {
@@ -176,8 +180,7 @@ export async function prepareParagraphDraft(adapter:FolioAdapter,sourceId:string
  const transferExact=async()=>{
   if(!inspect||ownedFitContext?.isCurrent?.()===false)fail();
   const checked=structuredClone(await inspect(sourceId,pageIndex,[...indices]));
-  if(ownedFitContext?.isCurrent?.()===false||checked.objectIndices.length!==indices.length
-   ||checked.objectIndices.some((index,i)=>index!==indices[i]))fail();
+  if(ownedFitContext?.isCurrent?.()===false||!hasExactParagraphMembership(checked,indices))fail();
   createStyledEditor(checked);
   return transfer(checked);
  };
@@ -203,7 +206,7 @@ export async function prepareReplacementParagraph(adapter:FolioAdapter,page:Page
   ?"This match could not be mapped to one paragraph. Your replacement is still available."
   :"The selected matches could not be mapped to one paragraph. Your replacement is still available.");};
  const {sourceId,pageIndex}=page;
- const firstSpan=matches[0]?.[0];
+ const firstMatch=matches[0],firstSpan=firstMatch?.[0];
  if(!supportsOccurrenceParagraph(adapter,"styled")||!adapter.mapParagraphDraft||!firstSpan||!isCurrent())return reject();
  const {runs}=await adapter.listOccurrenceTextRuns!(sourceId,pageIndex);
  if(!isCurrent())return reject();
@@ -215,11 +218,17 @@ export async function prepareReplacementParagraph(adapter:FolioAdapter,page:Page
  }
  const anchor=sourceRuns.get(firstSpan.objectIndex);
  if(!anchor)return reject();
- const selection=structuredClone(await adapter.suggestOccurrenceStyledParagraph!(sourceId,pageIndex,anchor.objectIndex,anchor.text));
- if(!isCurrent())return reject();
+ let selection=structuredClone(await adapter.suggestOccurrenceStyledParagraph!(sourceId,pageIndex,anchor.objectIndex,anchor.text));
+ if(!isCurrent()||!Array.isArray(selection?.objectIndices)||!selection.objectIndices.includes(anchor.objectIndex))return reject();
+ const matchIndices=firstMatch.map(span=>span.objectIndex);
+ const useExact=matchIndices.some(index=>!selection.objectIndices.includes(index));
+ if(useExact){
+  if(matchIndices.some(index=>!sourceRuns.get(index)))return reject();
+  selection=structuredClone(await adapter.inspectOccurrenceStyledParagraph!(sourceId,pageIndex,[...matchIndices]));
+  if(!isCurrent()||!hasExactParagraphMembership(selection,matchIndices))return reject();
+ }
  const selectedObjects=new Set(selection.objectIndices);
  const inParagraph=(spans:readonly ReplacementParagraphSpan[])=>spans.every(span=>selectedObjects.has(span.objectIndex));
- if(!inParagraph(matches[0]))return reject();
  const paragraphMatches=scope==="anchor-paragraph"?matches.filter(inParagraph):matches;
  const required=new Set(paragraphMatches.flatMap(spans=>spans.map(span=>span.objectIndex)));
  if([...required].some(index=>!selectedObjects.has(index)))return reject();
@@ -255,5 +264,5 @@ export async function prepareReplacementParagraph(adapter:FolioAdapter,page:Page
  const editor=editStyledEditor(original,{type:"replace-many",expectedText:selection.text,ranges,text:intent.replacement});
  const fitted=await fitTransferredParagraphDraft(adapter,sourceId,pageIndex,editor,{width:page.width,height:page.height,crop:page.crop,isCurrent});
  if(!isCurrent())return reject();
- return {anchor,draft:{kind:"styled",...fitted,beforeFit:fitted.fitFeedback?.kind==="fitted"?editor:undefined,font:null}};
+ return {anchor,draft:{kind:"styled",...fitted,...(useExact?{selectionOnly:"matched-pieces" as const}:{}),beforeFit:fitted.fitFeedback?.kind==="fitted"?editor:undefined,font:null}};
 }

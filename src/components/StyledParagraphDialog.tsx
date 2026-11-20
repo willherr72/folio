@@ -381,7 +381,8 @@ export function StyledParagraphDialog({adapter:baseAdapter,occurrence,canvas,sou
       <button className="button" disabled={working||dragging} onClick={()=>recoverUnsupportedCharacter("select")}>Select unsupported character</button>
      </div>
      : <p>Select the characters you want to change, then choose a substitute font.</p>}</div>}
-    {selectionOnly&&<p role="status">{selectionOnly==="capacity"?"Only the selected text was opened because the full paragraph exceeds the text limit.":"The paragraph editor opened the pieces you checked."}</p>}
+    {selectionOnly&&<p role="status">{selectionOnly==="capacity"?"Only the selected text was opened because the full paragraph exceeds the text limit."
+     :selectionOnly==="matched-pieces"?"The paragraph editor opened the pieces containing this match.":"The paragraph editor opened the pieces you checked."}</p>}
     {working&&<p role="status">Checking the PDF…</p>}{fitNotice&&<p role="status">{fitNotice}</p>}
     {canOfferFit&&<p id={fitHelpId} className="paragraph-fit-help">Preview can automatically fit edited text. Fit area to text also adjusts the area without changing fonts or sizes.</p>}
    </div>}

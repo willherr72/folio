@@ -947,7 +947,7 @@ it('locates a blocked match without editing and restores the Replace draft when 
  expect(within(reopened).getByLabelText('Replace with')).toHaveValue('New words');
  expect(within(reopened).getByRole('button',{name:'Preview replacements'})).toBeDisabled();
 });
-it.each(['single','mixed formatting','bad mapping','selected matches','selected matches then duplicate','different paragraphs','preview refused','batch preview refused','back to replace','within checked paragraph','edit during setup','stop setup','escape setup','resume after apply','apply and continue'])('opens only verified occurrences in one paragraph (%s)',async mode=>{
+it.each(['single','partial suggestion','wrong inspected pieces','exact inspection refused','mixed formatting','bad mapping','selected matches','selected matches then duplicate','different paragraphs','preview refused','batch preview refused','back to replace','within checked paragraph','edit during setup','stop setup','escape setup','resume after apply','apply and continue'])('opens only verified occurrences in one paragraph (%s)',async mode=>{
  const duplicate=mode==='selected matches then duplicate';
  const back=mode==='back to replace';
  const continueAfterApply=mode==='apply and continue';
@@ -956,6 +956,9 @@ it.each(['single','mixed formatting','bad mapping','selected matches','selected 
  const previewRefused=mode.endsWith('preview refused');
  const batch=mode==='selected matches'||duplicate||mode==='different paragraphs'||mode==='batch preview refused'||back||scoped;
  const badMapping=mode==='bad mapping';
+ const inspectRefused=mode==='exact inspection refused';
+ const wrongInspected=mode==='wrong inspected pieces';
+ const partial=mode==='partial suggestion'||inspectRefused||wrongInspected;
  const mixed=mode==='mixed formatting';
  const replacement=mixed?'Alpha new Beta':'New text';
  const text='Alpha Beta Alpha Beta Alpha Beta';
@@ -968,7 +971,11 @@ it.each(['single','mixed formatting','bad mapping','selected matches','selected 
   {objectIndex:1,text:'Beta Alpha Beta Alpha Beta',fontName:'Helvetica',fontSize:12,bounds:{x:60,y:40,width:140,height:12},supported:true},
   {objectIndex:2,text:'Alpha Beta',fontName:'Helvetica',fontSize:12,bounds:{x:30,y:140,width:70,height:12},supported:true}];
  const listRuns=vi.spyOn(nativeAdapter as Required<typeof nativeAdapter>,'listOccurrenceTextRuns').mockResolvedValue({runs});
- vi.spyOn(nativeAdapter as Required<typeof nativeAdapter>,'suggestOccurrenceStyledParagraph').mockResolvedValue(selection);
+ vi.spyOn(nativeAdapter as Required<typeof nativeAdapter>,'suggestOccurrenceStyledParagraph').mockResolvedValue(partial?
+  {...selection,text:'Alpha',objectIndices:[0],runs:[{text:'Alpha',styleId:0}],styles:[{...fixture.styles[0],objectIndices:[0]}]}:selection);
+ const inspect=vi.spyOn(nativeAdapter as Required<typeof nativeAdapter>,'inspectOccurrenceStyledParagraph').mockResolvedValue(wrongInspected?
+  {...selection,objectIndices:[0,2]}:selection);
+ if(inspectRefused)inspect.mockRejectedValue(new Error('The matching pieces could not be reflowed together.'));
  vi.spyOn(nativeAdapter as Required<typeof nativeAdapter>,'mapParagraphDraft').mockImplementation(async(sourceId,pageIndex,objectIndices,paragraphText,anchorIndex,sourceText)=>({
   sourceId,pageIndex,objectIndices,paragraphText,anchorIndex,sourceText,sourceStart:0,sourceEnd:sourceText.length,
   paragraphStart:anchorIndex===0?0:badMapping?0:6,paragraphEnd:anchorIndex===0?6:badMapping?26:32,
@@ -1052,8 +1059,9 @@ it.each(['single','mixed formatting','bad mapping','selected matches','selected 
   return;
  }
  fireEvent.click(await within(dialog).findByRole('button',{name:handoff}));
- if(badMapping||mode==='different paragraphs'){
-  expect(await within(dialog).findByRole('alert')).toHaveTextContent(badMapping?'could not be matched':'could not be mapped to one paragraph');
+ if(badMapping||mode==='different paragraphs'||inspectRefused||wrongInspected){
+  expect(await within(dialog).findByRole('alert')).toHaveTextContent(badMapping?'could not be matched':inspectRefused?'could not be reflowed together':'could not be mapped to one paragraph');
+  if(partial)expect(inspect.mock.calls).toEqual([['replacement-source',1,[0,1]]]);
   expect(within(dialog).getByLabelText('Replace with')).toHaveValue('New text');
   expect(screen.queryByRole('textbox',{name:'Paragraph text'})).not.toBeInTheDocument();
   expect(currentPages()).toEqual(before);
@@ -1062,6 +1070,10 @@ it.each(['single','mixed formatting','bad mapping','selected matches','selected 
  }
  const paragraph=await screen.findByRole('textbox',{name:'Paragraph text'});
  expect(paragraph).toHaveTextContent(mixed?'Alpha new Beta Alpha Beta Alpha Beta':batch?'New text New text Alpha Beta':'New text Alpha Beta Alpha Beta');
+ if(partial){
+  expect(inspect.mock.calls).toEqual([['replacement-source',1,[0,1]]]);
+  expect(screen.getByText('The paragraph editor opened the pieces containing this match.')).toBeVisible();
+ }
  if(mixed){
   expect(paragraph.querySelector('[data-style-id="0"]')?.textContent).toBe('Alpha new ');
   expect(paragraph.querySelector('[data-style-id="1"]')?.textContent).toBe('Beta Alpha Beta Alpha Beta');
