@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.74.0-dev.32 — Windows development candidate (2026-11-20)
+
+- Stop an existing-text preview before rendering starts and keep the draft for retry.
+- Return from a Find and Replace comparison with Escape or Back to matches and reuse the checked selection.
+- Revisit either of the two most recently viewed pages in a Find and Replace comparison without rendering it again.
+
 ## 0.74.0-dev.31 — Windows development candidate (2026-11-20)
 
 - Preview an existing-text replacement with Ctrl+Enter and apply a ready preview with Ctrl+Shift+Enter.
