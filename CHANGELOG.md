@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.74.0-dev.40 — Windows development candidate (2026-11-20)
+
+- Read, post, and edit PDF comment replies in Review. Delete replies with no dependents and undo each change.
+- Filter Review by note text, author, or subject and open matching replies directly. Edit notes on native highlights, underlines, strikeouts, and squiggles. Existing highlight threads keep their links when saved.
+- Inspect comments, replies, and highlight notes by page through CLI and MCP. Preview text edits to source-bound native notes and save or apply the result.
+
 ## 0.74.0-dev.39 — Windows development candidate (2026-11-20)
 
 - Check matches identifies characters the original PDF font cannot encode. Open the blocked matches together in the paragraph editor or preview the compatible matches separately.
