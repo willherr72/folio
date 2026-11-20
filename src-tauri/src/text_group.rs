@@ -2,17 +2,19 @@
 //! surrounding-content preservation before changed text can be published.
 use super::*;
 
+const GROUP_MERGE_REFUSAL: &str = "These pieces cannot be joined without changing character positions or appearance.";
+
 struct PreparedGroup {
     preview: TextGroupPreview,
     original: Arc<[u8]>,
-    merged: Arc<[u8]>,
+    merged: Option<Arc<[u8]>>,
 }
 
 fn isolated_raster_change(
     original: &PdfPage<'_>,
     before: &[RunSnapshot],
     indices: &[usize],
-    selected: &RunSnapshot,
+    merged_bounds: Option<&[f32; 4]>,
     source: &image::RgbaImage,
     merged: &image::RgbaImage,
 ) -> EngineResult<bool> {
@@ -31,7 +33,7 @@ fn isolated_raster_change(
         bounds[2] = bounds[2].max(run.bounds[2]);
         bounds[3] = bounds[3].max(run.bounds[3]);
     }
-    if !close_values(&bounds, &selected.bounds) {
+    if merged_bounds.is_some_and(|merged| !close_values(&bounds, merged)) {
         return Ok(false);
     }
     let geometry = page_geometry(original)?;
@@ -86,7 +88,7 @@ fn prove_encoded_members(
     bytes: &[u8],
     runs: &[RunSnapshot],
     members: &[(usize, String)],
-) -> EngineResult<()> {
+) -> EngineResult<bool> {
     let pdf = lopdf::Document::load_mem(bytes)
         .map_err(|_| invalid("The group content could not be inspected."))?;
     let page = *pdf
@@ -102,20 +104,26 @@ fn prove_encoded_members(
     let shows: Vec<_> = content
         .operations
         .iter()
-        .filter(|op| matches!(op.operator.as_str(), "Tj" | "TJ" | "'" | "\""))
-        .filter(|op| !positioned_text::cursor_only(op))
+        .enumerate()
+        .filter(|(_, op)| matches!(op.operator.as_str(), "Tj" | "TJ" | "'" | "\""))
+        .filter(|(_, op)| !positioned_text::cursor_only(op))
         .collect();
     if shows.len() != runs.len() {
         return Err(invalid(
             "The selected text cannot be mapped uniquely to page objects.",
         ));
     }
+    let mut adjacent_shows = true;
+    let mut last_operation = None;
     for (index, text) in members {
         let ordinal = runs
             .iter()
             .position(|r| r.index == *index)
             .ok_or_else(|| invalid("The selected piece is missing."))?;
-        let op = shows[ordinal];
+        let (operation, op) = shows[ordinal];
+        adjacent_shows &= op.operator == "Tj"
+            && last_operation.is_none_or(|last: usize| last.checked_add(1) == Some(operation));
+        last_operation = Some(operation);
         let encoded = match (op.operator.as_str(), op.operands.as_slice()) {
             ("Tj", [value]) => value.as_str().ok(),
             ("TJ", [lopdf::Object::Array(values)]) if values.len() == 1 => values[0].as_str().ok(),
@@ -127,7 +135,7 @@ fn prove_encoded_members(
             return Err(invalid("A selected piece has ambiguous or omitted characters. Select pieces with exact text encoding."));
         }
     }
-    Ok(())
+    Ok(adjacent_shows)
 }
 
 
@@ -372,14 +380,15 @@ impl WorkerRuntime {
         if !(first.allows_source_text(&logical)) {
             return Err(invalid("Select bounded single-line unshaped text pieces."));
         }
-        prove_encoded_members(&baseline, &before, &members)?;
-        let preview = TextGroupPreview {
+        let adjacent_shows = prove_encoded_members(&baseline, &before, &members)?;
+        let mut preview = TextGroupPreview {
             object_indices: indices.to_vec(),
             text: logical.clone(),
             font_name: first.font.clone(),
             font_display_name: first.proof.as_ref().and_then(|p| p.display_name.clone()),
             font_size: first.font_size,
             display_font_size: first.display_font_size(),
+            line_edit_refusal: None,
         };
         drop(text_page);
         drop(first_object);
@@ -430,25 +439,43 @@ impl WorkerRuntime {
             }
         }
         let candidate_glyphs = glyph_snapshot(&page)?;
-        if !same_glyphs(&baseline_glyphs, &candidate_glyphs)
-            || (original_raster != candidate_raster
-                && !isolated_raster_change(
+        let glyphs_preserved = same_glyphs(&baseline_glyphs, &candidate_glyphs);
+        let merge_preserved = glyphs_preserved
+            && (original_raster == candidate_raster
+                || isolated_raster_change(
                     &original,
                     &before,
                     indices,
-                    selected,
+                    Some(&selected.bounds),
                     &original_raster,
                     &candidate_raster,
-                )?)
-        {
-            return Err(invalid("These pieces cannot be joined without changing character positions or appearance. Select contiguous pieces on the same line."));
+                )?);
+        if !merge_preserved {
+            // Adjacent Tj operations use the same text cursor. Their exact
+            // source text can survive a renderer's accumulated advance drift,
+            // without treating explicit gaps or overlapping paint as a group.
+            let same_text = baseline_glyphs.len() == candidate_glyphs.len()
+                && baseline_glyphs.iter().zip(&candidate_glyphs).all(|(a, b)| a.text == b.text);
+            if glyphs_preserved || !adjacent_shows || !same_text
+                || !isolated_raster_change(&original, &before, indices, None, &original_raster, &candidate_raster)?
+            {
+                return Err(invalid(GROUP_MERGE_REFUSAL));
+            }
         }
         drop(page);
         drop(candidate);
+        // Paragraph editing can prove and reflow the original pieces directly.
+        // An unfaithful merge must never become a source for line replacement.
+        let merged = if merge_preserved {
+            Some(bytes)
+        } else {
+            preview.line_edit_refusal = Some(GROUP_MERGE_REFUSAL.into());
+            None
+        };
         Ok(PreparedGroup {
             preview,
             original: baseline.into(),
-            merged: bytes,
+            merged,
         })
     }
 
@@ -479,6 +506,7 @@ impl WorkerRuntime {
     ) -> EngineResult<DocumentInfo> {
         let prepared = self.prepare_text_group(source_id, page_index, indices)?;
         let preview = prepared.preview;
+        let merged = prepared.merged.ok_or_else(|| invalid(GROUP_MERGE_REFUSAL))?;
         if preview.text != expected_text {
             return Err(invalid(
                 "The text changed since it was selected. Check the selection again.",
@@ -488,7 +516,7 @@ impl WorkerRuntime {
         let bytes = if unchanged {
             self.preserve_text_edit_comments(source_id, page_index, prepared.original)?
         } else {
-            prepared.merged
+            merged
         };
         if bytes.len() as u64 > MAX_SOURCE_BYTES {
             return Err(invalid("The edited page exceeds the source size limit."));
@@ -625,14 +653,14 @@ mod tests {
             );
             pixel.0[0] ^= 255;
             assert_eq!(
-                isolated_raster_change(&page, &before, &[0, 1], &selected, &source, &merged)
+                isolated_raster_change(&page, &before, &[0, 1], Some(&selected.bounds), &source, &merged)
                     .unwrap(),
                 name == "clear",
                 "{name}"
             );
             merged.get_pixel_mut(0, 0).0[0] ^= 255;
             assert!(
-                !isolated_raster_change(&page, &before, &[0, 1], &selected, &source, &merged)
+                !isolated_raster_change(&page, &before, &[0, 1], Some(&selected.bounds), &source, &merged)
                     .unwrap()
             );
             if name == "clear" {
@@ -685,7 +713,7 @@ mod tests {
                                 &page,
                                 &with_neighbor,
                                 &[0, 1],
-                                &selected,
+                                Some(&selected.bounds),
                                 &source,
                                 &changed
                             )

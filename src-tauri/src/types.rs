@@ -424,6 +424,9 @@ pub struct TextGroupPreview {
     pub font_size: f32,
     #[serde(default,skip_serializing_if = "Option::is_none")]
     pub display_font_size: Option<f32>,
+    /// Source membership was proved, but the pieces cannot be merged for line editing.
+    #[serde(default,skip_serializing_if = "Option::is_none")]
+    pub line_edit_refusal: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

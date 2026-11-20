@@ -102,7 +102,7 @@ export function TextGroupDialog({anchor,runs,busy,error,loading=false,onInspect,
   const message=pasteError ?? checkError ?? error ?? (preview && replacement!==preview.text ? invalid : null);
   const renderingCurrent=pendingRender===renderGeneration.current;
   const paragraphSetupAvailable=!busy&&!checking&&!suspended&&!paragraphSetupAtCapacity;
-  const validLine=!!preview&&!renderingCurrent&&!composing&&!invalid;
+  const validLine=!!preview&&!preview.lineEditRefusal&&!renderingCurrent&&!composing&&!invalid;
   const validParagraphDraft=!!preview&&!renderingCurrent&&!composing&&!invalidText&&isBoundedParagraphText(replacement);
   const canEdit=validLine&&!busy&&!checking&&!suspended&&!paragraphInsertion&&replacement!==preview.text;
   const canApply=canEdit&&(!checkedPage.current||pageReady);
@@ -138,7 +138,8 @@ export function TextGroupDialog({anchor,runs,busy,error,loading=false,onInspect,
       if(same&&previous.text!==result.text)throw new Error("The checked source text changed. Back to Edit text keeps your original draft.");
       const draft=same?previous.draft:initialDraft&&initialDraft.replacement!==initialDraft.originalText?transferGroupDraft(anchor,runs,result,initialDraft):null;
       if(retained&&(!same||retained.fontName!==result.fontName||retained.fontSize!==result.fontSize||
-        retained.fontDisplayName!==result.fontDisplayName||retained.displayFontSize!==result.displayFontSize))clearPage();
+        retained.fontDisplayName!==result.fontDisplayName||retained.displayFontSize!==result.displayFontSize||
+        retained.lineEditRefusal!==result.lineEditRefusal))clearPage();
       desiredSelection.current=draft?.selection??null;
       checkedDraft.current={indices:result.objectIndices,text:result.text,draft:draft??{replacement:result.text,selection:{start:0,end:result.text.length,direction:"forward"}}};
       setPreview(result);setReplacement(draft?.replacement??result.text);
@@ -233,6 +234,7 @@ export function TextGroupDialog({anchor,runs,busy,error,loading=false,onInspect,
         {!consecutive && <p>Select consecutive pieces, including the text between them.</p>}
         <button type="button" className="button text-group-check" disabled={!canCheck} onClick={()=>void check()}>{checking ? "Checking selection…" : "Check selection"}</button>
         {preview && <>
+          {preview.lineEditRefusal&&<p role="status">{preview.lineEditRefusal}{onEditParagraph&&" Use Edit as paragraph to preview these pieces together."}</p>}
           <p className="existing-text-font">{preview.fontDisplayName??preview.fontName} · {Number((preview.displayFontSize??preview.fontSize).toFixed(2))} pt</p>
           <p className="existing-text-original" aria-label="Original text">{preview.text}</p>
           <label>Replacement text<input ref={input} value={replacement} maxLength={MAX_SINGLE_LINE_LENGTH} readOnly={busy||checking||suspended} aria-describedby={`${hintId}${paragraphInsertion ? ` ${pasteHintId}` : ""}${message ? ` ${errorId}` : ""}`} aria-invalid={!!message}
@@ -285,7 +287,7 @@ export function TextGroupDialog({anchor,runs,busy,error,loading=false,onInspect,
       </div>
       <footer className="dialog-actions">{onBack&&<button type="button" className="button" disabled={busy} onClick={back}>Back to Edit text</button>}<button type="button" className="button" disabled={busy&&!onCancelParagraphSetup} onClick={cancel}>{onCancelParagraphSetup?"Cancel paragraph setup":"Cancel"}</button>
         {preview && onPreview && <button type="button" className="button" disabled={!canEdit || pendingRender!==null} onClick={()=>void renderPage(true)}>Preview on page</button>}
-        {preview&&onPreview&&<label><input type="checkbox" checked={automaticPreview.automatic} disabled={busy||checking||suspended} onChange={event=>automaticPreview.setAutomatic(event.target.checked)}/>Preview as you edit</label>}
+        {preview&&onPreview&&<label><input type="checkbox" checked={automaticPreview.automatic} disabled={busy||checking||suspended||!!preview.lineEditRefusal} onChange={event=>automaticPreview.setAutomatic(event.target.checked)}/>Preview as you edit</label>}
         {preview && onEditParagraph && !offerSubstitute && <button type="button" className="button" aria-describedby={offerWrap?errorId:undefined} disabled={!canEditParagraph} onClick={()=>editParagraph()}>{paragraphInsertion?.lineBreak?"Continue in paragraph…":paragraphInsertion?"Paste as paragraph":offerWrap?"Wrap in paragraph…":"Edit as paragraph…"}</button>}
         {preview && <button type="submit" className="button primary" disabled={!canApply}>{busy ? "Applying…" : "Apply changes"}</button>}
       </footer>

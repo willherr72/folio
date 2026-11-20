@@ -13,7 +13,8 @@ export function ownGroupPreview(value:TextGroupPreview,indices:readonly number[]
   ||typeof owned.text!=='string'||!owned.text.length||owned.text.length>4096
   ||typeof owned.fontName!=='string'||!Number.isFinite(owned.fontSize)||owned.fontSize<=0
   ||(owned.displayFontSize!=null&&(!Number.isFinite(owned.displayFontSize)||owned.displayFontSize<=0))
-  ||(owned.fontDisplayName!=null&&typeof owned.fontDisplayName!=='string'))fail();
+  ||(owned.fontDisplayName!=null&&typeof owned.fontDisplayName!=='string')
+  ||(owned.lineEditRefusal!==undefined&&(typeof owned.lineEditRefusal!=='string'||!owned.lineEditRefusal.trim())))fail();
  return Object.freeze({...owned,objectIndices:Object.freeze([...ids])}) as unknown as TextGroupPreview;
 }
 

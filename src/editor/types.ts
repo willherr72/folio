@@ -89,7 +89,7 @@ export interface FormTextRun extends Omit<EditableTextRun, "objectIndex" | "obje
 export interface FormTextRuns { runs: FormTextRun[]; reason?: string }
 export interface TextRuns { runs: EditableTextRun[]; reason?: string }
 export interface FormParagraphRuns { anchorIndex: number; runs: EditableTextRun[] }
-export interface TextGroupPreview { objectIndices: number[]; text: string; fontName: string; fontDisplayName?: string; fontSize: number; displayFontSize?: number }
+export interface TextGroupPreview { objectIndices: number[]; text: string; fontName: string; fontDisplayName?: string; fontSize: number; displayFontSize?: number; lineEditRefusal?: string }
 export interface HighlightOverlay {
   type: "highlight";
   id: string;

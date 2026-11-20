@@ -84,6 +84,36 @@ fn fixture(path: &Path, stream: &str, rotation: u16) {
     doc.trailer.set("Root", root);
     doc.save(path).unwrap();
 }
+
+#[test]
+fn checks_fractional_group_for_paragraph_editing_when_the_line_merge_drifts() {
+    use lopdf::{Document, Object};
+
+    let temp = tempfile::tempdir().unwrap();
+    let path = temp.path().join("fractional-group.pdf");
+    let first = format!("{}First", "First ".repeat(89));
+    let second = format!("{} end", " second".repeat(70));
+    let stream = format!("BT /F1 6 Tf 40 322 Td ({first}) Tj ({second}) Tj ET BT /F1 18 Tf 40 180 Td (Neighbor stays.) Tj ET");
+    fixture(&path, &stream, 0);
+    let mut pdf = Document::load(&path).unwrap();
+    let page = pdf.get_pages()[&1];
+    let page = pdf.get_dictionary_mut(page).unwrap();
+    page.set("MediaBox", [0, 0, 4000, 450].map(Object::Integer).to_vec());
+    page.remove(b"CropBox");
+    pdf.save(&path).unwrap();
+
+    let engine = engine();
+    let source = engine.open_document(&path).unwrap();
+    let original = engine.source_bytes(&source.id).unwrap();
+    let checked = engine.inspect_occurrence_text_group(&source.id, 0, &[0, 1]).unwrap();
+    assert_eq!(checked.text, first + &second);
+    assert!(serde_json::to_value(&checked).unwrap()["lineEditRefusal"].is_string());
+
+    let result = engine.replace_text_group_occurrence(&source.id, &[0], 0, &[0, 1], &checked.text, "New");
+    assert!(result.unwrap_err().to_string().contains("without changing character positions"));
+    assert_eq!(engine.source_bytes(&source.id).unwrap(), original);
+}
+
 #[test]
 fn grouped_replacement_respects_the_workspace_crop() {
     use folio_engine::AnnotationRect;

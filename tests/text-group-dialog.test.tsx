@@ -6,6 +6,35 @@ const runs: EditableTextRun[] = ["Hello ", "world", "!"].map((text, objectIndex)
 const preview: TextGroupPreview = {objectIndices:[0,1],text:"Hello world",fontName:"Helvetica",fontSize:12};
 const options=()=>({anchor:runs[0],runs,busy:false,error:null,onInspect:vi.fn().mockResolvedValue(preview),onApply:vi.fn(),onCancel:vi.fn()});
 afterEach(cleanup);
+it("preserves the draft for paragraph preview after a recheck blocks line editing",async()=>{
+ const candidate={url:"data:image/png;base64,AA",apply:vi.fn(),release:vi.fn().mockResolvedValue(undefined)};
+ const props=options(),onEditParagraph=vi.fn(),onPreview=vi.fn().mockResolvedValue(candidate);
+ render(<TextGroupDialog {...props} onPreview={onPreview} onEditParagraph={onEditParagraph}/>);
+ fireEvent.click(screen.getByRole("checkbox",{name:"world"}));
+ fireEvent.click(screen.getByRole("button",{name:"Check selection"}));
+ const field=await screen.findByRole<HTMLInputElement>("textbox",{name:"Replacement text"});
+ fireEvent.change(field,{target:{value:"New text"}});
+ fireEvent.click(screen.getByRole("button",{name:"Preview on page"}));
+ const image=await screen.findByAltText("Rendered PDF page with replacement text");
+ fireEvent.load(image);
+ expect(screen.getByRole("button",{name:"Apply changes"})).toBeEnabled();
+ field.setSelectionRange(0,3,"backward");
+ props.onInspect.mockResolvedValueOnce({...preview,lineEditRefusal:"The selected pieces cannot be joined without changing their positions."});
+ fireEvent.click(screen.getByRole("button",{name:"Check selection"}));
+ expect(await screen.findByRole("status")).toHaveTextContent("cannot be joined");
+ expect(field).toHaveValue("New text");
+ expect(image).not.toBeInTheDocument();
+ expect(candidate.release).toHaveBeenCalledOnce();
+ expect(screen.getByRole("button",{name:"Preview on page"})).toBeDisabled();
+ expect(screen.getByRole("button",{name:"Apply changes"})).toBeDisabled();
+ fireEvent.click(screen.getByRole("button",{name:"Edit as paragraph…"}));
+ expect(onEditParagraph).toHaveBeenCalledWith(expect.objectContaining({text:preview.text}),{
+  originalText:preview.text,replacement:"New text",selection:{start:0,end:3,direction:"backward"},font:null,
+ });
+ expect(onPreview).toHaveBeenCalledOnce();
+ expect(candidate.apply).not.toHaveBeenCalled();
+ expect(props.onApply).not.toHaveBeenCalled();
+});
 it.each([false,true])("opens a long checked group as a paragraph (edited=%s)",async edited=>{
  const props=options(),onEditParagraph=vi.fn(),onPreview=vi.fn();
  const pieces=[{...runs[0],text:"First ".repeat(90)},{...runs[1],text:"second ".repeat(70)+"end"}];

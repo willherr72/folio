@@ -209,7 +209,7 @@ impl OpenDocument{
 #[cfg(test)]mod tests{
     use super::*;use lopdf::{dictionary,Object};
     #[test]fn unrepresentable_display_size_does_not_reject_other_public_measurements(){
-        let mut group=TextGroupPreview{object_indices:vec![0,1],text:"Old words".into(),font_name:"Helvetica".into(),font_display_name:None,font_size:1.,display_font_size:Some(f32::MAX)};
+        let mut group=TextGroupPreview{object_indices:vec![0,1],text:"Old words".into(),font_name:"Helvetica".into(),font_display_name:None,font_size:1.,display_font_size:Some(f32::MAX),line_edit_refusal:None};
         group.scale(2.).unwrap();assert_eq!(group.font_size,2.);assert_eq!(group.display_font_size,None);assert_eq!(group.object_indices,vec![0,1]);
     }
     #[test]fn units_are_local_indirect_and_bound_to_page_order(){
