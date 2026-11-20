@@ -15,6 +15,7 @@ const message=(error:unknown)=>error instanceof Error?error.message:String(error
 const revoke=(url:string)=>{if(url.startsWith('blob:'))URL.revokeObjectURL(url);};
 const MATCHES_PER_PAGE=100;
 const PREVIEW_VIEWS={both:'Both',before:'Before',after:'After'} as const;
+const EMPTY_RASTER={key:'',before:'',after:'',beforeLoaded:false,afterLoaded:false,error:null};
 type MatchFilter=ReplacementResultView['filter'];
 type RevisedSelection={
  selected:NonNullable<WorkspaceReplacementIntent['selected']>;
@@ -43,7 +44,7 @@ export function WorkspaceReplacementDialog(props:Props){
  const [previewView,setPreviewView]=useState<keyof typeof PREVIEW_VIEWS>('both');
  const [rasterAttempt,setRasterAttempt]=useState(0);
  const [expired,setExpired]=useState(false);
- const [matchPage,setMatchPage]=useState(0),[recheckReason,setRecheckReason]=useState<'selection'|'replacement'|'preview-stopped'|null>(null);
+ const [matchPage,setMatchPage]=useState(0),[recheckReason,setRecheckReason]=useState<'selection'|'replacement'|'preview-stopped'|'preview-discarded'|null>(null);
  const pageNumbers=useMemo(()=>new Map(props.request.document.pages.map((page,index)=>[page.id,index+1])),[props.request]);
  const [matchFilter,setMatchFilter]=useState<MatchFilter>(props.initialResultView?.filter??'all');
  const [matchPageNumber,setMatchPageNumber]=useState(()=>{
@@ -56,7 +57,7 @@ export function WorkspaceReplacementDialog(props:Props){
   try{return {ids:selectPages(props.request.document.pages,'range',null,pageRange).map(page=>page.id),error:null};}
   catch(cause){return {ids:undefined,error:message(cause)};}
  },[props.request,pageRange]);
- const [raster,setRaster]=useState<{key:string;before:string;after:string;beforeLoaded:boolean;afterLoaded:boolean;error:string|null}>({key:'',before:'',after:'',beforeLoaded:false,afterLoaded:false,error:null});
+ const [raster,setRaster]=useState<{key:string;before:string;after:string;beforeLoaded:boolean;afterLoaded:boolean;error:string|null}>(EMPTY_RASTER);
  useEffect(()=>{
   let value:WorkspaceReplacementWorkflow;
   try{value=new WorkspaceReplacementWorkflow(props.request,{isCurrent:()=>latest.current.isCurrent(),borrowedIds:()=>latest.current.borrowedIds()});}
@@ -93,6 +94,14 @@ export function WorkspaceReplacementDialog(props:Props){
   setBusy('Stopping paragraph setup…');
   input.current?.focus();
  };
+ const backToMatches=()=>{
+  if(!preview||busy)return;
+  version.current++;
+  flow.current?.invalidate();
+  setPreview(null);setRaster(EMPTY_RASTER);setError(null);
+  setRecheckReason('preview-discarded');
+  matchResults.current?.focus();
+ };
  const escape=()=>{
   switch(busy){
    case 'Checking matches…': stopCheck();return;
@@ -101,7 +110,7 @@ export function WorkspaceReplacementDialog(props:Props){
    case 'Stopping check…':
    case 'Stopping preview…':
    case 'Stopping paragraph setup…': return;
-   default: cancel();
+   default: if(preview&&!busy)backToMatches();else cancel();
   }
  };
  const edit=(change:Partial<WorkspaceReplacementIntent>,resetSelection=true)=>{
@@ -116,7 +125,7 @@ export function WorkspaceReplacementDialog(props:Props){
   setIntent(value=>({...value,...change,...(resetSelection?{selected:null}:{})}));
  };
  const replacementChanged=recheckReason==='replacement';
- const needsRecheck=recheckReason==='selection'||replacementChanged;
+ const needsRecheck=recheckReason==='selection'||recheckReason==='preview-discarded'||replacementChanged;
  const canPreview=needsRecheck?(plan?.selectedCount??0)>0:!recheckReason&&!!plan?.canApply;
  async function prepare(wantPreview=false,revised?:RevisedSelection){
   const value=flow.current;
@@ -233,7 +242,10 @@ export function WorkspaceReplacementDialog(props:Props){
   const before=preview.before.find(p=>p.id===pageId),after=preview.after.find(p=>p.id===pageId);
   setRaster({key,before:'',after:'',beforeLoaded:false,afterLoaded:false,error:null});
   if(!before||!after)return;
-  const render=(page:typeof before)=>Promise.resolve().then(()=>props.request.adapter.renderPagePlan!(page,900)).then(url=>{if(typeof url!=='string')throw new Error('Invalid page preview.');if(active)urls.push(url);else revoke(url);return url;});
+  const render=(page:typeof before)=>Promise.resolve().then(()=>{
+   if(!active)throw new DOMException('Preview discarded.','AbortError');
+   return props.request.adapter.renderPagePlan!(page,900);
+  }).then(url=>{if(typeof url!=='string')throw new Error('Invalid page preview.');if(active)urls.push(url);else revoke(url);return url;});
   void Promise.allSettled([render(before),render(after)]).then(results=>{
    if(!active)return;
    if(results[0].status==='fulfilled'&&results[1].status==='fulfilled')setRaster({key,before:results[0].value,after:results[1].value,beforeLoaded:false,afterLoaded:false,error:null});
@@ -437,7 +449,10 @@ export function WorkspaceReplacementDialog(props:Props){
     <button type="button" disabled={!!busy||pageMatches.every(({match})=>!match.selected)} onClick={()=>selectPageMatches(false)}>Uncheck all on page {pageNumbers.get(pageFilterId)}</button>
    </div>}
    {canEditChecked&&<button type="button" disabled={!!busy} onClick={()=>void editParagraph(checkedPage,checked.map(row=>row.match.paragraphSpans!))}>Edit selected in paragraph…</button>}
-   {needsRecheck&&<p role="status">{!canPreview?'Select a match to preview replacements.':replacementChanged?'Replacement text changed. Preview will check the new text.':'Selection changed. Preview will check the updated selection.'}</p>}
+   {needsRecheck&&<p role="status">{!canPreview?'Select a match to preview replacements.'
+    :replacementChanged?'Replacement text changed. Preview will check the new text.'
+    :recheckReason==='preview-discarded'?'Your checked matches are still selected. Preview will recheck them.'
+    :'Selection changed. Preview will check the updated selection.'}</p>}
    {recheckReason==='preview-stopped'&&<p role="status">Preview stopped. Check matches again before previewing.</p>}
    {filtered.length>0?<div ref={matchList} className="replacement-match-list">{filtered.slice(firstMatch,firstMatch+MATCHES_PER_PAGE).map(({pageId,match})=>{
     const number=pageNumbers.get(pageId)!;
@@ -530,6 +545,7 @@ export function WorkspaceReplacementDialog(props:Props){
   <div className="dialog-actions">
    <button onClick={cancel}>Cancel</button>
    {previewing&&<button type="button" aria-keyshortcuts="Escape" onClick={stopPreview}>Stop preview</button>}
+   {preview&&<button type="button" aria-keyshortcuts="Escape" disabled={!!busy} onClick={backToMatches}>Back to matches</button>}
    {busy==='Preparing paragraph…'&&<button type="button" aria-keyshortcuts="Escape" onClick={stopParagraphSetup}>Stop paragraph setup</button>}
    <button onClick={()=>void prepare(true)} disabled={!ready||!!busy||!canPreview}>Preview replacements</button>
    {preview&&<button type="button" onClick={()=>void apply(true)} disabled={!ready||!!busy||!imagesReady}>Apply and check remaining matches</button>}
