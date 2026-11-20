@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.74.0-dev.39 — Windows development candidate (2026-11-20)
+
+- Check matches identifies characters the original PDF font cannot encode. Open the blocked matches together in the paragraph editor or preview the compatible matches separately.
+- Use Ctrl+Enter in Replace with to open a single verified group, then use Ctrl+Enter in the editor to open font recovery for the missing characters.
+- After applying a paragraph edit, keep untouched matches checked when Folio can verify their new positions. Large result sets preserve paragraph editing actions and excerpts ahead of automatic reselection data.
+
 ## 0.74.0-dev.38 — Windows development candidate (2026-11-20)
 
 - Find and Replace reports the checked matches that share a refused PDF text piece. Open them together in the paragraph editor, or skip them and preview the remaining matches.
