@@ -8,12 +8,17 @@ function searchable(text: string) {
  return text.normalize("NFC").toLowerCase();
 }
 
-export function ReviewList({pages,selectedPageId,selectedOverlayId,disabled,onSelect,nativeNotes=new Map(),nativeErrors=[],nativeLoading=false,onSelectNative,onCreateNative}:{
+const emptyNotes = new Map<string, NativeComment[]>();
+
+export function ReviewList({pages,selectedPageId,selectedOverlayId,disabled,onSelect,nativeNotes=emptyNotes,nativeErrors=[],nativeLoading=false,onSelectNative,onCreateNative}:{
  nativeNotes?:Map<string,NativeComment[]>;nativeErrors?:string[];nativeLoading?:boolean;onSelectNative?(pageId:string,note:NativeComment):void;
  onCreateNative?():void;
  pages:PagePlan[];selectedPageId:string|null;selectedOverlayId:string|null;disabled:boolean;onSelect(pageId:string,overlay:Overlay):void;
 }){
  const [filter,setFilter]=useState("");
+ const [pageScope, setPageScope] = useState("all");
+ const [annotationType, setAnnotationType] = useState("all");
+ const scope = selectedPageId ? pageScope : "all";
  const query=searchable(filter.trim());
  const matches=(text?:string|null)=>text!=null&&searchable(text).includes(query);
  const threadsBySource=useMemo(()=>{
@@ -28,18 +33,40 @@ export function ReviewList({pages,selectedPageId,selectedOverlayId,disabled,onSe
   }
   return bySource;
  },[nativeNotes]);
- const nativeEntries=pages.flatMap((page,index)=>(threadsBySource.get(page.sourceId)?.get(page.pageIndex)??[]).flatMap(thread=>{
-  const notes=query?thread.filter(note=>matches(note.text)||matches(note.author)||matches(note.subject)):[thread[0]];
-  return notes.map(note=>({page,index,note,replies:thread.length-1,isReply:note!==thread[0]}));
- }));
- const entries=pages.flatMap((page,index)=>page.overlays.filter(overlay=>
-  (overlay.type==="comment"||overlay.type==="highlight")&&(!query||matches(overlay.text))
- ).map(overlay=>({page,index,overlay})));
- const ordered=[...nativeEntries.map(entry=>({...entry,kind:"native" as const})),...entries.map(entry=>({...entry,kind:"overlay" as const}))].sort((a,b)=>a.index-b.index);
- return <section className="property-section review-list" aria-label="Document review"><h3>Review <span>{entries.length+nativeEntries.length}</span></h3>
+ const ordered = pages.flatMap((page, index) => {
+  if (scope === "current" && page.id !== selectedPageId) return [];
+  const nativeEntries = (threadsBySource.get(page.sourceId)?.get(page.pageIndex) ?? []).flatMap(thread => {
+   const [root] = thread;
+   if (annotationType !== "all" && annotationType !== (root.markup ?? "comment")) return [];
+   const notes = query ? thread.filter(note => matches(note.text) || matches(note.author) || matches(note.subject)) : [root];
+   return notes.map(note => ({kind:"native" as const, page, index, note, replies:thread.length-1, isReply:note!==root}));
+  });
+  const overlayEntries = page.overlays.filter(overlay =>
+   (overlay.type === "comment" || overlay.type === "highlight") &&
+   (annotationType === "all" || annotationType === overlay.type) &&
+   (!query || matches(overlay.text))
+  ).map(overlay => ({kind:"overlay" as const, page, index, overlay}));
+  return [...nativeEntries, ...overlayEntries];
+ });
+ const narrowed = !!query || scope !== "all" || annotationType !== "all";
+ const showFilters = filter || narrowed || ordered.length > 0;
+ return <section className="property-section review-list" aria-label="Document review"><h3>Review <span>{ordered.length}</span></h3>
    {onCreateNative&&<button type="button" className="button" disabled={disabled} onClick={onCreateNative}>New PDF comment</button>}
-   {(filter||ordered.length>0)&&<input type="text" className="review-filter" aria-label="Filter review" placeholder="Filter review" disabled={disabled} value={filter} onChange={event=>setFilter(event.target.value)}/>}
-   {!ordered.length&&!nativeLoading&&!nativeErrors.length&&(query
+   {showFilters&&<div className="review-filters">
+     <input type="text" className="review-filter" aria-label="Filter review" placeholder="Filter review" disabled={disabled} value={filter} onChange={event=>setFilter(event.target.value)}/>
+     <div className="review-filter-selects">
+       <select className="review-filter" aria-label="Page scope" disabled={disabled||!selectedPageId} value={scope} onChange={event=>setPageScope(event.target.value)}>
+         <option value="all">All pages</option>
+         <option value="current">Current page</option>
+       </select>
+       <select className="review-filter" aria-label="Annotation type" disabled={disabled} value={annotationType} onChange={event=>setAnnotationType(event.target.value)}>
+         <option value="all">All types</option>
+         <option value="comment">Comments</option>
+         {Object.entries(nativeMarkupLabel).map(([kind,label])=><option key={kind} value={kind}>{label}</option>)}
+       </select>
+     </div>
+   </div>}
+   {!ordered.length&&!nativeLoading&&!nativeErrors.length&&(narrowed
     ? <p role="status">No matching review items.</p>
     : <p>Highlights and comments appear here. Select an item to jump to its page.</p>)}
    {nativeLoading&&<p role="status">Loading PDF comments…</p>}
