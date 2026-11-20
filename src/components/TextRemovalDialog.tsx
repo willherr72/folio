@@ -20,6 +20,9 @@ export function TextRemovalDialog(props:TextRemovalDialogProps){
  const [expansionAck,setExpansionAck]=useState(false),[disclosureLoaded,setDisclosureLoaded]=useState('');
  const [reviewed,setReviewed]=useState<Set<string>>(()=>new Set());
  const [marks,setMarks]=useState<TextRemovalMark[]>([]),[fields,setFields]=useState<Fields>({x:'20',y:'40',width:'60',height:'20'});
+ const [editing,setEditing]=useState<number|null>(null);
+ const firstField=useRef<HTMLInputElement>(null);
+ const editButton=useRef<HTMLButtonElement|null>(null);
  const [pageIndex,setPageIndex]=useState(()=>Math.max(0,props.request.document.pages.findIndex(p=>p.id===props.request.document.selectedPageId)));
  const [pageInput,setPageInput]=useState(String(pageIndex+1));
  const [busy,setBusy]=useState<'prepare'|'preview'|'apply'|null>('prepare'),[error,setError]=useState<string|null>(null);
@@ -55,12 +58,32 @@ export function TextRemovalDialog(props:TextRemovalDialogProps){
  },[combined,workflow,preview,paired.raster,sourceReady,candidateReady,disclosureReady,pageIndex]);
  useEffect(()=>{setExpansionAck(false);setReviewed(new Set());},[preview]);
  const locked=!!busy||closed||applied;
+ const editingPage=editing===null?null:marks[editing].pageIndex;
+ const fieldsReady=!locked&&sourceReady&&(editingPage===null||pageIndex===editingPage);
+ useEffect(()=>{
+  if(editing!==null){if(fieldsReady)firstField.current?.focus();}
+  else if(editButton.current){editButton.current.focus();editButton.current=null;}
+ },[editing,fieldsReady]);
  const draft={x:Number(fields.x),y:Number(fields.y),width:Number(fields.width),height:Number(fields.height)};
  const validDraft=Object.values(fields).every(v=>v.trim()!=='')&&Object.values(draft).every(Number.isFinite)&&draft.x>=0&&draft.y>=0&&draft.width>0&&draft.height>0&&draft.x+draft.width<=dimensions.width&&draft.y+draft.height<=dimensions.height;
  const invalidate=()=>{flow.current?.invalidate();setPreview(null);setAck(false);setError(null);setImageError('');};
  const changeMarks=(next:TextRemovalMark[])=>{invalidate();setMarks(next);};
- const add=()=>{if(!locked&&sourceReady&&validDraft&&marks.length<64)changeMarks([...marks,{pageIndex,rect:draft}]);};
+ const saveSelection=()=>{
+  if(!fieldsReady||!validDraft)return;
+  if(editing===null){
+   if(marks.length<64)changeMarks([...marks,{pageIndex,rect:draft}]);
+  }else{
+   changeMarks(marks.map((mark,index)=>index===editing?{...mark,rect:draft}:mark));
+   setEditing(null);
+  }
+ };
  const navigate=(index:number)=>{if(!locked&&source&&Number.isSafeInteger(index)&&index>=0&&index<source.document.pages.length){gesture.current=null;setDrag(null);setPageIndex(index);setPageInput(String(index+1));setImageError('');}};
+ const editSelection=(index:number)=>{
+  const {pageIndex,rect}=marks[index];
+  navigate(pageIndex);
+  setFields({x:String(rect.x),y:String(rect.y),width:String(rect.width),height:String(rect.height)});
+  setEditing(index);
+ };
  const cancel=()=>{setClosed(true);const current=flow.current;flow.current=null;current?.dispose();latest.current.onCancel();};
  const position=(event:PointerEvent<SVGSVGElement>)=>{const bounds=event.currentTarget.getBoundingClientRect();return {x:Math.max(0,Math.min(dimensions.width,(event.clientX-bounds.left)*dimensions.width/bounds.width)),y:Math.max(0,Math.min(dimensions.height,(event.clientY-bounds.top)*dimensions.height/bounds.height))};};
  const finish=(event:PointerEvent<SVGSVGElement>,cancelled=false)=>{
@@ -70,13 +93,13 @@ export function TextRemovalDialog(props:TextRemovalDialogProps){
   if(rect.width>0&&rect.height>0&&Object.values(rect).every(Number.isFinite)&&marks.length<64){setFields({x:String(rect.x),y:String(rect.y),width:String(rect.width),height:String(rect.height)});changeMarks([...marks,{pageIndex,rect}]);}
  };
  const preparePreview=async()=>{
-  const current=flow.current;if(!current||locked||!sourceReady||!marks.length)return;
+  const current=flow.current;if(!current||locked||editing!==null||!sourceReady||!marks.length)return;
   setBusy('preview');setError(null);setPreview(null);setAck(false);setImageError('');
   try{const value=await current.preview(marks);if(flow.current===current)setPreview(value);}catch(cause){if(flow.current===current)setError(message(cause));}finally{if(flow.current===current)setBusy(null);}
  };
  const expanded=preview&&isContentRemoval(preview)&&preview.pages.some(p=>p.extendsBeyondMarks);
  const reviewReady=preview&&isContentRemoval(preview)?disclosureReady&&preview.pages.every(p=>reviewed.has(`${preview.previewId}:${p.pageIndex}`)):mask.key===maskKey&&mask.ready&&!mask.error;
- const canApply=!!preview&&!locked&&!drag&&!expired&&sourceReady&&candidateReady&&reviewReady&&(!expanded||expansionAck)&&(!preview.omittedMetadata.length||ack);
+ const canApply=!!preview&&!locked&&!drag&&editing===null&&!expired&&sourceReady&&candidateReady&&reviewReady&&(!expanded||expansionAck)&&(!preview.omittedMetadata.length||ack);
  const failedImage=(key:string)=>{setImageError(key);if(combined){setError('The page preview could not be displayed. Preview the selections again.');flow.current?.invalidate();setPreview(null);}};
  const apply=async()=>{
   const current=flow.current;if(!current||!preview||!canApply)return;setBusy('apply');setError(null);
@@ -96,21 +119,34 @@ export function TextRemovalDialog(props:TextRemovalDialogProps){
    <figure><figcaption>Current page · drag to select {combined?'content':'text'}</figcaption><div className="text-removal-page" style={viewStyle}>
     {original.url&&<img key={original.key} src={original.url} alt="Current edited page" onLoad={()=>setSourceLoaded(original.key)} onError={()=>failedImage(original.key)}/>}
     {combined?paired.disclosure&&<img key={paired.disclosure} className="text-removal-disclosure" src={paired.disclosure} alt="Removal bounds and rendering influence" onLoad={()=>setDisclosureLoaded(paired.disclosure!)} onError={()=>failedImage(paired.disclosure!)}/>:<TextRemovalGlyphMask workflow={workflow} preview={preview&&!isContentRemoval(preview)?preview:null} pageIndex={pageIndex} width={dimensions.width} height={dimensions.height} onReady={maskReady}/>}
-    <svg aria-label={combined?'Select content to remove':'Select text to remove'} viewBox={`0 0 ${dimensions.width} ${dimensions.height}`} onPointerDown={event=>{if(event.button!==0||gesture.current||locked||!sourceReady||marks.length>=64)return;const point=position(event);if(!Object.values(point).every(Number.isFinite))return;event.preventDefault();gesture.current={id:event.pointerId,...point};setDrag({...point,width:0,height:0});try{event.currentTarget.setPointerCapture(event.pointerId);}catch{/* See finish. */}}} onPointerMove={event=>{const start=gesture.current;if(!start||start.id!==event.pointerId)return;const end=position(event);setDrag({x:Math.min(start.x,end.x),y:Math.min(start.y,end.y),width:Math.abs(start.x-end.x),height:Math.abs(start.y-end.y)});}} onPointerUp={event=>finish(event)} onPointerCancel={event=>finish(event,true)} onLostPointerCapture={event=>finish(event,true)}>
-     {marks.map((mark,index)=>mark.pageIndex===pageIndex?<rect key={index} {...mark.rect} className="text-removal-mark"/>:null)}
+    <svg aria-label={combined?'Select content to remove':'Select text to remove'} viewBox={`0 0 ${dimensions.width} ${dimensions.height}`} onPointerDown={event=>{if(event.button!==0||gesture.current||locked||editing!==null||!sourceReady||marks.length>=64)return;const point=position(event);if(!Object.values(point).every(Number.isFinite))return;event.preventDefault();gesture.current={id:event.pointerId,...point};setDrag({...point,width:0,height:0});try{event.currentTarget.setPointerCapture(event.pointerId);}catch{/* See finish. */}}} onPointerMove={event=>{const start=gesture.current;if(!start||start.id!==event.pointerId)return;const end=position(event);setDrag({x:Math.min(start.x,end.x),y:Math.min(start.y,end.y),width:Math.abs(start.x-end.x),height:Math.abs(start.y-end.y)});}} onPointerUp={event=>finish(event)} onPointerCancel={event=>finish(event,true)} onLostPointerCapture={event=>finish(event,true)}>
+     {marks.map((mark,index)=>mark.pageIndex===pageIndex?<rect key={index} {...mark.rect} className="text-removal-mark" strokeDasharray={editing===index?'4 3':undefined}/>:null)}
      {drag&&<rect {...drag} className="text-removal-mark" strokeDasharray="4 3" data-testid="removal-drag"/>}
     </svg>
    </div>{original.loading&&<p role="status">Rendering current page…</p>}{(original.error||imageError===original.key)&&<p role="alert">{original.error||'The current page image could not be displayed.'}</p>}</figure>
    <figure><figcaption>After removal</figcaption>{preview?<div className="text-removal-page" style={viewStyle}>{result.url&&<img key={result.key} src={result.url} alt={combined?'Page after content removal':'Page after text removal'} onLoad={()=>setCandidateLoaded(result.key)} onError={()=>failedImage(result.key)}/>}</div>:<p>Add selections and preview the result.</p>}{result.loading&&<p role="status">Rendering removal preview…</p>}{(result.error||imageError===result.key&&!!result.key)&&<p role="alert">{result.error||'The removal preview image could not be displayed.'}</p>}</figure>
   </div>
-  <fieldset disabled={locked||!sourceReady}><legend>Add a selection in page points</legend><div className="text-removal-fields">{(Object.keys(labels) as (keyof Fields)[]).map(key=><label key={key}>{labels[key]}<input type="number" min="0" step="any" value={fields[key]} onChange={event=>setFields({...fields,[key]:event.target.value})}/></label>)}<button className="button" disabled={!validDraft||marks.length>=64} onClick={add}>Add selection</button></div></fieldset>
-  <div className="text-removal-selections"><p>{marks.length} of 64 selections</p><ol>{marks.map((mark,index)=><li key={index}>Page {mark.pageIndex+1} · {mark.rect.width.toFixed(1)} × {mark.rect.height.toFixed(1)} pt <button className="button" aria-label={`Remove selection ${index+1}`} disabled={locked} onClick={()=>changeMarks(marks.filter((_,i)=>i!==index))}>Remove</button></li>)}</ol><button className="button" disabled={locked||!marks.length} onClick={()=>changeMarks([])}>Clear selections</button></div>
+  <fieldset disabled={!fieldsReady}>
+   <legend>{editingPage===null?'Add a selection in page points':`Adjust selection on page ${editingPage+1}`}</legend>
+   <div className="text-removal-fields">{(Object.keys(labels) as (keyof Fields)[]).map(key=><label key={key}>{labels[key]}<input ref={key==='x'?firstField:undefined} type="number" min="0" step="any" value={fields[key]} onChange={event=>setFields({...fields,[key]:event.target.value})}/></label>)}
+    <button className="button" disabled={!validDraft||(editing===null&&marks.length>=64)} onClick={saveSelection}>{editing===null?'Add selection':'Update selection'}</button>
+   </div>
+  </fieldset>
+  {editingPage!==null&&<div className="text-removal-navigation">
+   {pageIndex!==editingPage&&<button className="button" disabled={locked} onClick={()=>navigate(editingPage)}>Return to page {editingPage+1}</button>}
+   <button className="button" disabled={locked} onClick={()=>setEditing(null)}>Cancel adjustment</button>
+  </div>}
+  <div className="text-removal-selections"><p>{marks.length} of 64 selections</p><ol>{marks.map((mark,index)=><li key={index}>
+   Page {mark.pageIndex+1} · {mark.rect.width.toFixed(1)} × {mark.rect.height.toFixed(1)} pt{' '}
+   <button className="button" aria-label={`Edit selection ${index+1}`} disabled={locked||!!drag||editing!==null} onClick={event=>{editButton.current=event.currentTarget;editSelection(index);}}>Edit</button>{' '}
+   <button className="button" aria-label={`Remove selection ${index+1}`} disabled={locked||editing!==null} onClick={()=>changeMarks(marks.filter((_,i)=>i!==index))}>Remove</button>
+  </li>)}</ol><button className="button" disabled={locked||editing!==null||!marks.length} onClick={()=>changeMarks([])}>Clear selections</button></div>
   {preview&&<section aria-label="Removal summary">{isContentRemoval(preview)?<>
    <p>{preview.removedCharacters} characters, {preview.removedPaths} graphic{preview.removedPaths===1?'':'s'} and {preview.affectedImages} image occurrence{preview.affectedImages===1?'':'s'} affected on {preview.pages.length} page{preview.pages.length===1?'':'s'}.</p>
    <p>Red shading shows conservative removal bounds. Amber shading shows additional rendering influence, including image resampling; it does not select more source content.</p>
    <div className="text-removal-review-pages">{preview.pages.map(p=><button key={p.pageIndex} className="button" disabled={locked} onClick={()=>navigate(p.pageIndex)}>Page {p.pageIndex+1} · {reviewed.has(`${preview.previewId}:${p.pageIndex}`)?'Reviewed':'Review required'}</button>)}</div>
    {expanded&&<label className="text-removal-ack"><input type="checkbox" checked={expansionAck} disabled={locked} onChange={event=>setExpansionAck(event.target.checked)}/>I understand that removal extends beyond the drawn marks.</label>}
   </>:<p>{preview.removedCharacters} characters removed on {preview.pages.length} page{preview.pages.length===1?'':'s'}: {preview.pages.map(p=>p.pageIndex+1).join(', ')}. Red shading shows the selected glyphs.</p>}{mask.key===maskKey&&mask.error&&<p role="alert" className="error-note">{mask.error}</p>}{expired&&<p role="alert">This preview expired. Preview the selections again, or refresh the working copy.</p>}{preview.omittedMetadata.length>0&&<><p>The resulting copy also omits:</p><ul>{preview.omittedMetadata.map(item=><li key={item}>{item}</li>)}</ul><label className="text-removal-ack"><input type="checkbox" checked={ack} disabled={locked} onChange={event=>setAck(event.target.checked)}/>I understand that the listed information will be omitted.</label></>}</section>}
-  <div className="dialog-actions"><button className="button" onClick={cancel}>Cancel</button><button className="button" disabled={locked||!!drag||!sourceReady||!marks.length} onClick={()=>void preparePreview()}>Preview removal</button><button className="button primary" disabled={!canApply} onClick={()=>void apply()}>Apply removal</button></div>
+  <div className="dialog-actions"><button className="button" onClick={cancel}>Cancel</button><button className="button" disabled={locked||!!drag||editing!==null||!sourceReady||!marks.length} onClick={()=>void preparePreview()}>Preview removal</button><button className="button primary" disabled={!canApply} onClick={()=>void apply()}>Apply removal</button></div>
  </Modal>;
 }

@@ -43,6 +43,53 @@ it('discloses whole-content expansion and waits for all affected pages to load',
  fireEvent.click(screen.getByRole('button',{name:'Apply removal'}));await waitFor(()=>expect(props.onApply).toHaveBeenCalledTimes(1));
  expect(adapter.previewSourceTextRemoval).not.toHaveBeenCalled();expect(adapter.renderPage).not.toHaveBeenCalled();
 });
+it('adjusts the original selection on its owning page and requires another preview',async()=>{
+ const {adapter,props}=fixture();render(<TextRemovalDialog {...props}/>);await prepare();
+ const apply=screen.getByRole('button',{name:'Apply removal'});
+ const preview=screen.getByRole('button',{name:'Preview removal'});
+ fireEvent.click(screen.getByRole('checkbox',{name:/beyond/i}));
+ const editFirst=screen.getByRole('button',{name:'Edit selection 1'});
+ fireEvent.click(editFirst);
+ expect(screen.getByRole('spinbutton',{name:'Removal page'})).toHaveValue(1);
+ await waitFor(()=>expect(adapter.renderContentRemoval).toHaveBeenLastCalledWith('session','working','preview',0,900));
+ await loadPage(true);
+ const left=screen.getByRole('spinbutton',{name:'Left (pt)'});
+ await waitFor(()=>expect(left).toHaveFocus());
+ expect(left).toHaveValue(20);
+ fireEvent.change(left,{target:{value:'45'}});
+ expect(preview).toBeDisabled();expect(apply).toBeDisabled();
+ fireEvent.click(screen.getByRole('button',{name:'Next page'}));
+ expect(screen.getByRole('button',{name:'Update selection'})).toBeDisabled();
+ fireEvent.click(screen.getByRole('button',{name:'Return to page 1'}));
+ await loadPage(true);
+ await waitFor(()=>expect(screen.getByRole('button',{name:'Update selection'})).toBeEnabled());
+ expect(left).toHaveValue(45);
+ fireEvent.click(screen.getByRole('button',{name:'Cancel adjustment'}));
+ await waitFor(()=>expect(apply).toBeEnabled());
+ expect(editFirst).toHaveFocus();
+ expect(adapter.discardTextRemovalPreview).not.toHaveBeenCalled();
+
+ fireEvent.click(editFirst);
+ expect(left).toHaveValue(20);
+ fireEvent.change(left,{target:{value:'470'}});
+ const update=screen.getByRole('button',{name:'Update selection'});
+ expect(update).toBeDisabled();
+ fireEvent.change(left,{target:{value:'45'}});
+ fireEvent.click(update);
+ await waitFor(()=>expect(adapter.discardTextRemovalPreview).toHaveBeenCalledWith('session','preview'));
+ expect(apply).toBeDisabled();
+ expect(screen.queryByRole('region',{name:'Removal summary'})).not.toBeInTheDocument();
+ expect(screen.getByText('2 of 64 selections')).toBeVisible();
+
+ adapter.previewSourceContentRemoval.mockRejectedValueOnce(new Error('Verify revised request'));
+ await loadPage();
+ fireEvent.click(preview);
+ await waitFor(()=>expect(adapter.previewSourceContentRemoval).toHaveBeenCalledTimes(2));
+ expect(adapter.previewSourceContentRemoval).toHaveBeenLastCalledWith('session','working',[
+  {pageIndex:0,rect:{...rect,x:45}},{pageIndex:1,rect},
+ ]);
+ expect(apply).toBeDisabled();expect(adapter.applyTextRemovalPreview).not.toHaveBeenCalled();
+});
 it('keeps Apply disabled when a disclosure image fails and releases every owned URL on Cancel',async()=>{
  const {adapter,props}=fixture();const view=render(<TextRemovalDialog {...props}/>);await prepare();
  fireEvent.error(screen.getByAltText('Removal bounds and rendering influence'));
