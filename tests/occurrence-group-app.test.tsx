@@ -33,10 +33,10 @@ async function open(){render(<App initialDemo={false}/>);fireEvent.click(screen.
 async function enterDraft(){fireEvent.click(screen.getByRole("button",{name:"Choose text"}));fireEvent.click(screen.getByRole("button",{name:"Edit together…"}));fireEvent.click(await screen.findByRole("checkbox",{name:"words"}));fireEvent.click(screen.getByRole("button",{name:"Check selection"}));fireEvent.change(await screen.findByRole("textbox",{name:"Replacement text"}),{target:{value:"New text"}});}
 async function edit(){await enterDraft();fireEvent.click(screen.getByRole("button",{name:"Apply changes"}));}
 
-it.each(["manual","mismatch","preview overflow","apply overflow","annotation overlap","font recovery","individual character recovery","keyboard line break","keyboard line break mismatch"])("transfers only a verified group and preserves its draft on return (%s)",async mode=>{
+it.each(["manual","unchanged","mismatch","reviewed mismatch","preview overflow","apply overflow","annotation overlap","font recovery","individual character recovery","keyboard line break","keyboard line break mismatch"])("transfers only a verified group and preserves its draft on return (%s)",async mode=>{
  const keyboard=mode.startsWith("keyboard"),mismatched=mode.endsWith("mismatch"),wrap=mode.endsWith("overflow")||mode==="annotation overlap",recoverFont=mode==="font recovery";
  const selectiveFont=mode==="individual character recovery",missingGlyph=recoverFont||selectiveFont;
- const replacement=missingGlyph?"New café":"New text";
+ const replacement=mode==="unchanged"?"Old words":missingGlyph?"New café":"New text";
  const font={id:"7".repeat(64),name:"Full Serif",weight:400,italic:false,coverage:[[32,126],[233,233]] as [number,number][]};
  const text=mismatched?"Old words words":"Old words\nNext line.";
  const style=styledEditorFixture().styles[0];
@@ -48,8 +48,16 @@ it.each(["manual","mismatch","preview overflow","apply overflow","annotation ove
  }));
  await open();const before=plans();await enterDraft();
  const field=screen.getByRole<HTMLInputElement>("textbox",{name:"Replacement text"});
- if(missingGlyph)fireEvent.change(field,{target:{value:replacement}});
+ if(missingGlyph||mode==="unchanged")fireEvent.change(field,{target:{value:replacement}});
  const selectionStart=keyboard?3:2,selectionEnd=keyboard?4:6;
+ if(mode==="unchanged")expect(screen.getByRole("button",{name:"Apply changes"})).toBeDisabled();
+ let reviewedImage:HTMLElement|undefined;
+ if(mode==="reviewed mismatch"){
+  vi.spyOn(nativeAdapter as Required<typeof nativeAdapter>,"renderPagePlan").mockResolvedValue("data:image/png;base64,AA");
+  fireEvent.click(screen.getByRole("button",{name:"Preview on page"}));
+  reviewedImage=await screen.findByAltText("Rendered PDF page with replacement text");
+  fireEvent.load(reviewedImage);
+ }
  field.setSelectionRange(selectionStart,selectionEnd,"backward");
  if(wrap||missingGlyph){
   const refusal=missingGlyph?"The embedded font has no verified glyph for U+00E9 (é). Choose an explicit substitute font to use this character.":mode==="annotation overlap"?"The replacement would overlap a neighboring annotation or form field.":"The replacement would extend outside the visible page.";
@@ -76,9 +84,15 @@ it.each(["manual","mismatch","preview overflow","apply overflow","annotation ove
  else fireEvent.click(screen.getByRole("button",{name:"Edit as paragraph…"}));
  if(mismatched){
   expect(await screen.findByRole("alert")).toHaveTextContent("could not be matched");
+  if(reviewedImage){
+   expect(reviewedImage).toBeInTheDocument();
+   expect(nativeAdapter.closeDocument).not.toHaveBeenCalledWith("edited");
+   expect(screen.getByRole("button",{name:"Apply changes"})).toBeEnabled();
+  }
  }else{
   expect(await screen.findByRole("textbox",{name:"Paragraph text"})).toHaveTextContent(new RegExp(`${replacement}\\s+Next line\\.`));
   expect(screen.queryByRole("dialog",{name:"Edit text together"})).not.toBeInTheDocument();
+  if(mode==="unchanged")expect(screen.getByRole("button",{name:"Apply paragraph"})).toBeDisabled();
   if(wrap||recoverFont){
    const raster=await screen.findByTestId("paragraph-raster");
    expect(nativeAdapter.previewStyledParagraphOccurrence).toHaveBeenCalledOnce();

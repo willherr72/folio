@@ -1050,7 +1050,7 @@ export function App({ initialDemo = new URLSearchParams(location.search).get("de
     setFailure(null);setTextEditError(null);
     if(grouped)setTextGroupError(null);
     const changed=!!draft&&(draft.replacement!==draft.originalText||!!draft.font);
-    if(!request.run.objectPath&&!changed){setTextParagraph(request);return;}
+    if(!request.run.objectPath&&!changed&&!grouped){setTextParagraph(request);return;}
     if(paragraphSetupAtCapacity){reportFailure("Earlier paragraph checks are still finishing. Try again in a moment.");return;}
     let lease=changed&&draft?.font?holdCustomFont(draft.font.id):null;
     paragraphSetup.current=setup;
@@ -1059,7 +1059,7 @@ export function App({ initialDemo = new URLSearchParams(location.search).get("de
     try{
       const prepared=request.run.objectPath?await prepareFormParagraph(request.adapter,request.page.sourceId,request.page.pageIndex,request.run):{adapter:request.adapter,anchor:request.run};
       if(!ownsRequest())return;
-      const initialDraft=changed?await prepareParagraphDraft(prepared.adapter,request.page.sourceId,request.page.pageIndex,prepared.anchor,draft!,{width:request.page.width,height:request.page.height,crop:request.page.crop,isCurrent:ownsRequest},grouped):undefined;
+      const initialDraft=draft&&(changed||grouped)?await prepareParagraphDraft(prepared.adapter,request.page.sourceId,request.page.pageIndex,prepared.anchor,draft,{width:request.page.width,height:request.page.height,crop:request.page.crop,isCurrent:ownsRequest},grouped):undefined;
       if(!ownsRequest())return;
       paragraphDraftLease.current=lease;lease=null;
       setTextParagraph({...request,run:prepared.anchor,adapter:prepared.adapter,initialDraft,previewOnOpen});

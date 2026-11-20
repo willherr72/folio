@@ -100,10 +100,11 @@ export function TextGroupDialog({anchor,runs,busy,error,loading=false,onInspect,
     : replacement.length>MAX_SINGLE_LINE_LENGTH ? SINGLE_LINE_LENGTH_ERROR : null;
   const message=pasteError ?? checkError ?? error ?? (preview && replacement!==preview.text ? invalid : null);
   const renderingCurrent=pendingRender===renderGeneration.current;
-  const canEdit=!!preview && !busy && !checking && !suspended && !renderingCurrent && !composing && !paragraphInsertion && !invalid && replacement!==preview.text;
-  const canApply=canEdit&&(!checkedPage.current||pageReady);
   const paragraphSetupAvailable=!busy&&!checking&&!suspended&&!paragraphSetupAtCapacity;
-  const canEditParagraph=!!preview&&paragraphSetupAvailable&&(!!paragraphInsertion||canEdit);
+  const validLine=!!preview&&!renderingCurrent&&!composing&&!invalid;
+  const canEdit=validLine&&!busy&&!checking&&!suspended&&!paragraphInsertion&&replacement!==preview.text;
+  const canApply=canEdit&&(!checkedPage.current||pageReady);
+  const canEditParagraph=!!preview&&paragraphSetupAvailable&&(!!paragraphInsertion||validLine);
   const offerWrap=!!preview&&!!onEditParagraph&&!paragraphInsertion&&!invalid&&replacement!==preview.text&&isTextEditLayoutRefusal(message);
   const offerSubstitute=!!preview&&!!onEditParagraph&&!paragraphInsertion&&!invalid&&replacement!==preview.text&&isTextEditFontRefusal(message);
   const toggle=(index:number)=>{
@@ -151,14 +152,14 @@ export function TextGroupDialog({anchor,runs,busy,error,loading=false,onInspect,
   };
   const back=()=>{if(busy||applying.current)return;automaticPreview.consume();request.current++;setChecking(false);onBack?.();};
   const editParagraph=(font:FontInfo|null=null,prepared=paragraphInsertion?.prepared)=>{
-    if(!preview||!paragraphSetupAvailable||(!prepared&&!canEdit)||!onEditParagraph||applying.current){
+    if(!preview||!paragraphSetupAvailable||(!prepared&&!validLine)||!onEditParagraph||applying.current){
       if(font)throw new Error("The group changed. Check the selection before choosing a font again.");
       return;
     }
     if(!font)remember();
     const draft=checkedDraft.current!.draft;
     desiredSelection.current=draft.selection;
-    automaticPreview.consume();if(!prepared||!checkedPage.current)clearPage();setPasteError(null);setCheckError(null);
+    automaticPreview.consume();if(!checkedPage.current)clearPage();setPasteError(null);setCheckError(null);
     const transfer={...(prepared??draft),originalText:preview.text,font};
     if(font||(!prepared&&(offerWrap||offerSubstitute)))onEditParagraph(preview,transfer,true);
     else onEditParagraph(preview,transfer);
