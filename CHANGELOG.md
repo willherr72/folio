@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.74.0-dev.30 — Windows development candidate (2026-11-20)
+
+- Keep font and layout recovery available when returning to an existing-text draft.
+- Carry typed drafts beyond the single-line limit into paragraph editing.
+- Open just the checked text when the suggested paragraph would exceed the text limit.
+
 ## 0.74.0-dev.29 — Windows development candidate (2026-11-19)
 
 - Restore reviewed line previews when returning from paragraph editing.
