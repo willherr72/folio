@@ -197,23 +197,32 @@ export async function prepareParagraphDraft(adapter:FolioAdapter,sourceId:string
    catch{throw error;}
   }
  }
- let fitted=ownedFitContext?await fitTransferredParagraphDraft(adapter,sourceId,pageIndex,editor,ownedFitContext):{editor};
+ if(!ownedFitContext)return Object.freeze({kind,editor,selectionOnly,font:draft.font});
+ const narrower=editor.original.objectIndices.length>indices.length?transferExact:undefined;
+ const fitted=await fitDraftWithFallback(adapter,sourceId,pageIndex,editor,ownedFitContext,narrower);
+ return Object.freeze({kind,selectionOnly,...fitted,font:draft.font});
+}
+
+async function fitDraftWithFallback(
+ adapter:FolioAdapter,sourceId:string,pageIndex:number,editor:StyledEditorState,
+ context:ParagraphDraftFitContext,narrower?:()=>Promise<StyledEditorState>,
+):Promise<Pick<PreparedParagraphDraft,"editor"|"beforeFit"|"fitFeedback"|"selectionOnly">>{
+ const fitted=await fitTransferredParagraphDraft(adapter,sourceId,pageIndex,editor,context);
  const feedback=fitted.fitFeedback;
- if(ownedFitContext&&!selectionOnly&&selection.objectIndices.length>indices.length
-  &&feedback?.kind==="unavailable"
+ if(narrower&&context.isCurrent?.()!==false&&feedback?.kind==="unavailable"
   &&/^(?:invalid request: )?No clear area (?:on this page|inside the visible crop) can fit the paragraph at its current font sizes\./.test(feedback.message)){
   try{
-   const exact=await transferExact();
-   const fit=await fitTransferredParagraphDraft(adapter,sourceId,pageIndex,exact,ownedFitContext);
+   const exact=await narrower();
+   const fit=await fitTransferredParagraphDraft(adapter,sourceId,pageIndex,exact,context);
    if(fit.fitFeedback&&fit.fitFeedback.kind!=="unavailable"){
-    editor=exact;fitted=fit;selectionOnly="fit";
+    return {...fit,selectionOnly:"fit",beforeFit:fit.fitFeedback.kind==="fitted"?exact:undefined};
    }
   }catch{
    // Keep the original draft available for manual layout when the smaller
    // selection cannot be verified and fitted independently.
   }
  }
- return Object.freeze({kind,...fitted,...(selectionOnly?{selectionOnly}:{}),beforeFit:fitted.fitFeedback?.kind==="fitted"?editor:undefined,font:draft.font});
+ return {...fitted,beforeFit:feedback?.kind==="fitted"?editor:undefined};
 }
 
 function connectedMatchPieces(matches:readonly (readonly ReplacementParagraphSpan[])[], seed:number[]):number[] {
@@ -310,17 +319,19 @@ export async function prepareReplacementParagraph(adapter:FolioAdapter,page:Page
  };
  let editor:StyledEditorState;
  let selectionOnly:PreparedParagraphDraft["selectionOnly"]=useExact?(paragraphMatches.length>1?"matched-batch":"matched-pieces"):undefined;
+ const first=Math.min(...required),last=Math.max(...required);
+ // Retain all pieces between the matches, even when they are not replaced.
+ const indices=selection.objectIndices.filter(index=>index>=first&&index<=last);
+ const transferMatchSpan=async()=>transfer(await inspect(indices));
  try{editor=await transfer(selection);}
  catch(error){
   if(!(error instanceof ParagraphReplacementCapacityError)||!isCurrent())throw error;
-  const first=Math.min(...required),last=Math.max(...required);
-  // Retain all pieces between the matches, even when they are not replaced.
-  const indices=selection.objectIndices.filter(index=>index>=first&&index<=last);
   if(indices.length===selection.objectIndices.length)throw error;
-  try{editor=await transfer(await inspect(indices));selectionOnly="capacity";}
+  try{editor=await transferMatchSpan();selectionOnly="capacity";}
   catch{throw error;}
  }
- const fitted=await fitTransferredParagraphDraft(adapter,sourceId,pageIndex,editor,{width:page.width,height:page.height,crop:page.crop,isCurrent});
+ const narrower=indices.length<editor.original.objectIndices.length?transferMatchSpan:undefined;
+ const fitted=await fitDraftWithFallback(adapter,sourceId,pageIndex,editor,{width:page.width,height:page.height,crop:page.crop,isCurrent},narrower);
  if(!isCurrent())return reject();
- return {anchor,draft:{kind:"styled",...fitted,selectionOnly,beforeFit:fitted.fitFeedback?.kind==="fitted"?editor:undefined,font:null}};
+ return {anchor,draft:{kind:"styled",selectionOnly,...fitted,font:null}};
 }

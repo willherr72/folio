@@ -15,8 +15,8 @@ For source text that needs paragraph layout, **Edit in paragraph…** preserves
 the replacement draft. Use **Edit selected in paragraph…** when the checked
 matches belong to one paragraph. If the suggestion misses a piece of a checked
 match, Folio checks the combined selection before it opens the draft.
-If the replacement exceeds the paragraph limit with surrounding text included,
-Folio can reopen just the verified pieces from the first checked match to the
+If the full paragraph exceeds its text limit or cannot fit around nearby
+content, Folio can open the verified pieces from the first checked match to the
 last. Text between those matches stays in the draft.
 **Edit checked in this paragraph…** can also recover checked matches that share
 pieces of the same split text. Checked matches in other paragraphs stay available

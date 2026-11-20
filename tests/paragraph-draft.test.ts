@@ -1,7 +1,7 @@
 import {expect,it,vi} from "vitest";
 import {prepareParagraphPaste} from "../src/editor/paragraph-paste";
 import {prepareParagraphDraft,prepareReplacementParagraph,transferStyledDraft,validateParagraphMapping,type ExistingTextDraft,type ParagraphDraftMapping} from "../src/editor/paragraph-draft";
-import {createDemoAdapter} from "../src/editor/adapter";
+import {createDemoAdapter,type FolioAdapter} from "../src/editor/adapter";
 import {redoStyledEditor,styledEditorRequest,undoStyledEditor} from "../src/editor/styled-paragraph-editor";
 import {styledEditorFixture} from "./fixtures/styled-editor-data";
 const selected=()=>({...styledEditorFixture(),text:"one one",runs:[{text:"one ",styleId:0},{text:"one",styleId:1}]});
@@ -37,6 +37,56 @@ it.each(["single","checked batch","refused","still too large"])("recovers an ove
   expect(draft.editor.past).toHaveLength(1);
  }
  expect(exact.mock.calls).toEqual([["source",0,batch?[1,2,3]:[1]]]);
+ expect(adapter.previewStyledParagraphOccurrence).not.toHaveBeenCalled();
+});
+it.each(["fits","refuses","stale","full fits"])("keeps the entire checked match span during fitting recovery (%s)",async mode=>{
+ const pieces=["Before ","Old"," bridge ","Old"," after"];
+ const selection=(indices:number[])=>{
+  const text=indices.map(index=>pieces[index]).join("").trim();
+  const fixture=selected();
+  return {...fixture,text,objectIndices:indices,runs:[{text,styleId:0}],
+   styles:[{...fixture.styles[0],objectIndices:indices}]};
+ };
+ const matchIds=[1,2,3],fullIds=[0,1,2,3,4],fitted={x:18,y:32,width:155,height:38};
+ const refusal="invalid request: No clear area inside the visible crop can fit the paragraph at its current font sizes.";
+ let active=true;
+ const inspect=vi.fn(async()=>{
+  if(mode==="stale")active=false;
+  return selection(matchIds);
+ });
+ const fit=vi.fn(async(_source,_index,request)=>{
+  if(mode!=="full fits"&&(request.objectIndices.length===5||mode==="refuses"))throw refusal;
+  return fitted;
+ });
+ const adapter:FolioAdapter={...createDemoAdapter(),
+  listOccurrenceTextRuns:async()=>({runs:pieces.map((text,objectIndex)=>({
+   objectIndex,text,fontName:"Courier",fontSize:12,bounds:selected().bounds,supported:true,
+  }))}),
+  suggestOccurrenceStyledParagraph:async()=>selection(fullIds),inspectOccurrenceStyledParagraph:inspect,
+  fitOccurrenceStyledParagraph:fit,previewStyledParagraphOccurrence:vi.fn(),
+  mapParagraphDraft:async(sourceId,pageIndex,objectIndices,paragraphText,anchorIndex,sourceText)=>{
+   const paragraphStart=objectIndices.slice(0,objectIndices.indexOf(anchorIndex)).map(index=>pieces[index]).join("").length;
+   return {sourceId,pageIndex,objectIndices,paragraphText,anchorIndex,sourceText,sourceStart:0,sourceEnd:3,paragraphStart,paragraphEnd:paragraphStart+3};
+  },
+ };
+ const page={id:"p",sourceId:"source",pageIndex:0,width:300,height:300,rotation:0 as const,overlays:[],
+  crop:{x:10,y:20,width:250,height:240}};
+ const promise=prepareReplacementParagraph(adapter,page,[
+  [{objectIndex:1,start:0,end:3}],[{objectIndex:3,start:0,end:3}],
+ ],{query:"Old",replacement:"Updated",options:{matchCase:true,wholeWords:false}},()=>active);
+ if(mode==="stale")await expect(promise).rejects.toThrow("Your replacement is still available.");
+ else{
+  const {draft}=await promise;
+  const request=styledEditorRequest(draft.editor);
+  expect(request.objectIndices).toEqual(mode==="fits"?matchIds:fullIds);
+  expect(request.runs.map(run=>run.text).join("")).toBe(mode==="fits"?"Updated bridge Updated":"Before Updated bridge Updated after");
+  expect(draft.selectionOnly).toBe(mode==="fits"?"fit":undefined);
+  if(mode==="refuses")expect(draft.fitFeedback?.message).toContain(refusal);
+  else expect(request.bounds).toEqual(fitted);
+ }
+ if(mode==="full fits")expect(inspect).not.toHaveBeenCalled();
+ else expect(inspect).toHaveBeenCalledWith("source",0,matchIds);
+ expect(fit).toHaveBeenCalledTimes(mode==="stale"||mode==="full fits"?1:2);
  expect(adapter.previewStyledParagraphOccurrence).not.toHaveBeenCalled();
 });
 it.each(["verified","wrong membership","native refusal","canceled"])("verifies connected split matches in the chosen paragraph (%s)",async mode=>{
