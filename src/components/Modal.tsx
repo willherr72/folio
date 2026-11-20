@@ -14,17 +14,19 @@ interface ModalProps {
 }
 
 const focusableSelector = 'button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), a[href], [tabindex]:not([tabindex="-1"])';
+type FocusTarget = HTMLElement | SVGElement;
+const isFocusTarget = (element: Element | null): element is FocusTarget => element instanceof HTMLElement || element instanceof SVGElement;
 
 export function Modal({ title, children, onClose, onEscape, onKeyDown, className = "", description, initialFocusRef, active = true }: ModalProps) {
   const dialogRef = useRef<HTMLElement>(null);
   const initialFocus = useRef(initialFocusRef);
-  const openerRef = useRef<HTMLElement | null>(null);
+  const openerRef = useRef<FocusTarget | null>(null);
   const headingId = useId();
   const descriptionId = useId();
 
   useLayoutEffect(() => {
     if (!active) return;
-    if (!openerRef.current && document.activeElement instanceof HTMLElement) openerRef.current = document.activeElement;
+    if (!openerRef.current && isFocusTarget(document.activeElement)) openerRef.current = document.activeElement;
     const previousFocus = openerRef.current;
     const dialog = dialogRef.current;
     const focusInside = () => (initialFocus.current?.current ?? dialog?.querySelector<HTMLElement>(focusableSelector) ?? dialog)?.focus();
@@ -47,9 +49,9 @@ export function Modal({ title, children, onClose, onEscape, onKeyDown, className
       queueMicrotask(() => {
         if (dialog?.isConnected) return;
         const active = document.activeElement;
-        if (active instanceof HTMLElement && active !== document.body && active.isConnected) return;
-        const canFocus = (element: HTMLElement) => element.isConnected && !element.closest("[inert], [hidden]") && !element.matches(":disabled");
-        const fallback = background.flatMap(({ element }) => Array.from(element.querySelectorAll<HTMLElement>(focusableSelector)));
+        if (isFocusTarget(active) && active !== document.body && active.isConnected) return;
+        const canFocus = (element: FocusTarget) => element.isConnected && !element.closest("[inert], [hidden]") && !element.matches(':disabled, [aria-disabled="true"]');
+        const fallback = background.flatMap(({ element }) => Array.from(element.querySelectorAll(focusableSelector)).filter(isFocusTarget));
         for (const target of [previousFocus, ...fallback]) {
           if (!target || target === document.body || !canFocus(target)) continue;
           target.focus({ preventScroll: true });
