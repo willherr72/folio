@@ -257,7 +257,8 @@ describe("existing text dialog", () => {
     "The selected or replacement text extends outside its clipping path.",
   ])("offers paragraph wrapping and transfers the draft and caret after %s",async refusal=>{
     const onEditParagraph=vi.fn(),onPreview=vi.fn().mockRejectedValue(new Error(`invalid request: ${refusal}`));
-    render(<ExistingTextDialog {...options()} onEditParagraph={onEditParagraph} onPreview={onPreview}/>);
+    const props={...options(),onEditParagraph,onPreview};
+    const view=render(<ExistingTextDialog {...props}/>);
     const input=screen.getByRole<HTMLInputElement>("textbox",{name:"Replacement text"});
     fireEvent.change(input,{target:{value:"Original this text"}});input.setSelectionRange(9,13,"backward");
     fireEvent.click(screen.getByRole("button",{name:"Preview on page"}));
@@ -265,6 +266,12 @@ describe("existing text dialog", () => {
     expect(screen.queryByRole("button",{name:"Edit paragraph…"})).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole("button",{name:"Wrap in paragraph…"}));
     expect(onEditParagraph).toHaveBeenCalledWith({originalText:run.text,replacement:"Original this text",selection:{start:9,end:13,direction:"backward"},font:null},true);
+    view.rerender(<ExistingTextDialog {...props} suspended/>);
+    view.rerender(<ExistingTextDialog {...props}/>);
+    expect(screen.getByRole("alert")).toHaveTextContent(refusal);
+    expect(screen.getByRole("button",{name:"Wrap in paragraph…"})).toBeEnabled();
+    expect(input).toHaveFocus();
+    expect([input.selectionStart,input.selectionEnd,input.selectionDirection]).toEqual([9,13,"backward"]);
   });
   it("keeps the normal paragraph action after a font error",async()=>{
     render(<ExistingTextDialog {...options()} onEditParagraph={vi.fn()} onPreview={vi.fn().mockRejectedValue(new Error("The embedded font has no verified glyph. Choose an explicit substitute font."))}/>);

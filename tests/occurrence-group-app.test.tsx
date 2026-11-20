@@ -33,8 +33,8 @@ async function open(){render(<App initialDemo={false}/>);fireEvent.click(screen.
 async function enterDraft(){fireEvent.click(screen.getByRole("button",{name:"Choose text"}));fireEvent.click(screen.getByRole("button",{name:"Edit together…"}));fireEvent.click(await screen.findByRole("checkbox",{name:"words"}));fireEvent.click(screen.getByRole("button",{name:"Check selection"}));fireEvent.change(await screen.findByRole("textbox",{name:"Replacement text"}),{target:{value:"New text"}});}
 async function edit(){await enterDraft();fireEvent.click(screen.getByRole("button",{name:"Apply changes"}));}
 
-it.each(["manual","unchanged","mismatch","reviewed mismatch","preview overflow","apply overflow","annotation overlap","font recovery","individual character recovery","keyboard line break","keyboard line break mismatch"])("transfers only a verified group and preserves its draft on return (%s)",async mode=>{
- const keyboard=mode.startsWith("keyboard"),mismatched=mode.endsWith("mismatch"),wrap=mode.endsWith("overflow")||mode==="annotation overlap",recoverFont=mode==="font recovery";
+it.each(["manual","unchanged","mismatch","reviewed mismatch","wrap mismatch","preview overflow","apply overflow","annotation overlap","font recovery","individual character recovery","keyboard line break","keyboard line break mismatch"])("transfers only a verified group and preserves its draft on return (%s)",async mode=>{
+ const keyboard=mode.startsWith("keyboard"),mismatched=mode.endsWith("mismatch"),wrap=mode.endsWith("overflow")||mode==="annotation overlap"||mode==="wrap mismatch",recoverFont=mode==="font recovery";
  const selectiveFont=mode==="individual character recovery",missingGlyph=recoverFont||selectiveFont;
  const replacement=mode==="unchanged"?"Old words":missingGlyph?"New café":"New text";
  const font={id:"7".repeat(64),name:"Full Serif",weight:400,italic:false,coverage:[[32,126],[233,233]] as [number,number][]};
@@ -52,6 +52,7 @@ it.each(["manual","unchanged","mismatch","reviewed mismatch","preview overflow",
  const selectionStart=keyboard?3:2,selectionEnd=keyboard?4:6;
  if(mode==="unchanged")expect(screen.getByRole("button",{name:"Apply changes"})).toBeDisabled();
  let reviewedImage:HTMLElement|undefined;
+ let lineRefusal:string|undefined;
  if(mode==="reviewed mismatch"){
   vi.spyOn(nativeAdapter as Required<typeof nativeAdapter>,"renderPagePlan").mockResolvedValue("data:image/png;base64,AA");
   fireEvent.click(screen.getByRole("button",{name:"Preview on page"}));
@@ -61,6 +62,7 @@ it.each(["manual","unchanged","mismatch","reviewed mismatch","preview overflow",
  field.setSelectionRange(selectionStart,selectionEnd,"backward");
  if(wrap||missingGlyph){
   const refusal=missingGlyph?"The embedded font has no verified glyph for U+00E9 (é). Choose an explicit substitute font to use this character.":mode==="annotation overlap"?"The replacement would overlap a neighboring annotation or form field.":"The replacement would extend outside the visible page.";
+  lineRefusal=refusal;
   vi.mocked((nativeAdapter as any).replaceTextGroupOccurrence).mockRejectedValueOnce(new Error(refusal));
   vi.spyOn(nativeAdapter as Required<typeof nativeAdapter>,"renderPagePlan").mockResolvedValue("data:image/png;base64,AA");
   const paragraphPreview=vi.spyOn(nativeAdapter as Required<typeof nativeAdapter>,"previewStyledParagraphOccurrence");
@@ -109,6 +111,14 @@ it.each(["manual","unchanged","mismatch","reviewed mismatch","preview overflow",
    expect(screen.getByRole("button",{name:"Apply paragraph"})).toBeDisabled();
   }else expect(nativeAdapter.replaceTextGroupOccurrence).not.toHaveBeenCalled();
   fireEvent.click(screen.getByRole("button",{name:"Cancel"}));
+ }
+ if(wrap||missingGlyph){
+  expect(screen.getByRole("alert")).toHaveTextContent(lineRefusal!);
+  expect(screen.getByRole("button",{name:missingGlyph?"Change font for individual characters…":"Wrap in paragraph…"})).toBeEnabled();
+  fireEvent.change(field,{target:{value:"Revised text"}});
+  expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  fireEvent.change(field,{target:{value:replacement}});
+  field.setSelectionRange(selectionStart,selectionEnd,"backward");
  }
  expect(map.mock.calls.map(call=>call[4])).toEqual([0,1]);
  expect(screen.getByRole("textbox",{name:"Replacement text"})).toBe(field);

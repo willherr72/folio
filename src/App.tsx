@@ -185,6 +185,10 @@ export function App({ initialDemo = new URLSearchParams(location.search).get("de
   const [textParagraph,setTextParagraph] = useState<(NonNullable<typeof textEdit>&{initialDraft?:PreparedParagraphDraft;previewOnOpen?:boolean;fromReplacement?:boolean})|null>(null);
   const textEditCurrent=useRef(textEdit);textEditCurrent.current=textParagraph?null:textEdit;
   const paragraphSetup=useRef<object|null>(null);
+  const [paragraphSetupError,setParagraphSetupError]=useState<{owner:NonNullable<typeof textEdit>;message:string}|null>(null);
+  const clearParagraphSetupError=(owner:NonNullable<typeof textEdit>)=>{
+    setParagraphSetupError(current=>current?.owner===owner?null:current);
+  };
   const [pendingParagraphSetups,setPendingParagraphSetups]=useState(0);
   const paragraphSetupAtCapacity=pendingParagraphSetups>=2;
   const paragraphDraftLease=useRef<(()=>Promise<void>)|null>(null);
@@ -476,7 +480,7 @@ export function App({ initialDemo = new URLSearchParams(location.search).get("de
     setImageReplacement(null);
     setOcr(null);setFormFill(null);setFormOverview(false);setFormDraftDirty(false);formDirtyRef.current=false;
     setBookmarkDialog(null);setPageJump(false);
-    setTextParagraph(null);groupGeneration.current++;setTextGroup(null);setTextGroupError(null);
+    setTextParagraph(null);groupGeneration.current++;setTextGroup(null);setTextGroupError(null);setParagraphSetupError(null);
     setTool("select"); setPendingSignature(null); setNewTextId(null); setTextEdit(null); setTextEditError(null); setFontPicker(null);
     setNotice(null); setFailure(null); setDraggedPageId(null); setDropTarget(null);
     window.getSelection()?.removeAllRanges();
@@ -799,7 +803,7 @@ export function App({ initialDemo = new URLSearchParams(location.search).get("de
     const request={tabId:activeTab.id,document:current,page,run,adapter};
     if(textEditMode==="paragraph"){void beginParagraphRequest(request);return;}
     if(!(run.objectPath ? supportsFormText(adapter) : ((adapter.listOccurrenceTextRuns&&adapter.replaceTextOccurrence)||adapter.replaceText)))return;
-    setTextEdit(request);setTextEditError(null);
+    setTextEdit(request);setTextEditError(null);setParagraphSetupError(null);
   };
   const textEditIsCurrent=(request:NonNullable<typeof textEdit>)=>{
     const value=workspaceCurrent.current,session=value.tabs.find(tab=>tab.id===request.tabId);
@@ -818,7 +822,7 @@ export function App({ initialDemo = new URLSearchParams(location.search).get("de
     prepareExistingTextEdit(request.adapter,request.document,request.page,request.run,replacement,fontId,id=>workspaceCurrent.current.tabs.some(tab=>tab.sourceIds.includes(id)));
   const applyTextEdit = async (replacement:string,fontId?:string) => {
     const request=textEdit;if(!request||operation.current)return;
-    operation.current=true;setBusy("Updating PDF text…");setTextEditError(null);
+    operation.current=true;setBusy("Updating PDF text…");setTextEditError(null);clearParagraphSetupError(request);
     let candidate:ExistingTextCandidate|undefined;
     try{candidate=await prepareTextEdit(request,replacement,fontId);if(mounted.current)adoptTextEdit(request,candidate);}
     catch(error){if(mounted.current)setTextEditError(errorMessage(error));}
@@ -1044,11 +1048,13 @@ export function App({ initialDemo = new URLSearchParams(location.search).get("de
     };
     if(!sourceIsCurrent())return;
     const ownsRequest=()=>paragraphSetup.current===setup&&sourceIsCurrent();
-    const reportFailure=(message:string)=>{if(grouped)setTextGroupError(message);else if(fromTextDialog)setTextEditError(message);else setFailure(message);};
+    const reportFailure=(message:string)=>{
+      if(fromTextDialog)setParagraphSetupError({owner:request,message});
+      else setFailure(message);
+    };
     if(!(request.run.objectPath?supportsFormParagraph(request.adapter):paragraphEditorKind(request.adapter)!==null)){reportFailure("Paragraph editing is unavailable for this text. Use Edit text to inspect it.");return;}
     if(request.page.overlays.length&&!request.adapter.renderPagePlan){reportFailure("Annotated paragraph previews are unavailable in this adapter.");return;}
-    setFailure(null);setTextEditError(null);
-    if(grouped)setTextGroupError(null);
+    setFailure(null);clearParagraphSetupError(request);
     const changed=!!draft&&(draft.replacement!==draft.originalText||!!draft.font);
     if(!request.run.objectPath&&!changed&&!grouped){setTextParagraph(request);return;}
     if(paragraphSetupAtCapacity){reportFailure("Earlier paragraph checks are still finishing. Try again in a moment.");return;}
@@ -1113,7 +1119,7 @@ export function App({ initialDemo = new URLSearchParams(location.search).get("de
     if(draft.font||draft.originalText!==(textEdit.run.sourceText??textEdit.run.text))return;
     const request={...textEdit,draft,runs:[] as EditableTextRun[],loading:true};
     const generation=++groupGeneration.current;
-    setTextGroup(request);setTextEditError(null);setTextGroupError(null);
+    setTextGroup(request);setTextGroupError(null);
     try {
       const list=supportsOccurrenceGroup(request.adapter)?request.adapter.listOccurrenceTextRuns!:request.adapter.listTextRuns!;
       const result=await list(request.page.sourceId,request.page.pageIndex);
@@ -1142,7 +1148,7 @@ export function App({ initialDemo = new URLSearchParams(location.search).get("de
   const applyTextGroup = async (preview:TextGroupPreview,replacement:string) => {
     const request=textGroup,generation=groupGeneration.current;
     if(!request || operation.current || !supportsTextGroup(request.adapter))return;
-    operation.current=true;setBusy("Updating PDF text…");setTextGroupError(null);
+    operation.current=true;setBusy("Updating PDF text…");setTextGroupError(null);clearParagraphSetupError(request);
     let candidate:ExistingTextCandidate|undefined;
     try {
       candidate=await prepareTextGroup(request,preview,replacement);
@@ -1417,13 +1423,18 @@ export function App({ initialDemo = new URLSearchParams(location.search).get("de
     }}/>}
     {pageJump&&current&&<PageJumpDialog current={selectedIndex} total={current.pages.length} onClose={()=>setPageJump(false)} onGo={index=>{updateSearch({open:false});navigateToPage(current.pages[index].id);setPageJump(false);}}/>}
     {fontPicker && <FontPicker title={fontPicker.createAt ? "Choose a font for your text area" : undefined} fontSize={fontPicker.fontSize} shaping={fontPicker.shaping} area={fontPicker.area} currentFontId={fontPicker.fontId} text={fontPicker.text} onChoose={chooseFont} onClose={() => setFontPicker(null)}/>}
-    {textEdit && <ExistingTextDialog previewPage={textEdit.page} onPreview={previewTextEdit} onCancelParagraphSetup={busy&&paragraphSetup.current?cancelParagraphSetup:undefined} paragraphSetupAtCapacity={paragraphSetupAtCapacity} suspended={!!textGroup||!!textParagraph} run={textEdit.run} busy={!!busy} error={textEditError} onApply={applyTextEdit} onDraftChange={()=>setTextEditError(null)} onEditParagraph={(textEdit.run.objectPath?supportsFormParagraph(textEdit.adapter):paragraphEditorKind(textEdit.adapter)!==null) ? (draft,previewOnOpen)=>void beginTextParagraph(draft,previewOnOpen) : undefined} onEditTogether={!textEdit.run.objectPath && supportsTextGroup(textEdit.adapter) ? draft=>void beginTextGroup(draft) : undefined} onCancel={()=>{if(!operation.current){setTextEdit(null);setTextEditError(null);}}}/> }
+    {textEdit && <ExistingTextDialog previewPage={textEdit.page} onPreview={previewTextEdit} onCancelParagraphSetup={busy&&paragraphSetup.current?cancelParagraphSetup:undefined} paragraphSetupAtCapacity={paragraphSetupAtCapacity} suspended={!!textGroup||!!textParagraph} run={textEdit.run} busy={!!busy} error={textEditError} onApply={applyTextEdit}
+      paragraphSetupError={paragraphSetupError?.owner===textEdit?paragraphSetupError.message:null}
+      onDraftChange={()=>{setTextEditError(null);clearParagraphSetupError(textEdit);}}
+      onEditParagraph={(textEdit.run.objectPath?supportsFormParagraph(textEdit.adapter):paragraphEditorKind(textEdit.adapter)!==null) ? (draft,previewOnOpen)=>void beginTextParagraph(draft,previewOnOpen) : undefined} onEditTogether={!textEdit.run.objectPath && supportsTextGroup(textEdit.adapter) ? draft=>void beginTextGroup(draft) : undefined} onCancel={()=>{if(!operation.current){setTextEdit(null);setTextEditError(null);setParagraphSetupError(null);}}}/> }
     {textGroup && <TextGroupDialog initialDraft={textGroup.draft} anchor={textGroup.run} runs={textGroup.runs} loading={textGroup.loading} busy={!!busy} error={textGroupError} previewPage={textGroup.page}
-      onInspect={indices=>(supportsOccurrenceGroup(textGroup.adapter)?textGroup.adapter.inspectOccurrenceTextGroup!:textGroup.adapter.inspectTextGroup!)(textGroup.page.sourceId,textGroup.page.pageIndex,indices)} onApply={applyTextGroup} onPreview={previewTextGroup} onDraftChange={()=>setTextGroupError(null)}
+      onInspect={indices=>(supportsOccurrenceGroup(textGroup.adapter)?textGroup.adapter.inspectOccurrenceTextGroup!:textGroup.adapter.inspectTextGroup!)(textGroup.page.sourceId,textGroup.page.pageIndex,indices)} onApply={applyTextGroup} onPreview={previewTextGroup}
+      paragraphSetupError={paragraphSetupError?.owner===textGroup?paragraphSetupError.message:null}
+      onDraftChange={()=>{setTextGroupError(null);clearParagraphSetupError(textGroup);}}
       suspended={!!textParagraph} paragraphSetupAtCapacity={paragraphSetupAtCapacity} onCancelParagraphSetup={busy&&paragraphSetup.current?cancelParagraphSetup:undefined}
       onEditParagraph={paragraphEditorKind(textGroup.adapter)==="styled"&&textGroup.adapter.mapParagraphDraft ? (group,draft,previewOnOpen)=>void beginParagraphRequest(textGroup,true,draft,{group,runs:textGroup.runs},previewOnOpen) : undefined}
-      onBack={()=>{if(!operation.current){groupGeneration.current++;setTextGroup(null);setTextGroupError(null);}}}
-      onCancel={()=>{if(!operation.current){groupGeneration.current++;setTextGroup(null);setTextGroupError(null);setTextEdit(null);setTextEditError(null);}}}/>}
+      onBack={()=>{if(!operation.current){groupGeneration.current++;setTextGroup(null);setTextGroupError(null);clearParagraphSetupError(textGroup);}}}
+      onCancel={()=>{if(!operation.current){groupGeneration.current++;setTextGroup(null);setTextGroupError(null);setTextEdit(null);setTextEditError(null);setParagraphSetupError(null);}}}/>}
     {(recovery.pending||recovery.error)&&<RecoveryDialog count={recovery.pending?.tabs.length??0} error={recovery.error} busy={recovery.working} onRestore={()=>void recovery.restore()} onDiscard={()=>void recovery.discard()} onSkip={recovery.skip}/>}
     {organizer&&<PageOrganizerDialog document={organizer.document} adapter={organizer.adapter} onApply={applyOrganization} onImport={importOrganizedPdf} onCreatePages={stageOrganizerPages}
       onRetainImports={ids=>releaseOrganizerImports(organizer,ids)} suspended={!!passwords.prompt} onExtract={extractOrganizedPages}

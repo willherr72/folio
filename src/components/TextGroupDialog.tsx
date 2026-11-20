@@ -15,6 +15,7 @@ interface TextGroupDialogProps {
   runs: EditableTextRun[];
   busy: boolean;
   error: string | null;
+  paragraphSetupError?: string | null;
   loading?: boolean;
   onInspect(indices: number[]): Promise<TextGroupPreview>;
   onApply(preview: TextGroupPreview, replacement: string): void | Promise<void>;
@@ -30,7 +31,7 @@ interface TextGroupDialogProps {
   initialDraft?: ExistingTextDraft;
 }
 
-export function TextGroupDialog({anchor,runs,busy,error,loading=false,onInspect,onApply,onPreview,previewPage,onEditParagraph,onCancelParagraphSetup,paragraphSetupAtCapacity=false,suspended=false,onDraftChange,onCancel,onBack,initialDraft}: TextGroupDialogProps) {
+export function TextGroupDialog({anchor,runs,busy,error,paragraphSetupError,loading=false,onInspect,onApply,onPreview,previewPage,onEditParagraph,onCancelParagraphSetup,paragraphSetupAtCapacity=false,suspended=false,onDraftChange,onCancel,onBack,initialDraft}: TextGroupDialogProps) {
   const [selected,setSelected]=useState([anchor.objectIndex]);
   const [preview,setPreview]=useState<TextGroupPreview|null>(null);
   const [replacement,setReplacement]=useState("");
@@ -103,8 +104,9 @@ export function TextGroupDialog({anchor,runs,busy,error,loading=false,onInspect,
     : /[\u0000-\u001f\u007f-\u009f]/.test(replacement) ? "Use a single line without control characters." : null;
   const exceedsLineLimit=replacement.length>MAX_SINGLE_LINE_LENGTH;
   const invalid=invalidText ?? (exceedsLineLimit ? SINGLE_LINE_LENGTH_ERROR : null);
+  const lineError=checkError ?? error;
   const message=adjusting ? adjustmentError
-    : pasteError ?? checkError ?? error ?? (preview && replacement!==preview.text ? invalid : null);
+    : pasteError ?? paragraphSetupError ?? lineError ?? (preview && replacement!==preview.text ? invalid : null);
   const renderingCurrent=pendingRender===renderGeneration.current;
   const paragraphSetupAvailable=!busy&&!checking&&!suspended&&!adjusting&&!paragraphSetupAtCapacity;
   const validLine=!!preview&&!preview.lineEditRefusal&&!renderingCurrent&&!composing&&!invalid;
@@ -112,8 +114,9 @@ export function TextGroupDialog({anchor,runs,busy,error,loading=false,onInspect,
   const canEdit=validLine&&!busy&&!checking&&!suspended&&!adjusting&&!paragraphInsertion&&replacement!==preview.text;
   const canApply=canEdit&&(!checkedPage.current||pageReady);
   const canEditParagraph=!!preview&&paragraphSetupAvailable&&(!!paragraphInsertion||validParagraphDraft);
-  const offerWrap=!!preview&&!adjusting&&!!onEditParagraph&&!paragraphInsertion&&!invalid&&replacement!==preview.text&&isTextEditLayoutRefusal(message);
-  const offerSubstitute=!!preview&&!adjusting&&!!onEditParagraph&&!paragraphInsertion&&!invalid&&replacement!==preview.text&&isTextEditFontRefusal(message);
+  const offerWrap=!!preview&&!adjusting&&!!onEditParagraph&&!paragraphInsertion&&!invalid&&replacement!==preview.text&&isTextEditLayoutRefusal(lineError);
+  const offerSubstitute=!!preview&&!adjusting&&!!onEditParagraph&&!paragraphInsertion&&!invalid&&replacement!==preview.text&&isTextEditFontRefusal(lineError);
+  const recoveryReason=message!==lineError&&(offerWrap||offerSubstitute)?lineError:null;
   const invalidateSelectionCheck=()=>{
     request.current++;
     setChecking(false);setAdjustmentError(null);
@@ -190,7 +193,7 @@ export function TextGroupDialog({anchor,runs,busy,error,loading=false,onInspect,
     if(!font)remember();
     const draft=checkedDraft.current!.draft;
     desiredSelection.current=draft.selection;
-    automaticPreview.consume();if(!checkedPage.current)clearPage();setPasteError(null);setCheckError(null);
+    automaticPreview.consume();if(!checkedPage.current)clearPage();setPasteError(null);
     const transfer={...(prepared??draft),originalText:preview.text,font};
     if(font||(!prepared&&(offerWrap||offerSubstitute)))onEditParagraph(preview,transfer,true);
     else onEditParagraph(preview,transfer);
@@ -214,7 +217,7 @@ export function TextGroupDialog({anchor,runs,busy,error,loading=false,onInspect,
       const prepared=prepareParagraphPaste(replacement,before,text);
       setParagraphInsertion({prepared,before,lineBreak});onDraftChange?.();
       if(lineBreak)editParagraph(null,prepared);
-      else{automaticPreview.consume();if(!checkedPage.current)clearPage();setPasteError(null);setCheckError(null);}
+      else{automaticPreview.consume();if(!checkedPage.current)clearPage();setPasteError(null);}
     }catch(error){setPasteError(error instanceof Error?error.message:String(error));}
   };
   const renderPage=async(manual=false)=>{
@@ -303,7 +306,7 @@ export function TextGroupDialog({anchor,runs,busy,error,loading=false,onInspect,
             <button type="button" className="existing-text-original-button" disabled={busy||checking} onClick={discardInsertion}>{paragraphInsertion.lineBreak?"Discard line break":"Discard paste"}</button>
           </div>}
         </div>}
-        {message && <p id={errorId} className="existing-text-error" role="alert">{message}</p>}
+        {message && <p id={errorId} className="existing-text-error" role="alert">{message}{recoveryReason&&<><br/>{recoveryReason}</>}</p>}
         {offerSubstitute&&<div><button type="button" className="button" aria-describedby={errorId} disabled={!canEditParagraph} onClick={openFontPicker}>Choose substitute font…</button></div>}
         {offerSubstitute&&<div><button type="button" className="button" aria-describedby={errorId} disabled={!canEditParagraph} onClick={()=>editParagraph()}>Change font for individual characters…</button></div>}
         {renderingCurrent&&<p role="status">Rendering page preview… You can keep editing or cancel.</p>}

@@ -16,6 +16,7 @@ interface ExistingTextDialogProps {
   run: EditableTextRun;
   busy: boolean;
   error: string | null;
+  paragraphSetupError?: string | null;
   onApply(replacement: string, fontId?: string): void | Promise<void>;
   onPreview?(replacement:string,fontId?:string):Promise<TextPagePreview>;
   previewPage?: Pick<PagePlan,"width"|"height"|"rotation"|"crop">;
@@ -28,7 +29,7 @@ interface ExistingTextDialogProps {
   onCancel(): void;
 }
 
-export function ExistingTextDialog({ run, busy, error, onApply, onPreview, previewPage, onCancel, onDraftChange, onEditTogether, onEditParagraph, onCancelParagraphSetup, paragraphSetupAtCapacity=false, suspended=false }: ExistingTextDialogProps) {
+export function ExistingTextDialog({ run, busy, error, paragraphSetupError, onApply, onPreview, previewPage, onCancel, onDraftChange, onEditTogether, onEditParagraph, onCancelParagraphSetup, paragraphSetupAtCapacity=false, suspended=false }: ExistingTextDialogProps) {
   const originalText = run.sourceText ?? run.text;
   const displayFontSize = run.displayFontSize ?? run.fontSize;
   const [replacement, setReplacement] = useState(originalText);
@@ -49,8 +50,9 @@ export function ExistingTextDialog({ run, busy, error, onApply, onPreview, previ
   const invalidatePreview=(update=true)=>{
     previewGeneration.current++;const previous=checkedPreview.current;checkedPreview.current=null;
     if(previous)void previous.candidate.release().catch(()=>{});
-    if(update){setPreviewUrl(null);setPreviewReady(false);setPreviewError(null);setPreviewing(false);}
+    if(update){setPreviewUrl(null);setPreviewReady(false);setPreviewing(false);}
   };
+  const resetPreview=()=>{invalidatePreview();setPreviewError(null);};
   useEffect(() => {
     alive.current = true;
     return () => { alive.current = false; invalidatePreview(false); queueMicrotask(() => { if (!alive.current) {
@@ -67,7 +69,7 @@ export function ExistingTextDialog({ run, busy, error, onApply, onPreview, previ
     if(suspended||busy)return;
     const previous = fontLease.current;
     fontLease.current = holdCustomFont(info.id);
-    invalidatePreview();setFont(info);setPickerOpen(false);onDraftChange?.();
+    resetPreview();setFont(info);setPickerOpen(false);onDraftChange?.();
     if(onPreview&&!paragraphInsertion&&(recoveringFont.current||needsFontPreview)){
       setNeedsFontPreview(true);
       automaticPreview.queue();
@@ -77,7 +79,7 @@ export function ExistingTextDialog({ run, busy, error, onApply, onPreview, previ
   const useOriginal = () => {
     if(suspended||busy)return;
     const previous = fontLease.current; fontLease.current = null;
-    invalidatePreview();setFont(null);setNeedsFontPreview(false);automaticPreview.consume();automaticPreview.queueDraft();onDraftChange?.();void previous?.();
+    resetPreview();setFont(null);setNeedsFontPreview(false);automaticPreview.consume();automaticPreview.queueDraft();onDraftChange?.();void previous?.();
   };
   const submit = () => {
     if (!canApply || applying.current) return;
@@ -115,13 +117,15 @@ export function ExistingTextDialog({ run, busy, error, onApply, onPreview, previ
   const canEdit = (run.supported || (!!canSubstitute && !!font)) && !busy && !previewing && !suspended && !pickerOpen && !composing && !paragraphInsertion && !invalid && (replacement !== originalText || !!font);
   const canApply = canEdit && (previewReady || (!needsFontPreview && !checkedPreview.current));
   const canPreview = canEdit && pendingPreviews < maxPendingPreviews;
-  const message = pasteError ?? previewError ?? error ?? (paragraphInsertion || replacement !== originalText ? invalid : null);
+  const lineError=previewError ?? error;
+  const message = pasteError ?? paragraphSetupError ?? lineError ?? (paragraphInsertion || replacement !== originalText ? invalid : null);
   const offerWrap = !!onEditParagraph && !paragraphInsertion && !invalid && replacement !== originalText
-    && isTextEditLayoutRefusal(message);
+    && isTextEditLayoutRefusal(lineError);
   const originalFontRefused = !font && !paragraphInsertion && replacement !== originalText
-    && isTextEditFontRefusal(message);
+    && isTextEditFontRefusal(lineError);
   const offerSubstitute = !!canSubstitute && originalFontRefused;
   const offerCharacterFont = !!onEditParagraph && !invalid && originalFontRefused;
+  const recoveryReason=message!==lineError&&(offerWrap||offerSubstitute||offerCharacterFont)?lineError:null;
   const cancel = () => {
     if(suspended||applying.current)return;
     if(onCancelParagraphSetup){
@@ -141,7 +145,7 @@ export function ExistingTextDialog({ run, busy, error, onApply, onPreview, previ
     if(!canPreview||!onPreview||applying.current)return;
     if(manual)previewPosition.current.original=false;
     automaticPreview.consume();setPasteError(null);
-    invalidatePreview();const token=previewGeneration.current;setPreviewing(true);setPendingPreviews(count=>count+1);onDraftChange?.();
+    resetPreview();const token=previewGeneration.current;setPreviewing(true);setPendingPreviews(count=>count+1);onDraftChange?.();
     const releaseFont=font?holdCustomFont(font.id):null;let received:TextPagePreview|undefined;
     try{
       received=await(font?onPreview(replacement,font.id):onPreview(replacement));
@@ -187,7 +191,6 @@ export function ExistingTextDialog({ run, busy, error, onApply, onPreview, previ
     setPasteError(null);
     returnSelection.current=replacementSelection();
     if(!checkedPreview.current||(!paste&&!previewReady))invalidatePreview();
-    else setPreviewError(null);
     const draft=snapshotDraft(paste);
     if(previewOnOpen)onEditParagraph?.(draft,true);
     else onEditParagraph?.(draft);
@@ -214,7 +217,6 @@ export function ExistingTextDialog({ run, busy, error, onApply, onPreview, previ
       else{
         automaticPreview.consume();
         if(!checkedPreview.current)invalidatePreview();
-        else setPreviewError(null);
         setPasteError(null);
       }
     }catch(cause){setPasteError(cause instanceof Error?cause.message:String(cause));}
@@ -237,7 +239,7 @@ export function ExistingTextDialog({ run, busy, error, onApply, onPreview, previ
                 stageParagraphInsertion(event.currentTarget,"\n",true);
               }
             }}
-            onChange={event => { if (!busy&&!suspended) { invalidatePreview();setReplacement(event.target.value); setPasteError(null); setPendingInsertion(null); automaticPreview.queueDraft();onDraftChange?.(); } }}
+            onChange={event => { if (!busy&&!suspended) { resetPreview();setReplacement(event.target.value); setPasteError(null); setPendingInsertion(null); automaticPreview.queueDraft();onDraftChange?.(); } }}
             onPaste={event => {
               if(busy||suspended){event.preventDefault();return;}
               const text=event.clipboardData.getData("text/plain");
@@ -247,7 +249,7 @@ export function ExistingTextDialog({ run, busy, error, onApply, onPreview, previ
                 stageParagraphInsertion(input,text);
               }else if(/[\u0000-\u001f\u007f-\u009f]/.test(text)){event.preventDefault();setPasteError("Use a single line without control characters.");}
               else if(tooLong){event.preventDefault();setPasteError(SINGLE_LINE_LENGTH_ERROR);}
-              else if(text){invalidatePreview();setPendingInsertion(null);setPasteError(null);}
+              else if(text){resetPreview();setPendingInsertion(null);setPasteError(null);}
             }} />
           </label>
           <p id={hintId}>Longer text can extend into available space at the same size and position. Folio checks page edges and nearby source text and graphics; the page does not reflow.{onEditParagraph&&" Press Shift+Enter to add a line break in the paragraph editor."}</p>
@@ -276,7 +278,7 @@ export function ExistingTextDialog({ run, busy, error, onApply, onPreview, previ
             <button type="button" className="existing-text-original-button" disabled={busy} onClick={useOriginal}>Use original font</button>
           </>}
         </div>}
-        {message && <p id={errorId} className="existing-text-error" role="alert">{message}</p>}
+        {message && <p id={errorId} className="existing-text-error" role="alert">{message}{recoveryReason&&<><br/>{recoveryReason}</>}</p>}
         {offerSubstitute && <div><button type="button" className="button" aria-describedby={errorId} disabled={busy||suspended} onClick={openFontPicker}>Choose substitute font…</button></div>}
         {offerCharacterFont && <div><button type="button" className="button" aria-describedby={errorId} disabled={busy||suspended||paragraphSetupAtCapacity} onClick={()=>editParagraph(undefined,true)}>Change font for individual characters…</button></div>}
         {offerWrap && <div><button type="button" className="button" aria-describedby={errorId} disabled={busy||paragraphSetupAtCapacity} onClick={()=>editParagraph(undefined,true)}>Wrap in paragraph…</button></div>}
@@ -290,7 +292,7 @@ export function ExistingTextDialog({ run, busy, error, onApply, onPreview, previ
         candidate={checkedPreview.current.candidate} previewPage={previewPage} bounds={run.bounds} position={previewPosition} busy={busy||suspended}
         canLoadImage={pendingPreviews<maxPendingPreviews}
         onEditedReady={ready=>{setPreviewReady(ready);if(ready)setNeedsFontPreview(false);}}
-        onDiscardPreview={()=>{invalidatePreview();setNeedsFontPreview(false);inputRef.current?.focus({preventScroll:true});}}
+        onDiscardPreview={()=>{resetPreview();setNeedsFontPreview(false);inputRef.current?.focus({preventScroll:true});}}
         onImagePendingChange={delta=>{if(alive.current)setPendingPreviews(count=>count+delta);}}/>}
       </div>
       <footer className="dialog-actions">
