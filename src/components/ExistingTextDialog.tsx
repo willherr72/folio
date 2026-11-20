@@ -24,6 +24,7 @@ interface ExistingTextDialogProps {
   previewPage?: Pick<PagePlan,"width"|"height"|"rotation"|"crop">;
   onDraftChange?(): void;
   onEditTogether?(draft:ExistingTextDraft,suggestNext?:boolean): void;
+  onReviewRemoval?():void;
   suspended?: boolean;
   onEditParagraph?(draft:ExistingTextDraft,previewOnOpen?:boolean): void;
   supportsParagraphDraft?:boolean;
@@ -32,7 +33,7 @@ interface ExistingTextDialogProps {
   onCancel(): void;
 }
 
-export function ExistingTextDialog({ run, busy, error, paragraphSetupError, onApply, onPreview, previewPage, onCancel, onDraftChange, onEditTogether, onEditParagraph, supportsParagraphDraft=true, onCancelParagraphSetup, paragraphSetupAtCapacity=false, suspended=false }: ExistingTextDialogProps) {
+export function ExistingTextDialog({ run, busy, error, paragraphSetupError, onApply, onPreview, previewPage, onCancel, onDraftChange, onEditTogether, onReviewRemoval, onEditParagraph, supportsParagraphDraft=true, onCancelParagraphSetup, paragraphSetupAtCapacity=false, suspended=false }: ExistingTextDialogProps) {
   const originalText = run.sourceText ?? run.text;
   const displayFontSize = run.displayFontSize ?? run.fontSize;
   const [replacement, setReplacement] = useState(originalText);
@@ -130,7 +131,8 @@ export function ExistingTextDialog({ run, busy, error, paragraphSetupError, onAp
   const canPreview = canEdit && pendingPreviews < maxPendingPreviews;
   const pendingEditedPreview=previewing||(!!previewUrl&&!previewReady);
   const lineError=previewError ?? error;
-  const message = pasteError ?? paragraphSetupError ?? lineError ?? (!paragraphOnly && (paragraphInsertion || replacement !== originalText) ? invalid : null);
+  const offerRemoval=!!onReviewRemoval&&run.supported&&!paragraphInsertion&&replacement==="";
+  const message = pasteError ?? paragraphSetupError ?? lineError ?? (!offerRemoval && !paragraphOnly && (paragraphInsertion || replacement !== originalText) ? invalid : null);
   const offerWrap = !!onEditParagraph && !paragraphInsertion && !invalid && changed
     && isTextEditLayoutRefusal(lineError);
   const previewTransferredParagraph=canTransferDraft&&(paragraphOnly&&changed||!!paragraphInsertion&&!invalid);
@@ -228,6 +230,13 @@ export function ExistingTextDialog({ run, busy, error, paragraphSetupError, onAp
     returnSelection.current=draft.selection;
     if(isTextEditNeighborRefusal(lineError))onEditTogether?.(draft,true);
     else onEditTogether?.(draft);
+  };
+  const reviewRemoval=()=>{
+    if(!offerRemoval||busy||suspended||composing||applying.current)return;
+    returnSelection.current=replacementSelection();
+    automaticPreview.consume();
+    invalidatePreview();
+    onReviewRemoval?.();
   };
   const discardInsertion=()=>{
     if(busy||suspended||!paragraphInsertion)return;
@@ -330,6 +339,7 @@ export function ExistingTextDialog({ run, busy, error, paragraphSetupError, onAp
         {onPreview&&<button ref={paragraphPreviewShortcut?undefined:shortcuts.previewButton} aria-keyshortcuts={paragraphPreviewShortcut?undefined:"Control+Enter"} title={paragraphPreviewShortcut?undefined:"Ctrl+Enter"} type="button" className="button" disabled={!canPreview} onClick={()=>void requestPreview(true)}>Preview on page</button>}
         {onEditParagraph && !offerWrap && !offerCharacterFont && <button ref={previewTransferredParagraph?shortcuts.previewButton:undefined} aria-keyshortcuts={previewTransferredParagraph?"Control+Enter":undefined} title={previewTransferredParagraph?"Ctrl+Enter":undefined} type="button" className="button" disabled={busy||paragraphSetupAtCapacity||paragraphDraftTooLong} onClick={()=>editParagraph(paragraphInsertion?.prepared,previewTransferredParagraph)}>{paragraphInsertion?.lineBreak?"Continue in paragraph…":paragraphInsertion?"Paste as paragraph":previewTransferredParagraph?"Preview as paragraph…":"Edit paragraph…"}</button>}
         {onEditTogether && !run.objectPath && <button type="button" className="button" disabled={busy||!!paragraphInsertion||!!font} onClick={editTogether}>Edit together…</button>}
+        {offerRemoval&&<button type="button" className="button" disabled={busy||suspended||composing} onClick={reviewRemoval}>Review removal…</button>}
         <button type="button" className="button" disabled={busy&&!onCancelParagraphSetup} onClick={cancel}>{onCancelParagraphSetup?"Cancel paragraph setup":"Cancel"}</button>
         {editable && <button ref={shortcuts.applyButton} aria-keyshortcuts={onPreview?"Control+Shift+Enter":undefined} title={onPreview?"Ctrl+Shift+Enter after preview":undefined} type="submit" className="button primary" disabled={!canApply}>{busy ? "Applying…" : "Apply changes"}</button>}
       </footer>

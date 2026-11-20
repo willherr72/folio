@@ -52,6 +52,11 @@ For an eligible run whose subset lacks a needed character, choose **Choose subst
 
 Since v0.7.1, replacements can extend beyond the original run into available space while remaining within the visible page. Folio rejects new or expanded overlap with neighboring source text and graphics using conservative object bounds. Only a proven opaque, unstroked rectangular page fill painted behind the run is treated as a background. Images, forms and compound paths remain subject to conservative collision bounds, even when they cover the whole page. It does not reflow a paragraph or shrink the font to make an edit fit. Single-run and grouped edits also check saved link, annotation, and form-field rectangles. If one blocks a longer replacement, **Wrap in paragraph…** carries the draft into the paragraph editor. Check nearby unsaved overlays in the page preview before applying.
 
+To remove a whole eligible text piece, clear **Replacement text** and choose
+**Review removal…**. **Remove text** opens with the piece's area selected.
+Preview and check the highlighted glyphs before applying. **Back to Edit text**
+restores the draft.
+
 Current development source diagnoses a concrete overlap before contextual
 reader changes in neighboring text can mask it as a generic preservation error.
 For example, inserting a word can cover an adjacent PDF text fragment even when

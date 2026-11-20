@@ -14,6 +14,7 @@ export interface RemovalRequest {
  readonly history:DocumentSession['history'];
  readonly document:EditorDocument;
  readonly initialMarks?:readonly TextRemovalMark[];
+ readonly origin?:'replace'|'text-edit';
 }
 export interface MatchRemovalArea {readonly pageId:string;readonly rects:readonly AnnotationRect[]}
 const clone=<T>(value:T):T=>structuredClone(value);
@@ -79,7 +80,7 @@ export function captureTextRemoval(session:DocumentSession,mode:'text'|'content'
  return Object.freeze({mode,tabId:session.id,adapter:session.adapter,history:session.history,document:frozen(clone(document))});
 }
 /** Find results use source coordinates. Removal marks use the composed page. */
-export function captureMatchRemoval(session:DocumentSession,areas:readonly MatchRemovalArea[]):RemovalRequest {
+export function captureMatchRemoval(session:DocumentSession,areas:readonly MatchRemovalArea[],origin:NonNullable<RemovalRequest['origin']>='replace'):RemovalRequest {
  const request=captureTextRemoval(session);
  const count=areas.reduce((total,{rects})=>total+rects.length,0);
  requireValue(count>0&&count<=64,'Review up to 64 match areas at a time.');
@@ -98,7 +99,7 @@ export function captureMatchRemoval(session:DocumentSession,areas:readonly Match
     width:Math.abs(end.x-start.x),height:Math.abs(end.y-start.y)}};
   });
  });
- return Object.freeze({...request,initialMarks:frozen(marks)});
+ return Object.freeze({...request,initialMarks:frozen(marks),origin});
 }
 function validateDocument(info:DocumentInfo,request:RemovalRequest):void {
  requireValue(info&&validId(info.id)&&typeof info.name==='string'&&!info.protection&&!info.bookmarkError);

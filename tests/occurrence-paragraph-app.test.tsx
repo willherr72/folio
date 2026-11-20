@@ -29,6 +29,35 @@ async function open(){render(<App initialDemo={false}/>);fireEvent.click(screen.
 async function edit(){fireEvent.click(screen.getByRole("button",{name:"Choose text"}));fireEvent.click(await screen.findByRole("button",{name:"Edit paragraph…"}));await screen.findByRole("textbox",{name:"Paragraph text"});fireEvent.click(screen.getByRole("button",{name:"Preview paragraph"}));}
 async function apply(){fireEvent.load(await screen.findByTestId("edited-paragraph-raster"));await waitFor(()=>expect(screen.getByRole("button",{name:"Apply paragraph"})).toBeEnabled());fireEvent.click(screen.getByRole("button",{name:"Apply paragraph"}));}
 
+it("reviews removal of the cleared text piece and returns to its draft without changing the PDF",async()=>{
+ const adapter=nativeAdapter as Required<typeof nativeAdapter>;
+ vi.spyOn(HTMLCanvasElement.prototype,"getContext").mockReturnValue({clearRect:vi.fn()} as unknown as CanvasRenderingContext2D);
+ vi.spyOn(adapter,"beginTextRemovalSession").mockResolvedValue("removal-session");
+ vi.spyOn(adapter,"prepareTextRemovalSource").mockResolvedValue({document:{id:"working",name:"Working",pages:[{width:400,height:300},{width:400,height:300},size]},omittedMetadata:[]});
+ const preview=vi.spyOn(adapter,"previewSourceTextRemoval").mockRejectedValue(new Error("Preview withheld"));
+ vi.spyOn(adapter,"releaseTextRemovalSession").mockResolvedValue();
+ await open();
+ const before=plans();
+ fireEvent.click(screen.getByRole("button",{name:"Choose text"}));
+ const input=await screen.findByRole("textbox",{name:"Replacement text"});
+ expect(screen.queryByRole("button",{name:"Review removal…"})).not.toBeInTheDocument();
+ fireEvent.change(input,{target:{value:""}});
+ expect(screen.getByRole("button",{name:"Apply changes"})).toBeDisabled();
+ fireEvent.click(screen.getByRole("button",{name:"Review removal…"}));
+ expect(screen.getByRole("dialog",{name:"Remove text"})).toBeVisible();
+ expect(screen.queryByRole("dialog",{name:"Edit existing text"})).not.toBeInTheDocument();
+ expect(screen.getByLabelText("Removal page")).toHaveValue(2);
+ expect(preview).not.toHaveBeenCalled();
+ fireEvent.load(await screen.findByAltText("Current edited page"));
+ fireEvent.click(screen.getByRole("button",{name:"Preview removal"}));
+ await waitFor(()=>expect(preview).toHaveBeenCalledWith("removal-session","working",[{pageIndex:1,rect:{x:235,y:40,width:20,height:100}}]));
+ fireEvent.click(screen.getByRole("button",{name:"Back to Edit text"}));
+ expect(await screen.findByRole("textbox",{name:"Replacement text"})).toBe(input);
+ expect(input).toHaveValue("");
+ expect(input).toHaveFocus();
+ expect(plans()).toEqual(before);
+});
+
 it("uses Escape to cancel the on-page selection adjustment without closing its draft",async()=>{
  const other={...run,objectIndex:2,text:"Other piece"};
  vi.mocked(nativeAdapter.listOccurrenceTextRuns!).mockResolvedValue({runs:[run,other]});

@@ -814,6 +814,17 @@ export function App({ initialDemo = new URLSearchParams(location.search).get("de
     const value=workspaceCurrent.current,session=value.tabs.find(tab=>tab.id===request.tabId);
     return mounted.current&&textEditCurrent.current===request&&value.activeId===request.tabId&&session?.adapter===request.adapter&&session.history.present.pages===request.document.pages;
   };
+  const canReviewTextRemoval=(editingAdapter:FolioAdapter,document:EditorDocument)=>
+    supportsTextRemoval(editingAdapter)&&!document.bookmarkError&&document.pages.length<=1000&&
+    document.pages.every(page=>!page.protection&&pageAllows(page,'editContent')&&pageAllows(page,'copyContent'));
+  const reviewTextEditRemoval=(request:NonNullable<typeof textEdit>)=>{
+    if(operation.current||!textEditIsCurrent(request))return;
+    const tab=workspaceCurrent.current.tabs.find(tab=>tab.id===request.tabId);
+    if(!tab)return;
+    try{
+      setTextRemoval(captureMatchRemoval(tab,[{pageId:request.page.id,rects:[request.run.bounds]}],'text-edit'));
+    }catch(error){setTextEditError(errorMessage(error));}
+  };
   const adoptTextEdit=(request:NonNullable<typeof textEdit>,candidate:ExistingTextCandidate)=>{
     if(!textEditIsCurrent(request))throw new Error("The document changed. Close this dialog and try again.");
     const value=workspaceCurrent.current,session=value.tabs.find(tab=>tab.id===request.tabId)!;
@@ -1437,7 +1448,8 @@ export function App({ initialDemo = new URLSearchParams(location.search).get("de
     }}/>}
     {pageJump&&current&&<PageJumpDialog current={selectedIndex} total={current.pages.length} onClose={()=>setPageJump(false)} onGo={index=>{updateSearch({open:false});navigateToPage(current.pages[index].id);setPageJump(false);}}/>}
     {fontPicker && <FontPicker title={fontPicker.createAt ? "Choose a font for your text area" : undefined} fontSize={fontPicker.fontSize} shaping={fontPicker.shaping} area={fontPicker.area} currentFontId={fontPicker.fontId} text={fontPicker.text} onChoose={chooseFont} onClose={() => setFontPicker(null)}/>}
-    {textEdit && <ExistingTextDialog previewPage={textEdit.page} onPreview={previewTextEdit} onCancelParagraphSetup={busy&&paragraphSetup.current?cancelParagraphSetup:undefined} paragraphSetupAtCapacity={paragraphSetupAtCapacity} suspended={!!textGroup||!!textParagraph} run={textEdit.run} busy={!!busy} error={textEditError} onApply={applyTextEdit}
+    {textEdit && <ExistingTextDialog previewPage={textEdit.page} onPreview={previewTextEdit} onCancelParagraphSetup={busy&&paragraphSetup.current?cancelParagraphSetup:undefined} paragraphSetupAtCapacity={paragraphSetupAtCapacity} suspended={!!textGroup||!!textParagraph||textRemoval?.origin==='text-edit'} run={textEdit.run} busy={!!busy} error={textEditError} onApply={applyTextEdit}
+      onReviewRemoval={!textEdit.run.objectPath&&canReviewTextRemoval(textEdit.adapter,textEdit.document)?()=>reviewTextEditRemoval(textEdit):undefined}
       paragraphSetupError={paragraphSetupError?.owner===textEdit?paragraphSetupError.message:null}
       supportsParagraphDraft={!!textEdit.run.objectPath||paragraphEditorKind(textEdit.adapter)==="styled"}
       onDraftChange={()=>{setTextEditError(null);clearParagraphSetupError(textEdit);}}
@@ -1461,7 +1473,7 @@ export function App({ initialDemo = new URLSearchParams(location.search).get("de
       return mounted.current&&value.activeId===textRemoval.tabId&&tab?.adapter===textRemoval.adapter&&tab.history===textRemoval.history;
     }} isBorrowed={id=>workspaceCurrent.current.tabs.some(tab=>tab.sourceIds.includes(id))} onCancel={()=>{
       setTextRemoval(null);
-      if(!textRemoval.initialMarks)return;
+      if(textRemoval.origin!=='replace')return;
       const value=workspaceCurrent.current,tab=value.tabs.find(tab=>tab.id===textRemoval.tabId);
       const resume=tab&&replacementDrafts.current.get(tab.id);
       if(tab&&resume&&value.activeId===tab.id&&tab.adapter===textRemoval.adapter&&tab.history===textRemoval.history){
@@ -1471,6 +1483,7 @@ export function App({ initialDemo = new URLSearchParams(location.search).get("de
       const value=workspaceCurrent.current,session=value.tabs.find(tab=>tab.id===textRemoval.tabId);
       if(!mounted.current||operation.current||value.activeId!==textRemoval.tabId||!session||value.tabs.some(tab=>tab.sourceIds.includes(info.id)))return false;
       const next=commitTextRemoval(session,textRemoval,info),updated=updateSession(value,textRemoval.tabId,()=>next);
+      if(textRemoval.origin==='text-edit'){setTextEdit(null);setTextEditError(null);setParagraphSetupError(null);}
       workspaceCurrent.current=updated;setWorkspace(updated);setTextRemoval(null);setTool('select');setNotice(`${textRemoval.mode==='content'?'Content':'Text'} removed. Use Undo to restore it, or save a copy.`);return true;
     }}/>} 
     {replacementRequest&&<WorkspaceReplacementDialog key={replacementRequest.generation} {...replacementRequest} isCurrent={()=>replacementIsCurrent(replacementRequest.request)}
@@ -1485,8 +1498,7 @@ export function App({ initialDemo = new URLSearchParams(location.search).get("de
       navigateReading(pageId,rect);
       setReplacementRequest(null);
       return true;
-    }} onReviewRemoval={supportsTextRemoval(replacementRequest.request.adapter)&&!replacementRequest.request.document.bookmarkError&&
-      replacementRequest.request.document.pages.length<=1000&&replacementRequest.request.document.pages.every(page=>!page.protection&&pageAllows(page,'editContent')&&pageAllows(page,'copyContent'))?(areas,draft)=>{
+    }} onReviewRemoval={canReviewTextRemoval(replacementRequest.request.adapter,replacementRequest.request.document)?(areas,draft)=>{
       const {request}=replacementRequest;
       if(operation.current||!replacementIsCurrent(request))return false;
       const tab=workspaceCurrent.current.tabs.find(tab=>tab.id===request.tabId);

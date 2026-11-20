@@ -178,7 +178,7 @@ export function TextRemovalDialog(props:TextRemovalDialogProps){
    <button className="button" disabled={locked} onClick={()=>{clearGesture();flow.current?.dispose();setRefresh(value=>value+1);}}>Refresh working copy</button>
   </div>
   {busy&&<p role="status">{busy==='prepare'?'Preparing your current edits…':busy==='preview'?'Preparing removal preview…':'Applying removal…'}</p>}
-  {props.request.initialMarks&&<p>Find and Replace added the match areas. Check the highlighted glyphs on each affected page before applying.</p>}
+  {props.request.initialMarks&&<p>Check the highlighted glyphs on each affected page before applying.</p>}
   {error&&<p role="alert" className="error-note">{error} Refresh the working copy if it has expired.</p>}
   <div ref={comparison} role="group" aria-label="Removal page comparison" tabIndex={-1} className="text-removal-views">
    <figure><figcaption>{editing===null?`Current page · drag to select ${combined?'content':'text'}`:'Current page · drag the selection to move it or drag its corner to resize'}</figcaption><div className="text-removal-page" style={viewStyle}>
@@ -222,6 +222,6 @@ export function TextRemovalDialog(props:TextRemovalDialogProps){
     {preview.pages.map(p=><button key={p.pageIndex} className="button" disabled={locked} onClick={()=>showReviewPage(p.pageIndex)}>Page {p.pageIndex+1} · {reviewed.has(`${preview.previewId}:${p.pageIndex}`)?'Reviewed':'Review required'}</button>)}
    </div>}
    {mask.key===maskKey&&mask.error&&<p role="alert" className="error-note">{mask.error}</p>}{expired&&<p role="alert">This preview expired. Preview the selections again, or refresh the working copy.</p>}{preview.omittedMetadata.length>0&&<><p>The resulting copy also omits:</p><ul>{preview.omittedMetadata.map(item=><li key={item}>{item}</li>)}</ul><label className="text-removal-ack"><input type="checkbox" checked={ack} disabled={locked} onChange={event=>setAck(event.target.checked)}/>I understand that the listed information will be omitted.</label></>}</section>}
-  <div className="dialog-actions"><button className="button" onClick={cancel}>{props.request.initialMarks?'Back to Replace':'Cancel'}</button><button className="button" disabled={locked||!!drag||editing!==null||!sourceReady||!marks.length} onClick={()=>void preparePreview()}>Preview removal</button><button className="button primary" disabled={!canApply} onClick={()=>void apply()}>Apply removal</button></div>
+  <div className="dialog-actions"><button className="button" onClick={cancel}>{props.request.origin==='text-edit'?'Back to Edit text':props.request.origin==='replace'?'Back to Replace':'Cancel'}</button><button className="button" disabled={locked||!!drag||editing!==null||!sourceReady||!marks.length} onClick={()=>void preparePreview()}>Preview removal</button><button className="button primary" disabled={!canApply} onClick={()=>void apply()}>Apply removal</button></div>
  </Modal>;
 }
