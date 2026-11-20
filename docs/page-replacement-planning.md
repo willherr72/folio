@@ -26,6 +26,9 @@ highlighted glyphs before applying. **Back to Replace** restores the checked
 search. When all checked matches need whole-piece removal, you can review
 their areas together. Open the preview for every affected page before applying
 the batch as one Undo step.
+Folio can also verify a match inside encoded leading or trailing spaces.
+Regular replacements preserve those spaces. If the edit leaves only spaces,
+review it as a whole-piece removal.
 If the full paragraph exceeds its text limit or cannot fit around nearby
 content, Folio can open the verified pieces from the first checked match to the
 last. Text between those matches stays in the draft.

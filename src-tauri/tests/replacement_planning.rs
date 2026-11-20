@@ -32,6 +32,39 @@ fn retain(name:&str,source:&Path,saved:&Path,plan:&folio_engine::TextReplacement
     }
 }
 #[test]
+fn padded_source_text_replacements_preserve_spaces_and_classify_blank_results() {
+    let engine = PdfEngine::start(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("resources/pdfium/pdfium.dll")).unwrap();
+    let temp = tempfile::tempdir().unwrap();
+    let path = temp.path().join("padded.pdf");
+    let mut pdf = Document::load_mem(&fixture()).unwrap();
+    let page = pdf.get_pages()[&1];
+    let stream = b"BT /F1 12 Tf 30 330 Td (  obsolete  ) Tj ET BT /F1 12 Tf 30 280 Td (Keep this line) Tj ET";
+    let contents = pdf.add_object(Stream::new(dictionary!{}, stream.to_vec()));
+    pdf.get_dictionary_mut(page).unwrap().set("Contents", contents);
+    pdf.save(&path).unwrap();
+    let original = fs::read(&path).unwrap();
+    let source = engine.open_document(&path).unwrap();
+
+    let filled = engine.plan_text_replacement_page(&source.id, 0, "obsolete", "Fresh", Default::default(), None).unwrap();
+    let range = filled.matches[0].source_range.as_ref().expect("An exact range within the encoded spaces");
+    assert_eq!((range.start, range.end), (2, 10));
+    assert_eq!(filled.edits[0].replacement, "  Fresh  ");
+    let candidate = engine.replace_text_batch(&source.id, &filled.edits).unwrap();
+    let text = engine.list_occurrence_text_runs(&candidate.document.id, 0).unwrap();
+    assert_eq!(text.runs[0].source_text.as_deref(), Some("  Fresh  "));
+    engine.close_document(&candidate.document.id).unwrap();
+
+    let blank = engine.plan_text_replacement_page(&source.id, 0, "obsolete", "", Default::default(), None).unwrap();
+    assert!(!blank.can_apply);
+    assert!(blank.edits.is_empty());
+    assert_eq!(blank.matches[0].blocker, Some(TextReplacementBlocker::NeedsRemoval));
+    let partial = engine.plan_text_replacement_page(&source.id, 0, "solete", "", Default::default(), None).unwrap();
+    assert_eq!(partial.edits[0].replacement, "  ob  ");
+    assert_eq!(fs::read(&path).unwrap(), original);
+    engine.close_document(&source.id).unwrap();
+}
+
+#[test]
 fn workspace_batch_rejects_crop_overflow_without_publishing_earlier_edits() {
     use folio_engine::{AnnotationRect, ReplacementPlanningControl, TextBatchEdit, WorkspaceTextBatchEdit};
 

@@ -274,13 +274,13 @@ fn plan_page_matches(characters:&[OwnedCharacter],runs:&[PlanningRun],ranges:Vec
         indices.sort_unstable_by_key(|i|matches[*i].source.as_ref().unwrap().start);
         let run=&runs[run_index];let mut length=run.text.len();
         for index in &indices{let source=matches[*index].source.as_ref().unwrap();length=length.checked_sub(source.end-source.start).and_then(|n|n.checked_add(replacement.len())).ok_or_else(invalid)?;}
-        let blocker=if length>4096 {Some(Blocker::ReplacementTooLong)}else if length==0 {Some(Blocker::NeedsRemoval)}else{None};
-        if let Some(blocker)=blocker {for index in indices{matches[index].blocker=Some(blocker);}continue;}
+        if length>4096 {for index in indices{matches[index].blocker=Some(Blocker::ReplacementTooLong);}continue;}
         let mut final_text=String::with_capacity(length);let mut at=0;
         for index in &indices{let source=matches[*index].source.as_ref().unwrap();final_text.push_str(&run.text[at..source.start]);final_text.push_str(replacement);at=source.end;}
         final_text.push_str(&run.text[at..]);
         if final_text==run.text {continue;}
         if final_text.chars().any(|c|matches!(c,'\r'|'\n'|'\u{000b}'|'\u{000c}'|'\u{0085}'|'\u{2028}'|'\u{2029}')){for index in indices{matches[index].blocker=Some(Blocker::NeedsParagraphLayout);}continue;}
+        if final_text.trim().is_empty(){for index in indices{matches[index].blocker=Some(Blocker::NeedsRemoval);}continue;}
         if edits.len()==64 {batch_blocker.get_or_insert(Blocker::TooManyEdits);continue;}
         bytes=bytes.checked_add(run.text.len()).and_then(|n|n.checked_add(final_text.len())).ok_or_else(invalid)?;
         if bytes>512*1024 {batch_blocker.get_or_insert(Blocker::BatchBytes);continue;}

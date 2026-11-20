@@ -129,13 +129,32 @@ impl WorkerRuntime {
         for(run,indices)in by_run.iter().enumerate(){
             // Prove the complete logical string, including scalar boundaries.
             // Reader-generated separators never become source byte authority.
-            let original=&bindings[run].run.text;let mut at=0;let mut valid=true;
-            for &index in indices {
-                let value=&raw[index].character.text;let end=at+value.len();
-                if original.get(at..end)!=Some(value.as_str()){valid=false;break;}
-                sources[index]=Some(SourceRange{run_index:run,start:at,end});at=end;
-            }
-            if !valid||at!=original.len(){for &index in indices{sources[index]=None;}}
+            let binding=&bindings[run];
+            let original=binding.run.text.as_str();
+            let mut bind=|indices:&[usize],start:usize,limit:usize|{
+                let mut at=start;
+                for &index in indices {
+                    let value=&raw[index].character.text;
+                    let end=at+value.len();
+                    if end>limit||original.get(at..end)!=Some(value.as_str()){break;}
+                    sources[index]=Some(SourceRange{run_index:run,start:at,end});at=end;
+                }
+                if at==limit && indices.last().is_none_or(|&index|sources[index].is_some()){return true;}
+                for &index in indices{sources[index]=None;}
+                false
+            };
+            if bind(indices,0,original.len()){continue;}
+            // The reader can collapse encoded spaces at the edges of a root
+            // operand. Bind the visible body only when the verified operand,
+            // object text, and owned characters agree exactly there.
+            let body=original.trim_matches(' ');
+            if binding.run.object_path.len()!=1||original==binding.expected||body.is_empty()
+                ||body!=binding.expected.trim_matches(' '){continue;}
+            let visible=|&index:&usize|raw[index].character.text!=" ";
+            let Some(first)=indices.iter().position(visible)else{continue;};
+            let last=indices.iter().rposition(visible).unwrap();
+            let start=original.len()-original.trim_start_matches(' ').len();
+            bind(&indices[first..=last],start,start+body.len());
         }
         #[cfg(test)]LAST_DIRECT.with(|value|value.set(direct));
         let owned=if direct {
