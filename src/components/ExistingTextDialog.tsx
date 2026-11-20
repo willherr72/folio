@@ -124,13 +124,14 @@ export function ExistingTextDialog({ run, busy, error, paragraphSetupError, onAp
     : paragraphDraftTooLong ? PARAGRAPH_DRAFT_LENGTH_ERROR
     : replacement.length > MAX_SINGLE_LINE_LENGTH ? SINGLE_LINE_LENGTH_ERROR : font ? customTextError(font, replacement) : null;
   const paragraphOnly=canTransferDraft&&invalid===SINGLE_LINE_LENGTH_ERROR;
-  const canEdit = (run.supported || (!!canSubstitute && !!font)) && !busy && !previewing && !suspended && !pickerOpen && !composing && !paragraphInsertion && !invalid && (replacement !== originalText || !!font);
+  const changed = replacement !== originalText || !!font;
+  const canEdit = (run.supported || (!!canSubstitute && !!font)) && !busy && !previewing && !suspended && !pickerOpen && !composing && !paragraphInsertion && !invalid && changed;
   const canApply = canEdit && (previewReady || (!needsFontPreview && !checkedPreview.current));
   const canPreview = canEdit && pendingPreviews < maxPendingPreviews;
   const pendingEditedPreview=previewing||(!!previewUrl&&!previewReady);
   const lineError=previewError ?? error;
   const message = pasteError ?? paragraphSetupError ?? lineError ?? (!paragraphOnly && (paragraphInsertion || replacement !== originalText) ? invalid : null);
-  const offerWrap = !!onEditParagraph && !paragraphInsertion && !invalid && replacement !== originalText
+  const offerWrap = !!onEditParagraph && !paragraphInsertion && !invalid && changed
     && isTextEditLayoutRefusal(lineError);
   const originalFontRefused = !font && !paragraphInsertion && replacement !== originalText
     && isTextEditFontRefusal(lineError);

@@ -73,6 +73,32 @@ it("retains a chosen font across handoff, local history and Cancel",async()=>{
   fireEvent.click(screen.getByRole("button",{name:"Cancel"}));await waitFor(()=>expect(fontApi.release).toHaveBeenCalledWith(info.id));
  }finally{nativeAdapter.mapParagraphDraft=previous;}
 });
+it("wraps a refused font-only replacement and previews the unchanged wording with its chosen font",async()=>{
+ const refusal="The replacement would overlap neighboring text.";
+ vi.spyOn(nativeAdapter as Required<typeof nativeAdapter>,"replaceTextOccurrence").mockRejectedValueOnce(new Error(refusal));
+ vi.spyOn(nativeAdapter as Required<typeof nativeAdapter>,"mapParagraphDraft").mockResolvedValue(mapping);
+ vi.spyOn(nativeAdapter as Required<typeof nativeAdapter>,"fitOccurrenceStyledParagraph").mockResolvedValue({...selection.bounds,width:180});
+ vi.spyOn(nativeAdapter as Required<typeof nativeAdapter>,"renderPagePlan").mockResolvedValue("data:image/png;base64,AA");
+ await open();await choose();
+ const original=screen.getByRole<HTMLInputElement>("textbox",{name:"Replacement text"});
+ expect(original).toHaveValue(run.text);
+ original.setSelectionRange(1,3,"backward");
+ fireEvent.click(screen.getByRole("button",{name:"Preview on page"}));
+ expect(await screen.findByText(refusal)).toHaveAttribute("role","alert");
+ const wrap=screen.getByRole("button",{name:"Wrap in paragraph…"});
+ expect(wrap).toHaveAccessibleDescription(refusal);
+ fireEvent.click(wrap);
+ expect(await screen.findByRole("textbox",{name:"Paragraph text"})).toHaveTextContent(selection.text);
+ await waitFor(()=>expect(nativeAdapter.previewStyledParagraphOccurrence).toHaveBeenCalledOnce());
+ const request=vi.mocked(nativeAdapter.previewStyledParagraphOccurrence!).mock.calls[0][3];
+ expect(request.runs.at(-1)).toEqual({text:"two",styleId:1});
+ expect(request.styleChanges).toEqual([expect.objectContaining({sourceStyleId:0,fontId:info.id})]);
+ fireEvent.click(screen.getByRole("button",{name:"Cancel"}));
+ expect(original).toHaveValue(run.text);
+ expect(original).toHaveFocus();
+ expect([original.selectionStart,original.selectionEnd,original.selectionDirection]).toEqual([1,3,"backward"]);
+ expect(screen.getByText(refusal)).toHaveAttribute("role","alert");
+});
 it("holds the font until an abandoned preparation settles, then releases it",async()=>{
  let resolve!:(value:typeof mapping)=>void;const previous=nativeAdapter.mapParagraphDraft;nativeAdapter.mapParagraphDraft=vi.fn().mockImplementation(()=>new Promise(done=>{resolve=done;}));
  try{
