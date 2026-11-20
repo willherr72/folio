@@ -242,7 +242,7 @@ export function App({ initialDemo = new URLSearchParams(location.search).get("de
   const [formAuthor,setFormAuthor]=useState<(NonNullable<typeof formFill>&{sourceIds:string[]})|null>(null);
   const [pageReplacement,setPageReplacement]=useState<(NonNullable<typeof formFill>&{sourceIds:string[]})|null>(null);
   const [textRemoval,setTextRemoval]=useState<RemovalRequest|null>(null);
-  const [replacementRequest,setReplacementRequest]=useState<{generation:number;request:WorkspaceReplacementRequest;query:string;initialReplacement?:string;initialSelection?:WorkspaceReplacementIntent['selected'];currentPageId?:string;initialScopePageId?:string;initialPageRange?:string;initialResultView?:WorkspaceReplacementDraft['resultView'];initialPageRefusal?:WorkspaceReplacementDraft['pageRefusal'];options:PageSearchOptions;recheckOnOpen?:boolean}|null>(null);
+  const [replacementRequest,setReplacementRequest]=useState<{generation:number;request:WorkspaceReplacementRequest;query:string;initialReplacement?:string;initialSelection?:WorkspaceReplacementIntent['selected'];currentPageId?:string;initialScopePageId?:string;initialPageRange?:string;initialResultView?:WorkspaceReplacementDraft['resultView'];initialPageRefusal?:WorkspaceReplacementDraft['pageRefusal'];editedPageId?:string;options:PageSearchOptions;recheckOnOpen?:boolean}|null>(null);
   const replacementGeneration=useRef(0);
   const replacementDrafts=useRef(new Map<string,WorkspaceReplacementDraft&{pages:readonly PagePlan[]}>());
   const [imageReplacement,setImageReplacement]=useState<(NonNullable<typeof pageReplacement>&{image:ExistingImage})|null>(null);
@@ -413,7 +413,7 @@ export function App({ initialDemo = new URLSearchParams(location.search).get("de
     if(blocked||!current)return;
     updateSearch({open:true});setSearchFocusRequest(value=>value+1);setTool("select");setPendingSignature(null);
   },[blocked,current,updateSearch]);
-  const showWorkspaceReplacement=useCallback((tab:DocumentSession,query:string,options:PageSearchOptions,currentPageId?:string,recheckOnOpen=false)=>{
+  const showWorkspaceReplacement=useCallback((tab:DocumentSession,query:string,options:PageSearchOptions,currentPageId?:string,recheckOnOpen=false,editedPageId?:string)=>{
     try{
       const request=captureWorkspaceReplacement(tab,workspaceCurrent.current.tabs.flatMap(tab=>tab.sourceIds));
       const previous=replacementDrafts.current.get(tab.id);
@@ -427,7 +427,7 @@ export function App({ initialDemo = new URLSearchParams(location.search).get("de
       const initialResultView=samePages&&sameScope?resume?.resultView:undefined;
       const initialPageRefusal=samePages&&sameScope?resume?.pageRefusal:undefined;
       replacementDrafts.current.delete(tab.id);
-      setReplacementRequest({generation:++replacementGeneration.current,request,query,initialReplacement:resume?.replacement,initialSelection,options,currentPageId,initialScopePageId,initialPageRange,initialResultView,initialPageRefusal,recheckOnOpen:!!initialPageRefusal||(recheckOnOpen&&sameScope)});setTool('select');setPendingSignature(null);
+      setReplacementRequest({generation:++replacementGeneration.current,request,query,initialReplacement:resume?.replacement,initialSelection,options,currentPageId,initialScopePageId,initialPageRange,initialResultView,initialPageRefusal,editedPageId,recheckOnOpen:!!initialPageRefusal||(recheckOnOpen&&sameScope)});setTool('select');setPendingSignature(null);
     }catch(error){setNotice(error instanceof Error?error.message:String(error));}
   },[]);
   const openWorkspaceReplacement=useCallback(()=>{
@@ -1125,7 +1125,7 @@ export function App({ initialDemo = new URLSearchParams(location.search).get("de
       workspaceCurrent.current=updated;setWorkspace(updated);
     }else setWorkspace(value=>updateSession(value,request.tabId,()=>next));
     setTextParagraph(null); setTextEdit(null); groupGeneration.current++;setTextGroup(null);setTextGroupError(null);setTool("edit"); setNotice("PDF paragraph updated");
-    if(checkRemaining&&resume)showWorkspaceReplacement(next,resume.query,resume.options,resume.scopePageId??request.page.id,true);
+    if(checkRemaining&&resume)showWorkspaceReplacement(next,resume.query,resume.options,resume.scopePageId??request.page.id,true,request.page.id);
     return true;
   };
   const beginTextGroup = async (draft:ExistingTextDraft,suggestNext=false) => {

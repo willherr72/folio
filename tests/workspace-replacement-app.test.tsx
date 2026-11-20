@@ -1255,6 +1255,15 @@ it.each(['single','partial suggestion','wrong inspected pieces','exact inspectio
   expect(reopened.getByRole('spinbutton',{name:'Match page'})).toHaveValue(null);
   expect(reopened.getByRole('combobox',{name:'Show matches'})).toHaveValue('all');
   expect(reopened.getByRole('checkbox',{name:/Page 2, match 1/})).not.toBeChecked();
+  const reviewEditedPage='Review remaining matches on edited page 2';
+  if(continueAfterApply){
+   fireEvent.click(reopened.getByRole('button',{name:reviewEditedPage}));
+   expect(reopened.getByRole('spinbutton',{name:'Match page'})).toHaveValue(2);
+   expect(reopened.getByRole('spinbutton',{name:'Match page'})).toHaveFocus();
+   expect(reopened.getByRole('checkbox',{name:/Page 2, match 1/})).not.toBeChecked();
+   fireEvent.change(reopened.getByRole('spinbutton',{name:'Match page'}),{target:{value:''}});
+   expect(reopened.getByRole('checkbox',{name:/Page 1, match 1/})).toBeChecked();
+  }else expect(reopened.queryByRole('button',{name:reviewEditedPage})).not.toBeInTheDocument();
   expect(api.planWorkspaceReplacement.mock.lastCall?.[1]).toMatchObject({scopePageIds:before.map((page:PagePlan)=>page.id),selected:[{pageId:before[0].id,matchIndex:0}]});
   expect(currentPages().every((page:PagePlan)=>page.sourceId==='replacement-candidate')).toBe(true);
   return;

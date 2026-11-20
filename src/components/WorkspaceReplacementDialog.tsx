@@ -10,7 +10,7 @@ import {pageVisibleRect} from '../editor/geometry';
 import type {PagePlan} from '../editor/types';
 import './workspace-replacement.css';
 
-interface Props {request:WorkspaceReplacementRequest;query:string;initialReplacement?:string;initialSelection?:WorkspaceReplacementIntent['selected'];currentPageId?:string;initialScopePageId?:string;initialPageRange?:string;initialResultView?:ReplacementResultView;initialPageRefusal?:ReplacementPageRefusal;recheckOnOpen?:boolean;options:WorkspaceReplacementIntent['options'];isCurrent():boolean;borrowedIds():Iterable<string>;onApply(result:WorkspaceReplacementResult,draft:WorkspaceReplacementDraft,checkRemaining:boolean):boolean;onCancel(draft?:WorkspaceReplacementDraft):void;onLocate?(pageId:string,rect:SearchRect,draft:WorkspaceReplacementDraft):boolean;onEditParagraph?(pageId:string,matches:readonly (readonly ReplacementParagraphSpan[])[],draft:WorkspaceReplacementDraft,isCurrent:()=>boolean,scope?:'anchor-paragraph'):Promise<boolean>}
+interface Props {request:WorkspaceReplacementRequest;query:string;initialReplacement?:string;initialSelection?:WorkspaceReplacementIntent['selected'];currentPageId?:string;initialScopePageId?:string;initialPageRange?:string;initialResultView?:ReplacementResultView;initialPageRefusal?:ReplacementPageRefusal;editedPageId?:string;recheckOnOpen?:boolean;options:WorkspaceReplacementIntent['options'];isCurrent():boolean;borrowedIds():Iterable<string>;onApply(result:WorkspaceReplacementResult,draft:WorkspaceReplacementDraft,checkRemaining:boolean):boolean;onCancel(draft?:WorkspaceReplacementDraft):void;onLocate?(pageId:string,rect:SearchRect,draft:WorkspaceReplacementDraft):boolean;onEditParagraph?(pageId:string,matches:readonly (readonly ReplacementParagraphSpan[])[],draft:WorkspaceReplacementDraft,isCurrent:()=>boolean,scope?:'anchor-paragraph'):Promise<boolean>}
 const message=(error:unknown)=>error instanceof Error?error.message:String(error);
 const revoke=(url:string)=>{if(url.startsWith('blob:'))URL.revokeObjectURL(url);};
 const MATCHES_PER_PAGE=100;
@@ -321,6 +321,8 @@ export function WorkspaceReplacementDialog(props:Props){
  const reportedPosition=checkedOnRefusedPage.findIndex(row=>row.match.matchIndex===previewFailure?.matchIndex);
  const reportedMatch=checkedOnRefusedPage[reportedPosition];
  const reportedSpans=reportedMatch?.match.paragraphSpans;
+ const editedPageNumber=props.editedPageId&&plan?.pages.find(page=>page.pageId===props.editedPageId)?.matches.some(match=>!match.selected)
+  ?pageNumbers.get(props.editedPageId):undefined;
  const pageFilterId=props.request.document.pages[Number(matchPageNumber)-1]?.id;
  function draft():WorkspaceReplacementDraft {
   const pageRefusal=previewFailure?.pageId?{...previewFailure,pageId:previewFailure.pageId}:undefined;
@@ -376,6 +378,12 @@ export function WorkspaceReplacementDialog(props:Props){
   chooseMatches(listed.filter(({pageId,match})=>pageId===pageFilterId?selected:match.selected)
    .map(({pageId,match})=>({pageId,matchIndex:match.matchIndex})));
   matchPageInput.current?.focus();
+ }
+ function reviewPageMatches(number:number,filter:MatchFilter,position=0){
+  setMatchFilter(filter);
+  setMatchPageNumber(String(number));
+  setMatchPage(Math.floor(Math.max(0,position)/MATCHES_PER_PAGE));
+  (matchPageInput.current??matchFilterPicker.current)?.focus();
  }
  function previewSelection(selected:RevisedSelection['selected'],review?:RevisedSelection['review']){
   chooseMatches(selected);
@@ -472,12 +480,9 @@ export function WorkspaceReplacementDialog(props:Props){
     onClick={()=>skipRefusedMatch(reportedMatch.pageId,reportedMatch.match.matchIndex)}>
     Skip reported match {reportedMatch.match.matchIndex+1} on page {refusedPageNumber} and preview remaining matches
    </button>}
-   <button type="button" disabled={!!busy} onClick={()=>{
-    setMatchFilter('checked');
-    setMatchPageNumber(String(refusedPageNumber));
-    setMatchPage(Math.floor(Math.max(0,reportedPosition)/MATCHES_PER_PAGE));
-    (matchPageInput.current??matchFilterPicker.current)?.focus();
-   }}>Review checked matches on page {refusedPageNumber}</button>
+   <button type="button" disabled={!!busy} onClick={()=>reviewPageMatches(refusedPageNumber,'checked',reportedPosition)}>
+    Review checked matches on page {refusedPageNumber}
+   </button>
    {remainingAfterRefusal.length>0&&<button type="button" disabled={!!busy} onClick={skipRefusedPage}>
     Skip page {refusedPageNumber} and preview remaining matches
    </button>}
@@ -503,6 +508,9 @@ export function WorkspaceReplacementDialog(props:Props){
      }}/></label>}
     <button disabled={!!busy} onClick={()=>chooseMatches(null)}>Select all matches</button>
     <button disabled={!!busy} onClick={()=>chooseMatches([])}>Clear selection</button>
+    {editedPageNumber!==undefined&&<button type="button" disabled={!!busy} onClick={()=>reviewPageMatches(editedPageNumber,'all')}>
+     Review remaining matches on edited page {editedPageNumber}
+    </button>}
     {!recheckReason&&plan.blockedCount>0&&plan.selectedCount>plan.blockedCount&&<>
      <button disabled={!!busy} onClick={()=>{
       chooseMatches(unblockedSelection());

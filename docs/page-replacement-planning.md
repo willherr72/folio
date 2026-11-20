@@ -37,6 +37,10 @@ Use **Go to match** to inspect the text on the PDF. Press **Ctrl+H** to return t
 Replace. If the document and search scope are still the same, Folio rechecks the
 same selection before showing the previous warning and retry actions.
 
+After a paragraph edit, **Apply and check remaining matches** keeps checks on
+other pages and finds matches again on the edited page. Use **Review remaining
+matches on edited page** to choose which of those refreshed matches to check.
+
 ## Document automation
 
 Start with a literal intent file:
