@@ -98,6 +98,30 @@ describe("existing text hit targets", () => {
     expect(target).toHaveAttribute("tabindex","0");
   });
 
+  it("returns to the same page and the edited position after a source change",async()=>{
+    const props=options();
+    const second={...run,objectIndex:4,text:"Second",bounds:{...run.bounds,y:60}};
+    const changed={...second,objectIndex:14,text:"Edited"};
+    props.adapter.listTextRuns.mockResolvedValueOnce({runs:[run,second]}).mockResolvedValueOnce({runs:[run,changed]});
+    function Harness(){
+      const [open,setOpen]=useState(false),[updated,setUpdated]=useState(false);
+      return <><button>Another control</button><div tabIndex={-1} data-page-id={page.id} aria-label="Edited page">
+       <PageView {...props} page={{...page,sourceId:updated?"new-source":page.sourceId}} interactionDisabled={open} onEditText={()=>setOpen(true)}/>
+      </div>{open&&<Modal title="Edit existing text" onClose={()=>setOpen(false)}>
+       <button onClick={()=>{setUpdated(true);setOpen(false);}}>Apply changes</button>
+      </Modal>}</>;
+    }
+    const view=render(<Harness/>);
+    const target=await view.findByRole("button",{name:"Edit text: Second"});
+    act(()=>target.focus());
+    fireEvent.keyDown(target,{key:"Enter"});
+    fireEvent.click(await view.findByRole("button",{name:"Apply changes"}));
+    const updated=await view.findByRole("button",{name:"Edit text: Edited"});
+    expect(view.getByLabelText("Edited page")).toHaveFocus();
+    expect(updated).toHaveAttribute("tabindex","0");
+    expect(view.getByRole("button",{name:"Edit text: Original"})).toHaveAttribute("tabindex","-1");
+  });
+
   it("allows inspection of unsupported runs but blocks all disabled interactions", async () => {
     const props = options();
     const unsupported = { ...run, supported: false, reason: "Embedded font cannot be preserved." };

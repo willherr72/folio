@@ -20,13 +20,16 @@ const isFocusTarget = (element: Element | null): element is FocusTarget => eleme
 export function Modal({ title, children, onClose, onEscape, onKeyDown, className = "", description, initialFocusRef, active = true }: ModalProps) {
   const dialogRef = useRef<HTMLElement>(null);
   const initialFocus = useRef(initialFocusRef);
-  const openerRef = useRef<FocusTarget | null>(null);
+  const openerRef = useRef<{ target: FocusTarget; page: HTMLElement | null } | null>(null);
   const headingId = useId();
   const descriptionId = useId();
 
   useLayoutEffect(() => {
     if (!active) return;
-    if (!openerRef.current && isFocusTarget(document.activeElement)) openerRef.current = document.activeElement;
+    if (!openerRef.current && isFocusTarget(document.activeElement)) {
+      const target = document.activeElement;
+      openerRef.current = { target, page: target.closest<HTMLElement>("[data-page-id]") };
+    }
     const previousFocus = openerRef.current;
     const dialog = dialogRef.current;
     const focusInside = () => (initialFocus.current?.current ?? dialog?.querySelector<HTMLElement>(focusableSelector) ?? dialog)?.focus();
@@ -52,7 +55,7 @@ export function Modal({ title, children, onClose, onEscape, onKeyDown, className
         if (isFocusTarget(active) && active !== document.body && active.isConnected) return;
         const canFocus = (element: FocusTarget) => element.isConnected && !element.closest("[inert], [hidden]") && !element.matches(':disabled, [aria-disabled="true"]');
         const fallback = background.flatMap(({ element }) => Array.from(element.querySelectorAll(focusableSelector)).filter(isFocusTarget));
-        for (const target of [previousFocus, ...fallback]) {
+        for (const target of [previousFocus?.target, previousFocus?.page, ...fallback]) {
           if (!target || target === document.body || !canFocus(target)) continue;
           target.focus({ preventScroll: true });
           if (document.activeElement === target) break;

@@ -13,11 +13,25 @@ interface ExistingTextLayerProps {
 }
 
 const identity = (run: EditableTextRun) => run.objectPath ? `form:${run.objectPath.join(".")}` : `text:${run.objectIndex}`;
+const midline = (run: EditableTextRun) => run.bounds.y + run.bounds.height / 2;
+
+function nearestRun(runs: EditableTextRun[], position: { x: number; y: number }) {
+  let nearest = 0;
+  let bestDistance = Infinity;
+  for (const [index, run] of runs.entries()) {
+    const distance = (run.bounds.x - position.x) ** 2 + (midline(run) - position.y) ** 2;
+    if (distance < bestDistance) {
+      nearest = index;
+      bestDistance = distance;
+    }
+  }
+  return nearest;
+}
 
 export function ExistingTextLayer({ adapter, page, disabled, onEditText }: ExistingTextLayerProps) {
   const key = `${page.sourceId}:${page.pageIndex}`;
   const [state, setState] = useState<{ key: string; adapter: FolioAdapter; result?: TextRuns }>({ key, adapter });
-  const [focused, setFocused] = useState<{ key: string; adapter: FolioAdapter; id: string } | null>(null);
+  const [focused, setFocused] = useState<{ key: string; adapter: FolioAdapter; pageId: string; id: string; x: number; y: number } | null>(null);
   useEffect(() => {
     let active = true;
     setState({ key, adapter });
@@ -34,8 +48,9 @@ export function ExistingTextLayer({ adapter, page, disabled, onEditText }: Exist
   }, [adapter, key, page.sourceId, page.pageIndex]);
   const result = state.key === key && state.adapter === adapter ? state.result : undefined;
   const runs = result?.runs.filter(run => run.bounds.width > 0 && run.bounds.height > 0&&(!page.crop||rectVisibleOnPage(run.bounds,page))) ?? [];
-  const focusedIndex = focused?.key === key && focused.adapter === adapter ? runs.findIndex(run => identity(run) === focused.id) : -1;
-  const tabStop = Math.max(0, focusedIndex);
+  const remembered = focused?.pageId === page.id && focused.adapter === adapter ? focused : null;
+  const focusedIndex = remembered?.key === key ? runs.findIndex(run => identity(run) === remembered.id) : -1;
+  const tabStop = focusedIndex >= 0 ? focusedIndex : remembered && runs.length ? nearestRun(runs, remembered) : 0;
   const navigate = (event: KeyboardEvent<SVGRectElement>, index: number, run: EditableTextRun) => {
     if (disabled || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey || event.nativeEvent.isComposing) return;
     if (event.key === "Enter" || event.key === " ") {
@@ -61,7 +76,9 @@ export function ExistingTextLayer({ adapter, page, disabled, onEditText }: Exist
     {runs.map((run,index) => <rect key={identity(run)} {...run.bounds} className={`existing-text-run${run.supported ? "" : " unsupported"}`}
       data-text-object={run.objectPath ? undefined : run.objectIndex} data-text-path={run.objectPath?.join(".")} role="button" tabIndex={!disabled && index === tabStop ? 0 : -1} aria-disabled={disabled || undefined}
       aria-label={`${run.supported ? "Edit text" : "Inspect unsupported text"}: ${run.text}`}
-      onFocus={() => { if (!disabled) setFocused({ key, adapter, id: identity(run) }); }}
+      onFocus={() => {
+        if (!disabled) setFocused({ key, adapter, pageId: page.id, id: identity(run), x: run.bounds.x, y: midline(run) });
+      }}
       onClick={event => { event.stopPropagation(); if (!disabled) { event.currentTarget.focus({ preventScroll: true }); onEditText?.(run); } }}
       onKeyDown={event => navigate(event,index,run)}>
       <title>{run.supported ? "Edit this text" : run.reason ?? "This text cannot be edited safely."}</title>
