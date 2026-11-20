@@ -1,5 +1,6 @@
 import {PreciseNumberInput} from "./PreciseNumberInput";
-import {ParagraphWorkspace,useParagraphCanvasPreview,useParagraphCommitShortcuts} from "./ParagraphWorkspace";
+import {ParagraphWorkspace,useParagraphCanvasPreview} from "./ParagraphWorkspace";
+import {usePreviewCommitShortcuts} from "./usePreviewCommitShortcuts";
 import {paragraphRasterWidth,type ParagraphCanvasPresentation} from "../editor/paragraph-canvas";
 import {paragraphReadAdapter,previewTextParagraph,type ParagraphOccurrence,type ParagraphPreview} from "../editor/paragraph-transaction";
 import type {AnnotationRect} from "../editor/types";
@@ -205,7 +206,7 @@ export function TextParagraphDialog({adapter:baseAdapter,occurrence,canvas,sourc
     }
   };
  const canvasPreview=useParagraphCanvasPreview(canvas,preview,canPreview,working||dragging||pickerOpen,makePreview);
- const shortcuts=useParagraphCommitShortcuts();
+ const shortcuts=usePreviewCommitShortcuts();
  const rasterReady=canvasPreview.ready(paragraphRasterWidth(pageWidth,canvas?.zoom??100));
   const apply=()=>{
     const value=candidate.current;if(!value || pending.current || dragging || choosing || !canPreview || !rasterReady)return;

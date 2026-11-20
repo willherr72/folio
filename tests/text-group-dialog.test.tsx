@@ -7,6 +7,30 @@ const runs: EditableTextRun[] = ["Hello ", "world", "!"].map((text, objectIndex)
 const preview: TextGroupPreview = {objectIndices:[0,1],text:"Hello world",fontName:"Helvetica",fontSize:12};
 const options=()=>({anchor:runs[0],runs,busy:false,error:null,onInspect:vi.fn().mockResolvedValue(preview),onApply:vi.fn(),onCancel:vi.fn()});
 afterEach(cleanup);
+it("previews the checked group by shortcut and applies only after the image loads",async()=>{
+ const props=options(),candidate={url:"data:image/png;base64,AA",apply:vi.fn(),release:vi.fn().mockResolvedValue(undefined)};
+ const onPreview=vi.fn().mockResolvedValue(candidate);
+ render(<TextGroupDialog {...props} onPreview={onPreview}/>);
+ const piece=screen.getByRole("checkbox",{name:"world"});
+ fireEvent.click(piece);
+ expect(fireEvent.keyDown(piece,{key:"Enter",ctrlKey:true})).toBe(false);
+ expect(onPreview).not.toHaveBeenCalled();
+ fireEvent.click(screen.getByRole("button",{name:"Check selection"}));
+ const field=await screen.findByRole("textbox",{name:"Replacement text"});
+ fireEvent.change(field,{target:{value:"Updated group"}});
+ const apply=()=>fireEvent.keyDown(field,{key:"Enter",ctrlKey:true,shiftKey:true});
+ expect(apply()).toBe(false);
+ expect(props.onApply).not.toHaveBeenCalled();
+ expect(fireEvent.keyDown(field,{key:"Enter",ctrlKey:true})).toBe(false);
+ const image=await screen.findByRole("img",{name:"Rendered PDF page with replacement text"});
+ expect(onPreview).toHaveBeenCalledWith(preview,"Updated group");
+ expect(apply()).toBe(false);
+ expect(candidate.apply).not.toHaveBeenCalled();
+ fireEvent.load(image);
+ expect(apply()).toBe(false);
+ expect(candidate.apply).toHaveBeenCalledOnce();
+ expect(props.onApply).not.toHaveBeenCalled();
+});
 it.each([
  {kind:"layout",message:"The replacement would extend outside the visible page.",action:"Wrap in paragraph…"},
  {kind:"font",message:"The embedded font has no verified glyph for U+00E9 (é). Choose an explicit substitute font.",action:"Change font for individual characters…"},

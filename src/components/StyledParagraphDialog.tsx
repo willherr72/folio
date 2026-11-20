@@ -1,5 +1,6 @@
 import {PreciseNumberInput} from "./PreciseNumberInput";
-import {ParagraphWorkspace,useParagraphCanvasPreview,useParagraphCommitShortcuts} from "./ParagraphWorkspace";
+import {ParagraphWorkspace,useParagraphCanvasPreview} from "./ParagraphWorkspace";
+import {usePreviewCommitShortcuts} from "./usePreviewCommitShortcuts";
 import {paragraphRasterWidth,type ParagraphCanvasPresentation} from "../editor/paragraph-canvas";
 import {paragraphReadAdapter,previewStyledParagraph,type ParagraphOccurrence,type ParagraphPreview} from "../editor/paragraph-transaction";
 import {useEffect,useMemo,useId,useRef,useState} from "react";
@@ -302,7 +303,7 @@ export function StyledParagraphDialog({adapter:baseAdapter,occurrence,canvas,sou
   finally{if(canvas){flight.current=false;if(alive.current)setNativeBusy(false);}for(const done of held)void done();if(url)revoke(url);if(owned)void owned.release();if(alive.current&&token===generation.current){pending.current=false;setWorking(false);}}
  };
  const canvasPreview=useParagraphCanvasPreview(canvas,preview,canPreview,working||dragging||!!picker,makePreview,true);
- const shortcuts=useParagraphCommitShortcuts();
+ const shortcuts=usePreviewCommitShortcuts();
  const onCanvasReady=(ready:ParagraphPreview|null,pixels:number)=>{
   const fitted=pendingFitPreview.current;
   if(fitted&&ready===fitted.candidate&&ready===candidate.current){

@@ -9,6 +9,7 @@ import {MAX_PARAGRAPH_TEXT_BYTES} from "../editor/styled-paragraph";
 import {MAX_SINGLE_LINE_LENGTH,SINGLE_LINE_LENGTH_ERROR,isParagraphBreakShortcut,prepareParagraphPaste,singleLinePasteExceedsLimit,type ParagraphPaste} from "../editor/paragraph-paste";
 import {TextPageComparison,type TextPagePreview,type TextPreviewPosition} from "./TextPageComparison";
 import {usePreviewQueue} from "./usePreviewQueue";
+import {usePreviewCommitShortcuts} from "./usePreviewCommitShortcuts";
 import "./existing-text.css";
 
 interface TextGroupDialogProps {
@@ -49,6 +50,7 @@ export function TextGroupDialog({anchor,runs,busy,error,paragraphSetupError,load
   const previewPosition=useRef<TextPreviewPosition>({zoomed:false});
   const [pageUrl,setPageUrl]=useState<string|null>(null);
   const [pageReady,setPageReady]=useState(false);
+  const shortcuts=usePreviewCommitShortcuts(pageReady);
   const [pendingRender,setPendingRender]=useState<number|null>(null);
   const [composing,setComposing]=useState(false);
   const [pendingImages,setPendingImages]=useState(0);
@@ -253,7 +255,7 @@ export function TextGroupDialog({anchor,runs,busy,error,paragraphSetupError,load
     catch(error) {if(alive.current)setCheckError(error instanceof Error ? error.message : String(error));}
     finally {applying.current=false;}
   };
-  return <><Modal active={!suspended&&!pickerOpen} title="Edit text together" className={`existing-text-dialog${pageUrl&&!adjusting?" has-page-preview":""}`} onClose={cancel} onEscape={adjusting?cancelAdjustment:paragraphInsertion&&!busy?discardInsertion:cancel}>
+  return <><Modal active={!suspended&&!pickerOpen} title="Edit text together" className={`existing-text-dialog${pageUrl&&!adjusting?" has-page-preview":""}`} onClose={cancel} onEscape={adjusting?cancelAdjustment:paragraphInsertion&&!busy?discardInsertion:cancel} onKeyDown={shortcuts.onKeyDown}>
     <form aria-busy={busy || checking || loading || renderingCurrent} onSubmit={event=>{event.preventDefault();void submit();}}>
       <div className="existing-text-preview-body">
       <div className="existing-text-fields">
@@ -323,10 +325,10 @@ export function TextGroupDialog({anchor,runs,busy,error,paragraphSetupError,load
       </div>
       <footer className="dialog-actions">{onBack&&<button type="button" className="button" disabled={busy} onClick={back}>Back to Edit text</button>}<button type="button" className="button" disabled={busy&&!onCancelParagraphSetup} onClick={cancel}>{onCancelParagraphSetup?"Cancel paragraph setup":"Cancel"}</button>
         {preview&&!adjusting&&<>
-          {onPreview && <button type="button" className="button" disabled={!canEdit || pendingRender!==null} onClick={()=>void renderPage(true)}>Preview on page</button>}
+          {onPreview && <button ref={shortcuts.previewButton} aria-keyshortcuts="Control+Enter" title="Ctrl+Enter" type="button" className="button" disabled={!canEdit || pendingRender!==null} onClick={()=>void renderPage(true)}>Preview on page</button>}
           {onPreview&&<label><input type="checkbox" checked={automaticPreview.automatic} disabled={busy||checking||suspended||!!preview.lineEditRefusal} onChange={event=>automaticPreview.setAutomatic(event.target.checked)}/>Preview as you edit</label>}
           {onEditParagraph && !offerSubstitute && <button type="button" className="button" aria-describedby={offerWrap?errorId:undefined} disabled={!canEditParagraph} onClick={()=>editParagraph()}>{paragraphInsertion?.lineBreak?"Continue in paragraph…":paragraphInsertion?"Paste as paragraph":offerWrap?"Wrap in paragraph…":"Edit as paragraph…"}</button>}
-          <button type="submit" className="button primary" disabled={!canApply}>{busy ? "Applying…" : "Apply changes"}</button>
+          <button ref={shortcuts.applyButton} aria-keyshortcuts={onPreview?"Control+Shift+Enter":undefined} title={onPreview?"Ctrl+Shift+Enter after preview":undefined} type="submit" className="button primary" disabled={!canApply}>{busy ? "Applying…" : "Apply changes"}</button>
         </>}
       </footer>
     </form>

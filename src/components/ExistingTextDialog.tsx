@@ -4,6 +4,7 @@ import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import type { EditableTextRun, PagePlan } from "../editor/types";
 import {TextPageComparison,type TextPagePreview,type TextPreviewPosition} from "./TextPageComparison";
 import {usePreviewQueue} from "./usePreviewQueue";
+import {usePreviewCommitShortcuts} from "./usePreviewCommitShortcuts";
 import {isBoundedParagraphText,isTextEditFontRefusal,isTextEditLayoutRefusal,PARAGRAPH_DRAFT_LENGTH_ERROR,PARAGRAPH_ONLY_DRAFT_HINT,type ExistingTextDraft} from "../editor/paragraph-draft";
 import {MAX_PARAGRAPH_TEXT_BYTES} from "../editor/styled-paragraph";
 import {MAX_SINGLE_LINE_LENGTH,SINGLE_LINE_LENGTH_ERROR,isParagraphBreakShortcut,prepareParagraphPaste,singleLinePasteExceedsLimit,type ParagraphPaste} from "../editor/paragraph-paste";
@@ -42,11 +43,12 @@ export function ExistingTextDialog({ run, busy, error, paragraphSetupError, onAp
   const fontLease = useRef<(() => Promise<void>) | null>(null);
   const applying = useRef<Promise<void> | null>(null);
   const alive = useRef(false);
-  const previewGeneration=useRef(0),previewButton=useRef<HTMLButtonElement>(null);
+  const previewGeneration=useRef(0);
   const checkedPreview=useRef<{text:string;fontId?:string;candidate:TextPagePreview}|null>(null);
   const previewPosition=useRef<TextPreviewPosition>({zoomed:false});
   const [previewUrl,setPreviewUrl]=useState<string|null>(null),[previewing,setPreviewing]=useState(false),[previewError,setPreviewError]=useState<string|null>(null);
   const [previewReady,setPreviewReady]=useState(false);
+  const shortcuts=usePreviewCommitShortcuts(previewReady);
   const [pendingPreviews,setPendingPreviews]=useState(0);
   const [composing,setComposing]=useState(false);
   const invalidatePreview=(update=true)=>{
@@ -159,7 +161,7 @@ export function ExistingTextDialog({ run, busy, error, paragraphSetupError, onAp
       if(typeof received.url!=='string'||!received.url)throw new Error('The edited page could not be rendered.');
       checkedPreview.current={text:replacement,fontId:font?.id,candidate:received};setPreviewUrl(received.url);received=undefined;
       const input=inputRef.current,focused=document.activeElement;
-      if(input&&!input.closest("[hidden]")&&(focused===previewButton.current||focused===input||focused===document.body))input.focus({preventScroll:true});
+      if(input&&!input.closest("[hidden]")&&(focused===shortcuts.previewButton.current||focused===input||focused===document.body))input.focus({preventScroll:true});
     }catch(cause){if(alive.current&&token===previewGeneration.current)setPreviewError(cause instanceof Error?cause.message:String(cause));}
     finally{
       try{await received?.release().catch(()=>{});await releaseFont?.();}
@@ -228,7 +230,7 @@ export function ExistingTextDialog({ run, busy, error, paragraphSetupError, onAp
     }catch(cause){setPasteError(cause instanceof Error?cause.message:String(cause));}
   };
   // Keep the input and its native typing history attached while the picker has focus.
-  return <><Modal active={!suspended&&!pickerOpen} title="Edit existing text" onClose={cancel} onEscape={paragraphInsertion&&!busy?discardInsertion:cancel} className={`existing-text-dialog${previewUrl?" has-page-preview":""}`} initialFocusRef={editable ? inputRef : undefined}>
+  return <><Modal active={!suspended&&!pickerOpen} title="Edit existing text" onClose={cancel} onEscape={paragraphInsertion&&!busy?discardInsertion:cancel} onKeyDown={shortcuts.onKeyDown} className={`existing-text-dialog${previewUrl?" has-page-preview":""}`} initialFocusRef={editable ? inputRef : undefined}>
     <form aria-busy={busy||previewing} onSubmit={event => { event.preventDefault(); submit(); }}>
       <div className="existing-text-preview-body">
       <div className="existing-text-fields">
@@ -304,11 +306,11 @@ export function ExistingTextDialog({ run, busy, error, paragraphSetupError, onAp
       </div>
       <footer className="dialog-actions">
         {editable&&onPreview&&<label><input type="checkbox" checked={automaticPreview.automatic} disabled={busy||suspended} onChange={event=>automaticPreview.setAutomatic(event.target.checked)}/>Preview as you edit</label>}
-        {onPreview&&<button ref={previewButton} type="button" className="button" disabled={!canPreview} onClick={()=>void requestPreview(true)}>Preview on page</button>}
+        {onPreview&&<button ref={shortcuts.previewButton} aria-keyshortcuts="Control+Enter" title="Ctrl+Enter" type="button" className="button" disabled={!canPreview} onClick={()=>void requestPreview(true)}>Preview on page</button>}
         {onEditParagraph && !offerWrap && !offerCharacterFont && <button type="button" className="button" disabled={busy||paragraphSetupAtCapacity||paragraphDraftTooLong} onClick={()=>editParagraph(paragraphInsertion?.prepared)}>{paragraphInsertion?.lineBreak?"Continue in paragraph…":paragraphInsertion?"Paste as paragraph":"Edit paragraph…"}</button>}
         {onEditTogether && !run.objectPath && <button type="button" className="button" disabled={busy||!!paragraphInsertion||!!font} onClick={editTogether}>Edit together…</button>}
         <button type="button" className="button" disabled={busy&&!onCancelParagraphSetup} onClick={cancel}>{onCancelParagraphSetup?"Cancel paragraph setup":"Cancel"}</button>
-        {editable && <button type="submit" className="button primary" disabled={!canApply}>{busy ? "Applying…" : "Apply changes"}</button>}
+        {editable && <button ref={shortcuts.applyButton} aria-keyshortcuts={onPreview?"Control+Shift+Enter":undefined} title={onPreview?"Ctrl+Shift+Enter after preview":undefined} type="submit" className="button primary" disabled={!canApply}>{busy ? "Applying…" : "Apply changes"}</button>}
       </footer>
     </form>
   </Modal>

@@ -251,6 +251,27 @@ describe("existing text dialog", () => {
     render(<ExistingTextDialog {...props} onPreview={onPreview}/>);const input=screen.getByRole("textbox",{name:"Replacement text"});fireEvent.change(input,{target:{value:"Changed"}});fireEvent.click(screen.getByRole("button",{name:"Preview on page"}));expect(await screen.findByRole("alert")).toHaveTextContent("Native refuses growth");expect(input).toHaveValue("Changed");
     fireEvent.click(screen.getByRole("button",{name:"Preview on page"}));await screen.findByRole("img");expect(screen.queryByRole("alert")).not.toBeInTheDocument();expect(props.onApply).not.toHaveBeenCalled();
   });
+  it("previews with Ctrl+Enter and applies only a ready preview with Ctrl+Shift+Enter",async()=>{
+    const props=options(),candidate={url:"data:image/png;base64,AA",apply:vi.fn(),release:vi.fn().mockResolvedValue(undefined)};
+    const onPreview=vi.fn().mockResolvedValue(candidate);
+    render(<ExistingTextDialog {...props} onPreview={onPreview}/>);
+    const field=screen.getByRole("textbox",{name:"Replacement text"});
+    fireEvent.change(field,{target:{value:"Updated text"}});
+    const apply=()=>fireEvent.keyDown(field,{key:"Enter",ctrlKey:true,shiftKey:true});
+    expect(apply()).toBe(false);
+    expect(props.onApply).not.toHaveBeenCalled();
+    expect(fireEvent.keyDown(field,{key:"Enter",ctrlKey:true})).toBe(false);
+    const image=await screen.findByRole("img",{name:"Rendered PDF page with replacement text"});
+    expect(onPreview).toHaveBeenCalledWith("Updated text");
+    expect(apply()).toBe(false);
+    expect(candidate.apply).not.toHaveBeenCalled();
+    fireEvent.load(image);
+    fireEvent.keyDown(field,{key:"Enter",ctrlKey:true,shiftKey:true,repeat:true});
+    expect(candidate.apply).not.toHaveBeenCalled();
+    expect(apply()).toBe(false);
+    expect(candidate.apply).toHaveBeenCalledOnce();
+    expect(props.onApply).not.toHaveBeenCalled();
+  });
   it.each([
     "The replacement would overlap neighboring text.",
     "The replacement would overlap a neighboring annotation or form field.",

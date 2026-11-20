@@ -1,4 +1,4 @@
-import {useEffect,useLayoutEffect,useMemo,useRef,useState,type KeyboardEvent as ReactKeyboardEvent,type ReactNode} from "react";
+import {useEffect,useLayoutEffect,useMemo,useRef,useState,type ReactNode} from "react";
 import type {FolioAdapter} from "../editor/adapter";
 import type {AnnotationRect,EditableTextRun,Overlay} from "../editor/types";
 import type {ParagraphPreview} from "../editor/paragraph-transaction";
@@ -99,17 +99,4 @@ export function useParagraphCanvasPreview(canvas:ParagraphCanvasPresentation|und
  return {...queue,comparison,setComparison,
   ready:(pixels:number)=>!canvas||!!candidate&&ready?.candidate===candidate&&ready.pixels===pixels,
   onReady:(candidate:ParagraphPreview|null,pixels:number)=>setReady({candidate,pixels})};
-}
-
-/** Use the same enabled controls for keyboard and pointer requests. */
-export function useParagraphCommitShortcuts(){
- const previewButton=useRef<HTMLButtonElement>(null),applyButton=useRef<HTMLButtonElement>(null);
- const onKeyDown=(event:ReactKeyboardEvent<HTMLElement>)=>{
-  if(event.defaultPrevented||event.nativeEvent.isComposing||event.keyCode===229
-   ||event.key!=="Enter"||!event.ctrlKey||event.altKey||event.metaKey)return;
-  event.preventDefault();
-  event.stopPropagation();
-  if(!event.repeat)(event.shiftKey?applyButton:previewButton).current?.click();
- };
- return {previewButton,applyButton,onKeyDown};
 }
