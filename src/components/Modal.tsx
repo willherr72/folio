@@ -10,26 +10,30 @@ interface ModalProps {
   className?: string;
   description?: string;
   initialFocusRef?: RefObject<HTMLElement>;
+  fallbackFocus?: ModalFocusOrigin | null;
   active?: boolean;
 }
 
 const focusableSelector = 'button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), a[href], [tabindex]:not([tabindex="-1"])';
 type FocusTarget = HTMLElement | SVGElement;
 const isFocusTarget = (element: Element | null): element is FocusTarget => element instanceof HTMLElement || element instanceof SVGElement;
+export type ModalFocusOrigin = { target: FocusTarget; page: HTMLElement | null };
 
-export function Modal({ title, children, onClose, onEscape, onKeyDown, className = "", description, initialFocusRef, active = true }: ModalProps) {
+export function captureModalFocus(): ModalFocusOrigin | null {
+  const target = document.activeElement;
+  return isFocusTarget(target) ? { target, page: target.closest<HTMLElement>("[data-page-id]") } : null;
+}
+
+export function Modal({ title, children, onClose, onEscape, onKeyDown, className = "", description, initialFocusRef, fallbackFocus, active = true }: ModalProps) {
   const dialogRef = useRef<HTMLElement>(null);
   const initialFocus = useRef(initialFocusRef);
-  const openerRef = useRef<{ target: FocusTarget; page: HTMLElement | null } | null>(null);
+  const openerRef = useRef<ModalFocusOrigin | null>(null);
   const headingId = useId();
   const descriptionId = useId();
 
   useLayoutEffect(() => {
     if (!active) return;
-    if (!openerRef.current && isFocusTarget(document.activeElement)) {
-      const target = document.activeElement;
-      openerRef.current = { target, page: target.closest<HTMLElement>("[data-page-id]") };
-    }
+    openerRef.current ??= captureModalFocus();
     const previousFocus = openerRef.current;
     const dialog = dialogRef.current;
     const focusInside = () => (initialFocus.current?.current ?? dialog?.querySelector<HTMLElement>(focusableSelector) ?? dialog)?.focus();
@@ -55,14 +59,14 @@ export function Modal({ title, children, onClose, onEscape, onKeyDown, className
         if (isFocusTarget(active) && active !== document.body && active.isConnected) return;
         const canFocus = (element: FocusTarget) => element.isConnected && !element.closest("[inert], [hidden]") && !element.matches(':disabled, [aria-disabled="true"]');
         const fallback = background.flatMap(({ element }) => Array.from(element.querySelectorAll(focusableSelector)).filter(isFocusTarget));
-        for (const target of [previousFocus?.target, previousFocus?.page, ...fallback]) {
+        for (const target of [previousFocus?.target, previousFocus?.page, fallbackFocus?.target, fallbackFocus?.page, ...fallback]) {
           if (!target || target === document.body || !canFocus(target)) continue;
           target.focus({ preventScroll: true });
           if (document.activeElement === target) break;
         }
       });
     };
-  }, [active]);
+  }, [active, fallbackFocus]);
 
   const handleKeyDown = (event: KeyboardEvent<HTMLElement>) => {
     if (!active) return;

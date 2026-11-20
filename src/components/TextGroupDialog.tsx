@@ -1,6 +1,6 @@
 import {useEffect, useId, useLayoutEffect, useMemo, useRef, useState} from "react";
 import type {EditableTextRun, PagePlan, TextGroupPreview} from "../editor/types";
-import {Modal} from "./Modal";
+import {Modal,type ModalFocusOrigin} from "./Modal";
 import {FontPicker} from "./FontPicker";
 import type {FontInfo} from "../editor/custom-fonts";
 import {followingGroupPiece,ownGroupPreview,transferGroupDraft,type GroupDraft} from "../editor/group-draft";
@@ -32,9 +32,10 @@ interface TextGroupDialogProps {
   onBack?(): void;
   initialDraft?: ExistingTextDraft;
   suggestNext?: boolean;
+  fallbackFocus?: ModalFocusOrigin | null;
 }
 
-export function TextGroupDialog({anchor,runs,busy,error,paragraphSetupError,loading=false,onInspect,onApply,onPreview,previewPage,onEditParagraph,onCancelParagraphSetup,paragraphSetupAtCapacity=false,suspended=false,onDraftChange,onCancel,onBack,initialDraft,suggestNext=false}: TextGroupDialogProps) {
+export function TextGroupDialog({anchor,runs,busy,error,paragraphSetupError,loading=false,onInspect,onApply,onPreview,previewPage,onEditParagraph,onCancelParagraphSetup,paragraphSetupAtCapacity=false,suspended=false,onDraftChange,onCancel,onBack,initialDraft,suggestNext=false,fallbackFocus}: TextGroupDialogProps) {
   const [explicitSelection,setSelected]=useState<number[]|null>(null);
   const suggestedNext=useMemo(()=>suggestNext&&!loading?followingGroupPiece(anchor,runs):undefined,[anchor,runs,suggestNext,loading]);
   const selected=explicitSelection??(suggestedNext===undefined?[anchor.objectIndex]:[anchor.objectIndex,suggestedNext]);
@@ -293,7 +294,7 @@ export function TextGroupDialog({anchor,runs,busy,error,paragraphSetupError,load
     catch(error) {if(alive.current)setCheckError(error instanceof Error ? error.message : String(error));}
     finally {applying.current=false;}
   };
-  return <><Modal active={!suspended&&!pickerOpen} title="Edit text together" className={`existing-text-dialog${pageUrl&&!adjusting?" has-page-preview":""}`} onClose={cancel} onEscape={adjusting?cancelAdjustment:checking?stopCheck:paragraphInsertion&&!busy?discardInsertion:pendingEditedPreview&&!busy?stopPreview:cancel} onKeyDown={shortcuts.onKeyDown}>
+  return <><Modal active={!suspended&&!pickerOpen} fallbackFocus={fallbackFocus} title="Edit text together" className={`existing-text-dialog${pageUrl&&!adjusting?" has-page-preview":""}`} onClose={cancel} onEscape={adjusting?cancelAdjustment:checking?stopCheck:paragraphInsertion&&!busy?discardInsertion:pendingEditedPreview&&!busy?stopPreview:cancel} onKeyDown={shortcuts.onKeyDown}>
     <form aria-busy={busy || checking || loading || renderingCurrent} onSubmit={event=>{event.preventDefault();void submit();}}>
       <div className="existing-text-preview-body">
       <div className="existing-text-fields">

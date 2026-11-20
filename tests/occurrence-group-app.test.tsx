@@ -10,7 +10,8 @@ const run={objectIndex:0,text:"Old",fontName:"Helvetica",fontSize:18,bounds:{x:4
 vi.mock("../src/editor/useWorkspaceRecovery",()=>({useWorkspaceRecovery:()=>({ready:true,checkpoint:vi.fn().mockResolvedValue(undefined)})}));
 vi.mock("../src/components/DocumentViewport",()=>({DocumentViewport:(props:any)=>{
  const raster=props.canvasParagraph?.editedRaster;
- return <div>{raster&&<img data-testid="paragraph-raster" src={raster.url} onLoad={raster.onImageLoad}/>}<output data-testid="plans">{JSON.stringify(props.pages)}</output><button onClick={()=>props.onEditText(props.selectedPageId,run)}>Choose text</button></div>;
+ const page=props.pages.find((candidate:any)=>candidate.id===props.selectedPageId);
+ return <div>{raster&&<img data-testid="paragraph-raster" src={raster.url} onLoad={raster.onImageLoad}/>}<output data-testid="plans">{JSON.stringify(props.pages)}</output><div aria-label="Edited page" data-page-id={page?.id} tabIndex={-1}><button key={page?.sourceId} onClick={()=>props.onEditText(props.selectedPageId,run)}>Choose text</button></div></div>;
 }}));
 const savedMethods={inspect:(nativeAdapter as any).inspectOccurrenceTextGroup,replace:(nativeAdapter as any).replaceTextGroupOccurrence};
 const originalDocumentFonts=Object.getOwnPropertyDescriptor(document,"fonts");
@@ -32,6 +33,26 @@ const plans=()=>JSON.parse(screen.getByTestId("plans").textContent!);
 async function open(){render(<App initialDemo={false}/>);fireEvent.click(screen.getByRole("button",{name:"Open a PDF"}));await screen.findByRole("tab",{name:"Shared.pdf"});fireEvent.click(screen.getByRole("button",{name:"Rotate"}));fireEvent.click(screen.getByRole("button",{name:"Duplicate"}));}
 async function enterDraft(){fireEvent.click(screen.getByRole("button",{name:"Choose text"}));fireEvent.click(screen.getByRole("button",{name:"Edit together…"}));fireEvent.click(await screen.findByRole("checkbox",{name:"words"}));fireEvent.click(screen.getByRole("button",{name:"Check selection"}));fireEvent.change(await screen.findByRole("textbox",{name:"Replacement text"}),{target:{value:"New text"}});}
 async function edit(){await enterDraft();fireEvent.click(screen.getByRole("button",{name:"Apply changes"}));}
+
+it.each(["cancel","apply"])("restores the originating keyboard focus after grouped %s",async action=>{
+ await open();
+ const target=screen.getByRole("button",{name:"Choose text"});
+ act(()=>target.focus());fireEvent.click(target);
+ const together=screen.getByRole("button",{name:"Edit together…"});
+ act(()=>together.focus());fireEvent.click(together);
+ const piece=await screen.findByRole("checkbox",{name:"words"});
+ if(action==="cancel"){
+  fireEvent.keyDown(piece,{key:"Escape"});
+  await waitFor(()=>expect(target).toHaveFocus());
+ }else{
+  fireEvent.click(piece);fireEvent.click(screen.getByRole("button",{name:"Check selection"}));
+  fireEvent.change(await screen.findByRole("textbox",{name:"Replacement text"}),{target:{value:"New text"}});
+  fireEvent.click(screen.getByRole("button",{name:"Apply changes"}));
+  await waitFor(()=>expect(screen.getByLabelText("Edited page")).toHaveFocus());
+  expect(target).not.toBeInTheDocument();
+ }
+ expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+});
 
 it.each(["verified","different membership","native refusal"])("opens only a verified checked group when the paragraph suggestion omits a piece (%s)",async mode=>{
  const base=styledEditorFixture(),style=base.styles[0];

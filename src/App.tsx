@@ -90,6 +90,7 @@ import type {PdfSaveTask} from './editor/pdf-save';
 import {SaveCopyButton} from "./components/SaveCopyButton";
 import { OverlayProperties } from "./components/OverlayProperties";
 import { ExistingTextDialog } from "./components/ExistingTextDialog";
+import { captureModalFocus, type ModalFocusOrigin } from "./components/Modal";
 import type { TextPagePreview } from "./components/TextPageComparison";
 import {prepareExistingTextEdit,prepareGroupedTextEdit,renderExistingTextCandidate,type ExistingTextCandidate} from "./editor/existing-text-preview";
 import { TextGroupDialog } from "./components/TextGroupDialog";
@@ -181,7 +182,7 @@ export function App({ initialDemo = new URLSearchParams(location.search).get("de
   const [imageAspectLocked,setImageAspectLocked]=useState(true);
   const [pendingSignature, setPendingSignature] = useState<InkPoint[][] | null>(null);
   const [fontPicker, setFontPicker] = useState<{tabId: string; pageId: string; overlayId: string; text: string; fontId?: string; fontSize: number; shaping?: TextOverlay["shaping"]; area?: TextOverlay["area"]; createAt?: InkPoint} | null>(null);
-  const [textEdit,setTextEdit] = useState<{tabId:string;document:DocumentSession["history"]["present"];page:PagePlan;run:EditableTextRun;adapter:FolioAdapter}|null>(null);
+  const [textEdit,setTextEdit] = useState<{tabId:string;document:DocumentSession["history"]["present"];page:PagePlan;run:EditableTextRun;adapter:FolioAdapter;focusOrigin?:ModalFocusOrigin|null}|null>(null);
   const [textParagraph,setTextParagraph] = useState<(NonNullable<typeof textEdit>&{initialDraft?:PreparedParagraphDraft;previewOnOpen?:boolean;fromReplacement?:boolean})|null>(null);
   const textEditCurrent=useRef(textEdit);textEditCurrent.current=textParagraph?null:textEdit;
   const paragraphSetup=useRef<object|null>(null);
@@ -265,7 +266,7 @@ export function App({ initialDemo = new URLSearchParams(location.search).get("de
   const [securityCopy,setSecurityCopy]=useState<{pages:PagePlan[];bookmarks?:DocumentBookmark[];metadata?:EditorDocument["metadata"]}|null>(null);
   const [imageExport,setImageExport]=useState<{pages:PagePlan[];currentPageId:string|null}|null>(null);
   const [ocr,setOcr]=useState<{tabId:string;document:EditorDocument;adapter:FolioAdapter}|null>(null);
-  const [textGroup,setTextGroup] = useState<{tabId:string;document:EditorDocument;page:PagePlan;run:EditableTextRun;adapter:FolioAdapter;runs:EditableTextRun[];loading:boolean;draft:ExistingTextDraft;suggestNext:boolean}|null>(null);
+  const [textGroup,setTextGroup] = useState<(NonNullable<typeof textEdit>&{runs:EditableTextRun[];loading:boolean;draft:ExistingTextDraft;suggestNext:boolean})|null>(null);
   const [textGroupError,setTextGroupError] = useState<string|null>(null);
   const groupGeneration=useRef(0);
   const [signatureOpen, setSignatureOpen] = useState(false);
@@ -800,7 +801,7 @@ export function App({ initialDemo = new URLSearchParams(location.search).get("de
     if (blocked || !activeTab) return;
     const page = current?.pages.find(page=>page.id===pageId);
     if (!current||!page||!pageAllows(page,"editContent")) return;
-    const request={tabId:activeTab.id,document:current,page,run,adapter};
+    const request={tabId:activeTab.id,document:current,page,run,adapter,focusOrigin:captureModalFocus()};
     if(textEditMode==="paragraph"){void beginParagraphRequest(request);return;}
     if(!(run.objectPath ? supportsFormText(adapter) : ((adapter.listOccurrenceTextRuns&&adapter.replaceTextOccurrence)||adapter.replaceText)))return;
     setTextEdit(request);setTextEditError(null);setParagraphSetupError(null);
@@ -1437,7 +1438,7 @@ export function App({ initialDemo = new URLSearchParams(location.search).get("de
       supportsParagraphDraft={!!textEdit.run.objectPath||paragraphEditorKind(textEdit.adapter)==="styled"}
       onDraftChange={()=>{setTextEditError(null);clearParagraphSetupError(textEdit);}}
       onEditParagraph={(textEdit.run.objectPath?supportsFormParagraph(textEdit.adapter):paragraphEditorKind(textEdit.adapter)!==null) ? (draft,previewOnOpen)=>void beginTextParagraph(draft,previewOnOpen) : undefined} onEditTogether={!textEdit.run.objectPath && supportsTextGroup(textEdit.adapter) ? (draft,suggestNext)=>void beginTextGroup(draft,suggestNext) : undefined} onCancel={()=>{if(!operation.current){setTextEdit(null);setTextEditError(null);setParagraphSetupError(null);}}}/> }
-    {textGroup && <TextGroupDialog initialDraft={textGroup.draft} suggestNext={textGroup.suggestNext} anchor={textGroup.run} runs={textGroup.runs} loading={textGroup.loading} busy={!!busy} error={textGroupError} previewPage={textGroup.page}
+    {textGroup && <TextGroupDialog fallbackFocus={textGroup.focusOrigin} initialDraft={textGroup.draft} suggestNext={textGroup.suggestNext} anchor={textGroup.run} runs={textGroup.runs} loading={textGroup.loading} busy={!!busy} error={textGroupError} previewPage={textGroup.page}
       onInspect={indices=>(supportsOccurrenceGroup(textGroup.adapter)?textGroup.adapter.inspectOccurrenceTextGroup!:textGroup.adapter.inspectTextGroup!)(textGroup.page.sourceId,textGroup.page.pageIndex,indices)} onApply={applyTextGroup} onPreview={previewTextGroup}
       paragraphSetupError={paragraphSetupError?.owner===textGroup?paragraphSetupError.message:null}
       onDraftChange={()=>{setTextGroupError(null);clearParagraphSetupError(textGroup);}}
