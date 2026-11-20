@@ -36,6 +36,7 @@ export function TextGroupDialog({anchor,runs,busy,error,loading=false,onInspect,
   const [replacement,setReplacement]=useState("");
   const [checking,setChecking]=useState(false);
   const [checkError,setCheckError]=useState<string|null>(null);
+  const [adjustmentError,setAdjustmentError]=useState<string|null>(null);
   const [pasteError,setPasteError]=useState<string|null>(null);
   const [paragraphInsertion,setParagraphInsertion]=useState<{prepared:ParagraphPaste;before:GroupDraft["selection"];lineBreak:boolean}|null>(null);
   const [pickerOpen,setPickerOpen]=useState(false);
@@ -102,7 +103,8 @@ export function TextGroupDialog({anchor,runs,busy,error,loading=false,onInspect,
     : /[\u0000-\u001f\u007f-\u009f]/.test(replacement) ? "Use a single line without control characters." : null;
   const exceedsLineLimit=replacement.length>MAX_SINGLE_LINE_LENGTH;
   const invalid=invalidText ?? (exceedsLineLimit ? SINGLE_LINE_LENGTH_ERROR : null);
-  const message=pasteError ?? checkError ?? error ?? (!adjusting && preview && replacement!==preview.text ? invalid : null);
+  const message=adjusting ? adjustmentError
+    : pasteError ?? checkError ?? error ?? (preview && replacement!==preview.text ? invalid : null);
   const renderingCurrent=pendingRender===renderGeneration.current;
   const paragraphSetupAvailable=!busy&&!checking&&!suspended&&!adjusting&&!paragraphSetupAtCapacity;
   const validLine=!!preview&&!preview.lineEditRefusal&&!renderingCurrent&&!composing&&!invalid;
@@ -113,7 +115,8 @@ export function TextGroupDialog({anchor,runs,busy,error,loading=false,onInspect,
   const offerWrap=!!preview&&!adjusting&&!!onEditParagraph&&!paragraphInsertion&&!invalid&&replacement!==preview.text&&isTextEditLayoutRefusal(message);
   const offerSubstitute=!!preview&&!adjusting&&!!onEditParagraph&&!paragraphInsertion&&!invalid&&replacement!==preview.text&&isTextEditFontRefusal(message);
   const invalidateSelectionCheck=()=>{
-    request.current++;setChecking(false);setCheckError(null);setPasteError(null);onDraftChange?.();
+    request.current++;
+    setChecking(false);setAdjustmentError(null);
   };
   const toggle=(index:number)=>{
     if(busy || suspended || applying.current || index===anchor.objectIndex)return;
@@ -125,6 +128,7 @@ export function TextGroupDialog({anchor,runs,busy,error,loading=false,onInspect,
     automaticPreview.consume();setComposing(false);
     if(!pageReady)clearPage();
     invalidateSelectionCheck();
+    if(!preview){setCheckError(null);setPasteError(null);onDraftChange?.();}
     setSelected(value=>value.includes(index) ? value.filter(item=>item!==index) : [...value,index].sort((a,b)=>a-b));
   };
   const cancelAdjustment=()=>{
@@ -142,8 +146,9 @@ export function TextGroupDialog({anchor,runs,busy,error,loading=false,onInspect,
     // blocked until the native result confirms the same group.
     const retained=checkedPage.current?preview:null;
     if(!adjusting&&!retained)clearPage();
-    setPasteError(null);
-    const token=++request.current;setChecking(true);setCheckError(null);onDraftChange?.();
+    const token=++request.current;setChecking(true);
+    if(adjusting)setAdjustmentError(null);
+    else{setPasteError(null);setCheckError(null);onDraftChange?.();}
     try {
       const value=await onInspect([...indices]);
       if(!alive.current || token!==request.current)return;
@@ -154,7 +159,8 @@ export function TextGroupDialog({anchor,runs,busy,error,loading=false,onInspect,
       if(!same){
         clearPage();
         previewPosition.current={zoomed:false};
-        setParagraphInsertion(null);
+        setParagraphInsertion(null);setPasteError(null);setCheckError(null);
+        if(adjusting)onDraftChange?.();
       }else if(retained&&(retained.fontName!==result.fontName||retained.fontSize!==result.fontSize||
         retained.fontDisplayName!==result.fontDisplayName||retained.displayFontSize!==result.displayFontSize||
         retained.lineEditRefusal!==result.lineEditRefusal))clearPage();
@@ -163,8 +169,9 @@ export function TextGroupDialog({anchor,runs,busy,error,loading=false,onInspect,
       setPreview(result);setReplacement(draft?.replacement??result.text);
     } catch(error) {
       if(alive.current && token===request.current){
-        if(!adjusting){clearPage();setPreview(null);}
-        setCheckError(error instanceof Error ? error.message : String(error));
+        const message=error instanceof Error ? error.message : String(error);
+        if(adjusting)setAdjustmentError(message);
+        else{clearPage();setPreview(null);setCheckError(message);}
       }
     } finally {if(alive.current && token===request.current)setChecking(false);}
   };

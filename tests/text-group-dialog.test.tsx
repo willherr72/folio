@@ -1,11 +1,45 @@
 import {act, cleanup, fireEvent, render, screen} from "@testing-library/react";
 import {afterEach, expect, it, vi} from "vitest";
+import {useState} from "react";
 import {TextGroupDialog} from "../src/components/TextGroupDialog";
 import type {EditableTextRun, TextGroupPreview} from "../src/editor/types";
 const runs: EditableTextRun[] = ["Hello ", "world", "!"].map((text, objectIndex)=>({text,objectIndex,fontName:"Helvetica",fontSize:12,bounds:{x:objectIndex*30,y:20,width:30,height:12},supported:true}));
 const preview: TextGroupPreview = {objectIndices:[0,1],text:"Hello world",fontName:"Helvetica",fontSize:12};
 const options=()=>({anchor:runs[0],runs,busy:false,error:null,onInspect:vi.fn().mockResolvedValue(preview),onApply:vi.fn(),onCancel:vi.fn()});
 afterEach(cleanup);
+it.each([
+ {kind:"layout",message:"The replacement would extend outside the visible page.",action:"Wrap in paragraph…"},
+ {kind:"font",message:"The embedded font has no verified glyph for U+00E9 (é). Choose an explicit substitute font.",action:"Change font for individual characters…"},
+])("restores $kind recovery after a refused selection adjustment",async ({kind,message,action})=>{
+ const props=options(),onEditParagraph=vi.fn();
+ const onPreview=vi.fn().mockRejectedValue(new Error(message));
+ function Editor(){
+  const [error,setError]=useState<string|null>(null);
+  return <TextGroupDialog {...props} error={error} onDraftChange={()=>setError(null)}
+   onApply={()=>setError(message)} onPreview={onPreview} onEditParagraph={onEditParagraph}/>;
+ }
+ render(<Editor/>);
+ fireEvent.click(screen.getByRole("checkbox",{name:"world"}));
+ fireEvent.click(screen.getByRole("button",{name:"Check selection"}));
+ const field=await screen.findByRole<HTMLInputElement>("textbox",{name:"Replacement text"});
+ fireEvent.change(field,{target:{value:"Keep this café"}});
+ field.setSelectionRange(4,8,"backward");
+ fireEvent.click(screen.getByRole("button",{name:kind==="layout"?"Preview on page":"Apply changes"}));
+ expect(await screen.findByRole("alert")).toHaveTextContent(message);
+ expect(screen.getByRole("button",{name:action})).toBeEnabled();
+ fireEvent.click(screen.getByRole("checkbox",{name:"!"}));
+ expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+ expect(screen.queryByRole("button",{name:action})).not.toBeInTheDocument();
+ props.onInspect.mockRejectedValueOnce(new Error("The selected pieces are on different lines."));
+ fireEvent.click(screen.getByRole("button",{name:"Check selection"}));
+ expect(await screen.findByRole("alert")).toHaveTextContent("different lines");
+ fireEvent.click(screen.getByRole("button",{name:"Cancel adjustment"}));
+ expect(screen.getByRole("alert")).toHaveTextContent(message);
+ fireEvent.click(screen.getByRole("button",{name:action}));
+ expect(onEditParagraph).toHaveBeenCalledWith(preview,{
+  originalText:preview.text,replacement:"Keep this café",font:null,selection:{start:4,end:8,direction:"backward"},
+ },true);
+});
 it.each(["before check","pending check","refused check"])("restores the reviewed group when cancelling a selection adjustment (%s)",async phase=>{
  const candidate={url:"data:image/png;base64,AA",apply:vi.fn(),release:vi.fn().mockResolvedValue(undefined)};
  const props=options(),onPreview=vi.fn().mockResolvedValue(candidate);
