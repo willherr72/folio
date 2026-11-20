@@ -1,6 +1,7 @@
 //! Trusted desktop ownership for immutable-source text-removal previews.
 use crate::engine::{
     TextRedactionBounds, TextRedactionMark, TextRedactionPreview, TextRedactionSource,ContentRedactionPreview,ContentRedactionRaster,
+    TEXT_REMOVAL_SESSION_LIMIT_MESSAGE,
 };
 use crate::{DocumentInfo, PdfEngine};
 use std::collections::{HashMap, HashSet};
@@ -138,7 +139,7 @@ impl WindowHandle {
     pub(crate) fn begin(&self) -> Result<String> {
         self.run(|data| {
             if data.sessions.len() >= 16 {
-                return Err("Too many open text-removal sessions.".into());
+                return Err(TEXT_REMOVAL_SESSION_LIMIT_MESSAGE.into());
             }
             let owner = self
                 .engine

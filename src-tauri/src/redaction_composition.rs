@@ -73,10 +73,12 @@ impl WorkerRuntime {
         checked_request(&request)?;
         self.prune_redaction_previews();
         require(self.redaction_previews.owners.contains(owner))?;
-        require(
-            self.redaction_previews.prepared.len() < 4
-                && self.retained_redaction_bytes() < self.redaction_previews.byte_limit,
-        )?;
+        if self.redaction_previews.prepared.len() >= 4 {
+            return Err(EngineError::InvalidRequest(
+                "Close another text-removal session before preparing a new document.".into(),
+            ));
+        }
+        require(self.retained_redaction_bytes() < self.redaction_previews.byte_limit)?;
         self.validate_export(&request)?;
         let mut inputs = vec![];
         let mut seen = HashSet::new();

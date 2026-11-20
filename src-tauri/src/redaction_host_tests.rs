@@ -20,7 +20,7 @@ fn fixture() -> (tempfile::TempDir, PdfEngine, RedactionHost, DocumentInfo) {
     let catalog = pdf.add_object(dictionary! {"Type"=>"Catalog","Pages"=>tree});
     pdf.trailer.set("Root", catalog);
     pdf.save(&path).unwrap();
-    let engine = PdfEngine::start(
+    let engine = PdfEngine::start_isolated_for_test(
         std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("resources/pdfium/pdfium.dll"),
     )
     .unwrap();
@@ -320,12 +320,39 @@ fn redaction_host_concurrent_apply_is_one_shot_and_close_releases_bookkeeping() 
 }
 
 #[test]
+fn redaction_host_shared_worker_reports_capacity_and_recovers_after_release() {
+    let (_root, engine, host, source) = fixture();
+    host.register_window("first").unwrap();
+    host.register_window("second").unwrap();
+    let first = host.capture("first").unwrap();
+    let second = host.capture("second").unwrap();
+    let sessions = (0..16).map(|_| first.begin().unwrap()).collect::<Vec<_>>();
+    let refusal = second.begin().unwrap_err();
+    first.release(&sessions[0]).unwrap();
+    let resumed = second.begin().unwrap();
+    let pending = (0..4)
+        .map(|_| first.preview(&sessions[1], &source.id, &marks()).unwrap())
+        .collect::<Vec<_>>();
+    let preview_refusal = second.preview(&resumed, &source.id, &marks()).unwrap_err();
+    first.discard(&sessions[1], &pending[0].preview_id).unwrap();
+    let resumed_preview = second.preview(&resumed, &source.id, &marks()).unwrap();
+    host.detach("first").unwrap().cleanup();
+    host.detach("second").unwrap().cleanup();
+
+    assert!(refusal.contains("Close another text-removal session"), "{refusal}");
+    assert!(preview_refusal.contains("Apply or discard another text-removal preview"), "{preview_refusal}");
+    assert_eq!(resumed_preview.removed_characters, 6);
+    assert!(engine.page_text(&resumed_preview.candidate.id, 0).is_err());
+    assert!(text(&engine, &source.id).contains("SECRET"));
+}
+
+#[test]
 fn redaction_host_capacity_refuses_before_consuming_previews_and_reuses_released_slots() {
     let (_root, _engine, host, source) = fixture();
     host.register_window("main").unwrap();
     let window = host.capture("main").unwrap();
     let sessions = (0..16).map(|_| window.begin().unwrap()).collect::<Vec<_>>();
-    assert!(window.begin().is_err());
+    assert_eq!(window.begin().unwrap_err(), TEXT_REMOVAL_SESSION_LIMIT_MESSAGE);
     window.release(&sessions[1]).unwrap();
     let replacement = window.begin().unwrap();
     assert_ne!(replacement, sessions[1]);

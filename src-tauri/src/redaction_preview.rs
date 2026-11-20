@@ -14,6 +14,8 @@ pub(crate) use content::{ContentRedactionPage, ContentRedactionPreview};
 mod content_raster;
 pub(crate) use content_raster::ContentRedactionRaster;
 const TTL: Duration = Duration::from_secs(15 * 60);
+pub(crate) const TEXT_REMOVAL_SESSION_LIMIT_MESSAGE: &str =
+    "Close another text-removal session before starting a new one.";
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all="camelCase", deny_unknown_fields)]
 pub(crate) struct TextRedactionMark {
@@ -273,10 +275,22 @@ impl WorkerRuntime {
     }
     fn begin_redaction_session(&mut self) -> EngineResult<String> {
         self.prune_redaction_previews();
-        require(self.redaction_previews.owners.len() < 16)?;
+        if self.redaction_previews.owners.len() >= 16 {
+            return Err(EngineError::InvalidRequest(
+                TEXT_REMOVAL_SESSION_LIMIT_MESSAGE.into(),
+            ));
+        }
         let id = Uuid::new_v4().to_string();
         self.redaction_previews.owners.insert(id.clone());
         Ok(id)
+    }
+    fn require_redaction_preview_slot(&self) -> EngineResult<()> {
+        if self.redaction_previews.pending.len() >= 4 {
+            return Err(EngineError::InvalidRequest(
+                "Apply or discard another text-removal preview before creating a new one.".into(),
+            ));
+        }
+        Ok(())
     }
     fn preview_redaction(
         &mut self,
@@ -289,13 +303,13 @@ impl WorkerRuntime {
         checked_marks(marks)?;
         self.prune_redaction_previews();
         require(self.redaction_previews.owners.contains(owner))?;
+        self.require_redaction_preview_slot()?;
         require(
-            self.redaction_previews.pending.len() < 4
-                && !self
-                    .redaction_previews
-                    .pending
-                    .values()
-                    .any(|p| p.candidate.id == source),
+            !self
+                .redaction_previews
+                .pending
+                .values()
+                .any(|p| p.candidate.id == source),
         )?;
         self.validate_prepared_redaction_source(owner,source)?;
         let original = self.redaction_source(source)?;

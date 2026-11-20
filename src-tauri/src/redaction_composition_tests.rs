@@ -348,9 +348,10 @@ fn redaction_composition_cleanup_checks_owned_allocation_and_shared_capacity() {
         rt.prepare_redaction_source(&owner, request(&original.id), None)
             .unwrap();
     }
-    assert!(rt
+    let error = rt
         .prepare_redaction_source(&owner, request(&original.id), None)
-        .is_err());
+        .unwrap_err();
+    assert!(error.to_string().contains("Close another text-removal session"));
     rt.release_redaction_owner(&owner);
     assert!(rt.redaction_previews.prepared.is_empty());
 }
@@ -521,7 +522,7 @@ fn redaction_composition_keeps_forms_answers_and_explicit_bookmark_targets() {
 
 #[test]
 fn redaction_composition_captured_fonts_images_survive_caller_release_and_failed_replies() {
-    let engine = PdfEngine::start(
+    let engine = PdfEngine::start_isolated_for_test(
         PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("resources/pdfium/pdfium.dll"),
     )
     .unwrap();
@@ -622,7 +623,7 @@ fn redaction_composition_facade_preserves_physical_units_and_rejects_invalid_req
     let directory = tempfile::tempdir().unwrap();
     let path = directory.path().join("units.pdf");
     std::fs::write(&path, rt.document(&units.id).unwrap().bytes().unwrap().as_ref()).unwrap();
-    let engine = PdfEngine::start(
+    let engine = PdfEngine::start_isolated_for_test(
         PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("resources/pdfium/pdfium.dll"),
     )
     .unwrap();

@@ -67,6 +67,7 @@ mod redaction_area_selection;
 mod redaction_preview;
 pub(crate) use redaction_preview::{TextRedactionMark, TextRedactionPreview, TextRedactionBounds, TextRedactionPage, TextRedactionSource};
 pub(crate) use redaction_preview::{ContentRedactionPreview,ContentRedactionRaster};
+pub(crate) use redaction_preview::TEXT_REMOVAL_SESSION_LIMIT_MESSAGE;
 pub(crate) use redaction_selection::TextMarkRect as TextRedactionRect;
 #[path = "document_policy.rs"]
 pub(crate) mod document_policy;
@@ -528,6 +529,11 @@ impl PdfEngine {
             Ok(engine) => Ok(engine.clone()),
             Err(error) => Err(EngineError::Initialization(error.clone())),
         }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn start_isolated_for_test(engine_path: impl AsRef<Path>) -> EngineResult<Self> {
+        start_worker(engine_path.as_ref().to_path_buf()).map_err(EngineError::Initialization)
     }
 
     pub fn open_document(&self, path: impl AsRef<Path>) -> EngineResult<DocumentInfo> {

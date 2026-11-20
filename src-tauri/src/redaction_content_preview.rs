@@ -95,13 +95,13 @@ impl WorkerRuntime {
         checked_marks(marks)?;
         self.prune_redaction_previews();
         require(self.redaction_previews.owners.contains(owner))?;
+        self.require_redaction_preview_slot()?;
         require(
-            self.redaction_previews.pending.len() < 4
-                && !self
-                    .redaction_previews
-                    .pending
-                    .values()
-                    .any(|p| p.candidate.id == source),
+            !self
+                .redaction_previews
+                .pending
+                .values()
+                .any(|p| p.candidate.id == source),
         )?;
         // Unlike the legacy text API, combined removal is only authorized on
         // the session's immutable Save-composed working copy.
