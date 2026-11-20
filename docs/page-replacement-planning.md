@@ -22,7 +22,9 @@ last. Text between those matches stays in the draft.
 pieces of the same split text. Checked matches in other paragraphs stay available
 for the next replacement.
 **Back to Replace** rechecks the previous selection and discards the unapplied
-paragraph draft.
+paragraph draft. If a preview had identified a refused page, the page warning
+and **Skip page and preview remaining matches** return after the same selection
+is checked again.
 
 ## Document automation
 

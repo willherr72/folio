@@ -310,13 +310,14 @@ it('opens only checked matches on the page identified by a preview refusal',asyn
  expect(dialog.queryByRole('button',{name:/Review checked matches on page/})).not.toBeInTheDocument();
  expect(dialog.queryByRole('button',{name:/Skip page/})).not.toBeInTheDocument();
 });
-it('skips the refused page and freshly checks only the remaining checked matches',async()=>{
+it.each(['direct','failed paragraph setup','back from paragraph'])('skips the refused page and freshly checks the remaining matches (%s)',async route=>{
  await open();
  const dialog=within(await enter());
  fireEvent.change(dialog.getByLabelText('Replace with'),{target:{value:'Longer text'}});
  const originalPlan=api.planWorkspaceReplacement.getMockImplementation()!;
  const twoMatches=async(session:string,intent:WorkspaceReplacementIntent)=>{
   const response:WorkspaceReplacementPlan=await originalPlan(session,intent);
+  response.pages[1].matches[0].paragraphSpans=[{objectIndex:0,start:0,end:5}];
   const selected=intent.selected;
   response.pages[0].matches.push({...response.pages[0].matches[0],matchIndex:1,rects:[{x:80,y:110,width:30,height:12}]});
   for(const page of response.pages){
@@ -327,12 +328,38 @@ it('skips the refused page and freshly checks only the remaining checked matches
   return {...response,planId:selectedCount===1?'retained-page-only':'replacement-plan',affectedPageIds,selectedCount};
  };
  api.planWorkspaceReplacement.mockImplementation(twoMatches);
+ if(route!=='direct'){
+  const bounds={x:30,y:40,width:30,height:12};
+  vi.spyOn(nativeAdapter as Required<typeof nativeAdapter>,'listOccurrenceTextRuns').mockResolvedValue({runs:[{objectIndex:0,text:'Alpha',fontName:'Courier',fontSize:12,bounds,supported:true}]});
+  const fixture=styledEditorFixture();
+  const suggest=vi.spyOn(nativeAdapter as Required<typeof nativeAdapter>,'suggestOccurrenceStyledParagraph');
+  if(route==='failed paragraph setup')suggest.mockRejectedValue(new Error('The selected paragraph could not be inspected.'));
+  else suggest.mockResolvedValue({...fixture,objectIndices:[0],text:'Alpha',runs:[{text:'Alpha',styleId:0}],styles:[fixture.styles[0]]});
+  vi.spyOn(nativeAdapter as Required<typeof nativeAdapter>,'mapParagraphDraft').mockImplementation(async(sourceId,pageIndex,objectIndices,paragraphText,anchorIndex,sourceText)=>({
+   sourceId,pageIndex,objectIndices,paragraphText,anchorIndex,sourceText,sourceStart:0,sourceEnd:5,paragraphStart:0,paragraphEnd:5,
+  }));
+  vi.spyOn(nativeAdapter as Required<typeof nativeAdapter>,'previewStyledParagraphOccurrence').mockRejectedValue(new Error('The paragraph does not fit.'));
+ }
  fireEvent.click(dialog.getByRole('button',{name:'Check matches'}));
  fireEvent.click(await dialog.findByRole('checkbox',{name:/Page 1, match 2/}));
  api.previewWorkspaceReplacement.mockRejectedValueOnce('invalid request: Could not replace text on page 2. The replacement overlaps other text.');
  fireEvent.click(dialog.getByRole('button',{name:'Preview replacements'}));
  expect(await dialog.findByRole('alert')).toHaveTextContent('overlaps other text');
- fireEvent.click(dialog.getByRole('button',{name:'Review checked matches on page 2'}));
+ let active=dialog;
+ fireEvent.click(active.getByRole('button',{name:'Review checked matches on page 2'}));
+ if(route!=='direct'){
+  fireEvent.click(active.getByRole('button',{name:'Edit match 1 on page 2 in paragraph'}));
+  if(route==='failed paragraph setup'){
+   expect(await active.findByRole('alert')).toHaveTextContent('The selected paragraph could not be inspected.');
+  }else{
+   await screen.findByText('The paragraph does not fit.');
+   fireEvent.click(screen.getByRole('button',{name:'Back to Replace'}));
+   active=within(await screen.findByRole('dialog',{name:'Replace text'}));
+  }
+  expect(await active.findByText(/Could not replace text on page 2/)).toBeVisible();
+  expect(active.getByLabelText('Replace with')).toHaveValue('Longer text');
+  expect(active.getByRole('checkbox',{name:/Page 2, match 1/})).toBeChecked();
+ }
 
  let release!:()=>void;
  api.planWorkspaceReplacement.mockImplementationOnce(async(session:string,intent:WorkspaceReplacementIntent)=>{
@@ -344,19 +371,19 @@ it('skips the refused page and freshly checks only the remaining checked matches
   const result=await preview(...args);
   return {...result,affectedPageIds:[pages[0].id]};
  });
- const apply=dialog.getByRole('button',{name:'Apply replacements'});
- fireEvent.click(dialog.getByRole('button',{name:'Skip page 2 and preview remaining matches'}));
+ const apply=active.getByRole('button',{name:'Apply replacements'});
+ fireEvent.click(await active.findByRole('button',{name:'Skip page 2 and preview remaining matches'}));
  await waitFor(()=>expect(api.planWorkspaceReplacement).toHaveBeenLastCalledWith('replacement-session',expect.objectContaining({selected:[{pageId:pages[0].id,matchIndex:0}]}),expect.any(Function)));
- expect(dialog.getByRole('spinbutton',{name:'Match page'})).toHaveValue(null);
- expect(dialog.getByRole('checkbox',{name:/Page 1, match 1/})).toBeChecked();
- expect(dialog.queryByRole('checkbox',{name:/Page 1, match 2/})).not.toBeInTheDocument();
- expect(dialog.queryByRole('checkbox',{name:/Page 2, match 1/})).not.toBeInTheDocument();
+ expect(active.getByRole('spinbutton',{name:'Match page'})).toHaveValue(null);
+ expect(active.getByRole('checkbox',{name:/Page 1, match 1/})).toBeChecked();
+ expect(active.queryByRole('checkbox',{name:/Page 1, match 2/})).not.toBeInTheDocument();
+ expect(active.queryByRole('checkbox',{name:/Page 2, match 1/})).not.toBeInTheDocument();
  expect(apply).toBeDisabled();
  expect(api.previewWorkspaceReplacement).toHaveBeenCalledTimes(1);
  release();
- fireEvent.load(await dialog.findByAltText('Page before replacement'));
+ fireEvent.load(await active.findByAltText('Page before replacement'));
  expect(apply).toBeDisabled();
- fireEvent.load(await dialog.findByAltText('Page after replacement'));
+ fireEvent.load(await active.findByAltText('Page after replacement'));
  expect(apply).toBeEnabled();
  expect(api.previewWorkspaceReplacement).toHaveBeenLastCalledWith('replacement-session','retained-page-only',expect.any(Function));
 });

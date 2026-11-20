@@ -242,7 +242,7 @@ export function App({ initialDemo = new URLSearchParams(location.search).get("de
   const [formAuthor,setFormAuthor]=useState<(NonNullable<typeof formFill>&{sourceIds:string[]})|null>(null);
   const [pageReplacement,setPageReplacement]=useState<(NonNullable<typeof formFill>&{sourceIds:string[]})|null>(null);
   const [textRemoval,setTextRemoval]=useState<RemovalRequest|null>(null);
-  const [replacementRequest,setReplacementRequest]=useState<{generation:number;request:WorkspaceReplacementRequest;query:string;initialReplacement?:string;initialSelection?:WorkspaceReplacementIntent['selected'];currentPageId?:string;initialScopePageId?:string;initialPageRange?:string;initialResultView?:WorkspaceReplacementDraft['resultView'];options:PageSearchOptions;recheckOnOpen?:boolean}|null>(null);
+  const [replacementRequest,setReplacementRequest]=useState<{generation:number;request:WorkspaceReplacementRequest;query:string;initialReplacement?:string;initialSelection?:WorkspaceReplacementIntent['selected'];currentPageId?:string;initialScopePageId?:string;initialPageRange?:string;initialResultView?:WorkspaceReplacementDraft['resultView'];initialPageRefusal?:WorkspaceReplacementDraft['pageRefusal'];options:PageSearchOptions;recheckOnOpen?:boolean}|null>(null);
   const replacementGeneration=useRef(0);
   const replacementDrafts=useRef(new Map<string,WorkspaceReplacementDraft&{pages:readonly PagePlan[]}>());
   const [imageReplacement,setImageReplacement]=useState<(NonNullable<typeof pageReplacement>&{image:ExistingImage})|null>(null);
@@ -425,8 +425,9 @@ export function App({ initialDemo = new URLSearchParams(location.search).get("de
       const sameScope=resume?.scopePageId===initialScopePageId&&resume?.pageRange===initialPageRange;
       const initialSelection=samePages&&sameScope?resume?.selected:undefined;
       const initialResultView=samePages&&sameScope?resume?.resultView:undefined;
+      const initialPageRefusal=recheckOnOpen&&samePages&&sameScope?resume?.pageRefusal:undefined;
       replacementDrafts.current.delete(tab.id);
-      setReplacementRequest({generation:++replacementGeneration.current,request,query,initialReplacement:resume?.replacement,initialSelection,options,currentPageId,initialScopePageId,initialPageRange,initialResultView,recheckOnOpen:recheckOnOpen&&sameScope});setTool('select');setPendingSignature(null);
+      setReplacementRequest({generation:++replacementGeneration.current,request,query,initialReplacement:resume?.replacement,initialSelection,options,currentPageId,initialScopePageId,initialPageRange,initialResultView,initialPageRefusal,recheckOnOpen:recheckOnOpen&&sameScope});setTool('select');setPendingSignature(null);
     }catch(error){setNotice(error instanceof Error?error.message:String(error));}
   },[]);
   const openWorkspaceReplacement=useCallback(()=>{
@@ -1114,7 +1115,7 @@ export function App({ initialDemo = new URLSearchParams(location.search).get("de
     const next=replacement?commitPageReplacement(session,request.document,request.page,replacement):commitTextReplacement(session,request.page,result);
     if(resume?.pages===request.document.pages){
       replacementDrafts.current.set(request.tabId,{
-        ...resume,pages:next.history.present.pages,resultView:undefined,
+        ...resume,pages:next.history.present.pages,resultView:undefined,pageRefusal:undefined,
         // Publication preserves other page occurrences. The edited page needs new match indexes.
         selected:resume.selected?.filter(match=>match.pageId!==request.page.id)??null,
       });
@@ -1491,7 +1492,7 @@ export function App({ initialDemo = new URLSearchParams(location.search).get("de
       const value=workspaceCurrent.current,request=replacementRequest.request,session=value.tabs.find(tab=>tab.id===request.tabId);
       if(!mounted.current||operation.current||value.activeId!==request.tabId||!session)return false;
       const next=commitWorkspaceReplacement(session,request,result,value.tabs.flatMap(tab=>tab.sourceIds));
-      rememberReplacement(request.tabId,next.history.present.pages,{...draft,selected:checkRemaining?[]:null,resultView:undefined},false);
+      rememberReplacement(request.tabId,next.history.present.pages,{...draft,selected:checkRemaining?[]:null,resultView:undefined,pageRefusal:undefined},false);
       const updated=updateSession(value,request.tabId,()=>next);workspaceCurrent.current=updated;setWorkspace(updated);setReplacementRequest(null);setTool('select');setNotice('Replacements applied. Use Undo to restore the previous text.');
       if(checkRemaining)showWorkspaceReplacement(next,draft.query,draft.options,replacementRequest.currentPageId,true);
       return true;
