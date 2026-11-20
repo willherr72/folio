@@ -17,6 +17,20 @@ beforeEach(()=>{
 });
 afterEach(()=>{cleanup();vi.restoreAllMocks();});
 async function open(){const view=render(<App initialDemo={false}/>);fireEvent.click(screen.getByRole("button",{name:"Open a PDF"}));await screen.findByRole("button",{name:"Page 2: Original sticky note"});return view;}
+it("opens a filtered reply directly and returns focus to its result",async()=>{
+ const reply={...note,annotationIndex:3,replyTo:note.annotationIndex,text:"Shipping is included",author:"Second reviewer"};
+ vi.mocked(nativeAdapter.listNativeComments!).mockResolvedValue([note,reply]);
+ await open();
+ const filter=screen.getByRole("textbox",{name:"Filter review"});
+ fireEvent.change(filter,{target:{value:"shipping"}});
+ const result=screen.getByRole("button",{name:"Page 2: Shipping is included"});
+ result.focus();fireEvent.click(result);
+ expect(await screen.findByRole("textbox",{name:"Comment text"})).toHaveValue(reply.text);
+ expect(screen.getByRole("button",{name:"View original comment"})).toBeInTheDocument();
+ fireEvent.click(screen.getByRole("button",{name:"Close"}));
+ await waitFor(()=>expect(result).toHaveFocus());
+ expect(filter).toHaveValue("shipping");
+});
 it("reads a saved reply from the thread without overwriting a comment draft",async()=>{
  const reply={...note,annotationIndex:3,replyTo:note.annotationIndex,text:"Follow-up",author:"Second reviewer",reason:"Comment replies and review states cannot be edited yet."};
  vi.mocked(nativeAdapter.listNativeComments!).mockResolvedValue([note,reply]);
