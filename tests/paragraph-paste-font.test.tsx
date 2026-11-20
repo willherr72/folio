@@ -17,17 +17,17 @@ it("validates and previews staged text after it removes a character absent from 
  const {callback}=begin("é","first\nsecond");fireEvent.click(screen.getByRole("button",{name:"Import font…"}));
  expect(await screen.findByLabelText("Font preview")).toHaveTextContent("first second");expect(screen.getByLabelText("Font preview").textContent).toBe("first\nsecond");
  fireEvent.click(screen.getByRole("button",{name:"Apply font"}));await screen.findByRole("button",{name:"Paste as paragraph"});expect(screen.getByLabelText("Replacement font preview").textContent).toBe("first\nsecond");expect(screen.queryByRole("alert")).toBeNull();
- fireEvent.click(screen.getByRole("button",{name:"Paste as paragraph"}));expect(callback).toHaveBeenCalledWith(expect.objectContaining({replacement:"first\nsecond",font:expect.objectContaining({id})}));
+ fireEvent.click(screen.getByRole("button",{name:"Paste as paragraph"}));expect(callback).toHaveBeenCalledWith(expect.objectContaining({replacement:"first\nsecond",font:expect.objectContaining({id})}),true);
 });
 it("rejects a font missing a pasted character without echoing clipboard content, and preserves the stage",async()=>{
  const {callback}=begin("A","é\nnext");fireEvent.click(screen.getByRole("button",{name:"Import font…"}));const error=await screen.findByRole("alert");
  expect(error).toHaveTextContent("pasted text");expect(error.textContent).not.toMatch(/é|U\+00E9/);expect(screen.getByRole("button",{name:"Apply font"})).toBeDisabled();
  await waitFor(()=>expect(fontApi.release).toHaveBeenCalledWith(id));fireEvent.click(screen.getByRole("button",{name:"Cancel"}));expect(screen.getByRole("textbox",{name:"Replacement text"})).toHaveValue("A");
- fireEvent.click(screen.getByRole("button",{name:"Paste as paragraph"}));expect(callback).toHaveBeenCalledWith(expect.objectContaining({replacement:"é\nnext",font:null}));
+ fireEvent.click(screen.getByRole("button",{name:"Paste as paragraph"}));expect(callback).toHaveBeenCalledWith(expect.objectContaining({replacement:"é\nnext",font:null}),true);
 });
 it("keeps staged text across picker cancel and releases a late font result",async()=>{
  let resolve!:(value:typeof info)=>void;vi.mocked(fontApi.importFont).mockImplementation(()=>new Promise(done=>resolve=done));
  const {callback}=begin("é","first\nsecond");fireEvent.click(screen.getByRole("button",{name:"Import font…"}));await waitFor(()=>expect(fontApi.importFont).toHaveBeenCalled());fireEvent.click(screen.getByRole("button",{name:"Cancel"}));
  await act(async()=>resolve(info));await waitFor(()=>expect(fontApi.release).toHaveBeenCalledWith(id));expect(screen.getByRole("textbox",{name:"Replacement text"})).toHaveValue("é");
- fireEvent.click(screen.getByRole("button",{name:"Paste as paragraph"}));expect(callback).toHaveBeenCalledWith(expect.objectContaining({replacement:"first\nsecond",font:null}));
+ fireEvent.click(screen.getByRole("button",{name:"Paste as paragraph"}));expect(callback).toHaveBeenCalledWith(expect.objectContaining({replacement:"first\nsecond",font:null}),true);
 });

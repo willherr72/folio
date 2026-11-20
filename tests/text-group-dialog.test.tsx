@@ -231,12 +231,12 @@ it.each([false,true])("opens a long checked group as a paragraph (edited=%s)",as
  field.setSelectionRange(538,545,"backward");
  expect(screen.getByRole("button",{name:"Preview on page"})).toBeDisabled();
  expect(screen.getByRole("button",{name:"Apply changes"})).toBeDisabled();
- const transfer=screen.getByRole("button",{name:"Edit as paragraph…"});
+ const transfer=screen.getByRole("button",{name:edited?"Preview as paragraph…":"Edit as paragraph…"});
  expect(transfer).toBeEnabled();
  fireEvent.click(transfer);
- expect(onEditParagraph).toHaveBeenCalledWith(group,{
-  originalText:group.text,replacement,selection:{start:538,end:545,direction:"backward"},font:null,
- });
+ const transferred={originalText:group.text,replacement,selection:{start:538,end:545,direction:"backward"},font:null};
+ if(edited)expect(onEditParagraph).toHaveBeenCalledWith(group,transferred,true);
+ else expect(onEditParagraph).toHaveBeenCalledWith(group,transferred);
  expect(onPreview).not.toHaveBeenCalled();
  expect(props.onApply).not.toHaveBeenCalled();
 });
@@ -365,11 +365,11 @@ it.each([["first\r\nsecond","Keep first\nsecond"],["x".repeat(1000),"Keep "+"x".
  fireEvent.click(screen.getByRole("button",{name:"Cancel adjustment"}));
  expect(paste("z".repeat(4097))).toBe(false);
  expect(screen.getByRole("alert")).toHaveTextContent("too long");
- fireEvent.click(screen.getByRole("button",{name:"Paste as paragraph"}));
+ fireEvent.keyDown(field,{key:"Enter",ctrlKey:true});
  expect(onEditParagraph).toHaveBeenCalledWith(preview,{
    originalText:preview.text,replacement,font:null,
    selection:{start:replacement.length,end:replacement.length,direction:"forward"},
- });
+ },true);
  view.rerender(<TextGroupDialog {...props} onEditParagraph={onEditParagraph} suspended/>);
  view.rerender(<TextGroupDialog {...props} onEditParagraph={onEditParagraph}/>);
  expect(screen.getByRole("button",{name:"Paste as paragraph"})).toBeEnabled();
@@ -378,6 +378,21 @@ it.each([["first\r\nsecond","Keep first\nsecond"],["x".repeat(1000),"Keep "+"x".
  expect(field).toHaveFocus();
  expect([field.selectionStart,field.selectionEnd,field.selectionDirection]).toEqual([5,10,"backward"]);
  expect(screen.getByRole("button",{name:"Apply changes"})).toBeEnabled();
+ expect(props.onApply).not.toHaveBeenCalled();
+});
+it("starts a paragraph preview for a valid typed group draft beyond the line limit",async()=>{
+ const props=options(),onEditParagraph=vi.fn(),onPreview=vi.fn();
+ render(<TextGroupDialog {...props} onPreview={onPreview} onEditParagraph={onEditParagraph}/>);
+ fireEvent.click(screen.getByRole("checkbox",{name:"world"}));
+ fireEvent.click(screen.getByRole("button",{name:"Check selection"}));
+ const field=await screen.findByRole<HTMLInputElement>("textbox",{name:"Replacement text"});
+ const replacement="x".repeat(1001);
+ fireEvent.change(field,{target:{value:replacement}});
+ field.setSelectionRange(2,7,"backward");
+ expect(screen.getByRole("button",{name:"Preview on page"})).toBeDisabled();
+ fireEvent.keyDown(field,{key:"Enter",ctrlKey:true});
+ expect(onEditParagraph).toHaveBeenCalledWith(preview,{originalText:preview.text,replacement,selection:{start:2,end:7,direction:"backward"},font:null},true);
+ expect(onPreview).not.toHaveBeenCalled();
  expect(props.onApply).not.toHaveBeenCalled();
 });
 it("rejects a paste that would silently truncate the checked group draft",async()=>{

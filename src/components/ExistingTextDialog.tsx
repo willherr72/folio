@@ -133,6 +133,8 @@ export function ExistingTextDialog({ run, busy, error, paragraphSetupError, onAp
   const message = pasteError ?? paragraphSetupError ?? lineError ?? (!paragraphOnly && (paragraphInsertion || replacement !== originalText) ? invalid : null);
   const offerWrap = !!onEditParagraph && !paragraphInsertion && !invalid && changed
     && isTextEditLayoutRefusal(lineError);
+  const previewTransferredParagraph=canTransferDraft&&(paragraphOnly&&changed||!!paragraphInsertion&&!invalid);
+  const paragraphPreviewShortcut=offerWrap||previewTransferredParagraph;
   const originalFontRefused = !font && !paragraphInsertion && replacement !== originalText
     && isTextEditFontRefusal(lineError);
   const offerSubstitute = !!canSubstitute && originalFontRefused;
@@ -325,8 +327,8 @@ export function ExistingTextDialog({ run, busy, error, paragraphSetupError, onAp
       </div>
       <footer className="dialog-actions">
         {editable&&onPreview&&<label><input type="checkbox" checked={automaticPreview.automatic} disabled={busy||suspended} onChange={event=>automaticPreview.setAutomatic(event.target.checked)}/>Preview as you edit</label>}
-        {onPreview&&<button ref={offerWrap?undefined:shortcuts.previewButton} aria-keyshortcuts={offerWrap?undefined:"Control+Enter"} title={offerWrap?undefined:"Ctrl+Enter"} type="button" className="button" disabled={!canPreview} onClick={()=>void requestPreview(true)}>Preview on page</button>}
-        {onEditParagraph && !offerWrap && !offerCharacterFont && <button type="button" className="button" disabled={busy||paragraphSetupAtCapacity||paragraphDraftTooLong} onClick={()=>editParagraph(paragraphInsertion?.prepared)}>{paragraphInsertion?.lineBreak?"Continue in paragraph…":paragraphInsertion?"Paste as paragraph":"Edit paragraph…"}</button>}
+        {onPreview&&<button ref={paragraphPreviewShortcut?undefined:shortcuts.previewButton} aria-keyshortcuts={paragraphPreviewShortcut?undefined:"Control+Enter"} title={paragraphPreviewShortcut?undefined:"Ctrl+Enter"} type="button" className="button" disabled={!canPreview} onClick={()=>void requestPreview(true)}>Preview on page</button>}
+        {onEditParagraph && !offerWrap && !offerCharacterFont && <button ref={previewTransferredParagraph?shortcuts.previewButton:undefined} aria-keyshortcuts={previewTransferredParagraph?"Control+Enter":undefined} title={previewTransferredParagraph?"Ctrl+Enter":undefined} type="button" className="button" disabled={busy||paragraphSetupAtCapacity||paragraphDraftTooLong} onClick={()=>editParagraph(paragraphInsertion?.prepared,previewTransferredParagraph)}>{paragraphInsertion?.lineBreak?"Continue in paragraph…":paragraphInsertion?"Paste as paragraph":previewTransferredParagraph?"Preview as paragraph…":"Edit paragraph…"}</button>}
         {onEditTogether && !run.objectPath && <button type="button" className="button" disabled={busy||!!paragraphInsertion||!!font} onClick={editTogether}>Edit together…</button>}
         <button type="button" className="button" disabled={busy&&!onCancelParagraphSetup} onClick={cancel}>{onCancelParagraphSetup?"Cancel paragraph setup":"Cancel"}</button>
         {editable && <button ref={shortcuts.applyButton} aria-keyshortcuts={onPreview?"Control+Shift+Enter":undefined} title={onPreview?"Ctrl+Shift+Enter after preview":undefined} type="submit" className="button primary" disabled={!canApply}>{busy ? "Applying…" : "Apply changes"}</button>}

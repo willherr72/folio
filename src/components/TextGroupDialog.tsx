@@ -142,7 +142,8 @@ export function TextGroupDialog({anchor,runs,busy,error,paragraphSetupError,load
   const canEditParagraph=!!preview&&paragraphSetupAvailable&&(!!paragraphInsertion||validParagraphDraft);
   const offerWrap=!!preview&&!adjusting&&!!onEditParagraph&&!paragraphInsertion&&!invalid&&replacement!==preview.text&&isTextEditLayoutRefusal(lineError);
   const offerSubstitute=!!preview&&!adjusting&&!!onEditParagraph&&!paragraphInsertion&&!invalid&&replacement!==preview.text&&isTextEditFontRefusal(lineError);
-  const previewParagraph=offerWrap||!!preview?.lineEditRefusal&&!!onEditParagraph&&!offerSubstitute&&!paragraphInsertion&&!invalidText&&withinParagraphLimit&&replacement!==preview.text;
+  const previewParagraph=offerWrap||!!onEditParagraph&&!offerSubstitute&&!!preview&&(!!paragraphInsertion
+    ||(paragraphOnly||!!preview.lineEditRefusal)&&!invalidText&&withinParagraphLimit&&replacement!==preview.text);
   const recoveryReason=message!==lineError&&(offerWrap||offerSubstitute)?lineError:null;
   const invalidateSelectionCheck=()=>{
     request.current++;
@@ -246,7 +247,7 @@ export function TextGroupDialog({anchor,runs,busy,error,paragraphSetupError,load
     automaticPreview.consume();request.current++;setChecking(false);onCancel();
   };
   const back=()=>{if(busy||applying.current)return;automaticPreview.consume();request.current++;setChecking(false);onBack?.();};
-  const editParagraph=(font:FontInfo|null=null,prepared=paragraphInsertion?.prepared)=>{
+  const editParagraph=(font:FontInfo|null=null,prepared=paragraphInsertion?.prepared,previewOnOpen=previewParagraph)=>{
     if(!preview||!paragraphSetupAvailable||(!prepared&&!validParagraphDraft)||!onEditParagraph||applying.current){
       if(font)throw new Error("The group changed. Check the selection before choosing a font again.");
       return;
@@ -256,7 +257,7 @@ export function TextGroupDialog({anchor,runs,busy,error,paragraphSetupError,load
     desiredSelection.current=draft.selection;
     automaticPreview.consume();if(!checkedPage.current)clearPage();setPasteError(null);
     const transfer={...(prepared??draft),originalText:preview.text,font};
-    if(font||(!prepared&&(previewParagraph||offerSubstitute)))onEditParagraph(preview,transfer,true);
+    if(font||previewOnOpen||(!prepared&&offerSubstitute))onEditParagraph(preview,transfer,true);
     else onEditParagraph(preview,transfer);
   };
   const openFontPicker=()=>{
@@ -277,7 +278,7 @@ export function TextGroupDialog({anchor,runs,busy,error,paragraphSetupError,load
     try{
       const prepared=prepareParagraphPaste(replacement,before,text);
       setParagraphInsertion({prepared,before,lineBreak});onDraftChange?.();
-      if(lineBreak)editParagraph(null,prepared);
+      if(lineBreak)editParagraph(null,prepared,false);
       else{automaticPreview.consume();if(!checkedPage.current)clearPage();setPasteError(null);}
     }catch(error){setPasteError(error instanceof Error?error.message:String(error));}
   };

@@ -548,8 +548,8 @@ describe("existing text dialog", () => {
     expect(screen.getByRole("button",{name:"Preview on page"})).toBeDisabled();
     expect(screen.getByRole("button",{name:"Apply changes"})).toBeDisabled();
     fireEvent.submit(input.closest("form")!);
-    fireEvent.click(paragraph);
-    expect(onEditParagraph).toHaveBeenCalledWith({originalText:run.text,replacement,font:null,selection:{start:1000,end:1010,direction:"backward"}});
+    fireEvent.keyDown(input,{key:"Enter",ctrlKey:true});
+    expect(onEditParagraph).toHaveBeenCalledWith({originalText:run.text,replacement,font:null,selection:{start:1000,end:1010,direction:"backward"}},true);
     expect(props.onApply).not.toHaveBeenCalled();
     expect(onPreview).not.toHaveBeenCalled();
   });
@@ -643,7 +643,7 @@ it("keeps a staged paragraph paste when its replacement is rejected",()=>{
  expect(screen.getByRole("alert")).toHaveTextContent("The pasted paragraph is too long");
  expect(input).toHaveValue("Original text");
  fireEvent.click(screen.getByRole("button",{name:"Paste as paragraph"}));
- expect(onEditParagraph).toHaveBeenCalledWith(expect.objectContaining({replacement:"First\nParagraph"}));
+ expect(onEditParagraph).toHaveBeenCalledWith(expect.objectContaining({replacement:"First\nParagraph"}),true);
  expect(screen.queryByRole("alert")).not.toBeInTheDocument();
 });
 it("offers paragraph editing for a single-line paste that exceeds the remaining space",()=>{
@@ -656,7 +656,7 @@ it("offers paragraph editing for a single-line paste that exceeds the remaining 
  expect(pasteLines(input,longText)).toBe(false);
  expect(input).toHaveValue("keep THIS tail");
  fireEvent.click(screen.getByRole("button",{name:"Paste as paragraph"}));
- expect(onEditParagraph).toHaveBeenCalledWith(expect.objectContaining({replacement:`keep ${longText} tail`}));
+ expect(onEditParagraph).toHaveBeenCalledWith(expect.objectContaining({replacement:`keep ${longText} tail`}),true);
 });
 it("rejects an oversized paste without truncation when paragraph editing is unavailable",()=>{
  render(<ExistingTextDialog {...options()}/>);
@@ -680,8 +680,8 @@ it("stages a multiline paste without changing or applying the single-line draft"
  fireEvent.change(input,{target:{value:"keep THIS tail"}});input.setSelectionRange(5,9,"backward");
  expect(pasteLines(input)).toBe(false);expect(input).toHaveValue("keep THIS tail");expect(onEditParagraph).not.toHaveBeenCalled();
  expect(screen.getByRole("button",{name:"Apply changes"})).toBeDisabled();fireEvent.submit(input.closest("form")!);expect(props.onApply).not.toHaveBeenCalled();
- fireEvent.click(screen.getByRole("button",{name:"Paste as paragraph"}));
- expect(onEditParagraph).toHaveBeenCalledWith({originalText:run.text,replacement:"keep first\nsecond tail",selection:{start:17,end:17,direction:"forward"},font:null});
+ fireEvent.keyDown(input,{key:"Enter",ctrlKey:true});
+ expect(onEditParagraph).toHaveBeenCalledWith({originalText:run.text,replacement:"keep first\nsecond tail",selection:{start:17,end:17,direction:"forward"},font:null},true);
  expect(Object.isFrozen(onEditParagraph.mock.calls[0][0])).toBe(true);
 });
 it("uses Shift+Enter to open a checked paragraph with a line break and retains the uncommitted input",()=>{
