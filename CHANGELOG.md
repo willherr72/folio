@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.74.0-dev.22 — Windows development candidate (2026-11-19)
+
+- Remove content from PDFs with supported trim, bleed and art boxes and preserve those boxes in the saved copy.
+
 ## 0.74.0-dev.21 — Windows development candidate (2026-11-19)
 
 - Resize an existing removal mark by dragging its corner.
