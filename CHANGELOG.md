@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.74.0-dev.38 — Windows development candidate (2026-11-20)
+
+- Find and Replace reports the checked matches that share a refused PDF text piece. Open them together in the paragraph editor, or skip them and preview the remaining matches.
+- Recover missing glyphs in reopened paragraphs and in text that uses verified ligature fonts, including single pieces, groups, and reusable PDF objects.
+- Choose a substitute for one missing character or all matching characters in its style while keeping the surrounding text in its original font.
+
 ## 0.74.0-dev.37 — Windows development candidate (2026-11-20)
 
 - Clear a piece, checked group, or verified paragraph to review removal of existing PDF text. Return to the edit draft or apply the removal in one Undo step.
