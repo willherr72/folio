@@ -59,6 +59,59 @@ fn request(text: &str) -> EditNativeCommentRequest {
 }
 
 #[test]
+fn editable_highlight_with_an_existing_reply_stays_native_across_save_reopen() {
+    let e = engine();
+    let dir = tempfile::tempdir().unwrap();
+    let mut document = Document::load_mem(&fixture(4, false, false, 0)).unwrap();
+    let page = document.get_pages()[&1];
+    let annots = document.get_dictionary(page).unwrap().get(b"Annots").unwrap().as_reference().unwrap();
+    let ids = document.get_object(annots).unwrap().as_array().unwrap().clone();
+    let root = ids[0].as_reference().unwrap();
+    let reply = ids[1].as_reference().unwrap();
+    let alias = document.add_object(Object::Reference(root));
+    document.get_dictionary_mut(reply).unwrap().set("IRT", alias);
+    document.get_dictionary_mut(reply).unwrap().set("RT", "R");
+    // A visually identical independent mark should still use the overlay path.
+    let standalone = document.add_object(document.get_dictionary(root).unwrap().clone());
+    document.get_dictionary_mut(standalone).unwrap().set("Contents", Object::string_literal("Independent highlight"));
+    document.objects.insert(annots, Object::Array(vec![
+        ids[1].clone(), ids[2].clone(), ids[0].clone(), Object::Reference(standalone),
+    ]));
+    let path = dir.path().join("existing-thread.pdf");
+    document.save(&path).unwrap();
+    let original = fs::read(&path).unwrap();
+    let source = e.open_document(&path).unwrap();
+    let size = &source.pages[0];
+    assert_eq!(size.overlays.len(), 1);
+    assert_eq!(serde_json::to_value(&size.overlays[0]).unwrap()["text"], "Independent highlight");
+    let notes = e.list_native_comments(&source.id).unwrap();
+    let root = notes.iter().find(|note| note.markup.is_some()).unwrap();
+    let reply = notes.iter().find(|note| note.text == "Original note").unwrap();
+    assert_eq!(reply.reply_to, Some(root.annotation_index));
+    assert!(root.delete_reason.is_some());
+    let updated = e.edit_native_comment(&source.id, EditNativeCommentRequest {
+        text: "Reviewed independently".into(),
+        annotation_index: reply.annotation_index,
+        ..request("Original note")
+    }).unwrap();
+    let before = e.render_page(&source.id, 0, 400).unwrap();
+    assert_eq!(e.render_page(&updated.id, 0, 400).unwrap(), before);
+    let plan = serde_json::from_value(serde_json::json!({"id":"p","sourceId":updated.id,"pageIndex":0,"width":size.width,"height":size.height,"rotation":0,"overlays":size.overlays})).unwrap();
+    let saved = dir.path().join("saved-thread.pdf");
+    e.export_pdf(ExportRequest{pages:vec![plan],flatten:false},&saved).unwrap();
+    let reopened = e.open_document(&saved).unwrap();
+    let notes = e.list_native_comments(&reopened.id).unwrap();
+    let root = notes.iter().find(|note| note.markup.is_some()).unwrap();
+    assert!(notes.iter().any(|note| note.reply_to == Some(root.annotation_index) && note.text == "Reviewed independently"));
+    assert_eq!(reopened.pages[0].overlays.len(), 1);
+    assert_eq!(e.render_page(&reopened.id, 0, 400).unwrap(), before);
+    assert_eq!(fs::read(path).unwrap(), original);
+    for id in [&source.id, &updated.id, &reopened.id] {
+        e.close_document(id).unwrap();
+    }
+}
+
+#[test]
 fn native_text_markup_notes_edit_and_reopen_without_changing_the_mark() {
     let e = engine();
     let dir = tempfile::tempdir().unwrap();

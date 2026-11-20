@@ -147,6 +147,8 @@ not separate applications needed for individual features.
   highlights kept in the source PDF. Edit the note or reply to it while
   preserving the mark. Use the markup's Delete action to remove the mark and
   its note in one Undo step. Markup with dependent replies stays protected.
+  Existing highlight threads retain their original markup and reply links
+  when opened or saved.
   Select a note to edit plain text, move it with
   **Left / Top** fields, change a plain icon's color, or **Delete comment**.
   Position fields follow the displayed page rotation. Each applied change or

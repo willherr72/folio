@@ -2539,7 +2539,7 @@ fn parse_annotation_metadata(bytes: &[u8]) -> Result<SourceAnnotationMetadata, l
         },
     )?;
     let source_pages = document.get_pages();
-    annotation_import_budget::check(&document, &source_pages)?;
+    let reply_targets = annotation_import_budget::check(&document, &source_pages)?;
     let mut pages = HashMap::new();
     let mut fonts = persistence::ImportCache::default();
     let mut images = crate::image_persistence::ImageImportCache::new(&document);
@@ -2613,7 +2613,13 @@ fn parse_annotation_metadata(bytes: &[u8]) -> Result<SourceAnnotationMetadata, l
             // A missing reverse key in a malformed tagged graph must not turn
             // its annotation into an ordinary untagged import. Valid unowned
             // annotations (including direct dictionaries) keep the old path.
-            let semantic_editable=(!structured_source || inspection.is_some()) && (!sensitive || proof.is_some());
+            // Overlays cannot carry PDF reply targets or review state. Keep
+            // both ends native so the original annotation identities survive.
+            let has_review_relationship = id.is_some_and(|id| reply_targets.contains(&id))
+                || [b"IRT".as_slice(), b"RT", b"State", b"StateModel"].iter().any(|key| dictionary.has(key));
+            let semantic_editable = !has_review_relationship
+                && (!structured_source || inspection.is_some())
+                && (!sensitive || proof.is_some());
             metadata.push(AnnotationMetadata {
                 semantic_editable,
                 highlight_appearance: if semantic_editable && subtype == b"Highlight" { highlight_appearance::inspect(&document, dictionary, &mut appearance_budget) } else { highlight_appearance::Evidence::Unsupported },

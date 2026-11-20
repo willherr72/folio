@@ -1,8 +1,8 @@
 //! Preflight borrowed annotation metadata before any import copies or decodes.
 //! Asset caches and authored-AP proofs retain their separate existing limits.
-use lopdf::{Document, Object};
+use lopdf::{Document, Object, ObjectId};
 use serde::de::{self, DeserializeSeed, MapAccess, SeqAccess, Visitor};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 
 struct Budget {
     metadata: usize,
@@ -25,15 +25,22 @@ impl Budget {
     fn storage(&mut self, count: usize, size: usize) -> Result<(), lopdf::Error> {
         charge(&mut self.metadata, count.checked_mul(size).ok_or_else(invalid)?)
     }
-    fn resolve<'a>(&mut self, doc: &'a Document, mut item: &'a Object) -> Result<&'a Object, lopdf::Error> {
+    fn resolve_with_id<'a>(&mut self, doc: &'a Document, mut item: &'a Object) -> Result<(Option<ObjectId>, &'a Object), lopdf::Error> {
+        let mut terminal = None;
         for _ in 0..=64 {
             charge(&mut self.steps, 1)?;
             match item {
-                Object::Reference(id) => item = doc.objects.get(id).ok_or_else(invalid)?,
-                _ => return Ok(item),
+                Object::Reference(id) => {
+                    terminal = Some(*id);
+                    item = doc.objects.get(id).ok_or_else(invalid)?;
+                }
+                _ => return Ok((terminal, item)),
             }
         }
         Err(invalid())
+    }
+    fn resolve<'a>(&mut self, doc: &'a Document, item: &'a Object) -> Result<&'a Object, lopdf::Error> {
+        self.resolve_with_id(doc, item).map(|(_, object)| object)
     }
     fn json(&mut self, bytes: &[u8]) -> Result<(), lopdf::Error> {
         let mut exhausted = false;
@@ -88,10 +95,11 @@ impl<'de> Visitor<'de> for Measure<'_> {
     }
 }
 
-pub(super) fn check(doc: &Document, pages: &BTreeMap<u32, lopdf::ObjectId>) -> Result<(), lopdf::Error> {
+pub(super) fn check(doc: &Document, pages: &BTreeMap<u32, ObjectId>) -> Result<HashSet<ObjectId>, lopdf::Error> {
     check_with_budget(doc, pages, &mut Budget::default())
 }
-fn check_with_budget(doc: &Document, pages: &BTreeMap<u32, lopdf::ObjectId>, budget: &mut Budget) -> Result<(), lopdf::Error> {
+fn check_with_budget(doc: &Document, pages: &BTreeMap<u32, ObjectId>, budget: &mut Budget) -> Result<HashSet<ObjectId>, lopdf::Error> {
+    let mut reply_targets = HashSet::new();
     budget.storage(pages.len(), 128)?;
     for page in pages.values() {
         charge(&mut budget.steps, 1)?;
@@ -104,6 +112,14 @@ fn check_with_budget(doc: &Document, pages: &BTreeMap<u32, lopdf::ObjectId>, bud
             let item = budget.resolve(doc, item)?.as_dict()?;
             let subtype = item.get(b"Subtype")?.as_name()?;
             budget.storage(subtype.len(), 1)?;
+            if let Ok(parent) = item.get(b"IRT") {
+                if let Some(id) = budget.resolve_with_id(doc, parent)?.0 {
+                    if !reply_targets.contains(&id) {
+                        budget.storage(1, 64)?;
+                        reply_targets.insert(id);
+                    }
+                }
+            }
             if let Ok(note) = item.get(b"Contents") {
                 let note = budget.resolve(doc, note)?;
                 // Reserve for native UTF-16 conversion and owned UTF-8 text,
@@ -124,7 +140,7 @@ fn check_with_budget(doc: &Document, pages: &BTreeMap<u32, lopdf::ObjectId>, bud
             }
         }
     }
-    Ok(())
+    Ok(reply_targets)
 }
 
 #[cfg(test)]
