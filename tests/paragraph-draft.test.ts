@@ -1,12 +1,47 @@
 import {expect,it,vi} from "vitest";
 import {prepareParagraphPaste} from "../src/editor/paragraph-paste";
-import {prepareParagraphDraft,transferStyledDraft,validateParagraphMapping,type ExistingTextDraft,type ParagraphDraftMapping} from "../src/editor/paragraph-draft";
+import {prepareParagraphDraft,prepareReplacementParagraph,transferStyledDraft,validateParagraphMapping,type ExistingTextDraft,type ParagraphDraftMapping} from "../src/editor/paragraph-draft";
 import {createDemoAdapter} from "../src/editor/adapter";
 import {redoStyledEditor,styledEditorRequest,undoStyledEditor} from "../src/editor/styled-paragraph-editor";
 import {styledEditorFixture} from "./fixtures/styled-editor-data";
 const selected=()=>({...styledEditorFixture(),text:"one one",runs:[{text:"one ",styleId:0},{text:"one",styleId:1}]});
 const mapping=(change:Partial<ParagraphDraftMapping>={}):ParagraphDraftMapping=>({sourceId:"source",pageIndex:0,objectIndices:[0,1],anchorIndex:1,paragraphText:"one one",sourceText:"one",sourceStart:0,sourceEnd:3,paragraphStart:4,paragraphEnd:7,...change});
 const draft=(replacement:string,originalText="one"):ExistingTextDraft=>({originalText,replacement,selection:{start:replacement.length,end:replacement.length,direction:"forward"},font:null});
+it.each(["verified","wrong membership","native refusal","canceled"])("verifies connected split matches in the chosen paragraph (%s)",async mode=>{
+ const fragments=["Old ","1. Old ","1. Old ","1.","Old 1."];
+ const bounds=selected().bounds;
+ const runs=fragments.map((text,objectIndex)=>({objectIndex,text,fontName:"Helvetica",fontSize:12,bounds,supported:true}));
+ const selection=(indices:number[],text:string)=>({...selected(),text,objectIndices:indices,
+  runs:[{text,styleId:0}],styles:[{...selected().styles[0],objectIndices:indices}]});
+ let active=true;
+ const inspect=vi.fn().mockImplementation(async(_sourceId,_pageIndex,indices:number[])=>{
+  if(indices.length===2)return selection(indices,"Old 1. Old");
+  if(mode==="canceled")active=false;
+  if(mode==="native refusal")throw new Error("The combined pieces could not be inspected.");
+  return selection(mode==="wrong membership"?[0,1,2,4]:indices,fragments.slice(0,4).join(""));
+ });
+ const map=vi.fn(async(sourceId:string,pageIndex:number,objectIndices:number[],paragraphText:string,anchorIndex:number,sourceText:string)=>{
+  const paragraphStart=fragments.slice(0,anchorIndex).join("").length;
+  const sourceEnd=objectIndices.length===2&&anchorIndex===1?sourceText.trimEnd().length:sourceText.length;
+  return {sourceId,pageIndex,objectIndices,paragraphText,anchorIndex,sourceText,sourceStart:0,sourceEnd,paragraphStart,paragraphEnd:paragraphStart+sourceEnd};
+ });
+ const adapter={...createDemoAdapter(),listOccurrenceTextRuns:async()=>({runs}),suggestOccurrenceStyledParagraph:async()=>selection([0],"Old"),
+  inspectOccurrenceStyledParagraph:inspect,previewStyledParagraphOccurrence:vi.fn(),mapParagraphDraft:map};
+ const target={id:"page",sourceId:"source",pageIndex:0,width:400,height:500,rotation:0 as const,overlays:[]};
+ const spans=(first:number)=>[{objectIndex:first,start:first===0?0:3,end:fragments[first].length},{objectIndex:first+1,start:0,end:2}];
+ const result=prepareReplacementParagraph(adapter,target,[spans(0),spans(2),[{objectIndex:4,start:0,end:6}],spans(1)],
+  {query:"Old 1.",replacement:"New code",options:{matchCase:true,wholeWords:false}},()=>active,"anchor-paragraph");
+ if(mode==="verified"){
+  const {draft}=await result;
+  expect(styledEditorRequest(draft.editor)).toMatchObject({objectIndices:[0,1,2,3],expectedText:"Old 1. Old 1. Old 1.",runs:[{text:"New code New code New code",styleId:0}]});
+  expect(map.mock.calls.map(call=>call[4]).sort()).toEqual([0,1,2,3]);
+ }else{
+  await expect(result).rejects.toThrow(mode==="native refusal"?"combined pieces could not be inspected":"could not be mapped to one paragraph");
+  expect(map).not.toHaveBeenCalled();
+ }
+ expect(inspect.mock.calls).toEqual([["source",0,[0,1,2,3]]]);
+ expect(adapter.previewStyledParagraphOccurrence).not.toHaveBeenCalled();
+});
 it("changes only the selected repeated piece, preserving its neighbor and one Undo item",()=>{
  const selection=selected(),editor=transferStyledDraft(selection,mapping(),draft("one this"));
  expect(styledEditorRequest(editor)).toMatchObject({expectedText:"one one",runs:[{text:"one ",styleId:0},{text:"one this",styleId:1}]});

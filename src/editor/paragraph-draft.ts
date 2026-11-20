@@ -201,6 +201,23 @@ export async function prepareParagraphDraft(adapter:FolioAdapter,sourceId:string
  return Object.freeze({kind,...fitted,...(selectionOnly?{selectionOnly}:{}),beforeFit:fitted.fitFeedback?.kind==="fitted"?editor:undefined,font:draft.font});
 }
 
+function connectedMatchPieces(matches:readonly (readonly ReplacementParagraphSpan[])[], seed:number[]):number[] {
+ const byPiece=new Map<number,(readonly ReplacementParagraphSpan[])[]>();
+ for(const match of matches)for(const {objectIndex} of match){
+  const linked=byPiece.get(objectIndex);
+  if(linked)linked.push(match);
+  else byPiece.set(objectIndex,[match]);
+ }
+ const pieces=new Set(seed),visited=new Set<readonly ReplacementParagraphSpan[]>();
+ // Set iteration also visits the pieces added by a connected split match.
+ for(const index of pieces)for(const match of byPiece.get(index)??[]){
+  if(visited.has(match))continue;
+  visited.add(match);
+  for(const span of match)pieces.add(span.objectIndex);
+ }
+ return [...pieces];
+}
+
 export async function prepareReplacementParagraph(adapter:FolioAdapter,page:PagePlan,matches:readonly (readonly ReplacementParagraphSpan[])[],intent:Pick<WorkspaceReplacementIntent,"query"|"replacement"|"options">,isCurrent:()=>boolean,scope?:"anchor-paragraph"):Promise<{anchor:EditableTextRun;draft:PreparedParagraphDraft}>{
  const reject=():never=>{throw new Error(matches.length===1
   ?"This match could not be mapped to one paragraph. Your replacement is still available."
@@ -220,21 +237,24 @@ export async function prepareReplacementParagraph(adapter:FolioAdapter,page:Page
  if(!anchor)return reject();
  let selection=structuredClone(await adapter.suggestOccurrenceStyledParagraph!(sourceId,pageIndex,anchor.objectIndex,anchor.text));
  if(!isCurrent()||!Array.isArray(selection?.objectIndices)||!selection.objectIndices.includes(anchor.objectIndex))return reject();
- const allChecked=matches.length>1&&scope!=="anchor-paragraph";
- const matchIndices=allChecked?[...requestedObjects]:firstMatch.map(span=>span.objectIndex);
+ const scoped=scope==="anchor-paragraph";
+ const allChecked=matches.length>1&&!scoped;
+ const firstIndices=firstMatch.map(span=>span.objectIndex);
  const suggestedObjects=new Set(selection.objectIndices);
- const useExact=matchIndices.some(index=>!suggestedObjects.has(index));
+ const matchIndices=scoped?connectedMatchPieces(matches,[...suggestedObjects,...firstIndices]):allChecked?[...requestedObjects]:firstIndices;
+ const missingPieces=matchIndices.filter(index=>!suggestedObjects.has(index));
+ const useExact=missingPieces.length>0;
  if(useExact){
-  if(matchIndices.some(index=>!sourceRuns.get(index)))return reject();
+  if(matchIndices.some(index=>requestedObjects.has(index)&&!sourceRuns.get(index)))return reject();
   // For a checked batch, keep the suggested paragraph context and let native
   // inspection verify that the extra pieces belong to the same selection.
-  const indices=allChecked?[...new Set([...suggestedObjects,...matchIndices])].sort((a,b)=>a-b):matchIndices;
+  const indices=allChecked||scoped?[...suggestedObjects,...missingPieces].sort((a,b)=>a-b):matchIndices;
   selection=structuredClone(await adapter.inspectOccurrenceStyledParagraph!(sourceId,pageIndex,[...indices]));
   if(!isCurrent()||!hasExactParagraphMembership(selection,indices))return reject();
  }
  const selectedObjects=new Set(selection.objectIndices);
  const inParagraph=(spans:readonly ReplacementParagraphSpan[])=>spans.every(span=>selectedObjects.has(span.objectIndex));
- const paragraphMatches=scope==="anchor-paragraph"?matches.filter(inParagraph):matches;
+ const paragraphMatches=scoped?matches.filter(inParagraph):matches;
  const required=new Set(paragraphMatches.flatMap(spans=>spans.map(span=>span.objectIndex)));
  if([...required].some(index=>!selectedObjects.has(index)))return reject();
  const original=createStyledEditor(selection);
@@ -265,10 +285,10 @@ export async function prepareReplacementParagraph(adapter:FolioAdapter,page:Page
   if(start===undefined||normalizeSearchQuery(selection.text.slice(start,end),intent.options)!==query)return reject();
   return {start,end};
  });
- if(scope==="anchor-paragraph")ranges.sort((a,b)=>a.start-b.start);
+ if(scoped)ranges.sort((a,b)=>a.start-b.start);
  const editor=editStyledEditor(original,{type:"replace-many",expectedText:selection.text,ranges,text:intent.replacement});
  const fitted=await fitTransferredParagraphDraft(adapter,sourceId,pageIndex,editor,{width:page.width,height:page.height,crop:page.crop,isCurrent});
  if(!isCurrent())return reject();
- const selectionOnly=useExact?(allChecked?"matched-batch":"matched-pieces"):undefined;
+ const selectionOnly=useExact?(paragraphMatches.length>1?"matched-batch":"matched-pieces"):undefined;
  return {anchor,draft:{kind:"styled",...fitted,selectionOnly,beforeFit:fitted.fitFeedback?.kind==="fitted"?editor:undefined,font:null}};
 }
