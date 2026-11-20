@@ -15,7 +15,8 @@ pub(super) fn cursor_only(op: &lopdf::content::Operation) -> bool {
 
 pub(super) fn encoded(run: &RunSnapshot, value: &str) -> EngineResult<Vec<u8>> {
     if let Some(bound)=&run.source_encoding {
-        return bound.replace(value).map(|text|text.bytes().to_vec()).map_err(invalid);
+        return bound.replace(value).map(|text|text.bytes().to_vec())
+            .map_err(|reason|embedded_font::source_encoding_error(reason,||bound.first_absent_character(value)));
     }
     if let Some(proof) = &run.proof {
         proof.encode(value)

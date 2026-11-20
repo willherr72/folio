@@ -555,9 +555,8 @@ fn ligature_source_sequence_only_repertoire_keeps_noop_and_explicit_substitution
         e.render_page(&noop.id, 0, 800).unwrap()
     );
     e.close_document(&noop.id).unwrap();
-    assert!(e
-        .replace_text_occurrence(&doc.id, &[0], 0, 0, "ffi", "fi", None)
-        .is_err());
+    let split = e.replace_text_occurrence(&doc.id, &[0], 0, 0, "ffi", "fi", None).unwrap_err();
+    assert_eq!(split.to_string(), "invalid request: Text has no complete verified glyph encoding.");
     let font = e
         .fonts()
         .register(include_bytes!("../../tests/fixtures/shaped-text/DejaVuSans.ttf").to_vec())
@@ -965,6 +964,37 @@ fn ligature_groups_preserve_exact_source_atoms_across_piece_boundaries() {
         }
         assert_eq!(fs::read(&input).unwrap(), original);
         e.close_document(&source.id).unwrap();
+    }
+}
+
+#[test]
+fn ligature_line_edits_report_true_glyph_absence_for_font_recovery() {
+    let e = engine();
+    let temp = tempfile::tempdir().unwrap();
+    let flat = temp.path().join("font-refusal-flat.pdf");
+    fixture(&flat, "ffi", false, false);
+    let grouped = temp.path().join("font-refusal-grouped.pdf");
+    grouped_fixture(&flat, &grouped, &[2]);
+    let form = temp.path().join("font-refusal-form.pdf");
+    shared_form_fixture(&flat, &form);
+
+    let source = e.open_document(&flat).unwrap();
+    let group_source = e.open_document(&grouped).unwrap();
+    let form_source = e.open_document(&form).unwrap();
+    let selected = e.inspect_text_group(&group_source.id, 0, &[0, 1]).unwrap();
+    let form_run = &e.list_occurrence_form_text_runs(&form_source.id, 0).unwrap().runs[0];
+    let replacement = "Office ΩΩ";
+    let refusals = [
+        ("single", e.replace_text_occurrence(&source.id, &[0], 0, 0, "Office", replacement, None).unwrap_err()),
+        ("group", e.replace_text_group(&group_source.id, 0, &[0, 1], &selected.text, replacement).unwrap_err()),
+        ("form", e.replace_form_text_occurrence(&form_source.id, &[0], 0, &form_run.object_path, &form_run.text, replacement, None).unwrap_err()),
+    ];
+    for (kind, error) in refusals {
+        assert!(error.to_string().starts_with("invalid request: The embedded font has no verified glyph for U+03A9 (Ω)."), "{kind}: {error}");
+    }
+    for (doc, path) in [(&source, flat), (&group_source, grouped), (&form_source, form)] {
+        assert_eq!(e.source_bytes(&doc.id).unwrap().as_ref(), fs::read(path).unwrap());
+        e.close_document(&doc.id).unwrap();
     }
 }
 

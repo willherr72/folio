@@ -142,6 +142,21 @@ impl Codebook {
     pub(super) fn encode(&self, text: &str) -> Result<EncodedText> {
         self.encode_separated(text, &[])
     }
+
+    /// Search the verified repertoire, including characters inside sequences.
+    /// Use only after a failed encoding, so ordinary edits avoid this scan.
+    pub(super) fn first_absent_character(&self, text: &str) -> Option<(usize, char)> {
+        let mut absent: BTreeSet<_> = text.chars().collect();
+        for symbol in self.symbols.values() {
+            for ch in symbol.text.chars() {
+                absent.remove(&ch);
+            }
+            if absent.is_empty() {
+                return None;
+            }
+        }
+        text.char_indices().find(|(_, ch)| absent.contains(ch))
+    }
     fn encode_range(
         &self,
         text: &str,
@@ -270,19 +285,8 @@ impl BoundText {
     pub(super) fn encoded(&self) -> &EncodedText {
         &self.encoded
     }
-    /// Search the verified repertoire, including characters inside sequences.
-    /// Use only after a failed encoding, so ordinary edits avoid this scan.
     pub(super) fn first_absent_character(&self, text: &str) -> Option<(usize, char)> {
-        let mut absent: BTreeSet<_> = text.chars().collect();
-        for symbol in self.book.symbols.values() {
-            for ch in symbol.text.chars() {
-                absent.remove(&ch);
-            }
-            if absent.is_empty() {
-                return None;
-            }
-        }
-        text.char_indices().find(|(_, ch)| absent.contains(ch))
+        self.book.first_absent_character(text)
     }
     pub(super) fn replace(&self, text: &str) -> Result<EncodedText> {
         self.replace_separated(text, &[])

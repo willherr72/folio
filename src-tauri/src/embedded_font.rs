@@ -1,6 +1,7 @@
 //! Positive evidence for the font paths that existing-text editing can preserve.
 //! No font is accepted solely because it has a familiar name or a ToUnicode map.
 use super::{invalid, EngineError, EngineResult};
+use super::source_glyphs::{Codebook, EncodedText, NO_COMPLETE_ENCODING};
 use lopdf::{Dictionary, Document, Object, ObjectId};
 use sha2::{Digest, Sha256};
 use std::{
@@ -10,6 +11,26 @@ use std::{
 
 const MAX_FONT: usize = 16 * 1024 * 1024;
 const MAX_CMAP: usize = 2 * 1024 * 1024;
+
+fn missing_glyph(c: char) -> EngineError {
+    invalid(&format!(
+        "The embedded font has no verified glyph for U+{:04X} ({c}). Choose an explicit substitute font to use this character.",
+        c as u32,
+    ))
+}
+
+pub(super) fn source_encoding_error(reason: &str, absent: impl FnOnce() -> Option<(usize, char)>) -> EngineError {
+    if reason == NO_COMPLETE_ENCODING {
+        if let Some((_, c)) = absent().filter(|(_, c)| crate::fonts::allowed_character(*c)) {
+            return missing_glyph(c);
+        }
+    }
+    invalid(reason)
+}
+
+fn encode_book(book: &Codebook, text: &str) -> EngineResult<EncodedText> {
+    book.encode(text).map_err(|reason| source_encoding_error(reason, || book.first_absent_character(text)))
+}
 
 #[path = "embedded_cff.rs"]
 mod cff;
@@ -159,7 +180,7 @@ impl VerifiedFont {
     pub(super) fn sample(&self)->Option<char> {self.characters.keys().copied().find(|c|!c.is_whitespace())}
     pub(super) fn glyph(&self,c:char)->Option<u16> {self.characters.get(&c).map(|v|v.1)}
     pub(super) fn advance(&self, text: &str) -> EngineResult<f32> {
-        if let Some(book)=&self.book {return book.encode(text).map(|text|text.advance()).map_err(invalid);}
+        if let Some(book)=&self.book {return encode_book(book,text).map(|text|text.advance());}
         self.supports(text)?;
         Ok(text.chars().map(|c| self.characters[&c].2 / 1000.0).sum())
     }
@@ -194,7 +215,7 @@ impl VerifiedFont {
     }
 
     pub(super) fn encode(&self, text: &str) -> EngineResult<Vec<u8>> {
-        if let Some(book)=&self.book {return book.encode(text).map(|text|text.bytes().to_vec()).map_err(invalid);}
+        if let Some(book)=&self.book {return encode_book(book,text).map(|text|text.bytes().to_vec());}
         self.supports(text)?;
         Ok(text
             .chars()
@@ -215,10 +236,10 @@ impl VerifiedFont {
             && self.book.as_ref().is_some_and(|book|book.encode(text).is_ok()))
     }
     pub(super) fn supports(&self, text: &str) -> EngineResult<()> {
-        if let Some(book)=&self.book {return book.encode(text).map(|_|()).map_err(invalid);}
+        if let Some(book)=&self.book {return encode_book(book,text).map(|_|());}
         for c in text.chars() {
             if !self.characters.contains_key(&c) {
-                return Err(invalid(&format!("The embedded font has no verified glyph for U+{:04X} ({c}). Choose an explicit substitute font to use this character.", c as u32)));
+                return Err(missing_glyph(c));
             }
         }
         Ok(())
