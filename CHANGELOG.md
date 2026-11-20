@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.74.0-dev.21 — Windows development candidate (2026-11-19)
+
+- Resize an existing removal mark by dragging its corner.
+- Open removal previews on an affected page and jump directly to the next page awaiting review.
+
 ## 0.74.0-dev.20 — Windows development candidate (2026-11-19)
 
 - Edit existing removal marks in page points or drag them on the page.
