@@ -10,6 +10,7 @@ const MAX_TEXT: usize = 4096;
 const MAX_ENCODED: usize = 8192;
 const MAX_CELLS: usize = (MAX_TEXT + 1) * (MAX_TEXT + 1);
 const IMPOSSIBLE: u16 = u16::MAX;
+pub(super) const NO_COMPLETE_ENCODING: &str = "Text has no complete verified glyph encoding.";
 
 #[derive(Clone, Debug, PartialEq)]
 pub(super) struct Symbol {
@@ -169,7 +170,7 @@ impl Codebook {
                 .find(|(end, _)| *end == last || chosen[*end].is_some());
         }
         if !text.is_empty() && chosen[0].is_none() {
-            return Err("Text has no complete verified glyph encoding.");
+            return Err(NO_COMPLETE_ENCODING);
         }
         let mut output = EncodedText::empty();
         let mut index = 0;
@@ -268,6 +269,20 @@ impl BoundText {
     }
     pub(super) fn encoded(&self) -> &EncodedText {
         &self.encoded
+    }
+    /// Search the verified repertoire, including characters inside sequences.
+    /// Use only after a failed encoding, so ordinary edits avoid this scan.
+    pub(super) fn first_absent_character(&self, text: &str) -> Option<(usize, char)> {
+        let mut absent: BTreeSet<_> = text.chars().collect();
+        for symbol in self.book.symbols.values() {
+            for ch in symbol.text.chars() {
+                absent.remove(&ch);
+            }
+            if absent.is_empty() {
+                return None;
+            }
+        }
+        text.char_indices().find(|(_, ch)| absent.contains(ch))
     }
     pub(super) fn replace(&self, text: &str) -> Result<EncodedText> {
         self.replace_separated(text, &[])
@@ -414,7 +429,7 @@ impl BoundText {
             }
         }
         if scores[0] == IMPOSSIBLE {
-            return Err("Text has no complete verified glyph encoding.");
+            return Err(NO_COMPLETE_ENCODING);
         }
         let mut anchors = Vec::new();
         let mut row = 0;

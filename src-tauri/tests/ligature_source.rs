@@ -1317,6 +1317,56 @@ fn ligature_paragraph_explicit_substitution_is_self_contained_and_original_refus
 }
 
 #[test]
+fn ligature_paragraph_font_recovery_locates_absent_characters_after_a_hard_break() {
+    let e = engine();
+    let temp = tempfile::tempdir().unwrap();
+    let flat = temp.path().join("font-recovery-flat.pdf");
+    fixture(&flat, "ffi", false, false);
+    let input = temp.path().join("font-recovery.pdf");
+    altered(&flat, &input, "sequence-only");
+    let source = e.open_document(&input).unwrap();
+    let original = e.source_bytes(&source.id).unwrap();
+    let mut request = paragraph_request(&e, &source, Some("ffi\nΩΩ"));
+    request.bounds.width = 180.;
+    request.bounds.height = 120.;
+    for error in [
+        e.fit_styled_paragraph(&source.id, 0, &request).unwrap_err(),
+        e.preview_styled_paragraph(&source.id, 0, &request).unwrap_err(),
+    ] {
+        let error = error.to_string();
+        assert!(error.ends_with("(Paragraph character 5, U+03A9.)"), "{error}");
+    }
+    for incomplete in ["f\nfi", "ffi\u{301}"] {
+        request.runs[0].text = incomplete.into();
+        let error = e.preview_styled_paragraph(&source.id, 0, &request).unwrap_err().to_string();
+        assert!(!error.contains("Paragraph character"), "{error}");
+    }
+
+    let substitute = e.fonts().register(include_bytes!("../../tests/fixtures/corpus/fonts/DejaVuSerif.ttf").to_vec()).unwrap();
+    request.runs[0].text = "ffi\n".into();
+    request.runs.push(folio_engine::StyledParagraphRun {text:"ΩΩ".into(),style_id:1});
+    request.style_changes.push(folio_engine::StyledParagraphStyleChange {
+        style_id:1, source_style_id:0, font_size:None, color:None, font_id:Some(substitute.id.clone()),
+    });
+    let edited = e.preview_styled_paragraph(&source.id, 0, &request).unwrap();
+    let output = temp.path().join("font-recovery-saved.pdf");
+    save(&e, &edited, &output);
+    e.fonts().remove(&substitute.id).unwrap();
+    let reopened = e.open_document(&output).unwrap();
+    let replay = replay_paragraph_request(&e, &reopened);
+    assert_eq!(replay.expected_text, "ffi\nΩΩ");
+    let runs = e.list_text_runs(&reopened.id, 0).unwrap().runs;
+    let before = e.list_text_runs(&source.id, 0).unwrap().runs;
+    assert!(runs.iter().any(|run| run.text=="ffi" && run.font_name==before[0].font_name));
+    assert!(runs.iter().any(|run| run.text=="ΩΩ" && run.font_name.contains(&substitute.id)));
+    assert!(runs.iter().any(|run| run.text=="Neighbor safe"));
+    let noop = e.preview_styled_paragraph(&reopened.id, 0, &replay).unwrap();
+    assert!(e.render_page(&reopened.id, 0, 800).unwrap()==e.render_page(&noop.id, 0, 800).unwrap());
+    assert_eq!(e.source_bytes(&source.id).unwrap(), original);
+    for id in [&source.id, &edited.id, &reopened.id, &noop.id] { e.close_document(id).unwrap(); }
+}
+
+#[test]
 fn ligature_paragraph_positioned_noop_keeps_original_glyph_origins() {
     let e=engine();let temp=tempfile::tempdir().unwrap();
     for sequence in ["fi","ffi"] {

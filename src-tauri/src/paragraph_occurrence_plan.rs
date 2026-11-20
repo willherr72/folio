@@ -234,7 +234,18 @@ pub(super) fn measure(
         };
         Ok(paragraph_occurrences::Glyph { bytes, gid, width })
     })
-    .map_err(invalid)?;
+    .map_err(|error| match error {
+        paragraph_occurrences::ResolveError::Invalid(reason) => invalid(reason),
+        paragraph_occurrences::ResolveError::MissingGlyph { position, character }
+            if crate::fonts::allowed_character(character) => {
+            styled_paragraph_plan::paragraph_character_error(
+                invalid("The source paragraph font has no verified glyph for this character. Choose a substitute font."),
+                position,
+                character,
+            )
+        }
+        paragraph_occurrences::ResolveError::MissingGlyph { .. } => invalid(source_glyphs::NO_COMPLETE_ENCODING),
+    })?;
 
     // A sequence-capable resource alone does not change the saved scalar
     // paragraph policy. Switch metrics only for actual source/replacement

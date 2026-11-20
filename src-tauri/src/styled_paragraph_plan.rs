@@ -256,7 +256,7 @@ pub(super) fn measure(document:&PdfDocument<'_>,runs:&[StyledParagraphRun],style
     measure_scalar_styles(document,runs,styles,|_|true)
 }
 
-fn paragraph_character_error(error:EngineError,position:usize,ch:char)->EngineError {
+pub(super) fn paragraph_character_error(error:EngineError,position:usize,ch:char)->EngineError {
     match error {
         EngineError::InvalidRequest(reason)=>invalid(&format!("{reason} (Paragraph character {position}, U+{:04X}.)",ch as u32)),
         other=>other,

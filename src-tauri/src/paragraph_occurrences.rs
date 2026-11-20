@@ -1,9 +1,21 @@
 //! Resolve attributed draft text into exact ordered glyphs and layout controls.
 //! Inputs are already verified font bindings; this module grants no font proof.
-use super::source_glyphs::BoundText;
+use super::source_glyphs::{BoundText, NO_COMPLETE_ENCODING};
 use std::sync::Arc;
 
 type Result<T> = std::result::Result<T, &'static str>;
+
+#[derive(Debug)]
+pub(super) enum ResolveError {
+    Invalid(&'static str),
+    MissingGlyph { position: usize, character: char },
+}
+
+impl From<&'static str> for ResolveError {
+    fn from(reason: &'static str) -> Self {
+        Self::Invalid(reason)
+    }
+}
 
 pub(super) struct Run<'a> {
     pub text: &'a str,
@@ -33,10 +45,10 @@ pub(super) fn resolve(
     // program hash, glyph-book equality or equal Unicode text.
     sources: &[Option<Arc<BoundText>>],
     mut scalar: impl FnMut(usize, char) -> Result<Glyph>,
-) -> Result<Vec<Atom>> {
+) -> std::result::Result<Vec<Atom>, ResolveError> {
     // Reject the complete request before copying text or invoking a font path.
     if runs.is_empty() || runs.len() > 4096 || sources.is_empty() || sources.len() > 64 {
-        return Err("The paragraph occurrence palette or span count is invalid.");
+        return Err("The paragraph occurrence palette or span count is invalid.".into());
     }
     let mut bytes = 0usize;
     let mut visible = false;
@@ -46,12 +58,12 @@ pub(super) fn resolve(
             .filter(|n| *n <= 4096)
             .ok_or("The paragraph exceeds its text budget.")?;
         if run.style >= sources.len() || run.text.chars().any(|c| c.is_control() && c != '\n') {
-            return Err("The paragraph has an invalid style or layout control.");
+            return Err("The paragraph has an invalid style or layout control.".into());
         }
         visible |= !run.text.trim().is_empty();
     }
     if !visible {
-        return Err("The paragraph needs visible text.");
+        return Err("The paragraph needs visible text.".into());
     }
 
     let mut groups: Vec<Option<Arc<BoundText>>> = Vec::new();
@@ -110,14 +122,30 @@ pub(super) fn resolve(
     let encoded = groups
         .iter()
         .enumerate()
-        .map(|(style, source)| {
+        .map(|(group, source)| {
             source
                 .as_ref()
-                .filter(|_| !texts[style].is_empty())
-                .map(|source| source.replace_separated(&texts[style], &boundaries[style]))
+                .filter(|_| !texts[group].is_empty())
+                .map(|source| {
+                    source.replace_separated(&texts[group], &boundaries[group]).map_err(|reason| {
+                        if reason != NO_COMPLETE_ENCODING {
+                            return ResolveError::Invalid(reason);
+                        }
+                        let Some((offset, character)) = source.first_absent_character(&texts[group]) else {
+                            return ResolveError::Invalid(reason);
+                        };
+                        let index = slots.iter().position(|slot| {
+                            slot.group == group && slot.offset == offset && slot.ch == character
+                        });
+                        index.map_or(ResolveError::Invalid(reason), |index| ResolveError::MissingGlyph {
+                            position: index + 1,
+                            character,
+                        })
+                    })
+                })
                 .transpose()
         })
-        .collect::<Result<Vec<_>>>()?;
+        .collect::<std::result::Result<Vec<_>, _>>()?;
     let mut cursors = vec![0; groups.len()];
     let mut result = Vec::new();
     let mut index = 0;
@@ -140,7 +168,7 @@ pub(super) fn resolve(
                 .get(ordinal)
                 .ok_or("Missing resolved source glyph.")?;
             if atom.unicode.start != slot.offset {
-                return Err("The resolved glyph does not match its attributed offset.");
+                return Err("The resolved glyph does not match its attributed offset.".into());
             }
             let text = &encoded.text()[atom.unicode.clone()];
             let count = text.chars().count();
@@ -155,13 +183,13 @@ pub(super) fn resolve(
                     || ch == '\n'
                     || actual.offset != offset
                 {
-                    return Err("A source glyph crosses a formatting or line boundary.");
+                    return Err("A source glyph crosses a formatting or line boundary.".into());
                 }
                 offset += ch.len_utf8();
             }
             let code_len = encoded.bytes().len() / encoded.atoms().len();
             if !matches!(code_len, 1 | 2) {
-                return Err("Invalid resolved glyph code length.");
+                return Err("Invalid resolved glyph code length.".into());
             }
             let raw = encoded.bytes()[ordinal * code_len..(ordinal + 1) * code_len].to_vec();
             cursors[slot.group] += 1;
@@ -182,7 +210,7 @@ pub(super) fn resolve(
             || !glyph.width.is_finite()
             || !(0.0..=10000.).contains(&glyph.width)
         {
-            return Err("The resolved glyph has invalid encoding or nominal metrics.");
+            return Err("The resolved glyph has invalid encoding or nominal metrics.".into());
         }
         encoded_bytes = encoded_bytes
             .checked_add(glyph.bytes.len())
@@ -200,7 +228,7 @@ pub(super) fn resolve(
         .zip(cursors)
         .any(|(e, count)| e.as_ref().is_some_and(|e| e.atoms().len() != count))
     {
-        return Err("The paragraph contains unattributed resolved glyphs.");
+        return Err("The paragraph contains unattributed resolved glyphs.".into());
     }
     Ok(result)
 }
