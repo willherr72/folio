@@ -77,12 +77,13 @@ it('adjusts the original selection on its owning page and requires another previ
  const apply=screen.getByRole('button',{name:'Apply removal'});
  const preview=screen.getByRole('button',{name:'Preview removal'});
  fireEvent.click(screen.getByRole('checkbox',{name:/beyond/i}));
+ const left=screen.getByRole('spinbutton',{name:'Left (pt)'});
+ fireEvent.change(left,{target:{value:'90'}});
  const editFirst=screen.getByRole('button',{name:'Edit selection 1'});
  fireEvent.click(editFirst);
  expect(screen.getByRole('spinbutton',{name:'Removal page'})).toHaveValue(1);
  await waitFor(()=>expect(adapter.renderContentRemoval).toHaveBeenLastCalledWith('session','working','preview',0,900));
  await loadPage(true);
- const left=screen.getByRole('spinbutton',{name:'Left (pt)'});
  await waitFor(()=>expect(left).toHaveFocus());
  expect(left).toHaveValue(20);
  fireEvent.change(left,{target:{value:'45'}});
@@ -95,6 +96,7 @@ it('adjusts the original selection on its owning page and requires another previ
  expect(left).toHaveValue(45);
  fireEvent.click(screen.getByRole('button',{name:'Cancel adjustment'}));
  await waitFor(()=>expect(apply).toBeEnabled());
+ expect(left).toHaveValue(90);
  expect(editFirst).toHaveFocus();
  expect(adapter.discardTextRemovalPreview).not.toHaveBeenCalled();
 
@@ -106,6 +108,7 @@ it('adjusts the original selection on its owning page and requires another previ
  fireEvent.change(left,{target:{value:'45'}});
  fireEvent.click(update);
  await waitFor(()=>expect(adapter.discardTextRemovalPreview).toHaveBeenCalledWith('session','preview'));
+ expect(left).toHaveValue(90);
  expect(apply).toBeDisabled();
  expect(screen.queryByRole('region',{name:'Removal summary'})).not.toBeInTheDocument();
  expect(screen.getByText('2 of 64 selections')).toBeVisible();
@@ -128,6 +131,40 @@ it('keeps Apply disabled when a disclosure image fails and releases every owned 
  expect(adapter.applyTextRemovalPreview).not.toHaveBeenCalled();
  const created=vi.mocked(URL.createObjectURL).mock.results.map(r=>r.value);
  expect(new Set(vi.mocked(URL.revokeObjectURL).mock.calls.map(c=>c[0]))).toEqual(new Set(created));
+});
+it('restores the add fields on Escape and closes the dialog only on a second Escape',async()=>{
+ const {props}=fixture();render(<TextRemovalDialog {...props}/>);await loadPage();
+ fireEvent.click(screen.getByRole('button',{name:'Add selection'}));
+ const left=screen.getByRole('spinbutton',{name:'Left (pt)'});
+ fireEvent.change(left,{target:{value:'90'}});
+ const edit=screen.getByRole('button',{name:'Edit selection 1'});
+ fireEvent.click(edit);
+ expect(left).toHaveValue(20);
+ fireEvent.change(left,{target:{value:'45'}});
+ fireEvent.keyDown(left,{key:'Escape'});
+ expect(props.onCancel).not.toHaveBeenCalled();
+ expect(left).toHaveValue(90);
+ expect(edit).toHaveFocus();
+ expect(screen.getByText('1 of 64 selections')).toBeVisible();
+ fireEvent.keyDown(edit,{key:'Escape'});
+ expect(props.onCancel).toHaveBeenCalledTimes(1);
+});
+it('keeps the reviewed preview and restores the add fields after an unchanged adjustment',async()=>{
+ const {adapter,props}=fixture();render(<TextRemovalDialog {...props}/>);await prepare();
+ fireEvent.click(screen.getByRole('checkbox',{name:/beyond/i}));
+ fireEvent.click(screen.getByRole('button',{name:'Previous page'}));await loadPage(true);
+ const apply=screen.getByRole('button',{name:'Apply removal'});
+ await waitFor(()=>expect(apply).toBeEnabled());
+ const left=screen.getByRole('spinbutton',{name:'Left (pt)'});
+ fireEvent.change(left,{target:{value:'90'}});
+ fireEvent.click(screen.getByRole('button',{name:'Edit selection 1'}));
+ expect(apply).toBeDisabled();
+ fireEvent.change(left,{target:{value:'20.0'}});
+ fireEvent.click(screen.getByRole('button',{name:'Update selection'}));
+ expect(left).toHaveValue(90);
+ expect(apply).toBeEnabled();
+ expect(screen.getByText('2 of 2 affected pages reviewed')).toBeVisible();
+ expect(adapter.discardTextRemovalPreview).not.toHaveBeenCalled();
 });
 it('requires the newly returned image to load even when refreshed transport identifiers repeat',async()=>{
  const {props}=fixture();render(<TextRemovalDialog {...props}/>);await loadPage();

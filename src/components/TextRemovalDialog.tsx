@@ -22,8 +22,12 @@ export function TextRemovalDialog(props:TextRemovalDialogProps){
  const [source,setSource]=useState<TextRemovalSource|null>(null),[preview,setPreview]=useState<RemovalPreview|null>(null);
  const [expansionAck,setExpansionAck]=useState(false),[disclosureLoaded,setDisclosureLoaded]=useState('');
  const [reviewed,setReviewed]=useState<Set<string>>(()=>new Set());
- const [marks,setMarks]=useState<TextRemovalMark[]>([]),[fields,setFields]=useState<Fields>({x:'20',y:'40',width:'60',height:'20'});
+ const [marks,setMarks]=useState<TextRemovalMark[]>([]);
+ const [addFields,setAddFields]=useState<Fields>({x:'20',y:'40',width:'60',height:'20'});
  const [editing,setEditing]=useState<number|null>(null);
+ const [adjustmentFields,setAdjustmentFields]=useState<Fields>(addFields);
+ const fields=editing===null?addFields:adjustmentFields;
+ const setFields=editing===null?setAddFields:setAdjustmentFields;
  const firstField=useRef<HTMLInputElement>(null);
  const editButton=useRef<HTMLButtonElement|null>(null);
  const draftMark=useRef<SVGRectElement>(null);
@@ -80,17 +84,21 @@ export function TextRemovalDialog(props:TextRemovalDialogProps){
   if(editing===null){
    if(marks.length<64)changeMarks([...marks,{pageIndex,rect:draft}]);
   }else{
-   changeMarks(marks.map((mark,index)=>index===editing?{...mark,rect:draft}:mark));
+   const current=marks[editing].rect;
+   if(draft.x!==current.x||draft.y!==current.y||draft.width!==current.width||draft.height!==current.height){
+    changeMarks(marks.map((mark,index)=>index===editing?{...mark,rect:draft}:mark));
+   }
    setEditing(null);
   }
  };
  const clearGesture=()=>{gesture.current=null;setDrag(null);};
+ const cancelAdjustment=()=>{clearGesture();setEditing(null);};
  const navigate=(index:number)=>{if(!locked&&source&&Number.isSafeInteger(index)&&index>=0&&index<source.document.pages.length){clearGesture();setPageIndex(index);setPageInput(String(index+1));setImageError('');}};
  const showReviewPage=(index:number)=>{navigate(index);comparison.current?.focus();};
  const editSelection=(index:number)=>{
   const {pageIndex,rect}=marks[index];
   navigate(pageIndex);
-  setFields(fieldsFor(rect));
+  setAdjustmentFields(fieldsFor(rect));
   setEditing(index);
  };
  const cancel=()=>{setClosed(true);const current=flow.current;flow.current=null;current?.dispose();latest.current.onCancel();};
@@ -159,7 +167,7 @@ export function TextRemovalDialog(props:TextRemovalDialogProps){
   const current=flow.current;if(!current||!preview||!canApply)return;setBusy('apply');setError(null);
   try{await current.apply(preview,(info,p)=>latest.current.onApply(info,p));if(flow.current===current)setApplied(true);}catch(cause){if(flow.current===current){setError(message(cause));setPreview(null);setAck(false);}}finally{if(flow.current===current)setBusy(null);}
  };
- return <Modal title={combined?'Remove content':'Remove text'} className="text-removal-dialog" description={combined?'Remove text, graphics and image content in selected areas. Whole graphics and JPEG blocks may extend beyond your marks. Review each affected page before applying. Unselected copies elsewhere remain. You can Undo before saving a copy.':'Removes selected text from the PDF. Other content is not redacted. Unsupported PDFs are left unchanged. You can Undo before saving a copy.'} onClose={cancel}>
+ return <Modal title={combined?'Remove content':'Remove text'} className="text-removal-dialog" description={combined?'Remove text, graphics and image content in selected areas. Whole graphics and JPEG blocks may extend beyond your marks. Review each affected page before applying. Unselected copies elsewhere remain. You can Undo before saving a copy.':'Removes selected text from the PDF. Other content is not redacted. Unsupported PDFs are left unchanged. You can Undo before saving a copy.'} onClose={cancel} onEscape={editing===null?cancel:cancelAdjustment}>
   <div className="text-removal-navigation">
    <button className="button" disabled={locked||!source||pageIndex===0} onClick={()=>navigate(pageIndex-1)}>Previous page</button>
    <label>Page<input aria-label="Removal page" type="number" min="1" max={source?.document.pages.length??1} value={pageInput} disabled={locked||!source} onChange={event=>{const value=event.target.value;setPageInput(value);if(value.trim()!=='')navigate(Number(value)-1);}} onBlur={()=>setPageInput(String(pageIndex+1))}/></label>
@@ -192,7 +200,7 @@ export function TextRemovalDialog(props:TextRemovalDialogProps){
   </fieldset>
   {editingPage!==null&&<div className="text-removal-navigation">
    {pageIndex!==editingPage&&<button className="button" disabled={locked} onClick={()=>navigate(editingPage)}>Return to page {editingPage+1}</button>}
-   <button className="button" disabled={locked} onClick={()=>{clearGesture();setEditing(null);}}>Cancel adjustment</button>
+   <button className="button" disabled={locked} onClick={cancelAdjustment}>Cancel adjustment</button>
   </div>}
   <div className="text-removal-selections"><p>{marks.length} of 64 selections</p><ol>{marks.map((mark,index)=><li key={index}>
    Page {mark.pageIndex+1} · {mark.rect.width.toFixed(1)} × {mark.rect.height.toFixed(1)} pt{' '}
