@@ -13,8 +13,6 @@ import './workspace-replacement.css';
 interface Props {request:WorkspaceReplacementRequest;query:string;initialReplacement?:string;initialSelection?:WorkspaceReplacementIntent['selected'];currentPageId?:string;initialScopePageId?:string;initialPageRange?:string;initialResultView?:ReplacementResultView;recheckOnOpen?:boolean;options:WorkspaceReplacementIntent['options'];isCurrent():boolean;borrowedIds():Iterable<string>;onApply(result:WorkspaceReplacementResult,draft:WorkspaceReplacementDraft,checkRemaining:boolean):boolean;onCancel(draft?:WorkspaceReplacementDraft):void;onLocate?(pageId:string,rect:SearchRect,draft:WorkspaceReplacementDraft):boolean;onEditParagraph?(pageId:string,matches:readonly (readonly ReplacementParagraphSpan[])[],draft:WorkspaceReplacementDraft,isCurrent:()=>boolean,scope?:'anchor-paragraph'):Promise<boolean>}
 const message=(error:unknown)=>error instanceof Error?error.message:String(error);
 const revoke=(url:string)=>{if(url.startsWith('blob:'))URL.revokeObjectURL(url);};
-const visibleMatchRect=(page:PagePlan,match:Parameters<typeof searchNavigationRect>[1])=>
- searchNavigationRect({crop:page.crop??{x:0,y:0,width:page.width,height:page.height}},match);
 const MATCHES_PER_PAGE=100;
 const PREVIEW_VIEWS={both:'Both',before:'Before',after:'After'} as const;
 type MatchFilter=ReplacementResultView['filter'];
@@ -140,7 +138,7 @@ export function WorkspaceReplacementDialog(props:Props){
     const match=target&&preferred===target.pageId&&checkedPlan.pages.find(page=>page.pageId===preferred)
      ?.matches.find(match=>match.selected&&match.matchIndex===target.index);
     setPreview(result);setPageId(preferred);
-    setDetailIndex(page&&match&&visibleMatchRect(page,match)?match.matchIndex:null);
+    setDetailIndex(page&&match&&searchNavigationRect(page,match)?match.matchIndex:null);
    }
   }
   catch(cause){
@@ -172,7 +170,7 @@ export function WorkspaceReplacementDialog(props:Props){
    if(!page||!matches)return [];
    return matches.flatMap(match=>{
     if(!match.selected)return [];
-    const rect=visibleMatchRect(page,match);
+    const rect=searchNavigationRect(page,match);
     return rect?[{pageId:id,pageOrder,index:match.matchIndex,rect:pageVisibleRect({...page,crop:rect})}]:[];
    });
   });
@@ -433,7 +431,7 @@ export function WorkspaceReplacementDialog(props:Props){
    {filtered.length>0?<div ref={matchList} className="replacement-match-list">{filtered.slice(firstMatch,firstMatch+MATCHES_PER_PAGE).map(({pageId,match})=>{
     const number=pageNumbers.get(pageId)!;
     const page=props.request.document.pages[number-1];
-    const rect=visibleMatchRect(page,match);
+    const rect=searchNavigationRect(page,match);
     const spans=match.paragraphSpans;
     const checkedSpans=checkedSpansByPage.get(pageId);
     const blocker=replacementChanged?null:match.blocker;

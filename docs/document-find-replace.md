@@ -4,7 +4,8 @@ These steps describe the current Windows development workflow.
 
 Open a PDF and choose **Find** (Ctrl+F). Enter literal text; Match case and Whole
 words control matching. Enter/F3 and Shift+Enter/Shift+F3 navigate matches. Search
-state stays with each tab. Ctrl+F returns focus to the existing query.
+state stays with each tab. Ctrl+F returns focus to the existing query. Find skips
+matches entirely outside the visible page, including on reopened cropped PDFs.
 
 For replacement:
 

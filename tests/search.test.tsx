@@ -2,7 +2,7 @@ import { act, cleanup, fireEvent, render, renderHook, screen, waitFor } from "@t
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createDemoAdapter } from "../src/editor/adapter";
 import type { PagePlan, PageText } from "../src/editor/types";
-import { findPageMatches, useDocumentSearch, clearSearchTextCache, readSearchPageText } from "../src/editor/search";
+import { findPageMatches, searchNavigationRect, useDocumentSearch, clearSearchTextCache, readSearchPageText } from "../src/editor/search";
 import { DocumentViewport } from "../src/components/DocumentViewport";
 import { SearchBar } from "../src/components/SearchBar";
 
@@ -18,6 +18,15 @@ function text(value: string): PageText {
 afterEach(() => { cleanup(); clearSearchTextCache(["source-search", "other-source"]); vi.restoreAllMocks(); });
 
 describe("document search mapping", () => {
+  it("clips navigation to visible ink on a reopened cropped page", () => {
+    const reopened = { ...page, width: 35, height: 40 };
+    const matches = findPageMatches(reopened, text("Alpha\nAlpha"), "Alpha");
+    expect(matches).toHaveLength(1);
+    expect(matches[0].rects).toEqual([{ x: 10, y: 20, width: 25, height: 10 }]);
+    expect(searchNavigationRect({ ...reopened, width: 28 }, {
+      rects: [{ x: 10, y: 40, width: 25, height: 10 }, ...matches[0].rects],
+    })).toEqual({ x: 10, y: 20, width: 18, height: 10 });
+  });
   it("matches case-insensitive literal phrases across normalized whitespace and keeps line boxes", () => {
     const matches = findPageMatches(page, text("Alpha  \nBETA a.b axb"), " ALPHA\tbeta ");
     expect(matches).toEqual([{ id: "page-a:source:0", pageId: "page-a", rects: [{ x: 10, y: 20, width: 25, height: 10 }, { x: 10, y: 40, width: 20, height: 10 }] }]);
@@ -43,6 +52,31 @@ describe("document search mapping", () => {
 });
 
 describe("asynchronous document search", () => {
+  it.each([false, true])("skips hidden source and added text after reopening a crop (protected=%s)", async (protectedSource) => {
+    const protection = protectedSource ? {
+      documentId: "origin", revision: 1, owner: false,
+      permissions: { copyContent: false, editContent: false, annotate: true, fillForms: true,
+        assemble: false, print: true, printHighQuality: false },
+    } : undefined;
+    const reopened: PagePlan = { ...page, width: 28, height: 40, protection, overlays: [
+      { id: "hidden", type: "text", text: "Alpha", x: 10, y: 45, fontSize: 10, color: "#000000" },
+    ] };
+    const getPageText = vi.fn(async () => text("Alpha\nAlpha"));
+    const searchPage = vi.fn(async () => ({
+      hasText: true, truncated: false, matches: [
+        [{ x: 10, y: 20, width: 25, height: 10 }],
+        [{ x: 10, y: 40, width: 25, height: 10 }],
+      ],
+    }));
+    const pages = [reopened];
+    const adapter = { ...createDemoAdapter(), getPageText, searchPage };
+    const hook = renderHook(() => useDocumentSearch(adapter, pages, "Alpha", true));
+    await waitFor(() => expect(hook.result.current.searching).toBe(false));
+    expect(hook.result.current.matches).toHaveLength(1);
+    expect(searchNavigationRect(reopened, hook.result.current.matches[0])).toEqual({ x: 10, y: 20, width: 18, height: 10 });
+    expect(getPageText).toHaveBeenCalledTimes(protectedSource ? 0 : 1);
+    expect(searchPage).toHaveBeenCalledTimes(protectedSource ? 1 : 0);
+  });
   it("searches reordered and duplicate pages in document order using one extraction per source page", async () => {
     const calls: number[] = [];
     const adapter = { ...createDemoAdapter(), async getPageText(_id: string, index: number) { calls.push(index); return text(index === 0 ? "needle" : "needle needle"); } };

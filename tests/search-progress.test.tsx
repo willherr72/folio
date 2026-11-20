@@ -45,15 +45,17 @@ it('preserves earlier progress snapshots while later pages add their own visible
 it('retains all matches across individually bounded overlays when their page total exceeds the function argument limit',async()=>{
  vi.useFakeTimers();
  try{
+  const line='a'.repeat(127);
+  const denseText=(line+'\n').repeat(255)+line+'a';
   const overlays=Array.from({length:8},(_,index)=>({id:`dense-${index}`,type:'text' as const,
-   text:'a'.repeat(32768),x:20,y:20+index*20,fontSize:12,color:'#000000'}));
-  const pages=[{...page,overlays}];
+   text:denseText,x:20,y:20+index*20,fontSize:12,color:'#000000'}));
+  const pages=[{...page,width:1000,height:4100,overlays}];
   const adapter={...createDemoAdapter(),async getPageText(){return {characters:[]};}};
   const hook=renderHook(()=>useDocumentSearch(adapter,pages,'a',true));
   await act(async()=>{await vi.advanceTimersByTimeAsync(120);});
   expect(hook.result.current.searching).toBe(false);
-  expect(hook.result.current.matches).toHaveLength(262144);
+  expect(hook.result.current.matches).toHaveLength(260104);
   expect(hook.result.current.matches[0].id).toBe('page-0:overlay:dense-0:0');
-  expect(hook.result.current.matches[262143].id).toBe('page-0:overlay:dense-7:32767');
+  expect(hook.result.current.matches[260103].id).toBe('page-0:overlay:dense-7:32767');
  }finally{vi.useRealTimers();}
 });

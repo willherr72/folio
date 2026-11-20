@@ -12,11 +12,15 @@ export {normalizeSearchQuery} from "./search-matching";
 /** Coordinates are page units, after source rotation and before editor rotation. */
 export interface SearchRect { x: number; y: number; width: number; height: number }
 export interface SearchMatch { id: string; pageId: string; rects: SearchRect[] }
+type SearchPageBounds = Pick<PagePlan,"crop"|"width"|"height">;
+
+function visibleMatch(page: SearchPageBounds, match: SearchMatch): boolean {
+  return match.rects.some(rect => rect.width > 0 && rect.height > 0 && rectVisibleOnPage(rect,page));
+}
 
 /** Navigate to visible ink without changing the complete match used for highlighting. */
-export function searchNavigationRect(page: Pick<PagePlan,"crop">, match: Pick<SearchMatch,"rects">): SearchRect | undefined {
-  if(!page.crop)return match.rects[0];
-  const crop=page.crop;
+export function searchNavigationRect(page: SearchPageBounds, match: Pick<SearchMatch,"rects">): SearchRect | undefined {
+  const crop=page.crop??{x:0,y:0,width:page.width,height:page.height};
   for(const rect of match.rects){
     const x=Math.max(rect.x,crop.x),y=Math.max(rect.y,crop.y);
     const width=Math.min(rect.x+rect.width,crop.x+crop.width)-x;
@@ -111,7 +115,7 @@ export function findPageMatches(page: PagePlan, text: PageText, query: string,op
   for (const overlay of page.overlays) {
     if (overlay.type === "text") matches.push(...findTextMatches(page.id, `overlay:${overlay.id}`, textOverlayCharacters(overlay), query,options));
   }
-  return page.crop?matches.filter(match=>match.rects.some(rect=>rectVisibleOnPage(rect,page))):matches;
+  return matches.filter(match=>visibleMatch(page,match));
 }
 
 interface SearchResult { matches: SearchMatch[]; searching: boolean; error: string | null; hasText: boolean }
@@ -172,8 +176,7 @@ export function useDocumentSearch(adapter: FolioAdapter, pages: PagePlan[], quer
           hasText ||= text.characters.some((character) => !!character.text.trim()) || page.overlays.some((overlay) => overlay.type === "text" && !!overlay.text.trim());
           // This page owns its new matches. Classify them once instead of
           // repeatedly finding owners/crops for all earlier progress results.
-          const cropped=!!page.crop;
-          for(const match of pageMatches)if(!cropped||match.rects.some(rect=>rectVisibleOnPage(rect,page)))matches.push(match);
+          for(const match of pageMatches)if(visibleMatch(page,match))matches.push(match);
           setState({ adapter, pages, query: needle,matchCase,wholeWords, matches: [...matches], hasText, error: errors.length ? `Some pages could not be searched. ${errors[0]}` : null, searching: index < pages.length - 1 });
           // Let rendering and input run even when every extraction is cached.
           if (index < pages.length - 1) await new Promise<void>((resolve) => setTimeout(resolve, 0));
