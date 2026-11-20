@@ -288,8 +288,9 @@ not separate applications needed for individual features.
 - **Content removal (development builds):** choose **Remove content…**, mark areas,
   and preview text, graphic and image removal together. Use **Edit** beside a
   selection to move it on the page, resize it from its corner, or adjust its coordinates. Update the selection,
-  then preview the revised marks. Review every affected page
-  and any disclosed expansion or omitted document information before applying.
+  then preview the revised marks. Use **Review next page** to go to the next
+  affected page that still needs review. Acknowledge any disclosed expansion or
+  omitted document information before applying.
   Other copies elsewhere in the PDF remain. Apply supports Undo/Redo; **Save a copy**
   writes the result. Unsupported PDFs or edits that disturb retained content are
   refused. **Remove text…** remains available for text-only removal. This workflow

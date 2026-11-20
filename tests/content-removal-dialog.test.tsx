@@ -9,14 +9,15 @@ const size={width:500,height:300},rect={x:20,y:40,width:60,height:20};
 let urls=0;
 beforeEach(()=>{urls=0;vi.stubGlobal('URL',class extends URL {static createObjectURL=vi.fn(()=>`blob:content-preview-${++urls}`);static revokeObjectURL=vi.fn();});});
 afterEach(()=>{cleanup();vi.restoreAllMocks();vi.unstubAllGlobals();});
-function fixture(){
- const adapter=createDemoAdapter(),candidate={id:'candidate',name:'Removed.pdf',pages:[size,size],bookmarks:[]};
+function fixture(pageCount=2){
+ const pages=Array.from({length:pageCount},()=>({...size}));
+ const adapter=createDemoAdapter(),candidate={id:'candidate',name:'Removed.pdf',pages,bookmarks:[]};
  Object.assign(adapter,{beginTextRemovalSession:vi.fn().mockResolvedValue('session'),prepareTextRemovalSource:vi.fn().mockResolvedValue({document:{...candidate,id:'working'},omittedMetadata:[]}),
   previewSourceTextRemoval:vi.fn(),textRemovalPreviewBounds:vi.fn(),previewSourceContentRemoval:vi.fn().mockResolvedValue({previewId:'preview',sourceId:'working',candidate,removedCharacters:0,removedPaths:1,affectedImages:1,expiresInSeconds:900,omittedMetadata:[],
    pages:[{pageIndex:0,...size,removedCharacters:0,removedPaths:1,affectedImages:0,removedImagePixels:0,extent:rect,extendsBeyondMarks:true},{pageIndex:1,...size,removedCharacters:0,removedPaths:0,affectedImages:1,removedImagePixels:256,extent:rect,extendsBeyondMarks:true}]}),
   renderContentRemoval:vi.fn().mockImplementation(async(_session,sourceId,previewId,pageIndex)=>({sourceId,previewId,candidateId:previewId?'candidate':null,pageIndex,pageWidth:500,pageHeight:300,width:900,height:540,sourcePng:png,candidatePng:previewId?png:null,disclosurePng:previewId?png:null})),
   applyTextRemovalPreview:vi.fn().mockResolvedValue(candidate),discardTextRemovalPreview:vi.fn().mockResolvedValue(undefined),releaseTextRemovalSession:vi.fn().mockResolvedValue(undefined),closeDocument:vi.fn(),renderPage:vi.fn().mockResolvedValue('data:image/png;base64,AA')});
- const tab=createSession({id:'original',name:'Original.pdf',pages:[size,size]},adapter,100);
+ const tab=createSession({id:'original',name:'Original.pdf',pages},adapter,100);
  return {adapter:adapter as any,props:{request:captureTextRemoval(tab,'content'),isCurrent:()=>true,isBorrowed:(id:string)=>id==='original',onApply:vi.fn(()=>true),onCancel:vi.fn()}};
 }
 async function loadPage(after=false){
@@ -42,6 +43,34 @@ it('discloses whole-content expansion and waits for all affected pages to load',
  await waitFor(()=>expect(screen.getByRole('button',{name:'Apply removal'})).toBeEnabled());
  fireEvent.click(screen.getByRole('button',{name:'Apply removal'}));await waitFor(()=>expect(props.onApply).toHaveBeenCalledTimes(1));
  expect(adapter.previewSourceTextRemoval).not.toHaveBeenCalled();expect(adapter.renderPage).not.toHaveBeenCalled();
+});
+it('opens on an affected page and advances only to a page that still needs review',async()=>{
+ const {adapter,props}=fixture(3);render(<TextRemovalDialog {...props}/>);
+ await loadPage();fireEvent.click(screen.getByRole('button',{name:'Add selection'}));
+ const nextPage=screen.getByRole('button',{name:'Next page'});
+ fireEvent.click(nextPage);await loadPage();fireEvent.click(screen.getByRole('button',{name:'Add selection'}));
+ fireEvent.click(nextPage);await loadPage();
+ expect(screen.getByRole('spinbutton',{name:'Removal page'})).toHaveValue(3);
+ fireEvent.click(screen.getByRole('button',{name:'Preview removal'}));
+ await waitFor(()=>expect(screen.getByRole('spinbutton',{name:'Removal page'})).toHaveValue(1));
+ expect(adapter.renderContentRemoval).not.toHaveBeenCalledWith('session','working','preview',2,900);
+ const comparison=screen.getByRole('group',{name:'Removal page comparison'});
+ expect(comparison).toHaveFocus();
+ await loadPage(true);
+ expect(await screen.findByRole('button',{name:'Page 1 · Reviewed'})).toBeVisible();
+ expect(screen.getByText('1 of 2 affected pages reviewed')).toBeVisible();
+ fireEvent.click(screen.getByRole('checkbox',{name:/beyond/i}));
+ const nextReview=screen.getByRole('button',{name:'Review next page'});
+ fireEvent.click(nextReview);
+ expect(comparison).toHaveFocus();
+ expect(screen.getByRole('spinbutton',{name:'Removal page'})).toHaveValue(2);
+ expect(nextReview).toBeDisabled();
+ expect(screen.getByRole('button',{name:'Apply removal'})).toBeDisabled();
+ await loadPage(true);
+ expect(await screen.findByRole('button',{name:'Page 2 · Reviewed'})).toBeVisible();
+ expect(screen.getByText('2 of 2 affected pages reviewed')).toBeVisible();
+ expect(screen.getByRole('button',{name:'Apply removal'})).toBeEnabled();
+ expect(adapter.applyTextRemovalPreview).not.toHaveBeenCalled();
 });
 it('adjusts the original selection on its owning page and requires another preview',async()=>{
  const {adapter,props}=fixture();render(<TextRemovalDialog {...props}/>);await prepare();
