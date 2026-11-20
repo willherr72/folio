@@ -3,7 +3,7 @@ import type {EditableTextRun, PagePlan, TextGroupPreview} from "../editor/types"
 import {Modal,type ModalFocusOrigin} from "./Modal";
 import {FontPicker} from "./FontPicker";
 import type {FontInfo} from "../editor/custom-fonts";
-import {followingGroupPiece,ownGroupPreview,transferGroupDraft,type GroupDraft} from "../editor/group-draft";
+import {expandGroupDraft,followingGroupPiece,ownGroupPreview,transferGroupDraft,type GroupDraft} from "../editor/group-draft";
 import {isBoundedParagraphText,isTextEditFontRefusal,isTextEditLayoutRefusal,PARAGRAPH_DRAFT_LENGTH_ERROR,PARAGRAPH_ONLY_DRAFT_HINT,type ExistingTextDraft} from "../editor/paragraph-draft";
 import {MAX_PARAGRAPH_TEXT_BYTES} from "../editor/styled-paragraph";
 import {MAX_SINGLE_LINE_LENGTH,SINGLE_LINE_LENGTH_ERROR,isParagraphBreakShortcut,prepareParagraphPaste,singleLinePasteExceedsLimit,type ParagraphPaste} from "../editor/paragraph-paste";
@@ -55,6 +55,7 @@ export function TextGroupDialog({anchor,runs,busy,error,paragraphSetupError,load
   const previewPosition=useRef<TextPreviewPosition>({zoomed:false});
   const [pageUrl,setPageUrl]=useState<string|null>(null);
   const [pageReady,setPageReady]=useState(false);
+  const [needsExpandedPreview,setNeedsExpandedPreview]=useState(false);
   const shortcuts=usePreviewCommitShortcuts(pageReady);
   const [pendingRender,setPendingRender]=useState<number|null>(null);
   const [composing,setComposing]=useState(false);
@@ -136,7 +137,7 @@ export function TextGroupDialog({anchor,runs,busy,error,paragraphSetupError,load
   const validLine=!!preview&&!preview.lineEditRefusal&&!renderingCurrent&&!composing&&!invalid;
   const validParagraphDraft=!!preview&&!renderingCurrent&&!composing&&!invalidText&&withinParagraphLimit;
   const canEdit=validLine&&!busy&&!checking&&!suspended&&!adjusting&&!paragraphInsertion&&replacement!==preview.text;
-  const canApply=canEdit&&(!checkedPage.current||pageReady);
+  const canApply=canEdit&&(pageReady||(!needsExpandedPreview&&!checkedPage.current));
   const canEditParagraph=!!preview&&paragraphSetupAvailable&&(!!paragraphInsertion||validParagraphDraft);
   const offerWrap=!!preview&&!adjusting&&!!onEditParagraph&&!paragraphInsertion&&!invalid&&replacement!==preview.text&&isTextEditLayoutRefusal(lineError);
   const offerSubstitute=!!preview&&!adjusting&&!!onEditParagraph&&!paragraphInsertion&&!invalid&&replacement!==preview.text&&isTextEditFontRefusal(lineError);
@@ -177,6 +178,10 @@ export function TextGroupDialog({anchor,runs,busy,error,paragraphSetupError,load
   };
   const check=async()=>{
     if(!canCheck||applying.current)return;
+    if(adjusting&&paragraphInsertion){
+      setAdjustmentError("Cancel the adjustment to use or discard the pending paragraph insertion first.");
+      return;
+    }
     if(adjusting)cancelAdjustmentButton.current?.focus({preventScroll:true});
     else remember();
     const indices=[...selected];
@@ -193,9 +198,11 @@ export function TextGroupDialog({anchor,runs,busy,error,paragraphSetupError,load
       const result=ownGroupPreview(value,indices),previous=checkedDraft.current;
       const same=previous&&previous.indices.length===indices.length&&previous.indices.every((id,i)=>id===indices[i]);
       if(same&&previous.text!==result.text)throw new Error("The checked source text changed. Back to Edit text keeps your original draft.");
-      const draft=same?previous.draft:initialDraft&&initialDraft.replacement!==initialDraft.originalText?transferGroupDraft(anchor,runs,result,initialDraft):null;
+      const expanded=previous&&previous.draft.replacement!==previous.text?expandGroupDraft(previous,runs,result):undefined;
+      const draft=same?previous.draft:expanded??(initialDraft&&initialDraft.replacement!==initialDraft.originalText?transferGroupDraft(anchor,runs,result,initialDraft):null);
       if(!same){
         clearPage();
+        setNeedsExpandedPreview(!!expanded&&!!onPreview);
         previewPosition.current={zoomed:false};
         setParagraphInsertion(null);
       }else if(retained&&(retained.fontName!==result.fontName||retained.fontSize!==result.fontSize||
@@ -299,7 +306,7 @@ export function TextGroupDialog({anchor,runs,busy,error,paragraphSetupError,load
       <div className="existing-text-preview-body">
       <div className="existing-text-fields">
         <p>Select 2–8 consecutive pieces of the same line. Check the selection to see whether they can be edited together without changing the original layout.</p>
-        {onBack&&<p>Back keeps your original edit. Checking a different group starts a new grouped draft.</p>}
+        {onBack&&<p>Back keeps your original edit. Adding neighboring pieces to a checked group keeps its draft. Removing pieces starts a new grouped draft.</p>}
         {loading ? <p role="status">Loading nearby text…</p> : <fieldset className="text-group-pieces">
           <legend>Nearby text · {selected.length} selected</legend>
           {nearby.map(run=><label key={run.objectIndex}>
@@ -359,11 +366,12 @@ export function TextGroupDialog({anchor,runs,busy,error,paragraphSetupError,load
         {offerSubstitute&&<div><button type="button" className="button" aria-describedby={errorId} disabled={!canEditParagraph} onClick={()=>editParagraph()}>Change font for individual characters…</button></div>}
         {renderingCurrent&&!pageUrl&&<><p role="status">Rendering page preview… You can keep editing.</p>
           <button type="button" className="button" disabled={busy||checking} onClick={stopPreview}>Stop preview</button></>}
+        {canEdit&&needsExpandedPreview&&!pageUrl&&<p role="status">Preview the expanded group before applying.</p>}
       </div>
       {pageUrl&&checkedPage.current&&<div className="text-group-draft" hidden={adjusting}><TextPageComparison key={renderGeneration.current}
         candidate={checkedPage.current} previewPage={previewPage} bounds={previewBounds} position={previewPosition} busy={busy||checking||suspended||adjusting}
         canLoadImage={pendingImages===0}
-        onEditedReady={setPageReady} onStopPreview={stopPreview} onDiscardPreview={()=>{clearPage();input.current?.focus({preventScroll:true});}}
+        onEditedReady={ready=>{setPageReady(ready);if(ready)setNeedsExpandedPreview(false);}} onStopPreview={stopPreview} onDiscardPreview={()=>{clearPage();input.current?.focus({preventScroll:true});}}
         onImagePendingChange={delta=>{if(alive.current)setPendingImages(count=>count+delta);}}/></div>}
       </div>
       <footer className="dialog-actions">{onBack&&<button type="button" className="button" disabled={busy} onClick={back}>Back to Edit text</button>}<button type="button" className="button" disabled={busy&&!onCancelParagraphSetup} onClick={cancel}>{onCancelParagraphSetup?"Cancel paragraph setup":"Cancel"}</button>

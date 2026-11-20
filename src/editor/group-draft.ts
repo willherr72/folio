@@ -1,6 +1,7 @@
 import type {EditableTextRun,TextGroupPreview} from './types';
 import type {ExistingTextDraft} from './paragraph-draft';
 import type {StyledEditorRange} from './styled-paragraph-editor';
+import {MAX_PARAGRAPH_TEXT_BYTES} from './styled-paragraph';
 
 const fail=():never=>{throw new Error('Your replacement could not be matched to these pieces. Back to Edit text keeps your original draft.');};
 
@@ -19,6 +20,31 @@ export function ownGroupPreview(value:TextGroupPreview,indices:readonly number[]
 }
 
 export interface GroupDraft {readonly replacement:string;readonly selection:StyledEditorRange}
+
+function groupSourcePieces(runs:readonly EditableTextRun[],preview:TextGroupPreview):string[] {
+ const pieces=preview.objectIndices.map(id=>{
+  const members=runs.filter(run=>run.objectIndex===id);
+  if(members.length!==1||members[0].objectPath)fail();
+  const text=members[0].sourceText??members[0].text;
+  if(typeof text!=='string'||text.length>4096)fail();
+  return text;
+ });
+ if(pieces.join('')!==preview.text)fail();
+ return pieces;
+}
+
+/** Retain a draft only if the new native group contains all its original pieces in order. */
+export function expandGroupDraft(previous:{indices:readonly number[];text:string;draft:GroupDraft},runs:readonly EditableTextRun[],preview:TextGroupPreview):GroupDraft|undefined {
+ const first=preview.objectIndices.indexOf(previous.indices[0]),end=first+previous.indices.length;
+ if(first<0||preview.objectIndices.length<=previous.indices.length
+  ||!previous.indices.every((id,index)=>preview.objectIndices[first+index]===id))return;
+ const pieces=groupSourcePieces(runs,preview);
+ if(pieces.slice(first,end).join('')!==previous.text)fail();
+ const prefix=pieces.slice(0,first).join(''),suffix=pieces.slice(end).join(''),range=previous.draft.selection;
+ const replacement=prefix+previous.draft.replacement+suffix;
+ if(new TextEncoder().encode(replacement).length>MAX_PARAGRAPH_TEXT_BYTES)throw new Error('The expanded draft exceeds 4,096 UTF-8 bytes. Cancel the adjustment and shorten your draft.');
+ return Object.freeze({replacement,selection:Object.freeze({...range,start:prefix.length+range.start,end:prefix.length+range.end})});
+}
 
 /** Suggest a checkbox only. Native inspection decides whether the pieces can edit together. */
 export function followingGroupPiece(anchor:EditableTextRun,runs:readonly EditableTextRun[]):number|undefined {
@@ -41,17 +67,10 @@ export function transferGroupDraft(anchor:EditableTextRun,runs:readonly Editable
  if(draft.originalText!==original||typeof draft.replacement!=='string'||draft.replacement.length>4096
   ||!range||!Number.isSafeInteger(range.start)||!Number.isSafeInteger(range.end)||range.start<0
   ||range.end<range.start||range.end>draft.replacement.length||!['forward','backward'].includes(range.direction))fail();
- let prefix=0,seen=false;const chunks:string[]=[];
- for(const id of preview.objectIndices){
-  const members=runs.filter(run=>run.objectIndex===id);
-  if(members.length!==1||members[0].objectPath)fail();
-  const text=members[0].sourceText??members[0].text;
-  if(typeof text!=='string'||text.length>4096)fail();
-  if(id===anchor.objectIndex){if(seen||text!==original)fail();seen=true;}
-  else if(!seen)prefix+=text.length;
-  chunks.push(text);
- }
- if(!seen||chunks.join('')!==preview.text)fail();
+ const chunks=groupSourcePieces(runs,preview);
+ const at=preview.objectIndices.indexOf(anchor.objectIndex);
+ if(at<0||chunks[at]!==original||preview.objectIndices.lastIndexOf(anchor.objectIndex)!==at)fail();
+ const prefix=chunks.slice(0,at).join('').length;
  const replacement=preview.text.slice(0,prefix)+draft.replacement+preview.text.slice(prefix+original.length);
  return Object.freeze({replacement,selection:Object.freeze({...range,start:prefix+range.start,end:prefix+range.end})});
 }

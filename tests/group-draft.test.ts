@@ -1,5 +1,5 @@
 import {expect,it} from 'vitest';
-import {ownGroupPreview,transferGroupDraft} from '../src/editor/group-draft';
+import {expandGroupDraft,ownGroupPreview,transferGroupDraft} from '../src/editor/group-draft';
 import type {EditableTextRun,TextGroupPreview} from '../src/editor/types';
 import type {ExistingTextDraft} from '../src/editor/paragraph-draft';
 
@@ -10,6 +10,13 @@ const draft:ExistingTextDraft={originalText:'same',replacement:'changed',selecti
 
 it('replaces the selected repeated piece by identity and offsets its exact caret',()=>{
  expect(transferGroupDraft(runs[1],runs,preview,draft)).toEqual({replacement:'same changed tail',selection:{start:6,end:10,direction:'backward'}});
+});
+it('uses checked piece identities and refuses changed source when expanding a draft',()=>{
+ const previous={indices:[1,2],text:'same tail',draft:{replacement:'edited',selection:draft.selection}};
+ expect(expandGroupDraft(previous,runs,preview)).toEqual({replacement:'same edited',selection:{start:6,end:10,direction:'backward'}});
+ expect(()=>expandGroupDraft({...previous,text:'another tail'},runs,preview)).toThrow(/could not be matched/);
+ expect(()=>expandGroupDraft(previous,runs,{...preview,text:'same another tail'})).toThrow(/could not be matched/);
+ expect(expandGroupDraft(previous,runs,{...preview,objectIndices:[0,1],text:'same same'})).toBeUndefined();
 });
 it('uses actual source strings instead of reader-added separators without trimming the replacement',()=>{
  const pieces=[{...runs[0],text:'one ',sourceText:'one'},{...runs[1],text:' two ',sourceText:' two'}];
