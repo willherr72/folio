@@ -356,9 +356,11 @@ export function WorkspaceReplacementDialog(props:Props){
   smallerBatchSize=withinCounts<checked.length?withinCounts:Math.ceil(checked.length/2);
  }
  const checkedPage=checked[0]?.pageId;
+ const checkedPageSpans=checkedSpansByPage.get(checkedPage);
  const offerParagraphForChecked=!recheckReason&&(previewFailure!==null||props.recheckOnOpen||(!preview&&plan?.canApply));
- const canEditChecked=props.onEditParagraph&&!recheckReason&&checked.length>1&&(offerParagraphForChecked||checked.some(row=>row.match.blocker))
-  &&checked.every(row=>row.pageId===checkedPage&&row.match.paragraphSpans);
+ const allCheckedMapped=checkedPageSpans?.length===checked.length;
+ const canEditChecked=allCheckedMapped&&checked.length>1&&(offerParagraphForChecked||checked.some(row=>row.match.blocker));
+ const multilineParagraph=!canPreview&&allCheckedMapped&&intent.replacement.includes('\n')?checkedPageSpans:undefined;
  function chooseMatches(selected:WorkspaceReplacementIntent['selected']){
   version.current++;flow.current?.invalidate();setPreview(null);setError(null);setIntent(value=>({...value,selected}));
   setRecheckReason(value=>value==='replacement'?value:'selection');setPreviewFailure(null);
@@ -441,6 +443,7 @@ export function WorkspaceReplacementDialog(props:Props){
   if(event.repeat||!canCheck||preview)return;
   if(!plan||recheckReason)void prepare();
   else if(canPreview)void prepare(true);
+  else if(multiline&&multilineParagraph)void editParagraph(checkedPage,multilineParagraph);
   else matchResults.current?.focus();
  };
  const applyFromKeyboard=(event:KeyboardEvent<HTMLElement>)=>{
@@ -531,7 +534,8 @@ export function WorkspaceReplacementDialog(props:Props){
     <button type="button" disabled={!!busy||pageMatches.every(({match})=>match.selected)} onClick={()=>selectPageMatches(true)}>Check all on page {pageNumbers.get(pageFilterId)}</button>
     <button type="button" disabled={!!busy||pageMatches.every(({match})=>!match.selected)} onClick={()=>selectPageMatches(false)}>Uncheck all on page {pageNumbers.get(pageFilterId)}</button>
    </div>}
-   {canEditChecked&&<button type="button" disabled={!!busy} onClick={()=>void editParagraph(checkedPage,checked.map(row=>row.match.paragraphSpans!))}>Edit selected in paragraph…</button>}
+   {canEditChecked&&checkedPageSpans&&<button type="button" disabled={!!busy} onClick={()=>void editParagraph(checkedPage,checkedPageSpans)}>Edit selected in paragraph…</button>}
+   {multilineParagraph&&!busy&&<p role="status">Press Ctrl+Enter in Replace with to open the paragraph preview.</p>}
    {needsRecheck&&<p role="status">{!canPreview?'Select a match to preview replacements.'
     :replacementChanged?'Replacement text changed. Preview will check the new text.'
     :recheckReason==='preview-discarded'?'Your checked matches are still selected. Preview will recheck them.'

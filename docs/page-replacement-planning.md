@@ -15,6 +15,9 @@ After checking matches, **Edit in paragraph…** opens a mapped source match
 with the replacement draft. Use **Edit selected in paragraph…** when the
 checked matches belong to one paragraph. If the suggestion misses a piece of
 a checked match, Folio checks the combined selection before it opens the draft.
+For a multiline replacement with mapped matches on one page, press
+**Ctrl+Enter** in **Replace with** to check matches, then press it again to
+preview the replacement in the paragraph editor with its line breaks.
 If the full paragraph exceeds its text limit or cannot fit around nearby
 content, Folio can open the verified pieces from the first checked match to the
 last. Text between those matches stays in the draft.

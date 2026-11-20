@@ -1103,7 +1103,7 @@ it.each([true,false])('rechecks a refused replacement after navigating to its PD
  expect(api.previewWorkspaceReplacement).toHaveBeenCalledOnce();
  expect(api.applyWorkspaceReplacement).not.toHaveBeenCalled();
 });
-it.each(['single','direct checked matches','partial suggestion','wrong inspected pieces','exact inspection refused','mixed formatting','bad mapping','selected matches','later match omitted from suggestion','selected matches then duplicate','different paragraphs','preview refused','batch preview refused','reported preview refused','back to replace','within checked paragraph','edit during setup','stop setup','escape setup','resume after apply','apply and continue'])('opens only verified occurrences in one paragraph (%s)',async mode=>{
+it.each(['single','direct checked matches','keyboard multiline','partial suggestion','wrong inspected pieces','exact inspection refused','mixed formatting','bad mapping','selected matches','later match omitted from suggestion','selected matches then duplicate','different paragraphs','preview refused','batch preview refused','reported preview refused','back to replace','within checked paragraph','edit during setup','stop setup','escape setup','resume after apply','apply and continue'])('opens only verified occurrences in one paragraph (%s)',async mode=>{
  const duplicate=mode==='selected matches then duplicate';
  const laterOmitted=mode==='later match omitted from suggestion';
  const back=mode==='back to replace';
@@ -1112,15 +1112,16 @@ it.each(['single','direct checked matches','partial suggestion','wrong inspected
  const scoped=mode==='within checked paragraph'||afterApply;
  const previewRefused=mode.endsWith('preview refused');
  const direct=mode==='direct checked matches';
+ const multiline=mode==='keyboard multiline';
  const canApply=previewRefused||direct;
  const reported=mode==='reported preview refused';
- const batch=direct||mode==='selected matches'||laterOmitted||duplicate||mode==='different paragraphs'||mode==='batch preview refused'||reported||back||scoped;
+ const batch=direct||multiline||mode==='selected matches'||laterOmitted||duplicate||mode==='different paragraphs'||mode==='batch preview refused'||reported||back||scoped;
  const badMapping=mode==='bad mapping';
  const inspectRefused=mode==='exact inspection refused';
  const wrongInspected=mode==='wrong inspected pieces';
  const partial=mode==='partial suggestion'||inspectRefused||wrongInspected;
  const mixed=mode==='mixed formatting';
- const replacement=mixed?'Alpha new Beta':'New text';
+ const replacement=multiline?'New\ntext':mixed?'Alpha new Beta':'New text';
  const text='Alpha Beta Alpha Beta Alpha Beta';
  const fixture=styledEditorFixture();
  const selection={...fixture,text,objectIndices:[0,1],
@@ -1142,7 +1143,7 @@ it.each(['single','direct checked matches','partial suggestion','wrong inspected
   sourceId,pageIndex,objectIndices,paragraphText,anchorIndex,sourceText,sourceStart:0,sourceEnd:sourceText.length,
   paragraphStart:anchorIndex===0?0:badMapping?0:split,paragraphEnd:anchorIndex===0?split:badMapping?26:32,
  }));
- const blocker='This match spans separate PDF text objects.';
+ const blocker=multiline?'This replacement needs paragraph layout.':'This match spans separate PDF text objects.';
  const match={matchIndex:0,overlayId:null,rects:[{x:30,y:40,width:63,height:12}],selected:true,blocker:canApply||scoped||laterOmitted?null:blocker,
   paragraphSpans:laterOmitted?[{objectIndex:0,start:0,end:10}]:[{objectIndex:0,start:0,end:6},{objectIndex:1,start:0,end:4}]};
  const secondSpans=laterOmitted?[{objectIndex:0,start:11,end:split},{objectIndex:1,start:0,end:21-split}]
@@ -1225,7 +1226,9 @@ it.each(['single','direct checked matches','partial suggestion','wrong inspected
   expect(paragraph).toHaveTextContent(mode==='edit during setup'?'Revised text Alpha Beta Alpha Beta':'New text Alpha Beta Alpha Beta');
   return;
  }
- fireEvent.click(await within(dialog).findByRole('button',{name:handoff}));
+ const paragraphAction=await within(dialog).findByRole('button',{name:handoff});
+ if(multiline)fireEvent.keyDown(within(dialog).getByLabelText('Replace with'),{key:'Enter',ctrlKey:true});
+ else fireEvent.click(paragraphAction);
  if(badMapping||mode==='different paragraphs'||inspectRefused||wrongInspected){
   expect(await within(dialog).findByRole('alert')).toHaveTextContent(badMapping?'could not be matched':inspectRefused?'could not be reflowed together':'could not be mapped to one paragraph');
   if(partial)expect(inspect.mock.calls).toEqual([['replacement-source',1,[0,1]]]);
@@ -1237,6 +1240,12 @@ it.each(['single','direct checked matches','partial suggestion','wrong inspected
   return;
  }
  const paragraph=await screen.findByRole('textbox',{name:'Paragraph text'});
+ if(multiline){
+  expect(paragraph.textContent).toBe('New\ntext New\ntext Alpha Beta');
+  expect(api.previewWorkspaceReplacement).not.toHaveBeenCalled();
+  expect(currentPages()).toEqual(before);
+  return;
+ }
  expect(paragraph).toHaveTextContent(reported?'Alpha Beta New text Alpha Beta':mixed?'Alpha new Beta Alpha Beta Alpha Beta':batch?'New text New text Alpha Beta':'New text Alpha Beta Alpha Beta');
  if(partial||laterOmitted){
   expect(inspect.mock.calls).toEqual([['replacement-source',1,[0,1]]]);
