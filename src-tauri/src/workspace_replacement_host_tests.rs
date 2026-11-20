@@ -41,6 +41,33 @@ fn workspace_replacement_host_cancel_invalidates_existing_plan_and_preview(){
     window.cancel(&session).unwrap();assert!(window.apply(&session,&preview.preview_id).is_err());window.discard_cancelled(&session).unwrap();assert!(engine.page_text(&candidate,0).is_err());window.release(&session).unwrap();
 }
 #[test]
+fn workspace_replacement_host_discards_only_the_exact_preview_and_reuses_its_plan(){
+    let (_dir,engine,host,page)=setup();
+    host.register_window("main").unwrap();
+    host.register_window("other").unwrap();
+    let window=host.capture("main").unwrap();
+    let session=window.begin(vec![page.clone()]).unwrap();
+    let plan=window.plan(&session,&intent()).unwrap();
+    let first=window.preview(&session,&plan.plan_id).unwrap();
+    let first_source=&first.result.sources[0].document.id;
+    assert!(host.capture("other").unwrap().discard_preview(&session,&first.preview_id).is_err());
+    assert!(window.discard_preview(&session,"different").is_err());
+    assert!(engine.page_text(first_source,0).is_ok());
+    window.discard_preview(&session,&first.preview_id).unwrap();
+    assert!(engine.page_text(first_source,0).is_err());
+    assert_eq!(host.0.bytes.load(Ordering::Acquire),0);
+    assert!(window.apply(&session,&first.preview_id).is_err());
+    let second=window.preview(&session,&plan.plan_id).unwrap();
+    let second_source=&second.result.sources[0].document.id;
+    assert_ne!(second.preview_id,first.preview_id);
+    assert_ne!(second_source,first_source);
+    assert!(window.discard_preview(&session,&first.preview_id).is_err());
+    assert!(engine.page_text(second_source,0).is_ok());
+    window.release(&session).unwrap();
+    assert!(engine.page_text(second_source,0).is_err());
+    assert!(engine.page_text(&page.source_id,0).is_ok());
+}
+#[test]
 fn workspace_replacement_host_destroyed_window_cleans_pending_and_adopted_results(){
     let(_dir,engine,host,page)=setup();host.register_window("main").unwrap();let window=host.capture("main").unwrap();let(a,pending_a)=pending(&window,&page);let adopted=pending_a.result.sources[0].document.id.clone();window.apply(&a,&pending_a.preview_id).unwrap();
     let(_b,pending_b)=pending(&window,&page);let candidate=pending_b.result.sources[0].document.id.clone();let cleanup=host.detach("main").unwrap();assert!(host.capture("main").is_err());assert!(window.plan(&a,&intent()).is_err());cleanup.cleanup();

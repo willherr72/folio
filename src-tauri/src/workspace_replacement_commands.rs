@@ -27,6 +27,10 @@ pub(crate) async fn apply_workspace_replacement(window:WebviewWindow,host:State<
     background(host.capture(window.label())?,move|owned|owned.apply(&session_id,&preview_id)).await
 }
 #[tauri::command]
+pub(crate) async fn discard_workspace_replacement_preview(window:WebviewWindow,host:State<'_,WorkspaceReplacementHost>,session_id:String,preview_id:String)->Result<(),String>{
+    background(host.capture(window.label())?,move|owned|owned.discard_preview(&session_id,&preview_id)).await
+}
+#[tauri::command]
 pub(crate) fn cancel_workspace_replacement(window:WebviewWindow,host:State<'_,WorkspaceReplacementHost>,session_id:String)->Result<(),String>{
     let owned=host.capture(window.label())?;owned.cancel(&session_id)?;
     tauri::async_runtime::spawn_blocking(move||{let _=owned.discard_cancelled(&session_id);});Ok(())

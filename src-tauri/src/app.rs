@@ -717,6 +717,7 @@ pub fn run(context: tauri::Context<tauri::Wry>) {
             crate::workspace_replacement_commands::plan_workspace_replacement,
             crate::workspace_replacement_commands::preview_workspace_replacement,
             crate::workspace_replacement_commands::apply_workspace_replacement,
+            crate::workspace_replacement_commands::discard_workspace_replacement_preview,
             crate::workspace_replacement_commands::cancel_workspace_replacement,
             crate::workspace_replacement_commands::release_workspace_replacement,
             inspect_document_properties,

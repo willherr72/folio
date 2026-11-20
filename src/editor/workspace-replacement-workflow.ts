@@ -124,6 +124,23 @@ export class WorkspaceReplacementWorkflow {
    }catch(error){this.dispose();throw error;}
   });
  }
+ async discardPreview(preview:CheckedWorkspaceReplacementPreview):Promise<boolean>{
+  return this.run(async()=>{
+   requireValue(this.session&&preview===this.previewValue,'The replacement preview changed.');
+   const discard=this.adapter.discardWorkspaceReplacementPreview;
+   if(!discard){this.invalidate();return false;}
+   const generation=++this.generation;
+   this.previewValue=null;this.deadline=0;
+   try{
+    await discard.call(this.adapter,this.session,preview.previewId);
+    this.current(generation);
+    return true;
+   }catch{
+    if(!this.closed&&generation===this.generation)this.invalidate();
+    return false;
+   }
+  });
+ }
  async apply(preview:CheckedWorkspaceReplacementPreview,adopt:(result:WorkspaceReplacementResult)=>boolean):Promise<void>{
   return this.run(async()=>{
    requireValue(this.session&&preview===this.previewValue&&Date.now()<this.deadline,'Preview these replacements again before applying.');const generation=this.generation;this.applying=preview;

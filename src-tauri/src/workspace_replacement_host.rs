@@ -123,6 +123,18 @@ impl ReplacementWindow{
             data.adopted.extend(sources);data.sessions.remove(session);self.window.controls.lock().map_err(|_|unavailable())?.remove(session);Ok(result)
         })
     }
+    pub(crate) fn discard_preview(&self, session: &str, preview_id: &str) -> Result<()> {
+        self.run(Some(session), |data| {
+            self.control(session)?.check().map_err(|error| error.to_string())?;
+            let state = data.sessions.get_mut(session).ok_or_else(unavailable)?;
+            if !state.preview.as_ref().is_some_and(|preview| preview.id == preview_id) {
+                return Err(unavailable());
+            }
+            state.preview = None;
+            state.touched = Instant::now();
+            Ok(())
+        })
+    }
     /// Cancellation never waits for the window's PDF-operation mutex.
     pub(crate) fn cancel(&self,session:&str)->Result<()>{self.control(session)?.cancel();Ok(())}
     pub(crate) fn discard_cancelled(&self,session:&str)->Result<()>{

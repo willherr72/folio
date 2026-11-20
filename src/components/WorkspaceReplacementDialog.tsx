@@ -94,13 +94,21 @@ export function WorkspaceReplacementDialog(props:Props){
   setBusy('Stopping paragraph setup…');
   input.current?.focus();
  };
- const backToMatches=()=>{
-  if(!preview||busy)return;
-  version.current++;
-  flow.current?.invalidate();
+ const backToMatches=async()=>{
+  const value=flow.current;
+  if(!value||!preview||busy)return;
+  const current=++version.current;
   setPreview(null);setRaster(EMPTY_RASTER);setError(null);
-  setRecheckReason('preview-discarded');
+  setBusy('Discarding preview…');
   matchResults.current?.focus();
+  try{
+   const reusable=await value.discardPreview(preview);
+   if(flow.current===value&&version.current===current)setRecheckReason(reusable?null:'preview-discarded');
+  }catch(cause){
+   if(flow.current===value&&version.current===current){
+    setError(message(cause));setReady(!value.disposed);setRecheckReason('preview-discarded');
+   }
+  }finally{if(flow.current===value)setBusy(null);}
  };
  const escape=()=>{
   switch(busy){
@@ -109,8 +117,9 @@ export function WorkspaceReplacementDialog(props:Props){
    case 'Preparing paragraph…': stopParagraphSetup();return;
    case 'Stopping check…':
    case 'Stopping preview…':
+   case 'Discarding preview…':
    case 'Stopping paragraph setup…': return;
-   default: if(preview&&!busy)backToMatches();else cancel();
+   default: if(preview&&!busy)void backToMatches();else cancel();
   }
  };
  const edit=(change:Partial<WorkspaceReplacementIntent>,resetSelection=true)=>{
@@ -545,7 +554,7 @@ export function WorkspaceReplacementDialog(props:Props){
   <div className="dialog-actions">
    <button onClick={cancel}>Cancel</button>
    {previewing&&<button type="button" aria-keyshortcuts="Escape" onClick={stopPreview}>Stop preview</button>}
-   {preview&&<button type="button" aria-keyshortcuts="Escape" disabled={!!busy} onClick={backToMatches}>Back to matches</button>}
+   {preview&&<button type="button" aria-keyshortcuts="Escape" disabled={!!busy} onClick={()=>void backToMatches()}>Back to matches</button>}
    {busy==='Preparing paragraph…'&&<button type="button" aria-keyshortcuts="Escape" onClick={stopParagraphSetup}>Stop paragraph setup</button>}
    <button onClick={()=>void prepare(true)} disabled={!ready||!!busy||!canPreview}>Preview replacements</button>
    {preview&&<button type="button" onClick={()=>void apply(true)} disabled={!ready||!!busy||!imagesReady}>Apply and check remaining matches</button>}

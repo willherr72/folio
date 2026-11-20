@@ -15,7 +15,7 @@ vi.mock('../src/components/DocumentViewport',()=>({DocumentViewport:(props:any)=
   {raster&&<img data-testid="edited-paragraph-raster" src={raster.url} onLoad={raster.onImageLoad} onError={raster.onImageError}/>}
  </>;
 }}));
-const names=['beginWorkspaceReplacement','planWorkspaceReplacement','previewWorkspaceReplacement','applyWorkspaceReplacement','cancelWorkspaceReplacement','releaseWorkspaceReplacement'] as const;
+const names=['beginWorkspaceReplacement','planWorkspaceReplacement','previewWorkspaceReplacement','applyWorkspaceReplacement','discardWorkspaceReplacementPreview','cancelWorkspaceReplacement','releaseWorkspaceReplacement'] as const;
 const size={width:300,height:400};let pages:PagePlan[]=[];
 let originals:Map<string,PropertyDescriptor|undefined>;
 let result:any;
@@ -35,6 +35,7 @@ beforeEach(()=>{
   return {previewId:'replacement-preview',result,affectedPageIds:pages.map(p=>p.id),expiresInSeconds:900};
  });
  api.applyWorkspaceReplacement=vi.fn(async()=>structuredClone(result));api.cancelWorkspaceReplacement=vi.fn().mockResolvedValue(undefined);api.releaseWorkspaceReplacement=vi.fn().mockResolvedValue(undefined);
+ api.discardWorkspaceReplacementPreview=vi.fn().mockResolvedValue(undefined);
  Object.assign(nativeAdapter,api);
 });
 afterEach(()=>{
@@ -208,7 +209,7 @@ it('cancels a displayed preview without dirtying the document and releases nativ
  await waitFor(()=>expect(screen.queryByRole('dialog',{name:'Replace text'})).not.toBeInTheDocument());expect(currentPages()).toEqual(before);expect(screen.queryByLabelText('Unsaved changes')).not.toBeInTheDocument();
  await waitFor(()=>expect(api.releaseWorkspaceReplacement).toHaveBeenCalledWith('replacement-session'));expect(api.applyWorkspaceReplacement).not.toHaveBeenCalled();
 });
-it.each(['Escape','Back to matches'])('leaves the comparison with %s and previews the same checked matches again',async action=>{
+it.each(['Escape','Back to matches','release failure'])('leaves the comparison with %s and previews the same checked matches again',async action=>{
  await open();
  const before=currentPages(),dialog=within(await enter());
  const replace=dialog.getByLabelText('Replace with');
@@ -216,6 +217,7 @@ it.each(['Escape','Back to matches'])('leaves the comparison with %s and preview
  const check=dialog.getByRole('button',{name:'Check matches'});
  const preview=dialog.getByRole('button',{name:'Preview replacements'});
  const apply=dialog.getByRole('button',{name:'Apply replacements'});
+ if(action==='release failure')api.discardWorkspaceReplacementPreview.mockRejectedValueOnce(new Error('Preview expired'));
  const originalPlan=api.planWorkspaceReplacement.getMockImplementation()!;
  api.planWorkspaceReplacement.mockImplementation(async(...args:any[])=>{
   const response=await originalPlan(...args),intent=args[1];
@@ -250,7 +252,7 @@ it.each(['Escape','Back to matches'])('leaves the comparison with %s and preview
   fireEvent.load(await dialog.findByAltText('Page before replacement'));
   fireEvent.load(await dialog.findByAltText('Page after replacement'));
   expect(apply).toBeEnabled();
-  fireEvent.click(dialog.getByRole('button',{name:action}));
+  fireEvent.click(dialog.getByRole('button',{name:'Back to matches'}));
  }
  expect(dialog.queryByRole('region',{name:'Replacement preview'})).not.toBeInTheDocument();
  expect(dialog.getByRole('region',{name:'Replacement matches'})).toHaveFocus();
@@ -260,12 +262,15 @@ it.each(['Escape','Back to matches'])('leaves the comparison with %s and preview
  expect(dialog.getByRole('checkbox',{name:/Page 2, match 1/})).toBeChecked();
  expect(api.releaseWorkspaceReplacement).not.toHaveBeenCalled();
  expect(apply).toBeDisabled();
- expect(preview).toBeEnabled();
+ await waitFor(()=>expect(preview).toBeEnabled());
+ expect(api.discardWorkspaceReplacementPreview).toHaveBeenCalledWith('replacement-session','replacement-preview');
+ const checks=api.planWorkspaceReplacement.mock.calls.length;
  fireEvent.click(preview);
  fireEvent.load(await dialog.findByAltText('Page before replacement'));
  fireEvent.load(await dialog.findByAltText('Page after replacement'));
  expect(apply).toBeEnabled();
  expect(api.planWorkspaceReplacement.mock.lastCall?.[1].selected).toEqual([{pageId:before[1].id,matchIndex:0}]);
+ expect(api.planWorkspaceReplacement).toHaveBeenCalledTimes(checks+(action==='release failure'?1:0));
  expect(api.previewWorkspaceReplacement).toHaveBeenCalledTimes(2);
  expect(api.applyWorkspaceReplacement).not.toHaveBeenCalled();
  expect(currentPages()).toEqual(before);
