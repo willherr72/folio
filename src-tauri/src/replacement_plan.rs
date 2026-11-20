@@ -307,6 +307,21 @@ mod tests {
         assert_eq!(c[7].text,"c");assert_eq!(r[0].text,"before cat CAT cat after");
     }
     #[test]
+    fn canonical_matches_replace_only_the_checked_original_byte_range(){
+        let source="Keep cafe\u{301} middle CAFÉ tail";
+        let(c,r)=data(&[source]);
+        let result=plan_page(&c,&r,"café","Tea",PageSearchOptions::default(),Some(&[0])).unwrap();
+        assert_eq!((result.matches.len(),result.selected_count,result.blocked_count),(2,1,0));
+        let owned=result.matches[0].source.as_ref().unwrap();
+        assert_eq!(&source[owned.start..owned.end],"cafe\u{301}");
+        assert_eq!(result.edits[0].replacement,"Keep Tea middle CAFÉ tail");
+        assert!(plan(&[source],"e\u{301}","E").can_apply);
+        let partial=plan(&["é e\u{301} e"],"e","E");
+        assert_eq!(partial.matches.len(),1);
+        assert_eq!(partial.edits[0].replacement,"é e\u{301} E");
+        assert!(plan(&[source],"\u{301}","E").matches.is_empty());
+    }
+    #[test]
     fn page_replacement_planning_uses_page_neighbors_for_whole_words_and_reports_cross_objects(){
         let(c,r)=data(&["cat","s cat"]);let flags=PageSearchOptions{match_case:false,whole_words:true};
         let found=plan_page(&c,&r,"cat","dog",flags,None).unwrap();

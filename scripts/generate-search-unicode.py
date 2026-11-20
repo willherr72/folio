@@ -24,7 +24,7 @@ def generate(inputs):
         cp=int(fields[0],16);mapping=''.join(chr(int(part,16))for part in fields[2].split())
         if cp in folds or not mapping:raise ValueError('Invalid full-fold entry')
         folds[cp]=mapping
-    ranges=[];pending=None
+    ranges=[];pending=None;combining={};canonical={}
     for line in raw['UnicodeData-17.0.0.txt'].decode('utf-8').splitlines():
         fields=line.split(';');cp=int(fields[0],16);name=fields[1];category=fields[2]
         if name.endswith(', First>'):
@@ -35,12 +35,28 @@ def generate(inputs):
             start=pending[0];pending=None
         else:assert pending is None
         if category[0]in {'L','M','N'}or category=='Pc':ranges.append([start,cp])
+        if fields[3]!='0':
+            assert start==cp
+            combining[cp]=int(fields[3])
+        decomposition=fields[5]
+        if decomposition and not decomposition.startswith('<'):
+            canonical[cp]=tuple(int(part,16) for part in decomposition.split())
     assert pending is None
+    def decompose(cp):
+        if cp not in canonical:return (cp,)
+        return tuple(scalar for part in canonical[cp] for scalar in decompose(part))
+    decompositions={cp:decompose(cp) for cp in canonical}
+    # A few canonical composites contain multiple starters, such as Indic vowel
+    # signs. Keep these adjacent source scalars in one matchable unit as well.
+    starter_pairs=sorted({(left,right) for parts in decompositions.values()
+                          for left,right in zip(parts,parts[1:]) if right not in combining})
     ranges.append([0x200c,0x200d]);merged=[]
     for start,end in sorted(ranges):
         if merged and start<=merged[-1][1]+1:merged[-1][1]=max(end,merged[-1][1])
         else:merged.append([start,end])
-    data=dict(unicodeVersion='17.0.0',policy='default-full-C+F; words=L/M/N/Pc+ZWNJ/ZWJ; contextual apostrophes',sources={name:dict(url=url,sha256=digest)for name,(url,digest)in SOURCES.items()},folds=sorted(folds.items()),wordRanges=merged)
+    data=dict(unicodeVersion='17.0.0',policy='canonical decomposition; default-full-C+F; words=L/M/N/Pc+ZWNJ/ZWJ; contextual apostrophes',sources={name:dict(url=url,sha256=digest)for name,(url,digest)in SOURCES.items()},folds=sorted(folds.items()),wordRanges=merged,
+              decompositions=[(cp,''.join(map(chr,parts))) for cp,parts in sorted(decompositions.items())],
+              combiningClasses=sorted(combining.items()),starterPairs=starter_pairs)
     return (json.dumps(data,ensure_ascii=True,separators=(',',':'))+'\n').encode(),raw['LICENSE_UNICODE.txt']
 
 def main():

@@ -31,7 +31,7 @@ fn validate_query(query:&str)->EngineResult<()> {
     Ok(())
 }
 fn find_matches(text:&PageText,query:&str,options:PageSearchOptions)->PageSearchResult {
-    let ranges=SearchMatches::new(text.characters.iter().map(|c|c.text.as_str()),query,options);
+    let ranges=SearchMatches::for_find(text.characters.iter().map(|c|c.text.as_str()),query,options);
     let mut result=PageSearchResult {matches:Vec::new(),has_text:ranges.has_text(),truncated:false};
     let mut rectangles=0;
     for range in ranges {
@@ -73,6 +73,12 @@ mod tests {
         assert_eq!(found.matches.len(),3);
         assert_eq!(found.matches[0][0].x,0.0);
         assert_eq!(found.matches[2][0].x,36.0);
+    }
+    #[test]
+    fn read_only_find_locates_a_directly_encoded_combining_mark(){
+        let source=text("é e\u{301}",0);
+        assert_eq!(find_default(&source,"\u{301}").matches,vec![vec![AnnotationRect{x:18.,y:20.,width:6.,height:6.}]]);
+        assert_eq!(find_default(&source,"é").matches.len(),2);
     }
     fn text(value:&str,rotation:u16)->PageText {PageText {intrinsic_rotation:rotation,characters:value.chars().enumerate().map(|(i,c)|PdfTextCharacter{text:c.to_string(),x:if rotation==90{20.0}else{i as f32*6.0},y:if rotation==90{i as f32*6.0}else{20.0},width:6.0,height:6.0}).collect()}}
     #[test]

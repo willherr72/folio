@@ -3,6 +3,10 @@ import type {PageSearchOptions} from "./types";
 
 export const DEFAULT_SEARCH_OPTIONS:Readonly<PageSearchOptions>=Object.freeze({matchCase:false,wholeWords:false});
 const folds=new Map(unicode.folds as [number,string][]);
+const decompositions=new Map(unicode.decompositions as [number,string][]);
+const combiningClasses=new Map(unicode.combiningClasses as [number,number][]);
+const pairKey=(left:number,right:number)=>left*0x110000+right;
+const starterPairs=new Set(unicode.starterPairs.map(([left,right])=>pairKey(left,right)));
 /** A single Unicode scalar's default case fold, without whitespace/query rules. */
 export function foldSearchScalar(scalar:string):string {return folds.get(scalar.codePointAt(0)!)??scalar;}
 const encoder=new TextEncoder();
@@ -25,19 +29,76 @@ function wordAt(value:string,offset:number):boolean {
  if(wordCode(cp))return true;
  return (cp===0x27||cp===0x2019)&&wordCode(value.codePointAt(previous(value,offset)))&&wordCode(value.codePointAt(offset+1));
 }
-function normalize(parts:Iterable<string>,matchCase:boolean){
+function decompose(scalar:string):string {
+ const cp=scalar.codePointAt(0)!;
+ if(cp<128)return scalar;
+ const syllable=cp-0xac00;
+ if(syllable<0||syllable>=11172)return decompositions.get(cp)??scalar;
+ const leading=0x1100+Math.floor(syllable/588);
+ const vowel=0x1161+Math.floor(syllable%588/28);
+ const trailing=syllable%28;
+ return trailing?String.fromCodePoint(leading,vowel,0x11a7+trailing):String.fromCodePoint(leading,vowel);
+}
+function combinesAcross(left:number,right:number):boolean {
+ if(right<128)return false;
+ return combiningClasses.has(right)||starterPairs.has(pairKey(left,right))||
+  (left>=0x1100&&left<=0x1112&&right>=0x1161&&right<=0x1175)||
+  (left>=0x1161&&left<=0x1175&&right>=0x11a8&&right<=0x11c2);
+}
+function canonicalOrder(value:string):string {
+ const ordered:string[]=[],marks:{scalar:string;class:number}[]=[];
+ const flush=()=>{
+  marks.sort((a,b)=>a.class-b.class);
+  for(const {scalar} of marks)ordered.push(scalar);
+  marks.length=0;
+ };
+ for(const scalar of value){
+  const c=combiningClasses.get(scalar.codePointAt(0)!);
+  if(c)marks.push({scalar,class:c});
+  else{if(marks.length)flush();ordered.push(scalar);}
+ }
+ if(marks.length)flush();
+ return ordered.join("");
+}
+function matchSpelling(decomposed:string,matchCase:boolean):string {
+ if(decomposed.length===1&&decomposed.charCodeAt(0)<128)return matchCase?decomposed:foldSearchScalar(decomposed);
+ const ordered=canonicalOrder(decomposed);
+ if(matchCase)return ordered;
+ const folded:string[]=[];
+ for(const scalar of ordered)for(const part of foldSearchScalar(scalar))folded.push(decompose(part));
+ return canonicalOrder(folded.join(""));
+}
+function normalize(parts:Iterable<string>,matchCase:boolean,findMarks=false){
  const pieces:string[]=[],glyphs:number[]=[],edges=new Set([0]);let length=0,glyph=0,space=false;
+ let segment="",first=0,last=0,previousScalar=0;
+ const append=(piece:string,start:number,end:number)=>{
+  edges.add(length);pieces.push(piece);
+  for(let i=0;i<piece.length;i++)glyphs.push(start);
+  // Decomposition and case folding preserve at least one scalar per input scalar.
+  glyphs[glyphs.length-1]=end;
+  length+=piece.length;edges.add(length);
+ };
+ const flush=()=>{
+  if(!segment)return;
+  append(matchSpelling(segment,matchCase),first,last);
+  segment="";space=false;
+ };
  for(const part of parts){
   for(const scalar of part){
-   let piece:string;
-   if(whitespace.test(scalar)){if(!length||space)continue;piece=" ";space=true;}
-   else{piece=matchCase?scalar:folds.get(scalar.codePointAt(0)!)??scalar;space=false;}
-   edges.add(length);pieces.push(piece);
-   for(let i=0;i<piece.length;i++)glyphs.push(glyph);
-   length+=piece.length;edges.add(length);
+   if(whitespace.test(scalar)){
+    flush();
+    if(length&&!space){append(" ",glyph,glyph);space=true;}
+    continue;
+   }
+   const piece=decompose(scalar);
+   if(segment&&(findMarks||!combinesAcross(previousScalar,piece.codePointAt(0)!)))flush();
+   if(!segment)first=glyph;
+   segment+=piece;last=glyph;
+   previousScalar=piece.codePointAt(previous(piece,piece.length))!;
   }
   glyph++;
  }
+ flush();
  if(space){pieces.pop();glyphs.pop();edges.delete(length);}
  return {value:pieces.join(""),glyphs,edges};
 }
@@ -51,7 +112,10 @@ export function normalizeSearchQuery(query:string,options:PageSearchOptions=DEFA
 /** Original glyph indices; offset is only a normalized UTF16 navigation identity. */
 export function* searchCharacterRanges(parts:Iterable<string>,query:string,options:PageSearchOptions=DEFAULT_SEARCH_OPTIONS):Generator<{start:number;end:number;offset:number}> {
  const needle=normalizeSearchQuery(query,options);if(!needle)return;
- const text=normalize(parts,options.matchCase);let from=0;
+ // Read-only Find can still locate directly encoded combining marks. It must
+ // not expose a mark that exists only inside a decomposed source scalar.
+ const findMarks=Array.from(needle).every(scalar=>combiningClasses.has(scalar.codePointAt(0)!));
+ const text=normalize(parts,options.matchCase,findMarks);let from=0;
  while(from<text.value.length){
   const offset=text.value.indexOf(needle,from);if(offset<0)return;
   const end=offset+needle.length;

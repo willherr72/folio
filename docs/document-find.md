@@ -12,11 +12,17 @@ desktop and frontend paths. Greek sigma spellings agree, and `STRASSE` finds
 `Straße`. A query cannot match only half of a character expansion created by
 folding: searching for `s` does not select half of `ß`.
 
+Composed and decomposed spellings of the same Unicode text match in document
+Find and Replace, including with **Match case** on. Results cover the original
+glyphs, including any combining marks. A search for plain `e` still skips `é`.
+Read-only Find can also locate a combining mark explicitly stored in the PDF.
+Replace keeps each combined sequence together.
+
 Whole words uses Unicode letters, marks, numbers and connector punctuation, plus
 join controls. Internal straight/curly apostrophes stay within a word; hyphens
 separate words. Contiguous CJK letters form one token. This is a deterministic
-word-character filter; dictionary segmentation, accent removal and canonical
-normalization are separate work. Whitespace in document queries is collapsed,
+word-character filter. Dictionary segmentation and accent removal are separate
+work. Whitespace in document queries is collapsed,
 so phrases can span source line breaks. Paragraph Find/Replace retains its
 existing draft-specific matching and replacement behavior.
 

@@ -2,10 +2,11 @@
 use super::PageSearchOptions;
 use serde::Deserialize;
 use std::{ops::Range,sync::OnceLock};
+use unicode_normalization::{char::{canonical_combining_class,decompose_canonical},UnicodeNormalization};
 
 #[derive(Deserialize)]
 #[serde(rename_all="camelCase")]
-struct Tables {folds:Vec<(u32,String)>,word_ranges:Vec<[u32;2]>}
+struct Tables {folds:Vec<(u32,String)>,word_ranges:Vec<[u32;2]>,starter_pairs:Vec<(u32,u32)>}
 fn tables()->&'static Tables {
     static TABLES:OnceLock<Tables>=OnceLock::new();
     TABLES.get_or_init(||serde_json::from_str(include_str!("../../src/shared/search-unicode.json")).expect("Valid generated Unicode search tables"))
@@ -23,21 +24,72 @@ fn word_at(value:&str,offset:Option<usize>)->bool {
     matches!(c,'\''|'\u{2019}')&&value[..offset].chars().next_back().is_some_and(word_code)&&value[offset+c.len_utf8()..].chars().next().is_some_and(word_code)
 }
 struct Normalized {value:String,glyphs:Vec<usize>,edges:Vec<bool>}
-fn normalize<'a>(parts:impl IntoIterator<Item=&'a str>,match_case:bool)->Normalized {
+impl Normalized {
+    fn mark_appended(&mut self,start:usize,first:usize,last:usize){
+        let end=self.value.len();
+        self.glyphs.resize(end,first);
+        // Every source scalar contributes at least one normalized scalar.
+        self.glyphs[end-1]=last;
+        self.edges.resize(end+1,false);
+        self.edges[start]=true;
+        self.edges[end]=true;
+    }
+}
+fn fold(c:char)->Option<&'static str>{
+    let folds=&tables().folds;
+    folds.binary_search_by_key(&(c as u32),|(cp,_)|*cp).ok().map(|at|folds[at].1.as_str())
+}
+fn combines_across(left:char,right:char)->bool{
+    if right.is_ascii(){return false;}
+    canonical_combining_class(right)!=0||tables().starter_pairs.binary_search(&(left as u32,right as u32)).is_ok()||
+        (matches!(left,'\u{1100}'..='\u{1112}')&&matches!(right,'\u{1161}'..='\u{1175}'))||
+        (matches!(left,'\u{1161}'..='\u{1175}')&&matches!(right,'\u{11a8}'..='\u{11c2}'))
+}
+fn append_segment(result:&mut Normalized,segment:&mut String,folded:&mut String,first:usize,last:usize,match_case:bool){
+    if segment.is_empty(){return;}
+    let start=result.value.len();
+    if segment.len()==1{
+        let c=char::from(segment.as_bytes()[0]);
+        if let Some(piece)=(!match_case).then(||fold(c)).flatten(){result.value.push_str(piece);}else{result.value.push(c);}
+    }else if match_case{result.value.extend(segment.nfd());}
+    else{
+        for c in segment.nfd(){
+            if let Some(piece)=fold(c){folded.push_str(piece);}else{folded.push(c);}
+        }
+        result.value.extend(folded.nfd());
+        folded.clear();
+    }
+    result.mark_appended(start,first,last);
+    segment.clear();
+}
+fn normalize<'a>(parts:impl IntoIterator<Item=&'a str>,match_case:bool,find_marks:bool)->Normalized {
     let mut result=Normalized {value:String::new(),glyphs:Vec::new(),edges:vec![true]};
+    let (mut segment,mut folded)=(String::new(),String::new());
+    let (mut first,mut last,mut previous)=(0,0,'\0');
     for(index,part)in parts.into_iter().enumerate(){
         for c in part.chars(){
-            let mut encoded=[0;4];let original=c.encode_utf8(&mut encoded);
-            let piece=if whitespace(c){
-                if result.value.is_empty()||result.value.ends_with(' '){continue;}" "
-            }else if match_case{original}else{
-                tables().folds.binary_search_by_key(&(c as u32),|(cp,_)|*cp).ok().map(|at|tables().folds[at].1.as_str()).unwrap_or(original)
-            };
-            let start=result.value.len();result.value.push_str(piece);
-            result.glyphs.resize(result.value.len(),index);result.edges.resize(result.value.len()+1,false);
-            result.edges[start]=true;result.edges[result.value.len()]=true;
+            if whitespace(c){
+                append_segment(&mut result,&mut segment,&mut folded,first,last,match_case);
+                if !result.value.is_empty()&&!result.value.ends_with(' '){
+                    let start=result.value.len();result.value.push(' ');result.mark_appended(start,index,index);
+                }
+                continue;
+            }
+            let mut first_scalar=true;
+            decompose_canonical(c,|scalar|{
+                if first_scalar{
+                    if !segment.is_empty()&&(find_marks||!combines_across(previous,scalar)){
+                        append_segment(&mut result,&mut segment,&mut folded,first,last,match_case);
+                    }
+                    if segment.is_empty(){first=index;}
+                    first_scalar=false;
+                }
+                segment.push(scalar);previous=scalar;
+            });
+            last=index;
         }
     }
+    append_segment(&mut result,&mut segment,&mut folded,first,last,match_case);
     if result.value.ends_with(' '){result.value.pop();result.glyphs.pop();result.edges.pop();}
     result
 }
@@ -45,7 +97,16 @@ fn normalize<'a>(parts:impl IntoIterator<Item=&'a str>,match_case:bool)->Normali
 pub(super) struct SearchMatches {source:Normalized,needle:String,from:usize,whole_words:bool}
 impl SearchMatches {
     pub(super) fn new<'a>(parts:impl IntoIterator<Item=&'a str>,query:&str,options:PageSearchOptions)->Self {
-        Self {source:normalize(parts,options.match_case),needle:normalize([query],options.match_case).value,from:0,whole_words:options.whole_words}
+        Self::with_mark_search(parts,query,options,false)
+    }
+    pub(super) fn for_find<'a>(parts:impl IntoIterator<Item=&'a str>,query:&str,options:PageSearchOptions)->Self {
+        Self::with_mark_search(parts,query,options,true)
+    }
+    fn with_mark_search<'a>(parts:impl IntoIterator<Item=&'a str>,query:&str,options:PageSearchOptions,allow_mark_search:bool)->Self {
+        let needle=normalize([query],options.match_case,false).value;
+        // This is a read-only lookup of marks that exist as source scalars.
+        let find_marks=allow_mark_search&&!needle.is_empty()&&needle.chars().all(|c|canonical_combining_class(c)!=0);
+        Self {source:normalize(parts,options.match_case,find_marks),needle,from:0,whole_words:options.whole_words}
     }
     pub(super) fn has_text(&self)->bool {!self.source.value.is_empty()}
 }
