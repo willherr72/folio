@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.74.0-dev.34 — Windows development candidate (2026-11-20)
+
+- Navigate existing PDF text outlines with arrows, Home and End. Open a piece with Enter or Space.
+- Keep the editing location after canceling or applying a single, grouped or direct paragraph edit.
+- Adjust paragraph membership from one Tab stop on the page or in the preview.
+
 ## 0.74.0-dev.33 — Windows development candidate (2026-11-20)
 
 - Wrap text in a paragraph when a substitute font makes the same words too wide for the original line.
