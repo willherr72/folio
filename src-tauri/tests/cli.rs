@@ -3,6 +3,37 @@ use serde_json::Value;
 mod review_inspection;
 
 #[test]
+fn preview_comment_creates_at_displayed_points_on_a_rotated_cropped_page() {
+    let dir=tempfile::tempdir().unwrap();
+    let source=dir.path().join("rotated.pdf");
+    let mut pdf=lopdf::Document::load_mem(&review_inspection::fixture(0,"Other page")).unwrap();
+    let page=pdf.get_pages()[&2];
+    let page=pdf.get_dictionary_mut(page).unwrap();
+    page.set("CropBox",vec![30.into(),40.into(),270.into(),220.into()]);
+    page.set("Rotate",90);
+    page.set("UserUnit",2);
+    pdf.save(&source).unwrap();
+    let original=std::fs::read(&source).unwrap();
+    let page=&[OsStr::new("--page"),OsStr::new("2")];
+    let start=success(invoke("inspect-comments",&source,page,None));
+    assert_eq!(start["width"],360.0);assert_eq!(start["height"],480.0);
+    let request=dir.path().join("create.json");
+    std::fs::write(&request,serde_json::json!({"page":2,"selectionId":start["createSelectionId"],
+        "action":{"kind":"create","text":"Check rotated page","position":{"x":46,"y":72}}}).to_string()).unwrap();
+    let args=&[OsStr::new("--request"),request.as_os_str(),OsStr::new("--out-dir"),dir.path().as_os_str()];
+    let preview=success(invoke("preview-comment",&source,args,None));
+    let output=dir.path().join("saved.pdf");
+    success(invoke("save-text-preview",std::path::Path::new(preview["folder"].as_str().unwrap()),
+        &[OsStr::new("--manifest-sha256"),OsStr::new(preview["manifestSha256"].as_str().unwrap()),OsStr::new("--out"),output.as_os_str()],None));
+    let saved=success(invoke("inspect-comments",&output,page,None));
+    let note=&saved["items"][0];
+    assert_eq!(note["text"],"Check rotated page");
+    assert_eq!(note["bounds"]["x"],46.0);assert_eq!(note["bounds"]["y"],72.0);
+    assert_eq!(saved["totalItems"],1);
+    assert_eq!(std::fs::read(source).unwrap(),original);
+}
+
+#[test]
 fn preview_comment_saves_an_edited_reply_and_rejects_stale_selections() {
     let dir = tempfile::tempdir().unwrap();
     let input = dir.path().join("notes.pdf");
@@ -105,7 +136,9 @@ fn inspect_comments_respects_copy_permission_and_response_size() {
     assert_eq!(std::fs::read(&path).unwrap(), restricted);
     let allowed = protected_fixture::encrypt(&bytes, Permissions::COPYABLE);
     std::fs::write(&path, &allowed).unwrap();
-    assert_eq!(success(invoke("inspect-comments", &path, args, Some(b"reader")))["items"][1]["text"], "Private reply");
+    let copied = success(invoke("inspect-comments", &path, args, Some(b"reader")));
+    assert_eq!(copied["items"][1]["text"], "Private reply");
+    assert!(copied.get("createSelectionId").is_none());
     let large = review_inspection::fixture(0, &"Escaped \" text\n".repeat(20_000));
     std::fs::write(&path, &large).unwrap();
     let first = success(invoke("inspect-comments", &path, &[OsStr::new("--page"), OsStr::new("1")], None));

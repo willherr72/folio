@@ -85,6 +85,13 @@ pub struct ReplyNativeCommentRequest {
     pub text: String,
     pub author: Option<String>,
 }
+
+pub(crate) struct CreateNativeCommentRequest {
+    pub page_index: usize,
+    pub position: Point,
+    pub text: String,
+    pub author: Option<String>,
+}
 fn bad(message: impl std::fmt::Display) -> EngineError {
     EngineError::InvalidRequest(format!("PDF comments: {message}"))
 }
@@ -947,6 +954,51 @@ fn delete(
     Ok(DeletedComment { bytes: output, removed })
 }
 
+fn create_note(bytes:&[u8], excluded:&HashMap<usize,HashSet<usize>>, request:&CreateNativeCommentRequest, geometry:PageGeometry) -> EngineResult<Vec<u8>> {
+    validate_annotation_text(&request.text)?;
+    if request.text.trim().is_empty() {return Err(bad("Enter comment text."));}
+    let author=request.author.as_deref().map(str::trim).filter(|value|!value.is_empty());
+    if let Some(author)=author {validate_annotation_text(author)?;}
+    let mut doc=load(bytes)?;
+    if let Some(reason)=signature_reason(&doc)? {return Err(bad(reason));}
+    crate::acroforms::filling_document(bytes)?;
+    let page=*doc.get_pages().values().nth(request.page_index).ok_or_else(||bad("page is no longer available"))?;
+    let size=geometry.displayed_size();
+    let Point{x,y}=request.position;
+    // The renderer's default Text appearance is a 20-point square.
+    const ICON:f32=20.0;
+    if !x.is_finite() || !y.is_finite() || x<0.0 || y<0.0 || x+ICON>size.width || y+ICON>size.height {
+        return Err(bad("The entire comment icon must fit inside the page."));
+    }
+    let a=geometry.displayed_to_pdf(Point{x,y});
+    let b=geometry.displayed_to_pdf(Point{x:x+ICON,y:y+ICON});
+    let rect=vec![Object::Real(a.0.value.min(b.0.value)),Object::Real(a.1.value.min(b.1.value)),
+        Object::Real(a.0.value.max(b.0.value)),Object::Real(a.1.value.max(b.1.value))];
+    let mut slots=match doc.get_dictionary(page).map_err(bad)?.get(b"Annots") {
+        Ok(value)=>match resolve(&doc,value)? {
+            Object::Null=>Vec::new(),
+            array=>array.as_array().map_err(bad)?.clone(),
+        },
+        Err(_)=>Vec::new(),
+    };
+    let index=slots.len();
+    let mut mark=dictionary!{
+        "Type"=>"Annot","Subtype"=>"Text","Rect"=>rect,"P"=>page,"F"=>4,"Name"=>"Note",
+        "C"=>vec![Object::Real(1.0),Object::Real(0.8),Object::Real(0.0)],"Contents"=>pdf_comment_text(&request.text),
+    };
+    mark.set(REVIEW_OWNERSHIP,true);
+    if let Some(author)=author {mark.set("T",pdf_comment_text(author));}
+    slots.push(Object::Reference(doc.add_object(mark)));
+    doc.get_dictionary_mut(page).map_err(bad)?.set("Annots",slots);
+    let output=crate::pdf_output::save(&mut doc)?;
+    if !read(&load(&output)?,excluded)?.iter().any(|note| note.page_index==request.page_index
+        && note.annotation_index==index && note.can_reply && note.text==request.text && note.author.as_deref()==author)
+    {
+        return Err(bad("Serialized review note differs from the requested annotation."));
+    }
+    Ok(output)
+}
+
 fn add_reply(bytes: &[u8], excluded: &HashMap<usize, HashSet<usize>>, request: &ReplyNativeCommentRequest) -> EngineResult<Vec<u8>> {
     validate_annotation_text(&request.text)?;
     if request.text.trim().is_empty() { return Err(bad("Enter reply text.")); }
@@ -1115,6 +1167,17 @@ impl WorkerRuntime {
             return Err(EngineError::PermissionDenied("replying to annotations"));
         }
         let bytes=add_reply(source.bytes()?.as_ref(),&source.imported_annotations,request)?;
+        self.register_comment_replacement(source_id,bytes,None)
+    }
+    pub(super) fn create_native_comment(&mut self, source_id:&str, request:&CreateNativeCommentRequest) -> EngineResult<DocumentInfo> {
+        let source=self.document(source_id)?;
+        if source.for_printing || source.policy.as_ref().is_some_and(|p| !p.protection.permissions().annotate) {
+            return Err(EngineError::PermissionDenied("creating annotations"));
+        }
+        let page=source.pdf()?.pages().get(page_index_i32(request.page_index)?)?;
+        let geometry=page_geometry(&page)?;
+        drop(page);
+        let bytes=create_note(source.bytes()?.as_ref(),&source.imported_annotations,request,geometry)?;
         self.register_comment_replacement(source_id,bytes,None)
     }
     fn register_comment_replacement(

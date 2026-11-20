@@ -3,6 +3,48 @@ use serde_json::{json, Value};
 mod review_inspection;
 
 #[test]
+fn preview_comment_creates_a_thread_on_a_page_without_annotations() {
+    let dir=tempfile::tempdir().unwrap();
+    let input=dir.path().join("blank-review-page.pdf");
+    let bytes=review_inspection::fixture(0,"Other page");
+    std::fs::write(&input,&bytes).unwrap();
+    let output=dir.path().join("out");
+    std::fs::create_dir(&output).unwrap();
+    let mut s=Session::start(&input,&output);
+    let first=success(call(&mut s,1,"folio_inspect_comments",json!({"documentId":"document-1","page":2})));
+    assert_eq!(first["items"],json!([]));
+    let selection=&first["createSelectionId"];
+    assert!(selection.is_string());
+    let action=json!({"kind":"create","position":{"x":40.0,"y":60.0},"text":"Please verify café 日本語","author":"Reviewer"});
+    let wrong_page=call(&mut s,2,"folio_preview_comment",json!({"documentId":"document-1","page":1,"selectionId":selection,"action":action}));
+    assert_eq!(wrong_page["result"]["isError"],true);
+    let preview=success(call(&mut s,3,"folio_preview_comment",json!({"documentId":"document-1","page":2,"selectionId":selection,"action":action})));
+    assert_eq!(preview["commentAction"],action);
+    assert_ne!(std::fs::read(preview["before"].as_str().unwrap()).unwrap(),std::fs::read(preview["after"].as_str().unwrap()).unwrap());
+    let applied=success(call(&mut s,4,"folio_apply_preview",json!({"previewId":preview["previewId"]})));
+    let id=&applied["documentId"];
+    let notes=success(call(&mut s,5,"folio_inspect_comments",json!({"documentId":id,"page":2})));
+    let root=&notes["items"][0];
+    assert_eq!(root["text"],"Please verify café 日本語");
+    assert_eq!(root["author"],"Reviewer");
+    assert_eq!(root["bounds"]["x"],40.0);
+    assert_eq!(root["bounds"]["y"],60.0);
+    let escaped=call(&mut s,6,"folio_preview_comment",json!({"documentId":id,"page":2,"selectionId":notes["createSelectionId"],
+        "action":{"kind":"create","position":{"x":293,"y":60},"text":"Over edge"}}));
+    assert_eq!(escaped["result"]["isError"],true);
+    let reply=success(call(&mut s,7,"folio_preview_comment",json!({"documentId":id,"page":2,"selectionId":root["selectionId"],
+        "action":{"kind":"reply","text":"Verified"}})));
+    let saved=success(call(&mut s,8,"folio_save_preview",json!({"previewId":reply["previewId"]})));
+    let opened=lopdf::Document::load(saved["path"].as_str().unwrap()).unwrap();
+    let annotations=opened.get_page_annotations(opened.get_pages()[&2]).unwrap();
+    assert_eq!(annotations.len(),2);
+    let parent=opened.get_dictionary(annotations[1].get(b"IRT").unwrap().as_reference().unwrap()).unwrap();
+    assert_eq!(lopdf::decode_text_string(parent.get(b"Contents").unwrap()).unwrap(),"Please verify café 日本語");
+    s.stop();
+    assert_eq!(std::fs::read(input).unwrap(),bytes);
+}
+
+#[test]
 fn preview_comment_posts_and_removes_replies_with_dependency_checks() {
     let dir = tempfile::tempdir().unwrap();
     let input = dir.path().join("thread.pdf");

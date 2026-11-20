@@ -1,6 +1,7 @@
 //! Inspection and preview of changes to native Review notes.
 use super::{inspection::bounded_json, invalid, text_preview};
 use crate::{AnnotationRect, DeleteNativeCommentRequest, DocumentInfo, EditNativeCommentRequest, EngineError, EngineResult, NativeComment, Overlay, PageContentReplacement, PdfEngine, ReplyNativeCommentRequest};
+use crate::engine::native_comments::CreateNativeCommentRequest;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
@@ -13,8 +14,21 @@ pub(crate) const MAX_REQUEST: u64 = 128 * 1024;
 pub(crate) const MAX_MANIFEST: u64 = 256 * 1024;
 
 #[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct CommentPosition {
+    x: f32,
+    y: f32,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "camelCase", deny_unknown_fields)]
 pub(crate) enum CommentAction {
+    Create {
+        text: String,
+        position: CommentPosition,
+        #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "super::paragraph_preview::non_null")]
+        author: Option<String>,
+    },
     Reply {
         text: String,
         #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "super::paragraph_preview::non_null")]
@@ -25,11 +39,16 @@ pub(crate) enum CommentAction {
 
 impl CommentAction {
     pub(super) fn validate(&self) -> EngineResult<()> {
-        if let Self::Reply { text, author } = self {
+        if let Self::Reply { text, author } | Self::Create { text, author, .. } = self {
             if text.trim().is_empty() || text.len() > MAX_TEXT || text.contains('\0')
                 || author.as_ref().is_some_and(|author| author.len() > MAX_TEXT || author.contains('\0'))
             {
-                return Err(invalid("Enter nonblank reply text and an optional author within their byte limits."));
+                return Err(invalid("Enter nonblank review text and an optional author within their byte limits."));
+            }
+        }
+        if let Self::Create { position, .. } = self {
+            if !position.x.is_finite() || !position.y.is_finite() || position.x<0.0 || position.y<0.0 {
+                return Err(invalid("Choose a finite comment position inside the page."));
             }
         }
         Ok(())
@@ -81,6 +100,14 @@ pub(super) fn validate_edit(page: u32, selection: &str, text: &str) -> EngineRes
 
 fn source_hash(engine: &PdfEngine, info: &DocumentInfo) -> EngineResult<String> {
     Ok(text_preview::hex(&Sha256::digest(engine.source_bytes(&info.id)?.as_ref())))
+}
+
+fn create_selection(hash: &str, page: u32) -> String {
+    let mut digest = Sha256::new();
+    digest.update(b"folio-comment-create-v1\0");
+    digest.update(hash);
+    digest.update(page.to_be_bytes());
+    format!("comment-v1-{}", text_preview::hex(&digest.finalize()))
 }
 
 fn editable(note: &NativeComment) -> bool {
@@ -176,9 +203,12 @@ pub(super) fn inspect(
         values.push(serde_json::from_slice::<Value>(&bytes).map_err(|_| invalid("Cannot encode review item."))?);
     }
     let end = offset + values.len();
-    let response = json!({"page":page,"width":size.width,"height":size.height,
+    let mut response = json!({"page":page,"width":size.width,"height":size.height,
         "coordinateSpace":"displayed-page-points","offset":offset,"totalItems":total,
         "nextOffset":(end < total).then_some(end),"items":values});
+    if info.protection.as_ref().is_none_or(|p| p.permissions.annotate) {
+        response["createSelectionId"]=json!(create_selection(&hash,page));
+    }
     bounded_json(&response, MAX_BODY).map_err(|_| invalid("Review inspection exceeds its response limit."))?;
     Ok(response)
 }
@@ -198,38 +228,21 @@ pub(super) fn preview(
         return Err(EngineError::PermissionDenied("copying and editing review notes"));
     }
     let hash = source_hash(engine, info)?;
-    let note = engine.list_native_comments(&info.id)?.into_iter()
-        .find(|note| note.page_index == index && selection(&hash, edit.page, note).as_deref() == Some(edit.selection_id.as_str()))
-        .ok_or_else(|| invalid("The review selection is stale or unavailable. Inspect this PDF again."))?;
-    let (mut changed, old_text, replacement) = match (edit.text, &mut edit.action) {
-        (Some(text), None) => {
-            if !editable(&note) {
-                return Err(invalid("This review note is not eligible for text editing."));
-            }
-            if note.text == text {
-                return Err(invalid("Enter a change to the review note."));
-            }
-            let changed = engine.edit_native_comment(&info.id, EditNativeCommentRequest {
-                page_index: index, annotation_index: note.annotation_index, expected_text: note.text.clone(),
-                text: text.clone(), position: None, color: None,
-            })?;
-            (changed, note.text, text)
-        }
-        (None, Some(CommentAction::Reply { text, author })) => {
-            *author = author.as_deref().map(str::trim).filter(|value| !value.is_empty()).map(str::to_owned);
-            let changed = engine.reply_native_comment(&info.id, ReplyNativeCommentRequest {
-                page_index: index, annotation_index: note.annotation_index, expected_text: note.text,
-                text: text.clone(), author: author.clone(),
-            })?;
-            (changed, String::new(), String::new())
-        }
-        (None, Some(CommentAction::Remove {})) => {
-            let changed = engine.delete_native_comment(&info.id, DeleteNativeCommentRequest {
-                page_index: index, annotation_index: note.annotation_index, expected_text: note.text,
-            })?;
-            (changed, String::new(), String::new())
-        }
-        _ => return Err(invalid("Provide either replacement text or one review action.")),
+    if let Some(CommentAction::Reply { author, .. } | CommentAction::Create { author, .. }) = &mut edit.action {
+        *author = author.as_deref().map(str::trim).filter(|value| !value.is_empty()).map(str::to_owned);
+    }
+    let stale = || invalid("The review selection is stale or unavailable. Inspect this PDF again.");
+    let (mut changed, old_text, replacement) = if let Some(CommentAction::Create { text, position, author }) = &edit.action {
+        if edit.selection_id != create_selection(&hash,edit.page) {return Err(stale());}
+        let changed=engine.create_native_comment(&info.id,CreateNativeCommentRequest {
+            page_index:index,position:crate::Point{x:position.x,y:position.y},text:text.clone(),author:author.clone(),
+        })?;
+        (changed,String::new(),String::new())
+    } else {
+        let note = engine.list_native_comments(&info.id)?.into_iter()
+            .find(|note| note.page_index == index && selection(&hash, edit.page, note).as_deref() == Some(edit.selection_id.as_str()))
+            .ok_or_else(stale)?;
+        change_note(engine,&info.id,note,edit.text,&edit.action)?
     };
     // Native source replacement keeps overlay ownership with the caller.
     for (page, old_page) in changed.pages.iter_mut().zip(&info.pages) {
@@ -251,6 +264,38 @@ pub(super) fn preview(
         image: None,
         comment_action: edit.action,
     }, parent, password)
+}
+
+fn change_note(engine:&PdfEngine, source:&str, note:NativeComment, text:Option<String>, action:&Option<CommentAction>) -> EngineResult<(DocumentInfo,String,String)> {
+    match (text, action) {
+        (Some(text), None) => {
+            if !editable(&note) {
+                return Err(invalid("This review note is not eligible for text editing."));
+            }
+            if note.text == text {
+                return Err(invalid("Enter a change to the review note."));
+            }
+            let changed = engine.edit_native_comment(source, EditNativeCommentRequest {
+                page_index: note.page_index, annotation_index: note.annotation_index, expected_text: note.text.clone(),
+                text: text.clone(), position: None, color: None,
+            })?;
+            Ok((changed, note.text, text))
+        }
+        (None, Some(CommentAction::Reply { text, author })) => {
+            let changed = engine.reply_native_comment(source, ReplyNativeCommentRequest {
+                page_index: note.page_index, annotation_index: note.annotation_index, expected_text: note.text,
+                text: text.clone(), author: author.clone(),
+            })?;
+            Ok((changed, String::new(), String::new()))
+        }
+        (None, Some(CommentAction::Remove {})) => {
+            let changed = engine.delete_native_comment(source, DeleteNativeCommentRequest {
+                page_index: note.page_index, annotation_index: note.annotation_index, expected_text: note.text,
+            })?;
+            Ok((changed, String::new(), String::new()))
+        }
+        _ => Err(invalid("Provide either replacement text or one review action.")),
+    }
 }
 
 pub(super) fn verify_saved_notes(engine: &PdfEngine, candidate: &str, saved: &str) -> EngineResult<()> {

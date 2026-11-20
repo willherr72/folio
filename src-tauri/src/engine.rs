@@ -237,6 +237,11 @@ impl PdfEngine {
         let (reply,receive)=mpsc::channel();self.send(WorkerRequest::ReplyNativeComment{source_id:source_id.into(),request,reply})?;
         self.document_in_points(receive.recv().map_err(|_|EngineError::WorkerStopped)?)
     }
+    pub(crate) fn create_native_comment(&self,source_id:&str,mut request:native_comments::CreateNativeCommentRequest)->EngineResult<DocumentInfo> {
+        request.position=self.in_raw(source_id,request.page_index,&request.position)?;
+        let (reply,receive)=mpsc::channel();self.send(WorkerRequest::CreateNativeComment{source_id:source_id.into(),request,reply})?;
+        self.document_in_points(receive.recv().map_err(|_|EngineError::WorkerStopped)?)
+    }
     pub fn edit_native_comment(&self,source_id:&str,request:crate::EditNativeCommentRequest)->EngineResult<DocumentInfo> {
         let mut request=request;request.position=self.in_raw(source_id,request.page_index,&request.position)?;
         let (reply,receive)=mpsc::channel();self.send(WorkerRequest::EditNativeComment{source_id:source_id.into(),request,reply})?;
@@ -835,6 +840,7 @@ enum WorkerRequest {
     ListPageLinks {source_id:String,page_index:usize,reply:mpsc::Sender<EngineResult<crate::PageLinks>>},
     DeleteNativeComment {source_id:String,request:crate::DeleteNativeCommentRequest,reply:mpsc::Sender<EngineResult<DocumentInfo>>},
     ReplyNativeComment {source_id:String,request:crate::ReplyNativeCommentRequest,reply:mpsc::Sender<EngineResult<DocumentInfo>>},
+    CreateNativeComment {source_id:String,request:native_comments::CreateNativeCommentRequest,reply:mpsc::Sender<EngineResult<DocumentInfo>>},
     EditNativeComment {source_id:String,request:crate::EditNativeCommentRequest,reply:mpsc::Sender<EngineResult<DocumentInfo>>},
     ListFormFields {source_id:String,page_index:usize,reply:mpsc::Sender<EngineResult<Vec<crate::FormField>>>},
     FillFormField {source_id:String,request:crate::FillFormFieldRequest,reply:mpsc::Sender<EngineResult<DocumentInfo>>},
@@ -1274,6 +1280,9 @@ impl WorkerRuntime {
                 },
                 WorkerRequest::ReplyNativeComment{source_id,request,reply}=>{
                     let result=self.reply_native_comment(&source_id,&request);self.reply_document(reply,result);
+                },
+                WorkerRequest::CreateNativeComment{source_id,request,reply}=>{
+                    let result=self.create_native_comment(&source_id,&request);self.reply_document(reply,result);
                 },
                 WorkerRequest::EditNativeComment{source_id,request,reply}=>{
                     if let Err(mpsc::SendError(Ok(info)))=reply.send(self.edit_native_comment(&source_id,&request)){self.documents.remove(&info.id);}
