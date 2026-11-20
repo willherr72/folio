@@ -26,7 +26,9 @@ paragraph draft. If a preview had identified a refused page, the page warning
 and **Skip page and preview remaining matches** return after the same selection
 is checked again. When Folio can trace the refusal to one checked match, use
 **Skip reported match and preview remaining matches** in the warning to retry
-the rest of the selection. If the refused page has multiple checked matches, use
+the rest of the selection. If Folio also has verified paragraph spans for the
+match, **Edit reported match in paragraph…** opens a draft for that match.
+If the refused page has multiple checked matches, use
 **Skip this match and preview** to retry without that match and keep the other
 checked matches on the page. When several matches share a single native text
 edit, Folio reports the page.

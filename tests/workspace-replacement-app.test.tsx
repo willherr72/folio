@@ -410,6 +410,7 @@ it.each([1,3,undefined])('skips one match on a refused page and previews the oth
  expect(await dialog.findByRole('alert')).toHaveTextContent('Could not replace text on page 2.');
  if(reported===1)expect(dialog.getByText('Reported by preview')).toBeVisible();
  else expect(dialog.queryByText('Reported by preview')).not.toBeInTheDocument();
+ expect(dialog.queryByRole('button',{name:/Edit reported match/})).not.toBeInTheDocument();
  expect(dialog.queryByRole('button',{name:/Skip match 1 on page 1/})).not.toBeInTheDocument();
  const skipReported=dialog.queryByRole('button',{name:'Skip reported match 1 on page 2 and preview remaining matches'});
  if(reported===1){
@@ -1072,7 +1073,7 @@ it.each([true,false])('rechecks a refused replacement after navigating to its PD
  expect(api.previewWorkspaceReplacement).toHaveBeenCalledOnce();
  expect(api.applyWorkspaceReplacement).not.toHaveBeenCalled();
 });
-it.each(['single','partial suggestion','wrong inspected pieces','exact inspection refused','mixed formatting','bad mapping','selected matches','later match omitted from suggestion','selected matches then duplicate','different paragraphs','preview refused','batch preview refused','back to replace','within checked paragraph','edit during setup','stop setup','escape setup','resume after apply','apply and continue'])('opens only verified occurrences in one paragraph (%s)',async mode=>{
+it.each(['single','partial suggestion','wrong inspected pieces','exact inspection refused','mixed formatting','bad mapping','selected matches','later match omitted from suggestion','selected matches then duplicate','different paragraphs','preview refused','batch preview refused','reported preview refused','back to replace','within checked paragraph','edit during setup','stop setup','escape setup','resume after apply','apply and continue'])('opens only verified occurrences in one paragraph (%s)',async mode=>{
  const duplicate=mode==='selected matches then duplicate';
  const laterOmitted=mode==='later match omitted from suggestion';
  const back=mode==='back to replace';
@@ -1080,7 +1081,8 @@ it.each(['single','partial suggestion','wrong inspected pieces','exact inspectio
  const afterApply=mode==='resume after apply'||continueAfterApply;
  const scoped=mode==='within checked paragraph'||afterApply;
  const previewRefused=mode.endsWith('preview refused');
- const batch=mode==='selected matches'||laterOmitted||duplicate||mode==='different paragraphs'||mode==='batch preview refused'||back||scoped;
+ const reported=mode==='reported preview refused';
+ const batch=mode==='selected matches'||laterOmitted||duplicate||mode==='different paragraphs'||mode==='batch preview refused'||reported||back||scoped;
  const badMapping=mode==='bad mapping';
  const inspectRefused=mode==='exact inspection refused';
  const wrongInspected=mode==='wrong inspected pieces';
@@ -1146,7 +1148,7 @@ it.each(['single','partial suggestion','wrong inspected pieces','exact inspectio
   fireEvent.click(within(dialog).getByRole('checkbox',{name:/Page 2, match 3/}));
   fireEvent.click(within(dialog).getByRole('button',{name:'Check matches'}));
  }
- const handoff=scoped?'Edit checked matches in paragraph of match 2 on page 2':batch?'Edit selected in paragraph…':'Edit match 1 on page 2 in paragraph';
+ const handoff=reported?'Edit reported match 2 on page 2 in paragraph…':scoped?'Edit checked matches in paragraph of match 2 on page 2':batch?'Edit selected in paragraph…':'Edit match 1 on page 2 in paragraph';
  if(back||afterApply){
   fireEvent.change(within(dialog).getByRole('spinbutton',{name:'Match page'}),{target:{value:'2'}});
   fireEvent.change(within(dialog).getByRole('combobox',{name:'Show matches'}),{target:{value:'checked'}});
@@ -1155,7 +1157,9 @@ it.each(['single','partial suggestion','wrong inspected pieces','exact inspectio
   const previewButton=within(dialog).getByRole('button',{name:'Preview replacements'});
   await waitFor(()=>expect(previewButton).toBeEnabled());
   expect(within(dialog).queryByRole('button',{name:handoff})).not.toBeInTheDocument();
-  api.previewWorkspaceReplacement.mockRejectedValueOnce('invalid request: The replacement could not preserve the font, placement, or surrounding text.');
+  api.previewWorkspaceReplacement.mockRejectedValueOnce(reported
+   ?'invalid request: Could not replace text on page 2. The replacement could not preserve placement. (Checked match 2.)'
+   :'invalid request: The replacement could not preserve the font, placement, or surrounding text.');
   fireEvent.click(previewButton);
   expect(await within(dialog).findByRole('alert')).toHaveTextContent('could not preserve');
   expect(within(dialog).getByRole('button',{name:'Apply replacements'})).toBeDisabled();
@@ -1200,7 +1204,7 @@ it.each(['single','partial suggestion','wrong inspected pieces','exact inspectio
   return;
  }
  const paragraph=await screen.findByRole('textbox',{name:'Paragraph text'});
- expect(paragraph).toHaveTextContent(mixed?'Alpha new Beta Alpha Beta Alpha Beta':batch?'New text New text Alpha Beta':'New text Alpha Beta Alpha Beta');
+ expect(paragraph).toHaveTextContent(reported?'Alpha Beta New text Alpha Beta':mixed?'Alpha new Beta Alpha Beta Alpha Beta':batch?'New text New text Alpha Beta':'New text Alpha Beta Alpha Beta');
  if(partial||laterOmitted){
   expect(inspect.mock.calls).toEqual([['replacement-source',1,[0,1]]]);
   expect(screen.getByText(laterOmitted?'The paragraph editor verified the pieces containing the selected matches.':'The paragraph editor opened the pieces containing this match.')).toBeVisible();
@@ -1212,6 +1216,17 @@ it.each(['single','partial suggestion','wrong inspected pieces','exact inspectio
  expect(screen.queryByRole('dialog',{name:'Replace text'})).not.toBeInTheDocument();
  expect(currentPages()).toEqual(before);
  expect(api.applyWorkspaceReplacement).not.toHaveBeenCalled();
+ if(reported){
+  api.planWorkspaceReplacement.mockImplementationOnce(planResponse);
+  fireEvent.click(screen.getByRole('button',{name:'Back to Replace'}));
+  const returned=within(await screen.findByRole('dialog',{name:'Replace text'}));
+  expect(await returned.findByRole('button',{name:handoff})).toBeEnabled();
+  expect(returned.getByRole('checkbox',{name:/Page 2, match 1/})).toBeChecked();
+  expect(returned.getByRole('checkbox',{name:/Page 2, match 2/})).toBeChecked();
+  expect(returned.getByRole('checkbox',{name:/Page 2, match 3/})).not.toBeChecked();
+  expect(currentPages()).toEqual(before);
+  return;
+ }
  if(previewRefused)return;
  if(afterApply){
   const apply=screen.getByRole('button',{name:continueAfterApply?'Apply and check remaining matches':'Apply paragraph'});

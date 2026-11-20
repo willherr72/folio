@@ -320,6 +320,7 @@ export function WorkspaceReplacementDialog(props:Props){
  const checkedOnRefusedPage=refusedPageId===undefined?[]:checked.filter(row=>row.pageId===refusedPageId);
  const reportedPosition=checkedOnRefusedPage.findIndex(row=>row.match.matchIndex===previewFailure?.matchIndex);
  const reportedMatch=checkedOnRefusedPage[reportedPosition];
+ const reportedSpans=reportedMatch?.match.paragraphSpans;
  const pageFilterId=props.request.document.pages[Number(matchPageNumber)-1]?.id;
  function draft():WorkspaceReplacementDraft {
   const pageRefusal=previewFailure?.pageId?{...previewFailure,pageId:previewFailure.pageId}:undefined;
@@ -463,6 +464,10 @@ export function WorkspaceReplacementDialog(props:Props){
   {error&&<p role="alert" className="replacement-error">{error}</p>}
   {refusedPageNumber!==undefined&&previewFailure?.message!==error&&<p className="replacement-error">{previewFailure?.message}</p>}
   {refusedPageNumber!==undefined&&<div className="replacement-options">
+   {props.onEditParagraph&&reportedMatch&&reportedSpans&&<button type="button" disabled={!!busy}
+    onClick={()=>void editParagraph(reportedMatch.pageId,[reportedSpans])}>
+    Edit reported match {reportedMatch.match.matchIndex+1} on page {refusedPageNumber} in paragraph…
+   </button>}
    {reportedMatch&&checked.length>1&&<button type="button" disabled={!!busy}
     onClick={()=>skipRefusedMatch(reportedMatch.pageId,reportedMatch.match.matchIndex)}>
     Skip reported match {reportedMatch.match.matchIndex+1} on page {refusedPageNumber} and preview remaining matches
