@@ -26,12 +26,12 @@ interface Props {
  adapter:FolioAdapter;sourceId:string;pageIndex:number;pageWidth:number;pageHeight:number;
  overlays?:Overlay[];crop?:AnnotationRect;anchor:EditableTextRun;
  /** True transfers ownership of the preview document to the workspace. */
- onApply(document:DocumentInfo,replacement?:PageContentReplacement):boolean;onCancel():void;onBackToReplacement?():void;
- onApplyAndContinue?(document:DocumentInfo,replacement?:PageContentReplacement):boolean;
+ onApply(document:DocumentInfo,replacement?:PageContentReplacement,editedObjectIndices?:readonly number[]):boolean;onCancel():void;onBackToReplacement?():void;
+ onApplyAndContinue?(document:DocumentInfo,replacement?:PageContentReplacement,editedObjectIndices?:readonly number[]):boolean;
  onReviewRemoval?(indices:readonly number[],runs:readonly EditableTextRun[]):void;
  removalOpen?:boolean;
 }
-type Candidate=ParagraphPreview&{url:string};
+type Candidate=ParagraphPreview&{url:string;objectIndices:readonly number[]};
 type PreviewFit={bounds:AnnotationRect;mode:"automatic"|"explicit";notice?:string};
 const message=(error:unknown)=>error instanceof Error?error.message:String(error);
 const revoke=(url:string)=>{if(url.startsWith("blob:"))URL.revokeObjectURL(url);};
@@ -299,7 +299,7 @@ export function StyledParagraphDialog({adapter:baseAdapter,occurrence,canvas,sou
    owned=await previewStyledParagraph(baseAdapter,occurrence,sourceId,pageIndex,request);if(!alive.current||token!==generation.current)return;
    checkingFrame=false;
    url=canvas?"":await renderParagraphPage(adapter,owned.document.id,owned.pageIndex,pageWidth,pageHeight,overlays);if(!alive.current||token!==generation.current)return;
-   const value={...owned,url};
+   const value={...owned,url,objectIndices:[...request.objectIndices]};
    if(proposedFit){
     // Canvas renders and decodes the candidate separately. Keep the proposal
     // outside history until that image is ready, including after a render retry.
@@ -328,7 +328,12 @@ export function StyledParagraphDialog({adapter:baseAdapter,occurrence,canvas,sou
   const owned=candidate.current;if(!owned||pending.current||dragging||choosing||!canPreview||!rasterReady)return;
   // Detach before the callback: a successful callback may synchronously unmount.
   candidate.current=null;
-  try{if((owned.replacement?commit(owned.document,owned.replacement):commit(owned.document))){revoke(owned.url);setPreview(null);return;}if(alive.current){candidate.current=owned;setError("The page changed. Close this dialog and select the paragraph again.");}else release(owned);}
+  try{
+   const accepted=onApplyAndContinue?commit(owned.document,owned.replacement,owned.objectIndices)
+    :owned.replacement?commit(owned.document,owned.replacement):commit(owned.document);
+   if(accepted){revoke(owned.url);setPreview(null);return;}
+   if(alive.current){candidate.current=owned;setError("The page changed. Close this dialog and select the paragraph again.");}else release(owned);
+  }
   catch(error){if(alive.current){candidate.current=owned;setError(message(error));}else release(owned);}
  };
  const leave=(next:()=>void)=>{invalidate();syncFonts(null);alive.current=false;next();};

@@ -5,9 +5,11 @@ import type {WorkspaceReplacementResult} from './workspace-replacement';
 export interface WorkspaceReplacementIntent {query:string;replacement:string;options:PageSearchOptions;selected?:Array<{pageId:string;matchIndex:number}>|null;scopePageId?:string;scopePageIds?:string[]}
 export interface ReplacementResultView {filter:'all'|'checked'|'blocked';pageId?:string}
 export interface ReplacementPageRefusal {pageId:string;message:string;matchIndices?:number[]}
-export type WorkspaceReplacementDraft=WorkspaceReplacementIntent&{pageRange?:string;resultView?:ReplacementResultView;pageRefusal?:ReplacementPageRefusal};
+export interface RetainedReplacementMatches {pageId:string;keys:string[]}
+export type WorkspaceReplacementDraft=WorkspaceReplacementIntent&{pageRange?:string;resultView?:ReplacementResultView;pageRefusal?:ReplacementPageRefusal;retainedMatches?:RetainedReplacementMatches};
 export interface ReplacementParagraphSpan {objectIndex:number;start:number;end:number}
-export interface WorkspaceReplacementMatch {matchIndex:number;overlayId:string|null;rects:AnnotationRect[];selected:boolean;blocker:string|null;blockerCode?:'missingFontCharacter';paragraphSpans?:ReplacementParagraphSpan[];snippet?:{before:string;matched:string;after:string}}
+export interface ReplacementMatchIdentity {key:string;objectIndex?:number}
+export interface WorkspaceReplacementMatch {matchIndex:number;overlayId:string|null;rects:AnnotationRect[];selected:boolean;blocker:string|null;blockerCode?:'missingFontCharacter';paragraphSpans?:ReplacementParagraphSpan[];matchIdentity?:ReplacementMatchIdentity;snippet?:{before:string;matched:string;after:string}}
 export interface WorkspaceReplacementPlan {
  planId:string;query:string;replacement:string;options:PageSearchOptions;
  pages:Array<{pageId:string;matches:WorkspaceReplacementMatch[]}>;

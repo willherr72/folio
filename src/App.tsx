@@ -3,7 +3,7 @@ import {TextRemovalDialog} from './components/TextRemovalDialog';
 import {WorkspaceReplacementDialog} from './components/WorkspaceReplacementDialog';
 import {captureWorkspaceReplacement,commitWorkspaceReplacement,type WorkspaceReplacementRequest} from './editor/workspace-replacement';
 import {supportsWorkspaceReplacement} from './editor/workspace-replacement-workflow';
-import type {WorkspaceReplacementDraft,WorkspaceReplacementIntent} from './editor/workspace-replacement-transport';
+import type {ReplacementMatchIdentity,WorkspaceReplacementDraft,WorkspaceReplacementIntent} from './editor/workspace-replacement-transport';
 import type {PageSearchOptions} from './editor/types';
 import {captureCheckedTextRemoval,captureMatchRemoval,captureTextRemoval,commitTextRemoval,supportsTextRemoval,supportsContentRemoval,type RemovalRequest} from './editor/text-removal-workflow';
 import type {CanvasParagraphView} from "./editor/paragraph-canvas";
@@ -183,7 +183,7 @@ export function App({ initialDemo = new URLSearchParams(location.search).get("de
   const [pendingSignature, setPendingSignature] = useState<InkPoint[][] | null>(null);
   const [fontPicker, setFontPicker] = useState<{tabId: string; pageId: string; overlayId: string; text: string; fontId?: string; fontSize: number; shaping?: TextOverlay["shaping"]; area?: TextOverlay["area"]; createAt?: InkPoint} | null>(null);
   const [textEdit,setTextEdit] = useState<{tabId:string;document:DocumentSession["history"]["present"];page:PagePlan;run:EditableTextRun;adapter:FolioAdapter;focusOrigin?:ModalFocusOrigin|null}|null>(null);
-  const [textParagraph,setTextParagraph] = useState<(NonNullable<typeof textEdit>&{initialDraft?:PreparedParagraphDraft;previewOnOpen?:boolean;fromReplacement?:boolean})|null>(null);
+  const [textParagraph,setTextParagraph] = useState<(NonNullable<typeof textEdit>&{initialDraft?:PreparedParagraphDraft;previewOnOpen?:boolean;fromReplacement?:boolean;replacementMatches?:readonly ReplacementMatchIdentity[]})|null>(null);
   const textEditCurrent=useRef(textEdit);textEditCurrent.current=textParagraph?null:textEdit;
   const paragraphSetup=useRef<object|null>(null);
   const [paragraphSetupError,setParagraphSetupError]=useState<{owner:NonNullable<typeof textEdit>;message:string}|null>(null);
@@ -242,7 +242,7 @@ export function App({ initialDemo = new URLSearchParams(location.search).get("de
   const [formAuthor,setFormAuthor]=useState<(NonNullable<typeof formFill>&{sourceIds:string[]})|null>(null);
   const [pageReplacement,setPageReplacement]=useState<(NonNullable<typeof formFill>&{sourceIds:string[]})|null>(null);
   const [textRemoval,setTextRemoval]=useState<RemovalRequest|null>(null);
-  const [replacementRequest,setReplacementRequest]=useState<{generation:number;request:WorkspaceReplacementRequest;query:string;initialReplacement?:string;initialSelection?:WorkspaceReplacementIntent['selected'];currentPageId?:string;initialScopePageId?:string;initialPageRange?:string;initialResultView?:WorkspaceReplacementDraft['resultView'];initialPageRefusal?:WorkspaceReplacementDraft['pageRefusal'];editedPageId?:string;options:PageSearchOptions;recheckOnOpen?:boolean}|null>(null);
+  const [replacementRequest,setReplacementRequest]=useState<{generation:number;request:WorkspaceReplacementRequest;query:string;initialReplacement?:string;initialSelection?:WorkspaceReplacementIntent['selected'];currentPageId?:string;initialScopePageId?:string;initialPageRange?:string;initialResultView?:WorkspaceReplacementDraft['resultView'];initialPageRefusal?:WorkspaceReplacementDraft['pageRefusal'];initialRetainedMatches?:WorkspaceReplacementDraft['retainedMatches'];editedPageId?:string;options:PageSearchOptions;recheckOnOpen?:boolean}|null>(null);
   const replacementGeneration=useRef(0);
   const replacementDrafts=useRef(new Map<string,WorkspaceReplacementDraft&{pages:readonly PagePlan[]}>());
   const [imageReplacement,setImageReplacement]=useState<(NonNullable<typeof pageReplacement>&{image:ExistingImage})|null>(null);
@@ -426,8 +426,9 @@ export function App({ initialDemo = new URLSearchParams(location.search).get("de
       const initialSelection=samePages&&sameScope?resume?.selected:undefined;
       const initialResultView=samePages&&sameScope?resume?.resultView:undefined;
       const initialPageRefusal=samePages&&sameScope?resume?.pageRefusal:undefined;
+      const initialRetainedMatches=samePages&&sameScope?resume?.retainedMatches:undefined;
       replacementDrafts.current.delete(tab.id);
-      setReplacementRequest({generation:++replacementGeneration.current,request,query,initialReplacement:resume?.replacement,initialSelection,options,currentPageId,initialScopePageId,initialPageRange,initialResultView,initialPageRefusal,editedPageId,recheckOnOpen:!!initialPageRefusal||(recheckOnOpen&&sameScope)});setTool('select');setPendingSignature(null);
+      setReplacementRequest({generation:++replacementGeneration.current,request,query,initialReplacement:resume?.replacement,initialSelection,options,currentPageId,initialScopePageId,initialPageRange,initialResultView,initialPageRefusal,initialRetainedMatches,editedPageId,recheckOnOpen:!!initialPageRefusal||(recheckOnOpen&&sameScope)});setTool('select');setPendingSignature(null);
     }catch(error){setNotice(error instanceof Error?error.message:String(error));}
   },[]);
   const openWorkspaceReplacement=useCallback(()=>{
@@ -1122,7 +1123,7 @@ export function App({ initialDemo = new URLSearchParams(location.search).get("de
     operation.current=false;
     setBusy(null);
   };
-  const applyTextParagraph = (result: DocumentInfo,replacement?:PageContentReplacement,checkRemaining=false): boolean => {
+  const applyTextParagraph = (result: DocumentInfo,replacement?:PageContentReplacement,checkRemaining=false,editedObjectIndices?:readonly number[]): boolean => {
     const request=textParagraph;
     if (!request || operation.current || !mounted.current) return false;
     const session=workspaceCurrent.current.tabs.find(tab=>tab.id===request.tabId);
@@ -1135,10 +1136,13 @@ export function App({ initialDemo = new URLSearchParams(location.search).get("de
     if(replacement&&replacement.document!==result)throw new Error("Paragraph preview changed before Apply.");
     const next=replacement?commitPageReplacement(session,request.document,request.page,replacement):commitTextReplacement(session,request.page,result);
     if(resume?.pages===request.document.pages){
+      const edited=new Set(editedObjectIndices);
+      const keys=editedObjectIndices?request.replacementMatches?.filter(match=>match.objectIndex===undefined||!edited.has(match.objectIndex)).map(match=>match.key):undefined;
       replacementDrafts.current.set(request.tabId,{
         ...resume,pages:next.history.present.pages,resultView:undefined,pageRefusal:undefined,
         // Publication preserves other page occurrences. The edited page needs new match indexes.
         selected:resume.selected?.filter(match=>match.pageId!==request.page.id)??null,
+        retainedMatches:keys?.length?{pageId:request.page.id,keys}:undefined,
       });
     }
     if(checkRemaining&&resume){
@@ -1446,7 +1450,7 @@ export function App({ initialDemo = new URLSearchParams(location.search).get("de
       const next=commitPageReplacement(session,request.document,request.page,result);
       setWorkspace(value=>updateSession(value,request.tabId,()=>next));setImageReplacement(null);setNotice("Image edited. Use Undo to restore it, or save a copy when finished.");return true;
     }}/>:renderImageViewport();
-  const paragraphWorkspace=imageReplacement?imageWorkspace:<ParagraphViewportHost key={activeTab?.id} session={textParagraph?{pageId:textParagraph.page.id,sessionKey:`${textParagraph.tabId}:${textParagraph.page.id}:${textParagraph.page.sourceId}`}:undefined} renderViewport={view=>renderImageViewport(undefined,view)}>{textParagraph ? (()=>{const ParagraphDialog=paragraphEditorKind(textParagraph.adapter)==="styled"?StyledParagraphDialog:TextParagraphDialog;return <ParagraphDialog key={`${textParagraph.tabId}:${textParagraph.page.id}:${textParagraph.page.sourceId}`} canvas={{pageId:textParagraph.page.id,sessionKey:`${textParagraph.tabId}:${textParagraph.page.id}:${textParagraph.page.sourceId}`,zoom,renderCanvas:view=>renderImageViewport(undefined,view),onLocate:()=>navigateReading(textParagraph.page.id,textParagraph.run.bounds),onModalChange:setParagraphModal,onAdjustmentEscapeChange:setParagraphAdjustmentEscape}} occurrence={paragraphOccurrence} crop={textParagraph.page.crop} adapter={textParagraph.adapter} sourceId={textParagraph.page.sourceId} pageIndex={textParagraph.page.pageIndex} pageWidth={textParagraph.page.width} pageHeight={textParagraph.page.height} overlays={textParagraph.page.overlays} anchor={textParagraph.run} initialDraft={textParagraph.initialDraft} previewOnOpen={textParagraph.previewOnOpen} onBackToReplacement={textParagraph.fromReplacement?backToReplacement:undefined} onApplyAndContinue={textParagraph.fromReplacement?(result,replacement)=>applyTextParagraph(result,replacement,true):undefined} onReviewRemoval={activeTab?.adapter===textParagraph.adapter&&!textParagraph.run.objectPath&&canReviewTextRemoval(textParagraph.adapter,textParagraph.document)?reviewParagraphRemoval:undefined} removalOpen={textRemoval?.origin==='text-paragraph'} onApply={applyTextParagraph} onCancel={()=>setTextParagraph(null)}/>;})():null}</ParagraphViewportHost>;
+  const paragraphWorkspace=imageReplacement?imageWorkspace:<ParagraphViewportHost key={activeTab?.id} session={textParagraph?{pageId:textParagraph.page.id,sessionKey:`${textParagraph.tabId}:${textParagraph.page.id}:${textParagraph.page.sourceId}`}:undefined} renderViewport={view=>renderImageViewport(undefined,view)}>{textParagraph ? (()=>{const ParagraphDialog=paragraphEditorKind(textParagraph.adapter)==="styled"?StyledParagraphDialog:TextParagraphDialog;return <ParagraphDialog key={`${textParagraph.tabId}:${textParagraph.page.id}:${textParagraph.page.sourceId}`} canvas={{pageId:textParagraph.page.id,sessionKey:`${textParagraph.tabId}:${textParagraph.page.id}:${textParagraph.page.sourceId}`,zoom,renderCanvas:view=>renderImageViewport(undefined,view),onLocate:()=>navigateReading(textParagraph.page.id,textParagraph.run.bounds),onModalChange:setParagraphModal,onAdjustmentEscapeChange:setParagraphAdjustmentEscape}} occurrence={paragraphOccurrence} crop={textParagraph.page.crop} adapter={textParagraph.adapter} sourceId={textParagraph.page.sourceId} pageIndex={textParagraph.page.pageIndex} pageWidth={textParagraph.page.width} pageHeight={textParagraph.page.height} overlays={textParagraph.page.overlays} anchor={textParagraph.run} initialDraft={textParagraph.initialDraft} previewOnOpen={textParagraph.previewOnOpen} onBackToReplacement={textParagraph.fromReplacement?backToReplacement:undefined} onApplyAndContinue={textParagraph.fromReplacement?(result,replacement,indices)=>applyTextParagraph(result,replacement,true,indices):undefined} onReviewRemoval={activeTab?.adapter===textParagraph.adapter&&!textParagraph.run.objectPath&&canReviewTextRemoval(textParagraph.adapter,textParagraph.document)?reviewParagraphRemoval:undefined} removalOpen={textRemoval?.origin==='text-paragraph'} onApply={(result,replacement,indices)=>applyTextParagraph(result,replacement,false,indices)} onCancel={()=>setTextParagraph(null)}/>;})():null}</ParagraphViewportHost>;
   const dialogs = <>
     {ocr&&<OcrDialog document={ocr.document} adapter={ocr.adapter} knownSourceIds={()=>new Set(workspaceCurrent.current.tabs.flatMap(tab=>tab.sourceIds))} onAdopt={adoptOcr} onClose={()=>setOcr(null)}/>}
     {passwords.prompt&&<PasswordDialog {...passwords.prompt} onSubmit={passwords.submit} onCancel={passwords.cancel}/>}
@@ -1521,7 +1525,7 @@ export function App({ initialDemo = new URLSearchParams(location.search).get("de
       setTextRemoval(removal);
       setReplacementRequest(null);
       return true;
-    }:undefined} onEditParagraph={supportsOccurrenceParagraph(replacementRequest.request.adapter,"styled")&&replacementRequest.request.adapter.mapParagraphDraft?async(pageId,matches,draft,isCurrent,scope)=>{
+    }:undefined} onEditParagraph={supportsOccurrenceParagraph(replacementRequest.request.adapter,"styled")&&replacementRequest.request.adapter.mapParagraphDraft?async(pageId,matches,draft,isCurrent,scope,identities)=>{
       const {request}=replacementRequest,document=request.history.present;
       const page=document.pages.find(value=>value.id===pageId);
       if(!page||!pageAllows(page,"editContent")||operation.current||!isCurrent())return false;
@@ -1529,7 +1533,7 @@ export function App({ initialDemo = new URLSearchParams(location.search).get("de
       if(!isCurrent()||operation.current)return false;
       rememberReplacement(request.tabId,document.pages,draft,true);
       navigateReading(pageId,anchor.bounds);
-      setTextParagraph({tabId:request.tabId,document,page,run:anchor,adapter:request.adapter,initialDraft,previewOnOpen:true,fromReplacement:true});
+      setTextParagraph({tabId:request.tabId,document,page,run:anchor,adapter:request.adapter,initialDraft,previewOnOpen:true,fromReplacement:true,replacementMatches:identities});
       setReplacementRequest(null);
       return true;
     }:undefined} onApply={(result,draft,checkRemaining)=>{

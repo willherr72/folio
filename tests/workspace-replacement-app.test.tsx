@@ -1204,11 +1204,12 @@ it.each([true,false])('rechecks a refused replacement after navigating to its PD
  expect(api.previewWorkspaceReplacement).toHaveBeenCalledOnce();
  expect(api.applyWorkspaceReplacement).not.toHaveBeenCalled();
 });
-it.each(['single','direct checked matches','keyboard multiline','font recovery button','font recovery shortcut','font recovery with multiple groups','partial suggestion','wrong inspected pieces','exact inspection refused','mixed formatting','bad mapping','selected matches','later match omitted from suggestion','selected matches then duplicate','different paragraphs','preview refused','batch preview refused','reported preview refused','back to replace','within checked paragraph','edit during setup','stop setup','escape setup','resume after apply','apply and continue'])('opens only verified occurrences in one paragraph (%s)',async mode=>{
+it.each(['single','direct checked matches','keyboard multiline','font recovery button','font recovery shortcut','font recovery with multiple groups','partial suggestion','wrong inspected pieces','exact inspection refused','mixed formatting','bad mapping','selected matches','later match omitted from suggestion','selected matches then duplicate','different paragraphs','preview refused','batch preview refused','reported preview refused','back to replace','within checked paragraph','edit during setup','stop setup','escape setup','resume after apply','apply and continue','retain same-page matches'])('opens only verified occurrences in one paragraph (%s)',async mode=>{
  const duplicate=mode==='selected matches then duplicate';
  const laterOmitted=mode==='later match omitted from suggestion';
  const back=mode==='back to replace';
- const continueAfterApply=mode==='apply and continue';
+ const retainSamePage=mode==='retain same-page matches';
+ const continueAfterApply=mode==='apply and continue'||retainSamePage;
  const afterApply=mode==='resume after apply'||continueAfterApply;
  const scoped=mode==='within checked paragraph'||afterApply;
  const previewRefused=mode.endsWith('preview refused');
@@ -1258,14 +1259,20 @@ it.each(['single','direct checked matches','keyboard multiline','font recovery b
   ...(multipleFontGroups?[{...match,matchIndex:3,blockerCode:'missingFontCharacter',paragraphSpans:[{objectIndex:2,start:0,end:10}]}]:[]),
  ]:batch?[match,{...match,matchIndex:1,blocker:scoped||laterOmitted?blocker:null,paragraphSpans:secondSpans},
   {...match,matchIndex:2,selected:false,blocker:null,paragraphSpans:[{objectIndex:1,start:22-split,end:32-split}]}]:[match];
- const scopedMatches=[...matches,{...match,matchIndex:3,blocker:null,paragraphSpans:[{objectIndex:2,start:0,end:10}]}];
+ const survivor='1'.repeat(64),ambiguous='2'.repeat(64),edited='3'.repeat(64);
+ const scopedMatches=[...matches.map(row=>retainSamePage&&row.matchIndex===1?{...row,matchIdentity:{key:edited,objectIndex:1}}:row),{...match,matchIndex:3,blocker:null,paragraphSpans:[{objectIndex:2,start:0,end:10}],
+  ...(retainSamePage?{matchIdentity:{key:survivor,objectIndex:2}}:{})},
+  ...(retainSamePage?[
+   {...match,matchIndex:4,blocker:null,paragraphSpans:[{objectIndex:2,start:11,end:21}],matchIdentity:{key:ambiguous,objectIndex:2}},
+  ]:[]),
+ ];
  const planResponse=async(_session:string,intent:any)=>({
   planId:'blocked-plan',query:intent.query,replacement:intent.replacement,options:intent.options,
   pages:[
    ...(scoped?[{pageId:pages[0].id,matches:[{...match,blocker:null}]}]:[]),
    {pageId:pages[1].id,matches:(scoped?scopedMatches:matches).map(row=>({...row,selected:intent.selected==null||intent.selected.some((id:any)=>id.pageId===pages[1].id&&id.matchIndex===row.matchIndex)}))},
   ],
-  selectedCount:intent.selected?.length??(scoped?5:matches.length),blockedCount:fontRecovery?(multipleFontGroups?3:2):canApply?0:1,affectedPageIds:canApply?[pages[1].id]:[],batchBlocker:null,canApply,
+  selectedCount:intent.selected?.length??(scoped?scopedMatches.length+1:matches.length),blockedCount:fontRecovery?(multipleFontGroups?3:2):canApply?0:1,affectedPageIds:canApply?[pages[1].id]:[],batchBlocker:null,canApply,
  });
  api.planWorkspaceReplacement.mockImplementationOnce(planResponse);
  const preview=afterApply?vi.spyOn(nativeAdapter as Required<typeof nativeAdapter>,'previewStyledParagraphOccurrence').mockResolvedValue({
@@ -1311,7 +1318,7 @@ it.each(['single','direct checked matches','keyboard multiline','font recovery b
  if(batch){
   api.planWorkspaceReplacement.mockImplementationOnce(async(_session:string,intent:any)=>({
    planId:'subset',query:intent.query,replacement:intent.replacement,options:intent.options,
-   pages:[...(scoped?[{pageId:pages[0].id,matches:[{...match,blocker:null}]}]:[]),{pageId:pages[1].id,matches:scoped?scopedMatches:matches}],selectedCount:scoped?4:2,blockedCount:canApply?0:1,affectedPageIds:canApply?[pages[1].id]:[],batchBlocker:null,canApply,
+   pages:[...(scoped?[{pageId:pages[0].id,matches:[{...match,blocker:null}]}]:[]),{pageId:pages[1].id,matches:scoped?scopedMatches:matches}],selectedCount:scoped?scopedMatches.length:2,blockedCount:canApply?0:1,affectedPageIds:canApply?[pages[1].id]:[],batchBlocker:null,canApply,
   }));
   fireEvent.click(within(dialog).getByRole('checkbox',{name:/Page 2, match 3/}));
   if(direct)expect(within(dialog).queryByRole('button',{name:'Edit selected in paragraph…'})).not.toBeInTheDocument();
@@ -1413,6 +1420,26 @@ it.each(['single','direct checked matches','keyboard multiline','font recovery b
   expect(apply).toBeDisabled();
   fireEvent.load(raster);
   await waitFor(()=>expect(apply).toBeEnabled());
+  if(retainSamePage){
+   const fresh=[edited,survivor,ambiguous,ambiguous].map((key,matchIndex)=>({...match,matchIndex,blocker:null,matchIdentity:{key,objectIndex:matchIndex+3}}));
+   const after=async(_session:string,intent:any)=>{
+    const discover=intent.scopePageId===pages[1].id;
+    const isSelected=(pageId:string,matchIndex:number)=>!!intent.selected?.some((row:any)=>row.pageId===pageId&&row.matchIndex===matchIndex);
+    const nextPages=[...(discover?[]:[{pageId:pages[0].id,matches:[{...match,blocker:null,selected:isSelected(pages[0].id,0)}]}]),
+     {pageId:pages[1].id,matches:fresh.map(row=>({...row,selected:isSelected(pages[1].id,row.matchIndex)}))}];
+    const selectedCount=nextPages.flatMap(page=>page.matches).filter(row=>row.selected).length;
+    return {planId:'after-paragraph',query:intent.query,replacement:intent.replacement,options:intent.options,pages:nextPages,
+     selectedCount,blockedCount:0,affectedPageIds:nextPages.filter(page=>page.matches.some(row=>row.selected)).map(page=>page.pageId),batchBlocker:null,canApply:selectedCount>0};
+   };
+   api.planWorkspaceReplacement.mockImplementationOnce(after).mockImplementationOnce(after);
+   fireEvent.click(apply);
+   const reopened=within(await screen.findByRole('dialog',{name:'Replace text'}));
+   expect(await reopened.findByRole('checkbox',{name:/Page 2, match 2/})).toBeChecked();
+   for(const index of [1,3,4])expect(reopened.getByRole('checkbox',{name:new RegExp(`Page 2, match ${index}`)})).not.toBeChecked();
+   expect(reopened.getByRole('checkbox',{name:/Page 1, match 1/})).toBeChecked();
+   expect(api.previewWorkspaceReplacement).not.toHaveBeenCalled();
+   return;
+  }
   api.planWorkspaceReplacement.mockImplementationOnce(async(_session:string,intent:any)=>({
    planId:'next',query:intent.query,replacement:intent.replacement,options:intent.options,
    pages:[{pageId:pages[0].id,matches:[{...match,blocker:null}]},{pageId:pages[1].id,matches:[{...match,selected:false,blocker:null}]}],

@@ -2,7 +2,16 @@ import type {FolioAdapter} from './adapter';
 import {normalizeSearchQuery} from './search-matching';
 import {workspaceReplacementPages,type WorkspaceReplacementRequest,type WorkspaceReplacementResult} from './workspace-replacement';
 import type {PagePlan} from './types';
-import type {WorkspaceReplacementAdapter,WorkspaceReplacementIntent,WorkspaceReplacementPlan,WorkspaceReplacementProgress,NativeWorkspaceReplacementPreview} from './workspace-replacement-transport';
+import type {WorkspaceReplacementAdapter,WorkspaceReplacementIntent,WorkspaceReplacementMatch,WorkspaceReplacementPlan,WorkspaceReplacementProgress,NativeWorkspaceReplacementPreview} from './workspace-replacement-transport';
+
+export function uniqueReplacementMatches(matches:readonly WorkspaceReplacementMatch[]):Map<string,WorkspaceReplacementMatch|null>{
+ const byKey=new Map<string,WorkspaceReplacementMatch|null>();
+ for(const row of matches){
+  const key=row.matchIdentity?.key;
+  if(key!==undefined)byKey.set(key,byKey.has(key)?null:row);
+ }
+ return byKey;
+}
 
 const capabilities=['beginWorkspaceReplacement','planWorkspaceReplacement','previewWorkspaceReplacement','applyWorkspaceReplacement','cancelWorkspaceReplacement','releaseWorkspaceReplacement'] as const;
 export function supportsWorkspaceReplacement(adapter:FolioAdapter):adapter is FolioAdapter&WorkspaceReplacementAdapter {
@@ -79,6 +88,9 @@ export class WorkspaceReplacementWorkflow {
      requireValue(match.matchIndex===index&&typeof match.selected==='boolean'&&(match.overlayId===null||typeof match.overlayId==='string')&&(match.blocker===null||typeof match.blocker==='string')&&Array.isArray(match.rects)&&match.rects.length<=10_000);
      requireValue(match.selected===(chosen===null||chosen.has(JSON.stringify([page.pageId,index]))));
      for(const rect of match.rects)requireValue(rect&&[rect.x,rect.y,rect.width,rect.height].every(Number.isFinite)&&rect.width>=0&&rect.height>=0);
+     const identity=match.matchIdentity;
+     if(identity!==undefined)requireValue(identity&&typeof identity.key==='string'&&/^[0-9a-f]{64}$/.test(identity.key)
+      &&(identity.objectIndex===undefined||(match.overlayId===null&&Number.isSafeInteger(identity.objectIndex)&&identity.objectIndex>=0)));
      const spans=match.paragraphSpans;
      if(spans!==undefined)requireValue(match.overlayId===null&&Array.isArray(spans)&&spans.length>0&&spans.length<=32
       &&spans.every((span,i)=>span&&[span.objectIndex,span.start,span.end].every(n=>Number.isSafeInteger(n)&&n>=0)

@@ -1,8 +1,8 @@
 import {useEffect,useId,useLayoutEffect,useMemo,useRef,useState,type CSSProperties,type KeyboardEvent} from 'react';
 import {Modal} from './Modal';
 import type {WorkspaceReplacementRequest,WorkspaceReplacementResult} from '../editor/workspace-replacement';
-import {WorkspaceReplacementWorkflow,type CheckedWorkspaceReplacementPreview} from '../editor/workspace-replacement-workflow';
-import type {ReplacementPageRefusal,ReplacementParagraphSpan,ReplacementResultView,WorkspaceReplacementDraft,WorkspaceReplacementIntent,WorkspaceReplacementMatch,WorkspaceReplacementPlan,WorkspaceReplacementProgress} from '../editor/workspace-replacement-transport';
+import {uniqueReplacementMatches,WorkspaceReplacementWorkflow,type CheckedWorkspaceReplacementPreview} from '../editor/workspace-replacement-workflow';
+import type {ReplacementMatchIdentity,ReplacementPageRefusal,ReplacementParagraphSpan,ReplacementResultView,RetainedReplacementMatches,WorkspaceReplacementDraft,WorkspaceReplacementIntent,WorkspaceReplacementMatch,WorkspaceReplacementPlan,WorkspaceReplacementProgress} from '../editor/workspace-replacement-transport';
 import type {MatchRemovalArea} from '../editor/text-removal-workflow';
 import {normalizeSearchQuery} from '../editor/search-matching';
 import {PAGE_RANGE_EXAMPLE,selectPages} from '../editor/page-selection';
@@ -11,7 +11,7 @@ import {pageVisibleRect} from '../editor/geometry';
 import type {PagePlan} from '../editor/types';
 import './workspace-replacement.css';
 
-interface Props {request:WorkspaceReplacementRequest;query:string;initialReplacement?:string;initialSelection?:WorkspaceReplacementIntent['selected'];currentPageId?:string;initialScopePageId?:string;initialPageRange?:string;initialResultView?:ReplacementResultView;initialPageRefusal?:ReplacementPageRefusal;editedPageId?:string;recheckOnOpen?:boolean;options:WorkspaceReplacementIntent['options'];isCurrent():boolean;borrowedIds():Iterable<string>;onApply(result:WorkspaceReplacementResult,draft:WorkspaceReplacementDraft,checkRemaining:boolean):boolean;onCancel(draft?:WorkspaceReplacementDraft):void;onLocate?(pageId:string,rect:SearchRect,draft:WorkspaceReplacementDraft):boolean;onReviewRemoval?(areas:readonly MatchRemovalArea[],draft:WorkspaceReplacementDraft):boolean;onEditParagraph?(pageId:string,matches:readonly (readonly ReplacementParagraphSpan[])[],draft:WorkspaceReplacementDraft,isCurrent:()=>boolean,scope?:'anchor-paragraph'):Promise<boolean>}
+interface Props {request:WorkspaceReplacementRequest;query:string;initialReplacement?:string;initialSelection?:WorkspaceReplacementIntent['selected'];currentPageId?:string;initialScopePageId?:string;initialPageRange?:string;initialResultView?:ReplacementResultView;initialPageRefusal?:ReplacementPageRefusal;initialRetainedMatches?:RetainedReplacementMatches;editedPageId?:string;recheckOnOpen?:boolean;options:WorkspaceReplacementIntent['options'];isCurrent():boolean;borrowedIds():Iterable<string>;onApply(result:WorkspaceReplacementResult,draft:WorkspaceReplacementDraft,checkRemaining:boolean):boolean;onCancel(draft?:WorkspaceReplacementDraft):void;onLocate?(pageId:string,rect:SearchRect,draft:WorkspaceReplacementDraft):boolean;onReviewRemoval?(areas:readonly MatchRemovalArea[],draft:WorkspaceReplacementDraft):boolean;onEditParagraph?(pageId:string,matches:readonly (readonly ReplacementParagraphSpan[])[],draft:WorkspaceReplacementDraft,isCurrent:()=>boolean,scope:'anchor-paragraph'|undefined,identities:readonly ReplacementMatchIdentity[]):Promise<boolean>}
 const message=(error:unknown)=>error instanceof Error?error.message:String(error);
 const wholePieceRemoval='This replacement would remove an entire PDF text piece.';
 function fontRecoveryKey(pageId:string,match:WorkspaceReplacementMatch):string|undefined {
@@ -49,6 +49,7 @@ export function WorkspaceReplacementDialog(props:Props){
  const previewPicker=useRef<HTMLSelectElement>(null);
  const previewViewGroup=useId();
  const flow=useRef<WorkspaceReplacementWorkflow|null>(null),version=useRef(0);
+ const retainedMatches=useRef(props.initialRetainedMatches);
  const [intent,setIntent]=useState<WorkspaceReplacementIntent>({query:props.query,replacement:props.initialReplacement??'',options:{...props.options},selected:props.initialSelection??null,scopePageId:props.initialScopePageId});
  const [pageRange,setPageRange]=useState(props.initialPageRange);
  const [ready,setReady]=useState(false),[busy,setBusy]=useState<string|null>('Preparing document…'),[error,setError]=useState<string|null>(null);
@@ -141,6 +142,7 @@ export function WorkspaceReplacementDialog(props:Props){
   }
  };
  const edit=(change:Partial<WorkspaceReplacementIntent>,resetSelection=true)=>{
+  retainedMatches.current=undefined;
   version.current++;flow.current?.invalidate();setPreview(null);setError(null);setProgress(null);setPreviewFailure(null);
   if(!resetSelection&&plan){
    setRecheckReason('replacement');
@@ -168,8 +170,22 @@ export function WorkspaceReplacementDialog(props:Props){
    if(!wantPreview||needsRecheck||revised){
     setBusy('Checking matches…');
     if(!needsRecheck&&!revised){setPlan(null);setRecheckReason(null);}
-    checkedPlan=await value.check({...intent,selected:revised?.selected??intent.selected,scopePageIds:range.ids},report);
+    const selection={...intent,selected:revised?.selected??intent.selected,scopePageIds:range.ids};
+    const retained=retainedMatches.current;
+    if(retained&&selection.selected&&!revised){
+     // Discover only the edited page. New ordinals must come from the new
+     // document, and the full Check below binds them to the real transaction.
+     const discovery=await value.check({...selection,selected:[],scopePageId:retained.pageId,scopePageIds:undefined}).catch(()=>null);
+     if(!isCurrent())return;
+     const byKey=uniqueReplacementMatches(discovery?.pages[0]?.matches??[]);
+     selection.selected=[...selection.selected,...retained.keys.flatMap(key=>{
+      const row=byKey.get(key);
+      return row?[{pageId:retained.pageId,matchIndex:row.matchIndex}]:[];
+     })];
+    }
+    checkedPlan=await value.check(selection,report);
     if(!isCurrent())return;
+    if(retained){retainedMatches.current=undefined;setIntent(previous=>({...previous,selected:selection.selected}));}
     setPlan(checkedPlan);
     setRecheckReason(null);
     if(restoredRefusal&&intent.selected?.length===checkedPlan.selectedCount&&checkedPlan.canApply&&checkedPlan.affectedPageIds.includes(restoredRefusal.pageId)){
@@ -347,7 +363,7 @@ export function WorkspaceReplacementDialog(props:Props){
  function draft():WorkspaceReplacementDraft {
   const pageRefusal=previewFailure?.pageId?{...previewFailure,pageId:previewFailure.pageId}:undefined;
   const selected=pageRefusal?checked.map(({pageId,match})=>({pageId,matchIndex:match.matchIndex})):intent.selected;
-  return {...intent,selected,pageRange,resultView:{filter:matchFilter,pageId:pageFilterId},pageRefusal};
+  return {...intent,selected,pageRange,resultView:{filter:matchFilter,pageId:pageFilterId},pageRefusal,retainedMatches:retainedMatches.current};
  }
  const pageMatches=matchPageNumber===''?listed:listed.filter(row=>row.pageId===pageFilterId);
  const filtered=matchFilter==='all'?pageMatches:pageMatches.filter(({match})=>match.selected&&(matchFilter==='checked'||match.blocker!==null));
@@ -391,6 +407,7 @@ export function WorkspaceReplacementDialog(props:Props){
   &&(offerParagraphForChecked||checked.some(row=>row.match.blocker));
  const multilineParagraph=!canPreview&&allCheckedMapped&&intent.replacement.includes('\n')?checkedPageSpans:undefined;
  function chooseMatches(selected:WorkspaceReplacementIntent['selected']){
+  retainedMatches.current=undefined;
   version.current++;flow.current?.invalidate();setPreview(null);setError(null);setIntent(value=>({...value,selected}));
   setRecheckReason(value=>value==='replacement'?value:'selection');setPreviewFailure(null);
   setPlan(value=>{
@@ -469,7 +486,9 @@ export function WorkspaceReplacementDialog(props:Props){
   const savedDraft=draft();
   const selected=savedDraft.selected??checked.map(({pageId,match})=>({pageId,matchIndex:match.matchIndex}));
   setBusy('Preparing paragraph…');setError(null);
-  try{if(await edit(pageId,matches,{...savedDraft,selected},current,scope))value.dispose();}
+  const identities=recheckReason?[]:[...uniqueReplacementMatches(plan?.pages.find(page=>page.pageId===pageId)?.matches??[]).values()]
+   .flatMap(row=>row?.selected&&row.matchIdentity?[row.matchIdentity]:[]);
+  try{if(await edit(pageId,matches,{...savedDraft,selected},current,scope,identities))value.dispose();}
   catch(cause){if(current())setError(message(cause));}
   finally{if(flow.current===value)setBusy(null);}
  };

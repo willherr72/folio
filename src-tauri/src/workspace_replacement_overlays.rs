@@ -208,7 +208,7 @@ impl WorkerRuntime{
         for c in &mut characters{let mut r=AnnotationRect{x:c.x,y:c.y,width:c.width,height:c.height};rotate(text,&mut r);c.x=r.x;c.y=r.y;c.width=r.width;c.height=r.height;}
         Ok(characters)
     }
-    pub(super) fn plan_workspace_overlays(&self,page:&PagePlan,intent:&WorkspaceReplacementIntent,chosen:&impl Fn(&str,usize)->bool,rows:&mut Vec<WorkspaceReplacementMatch>,patches:&mut Vec<WorkspaceOverlayReplacement>,snippet_view:Option<&AnnotationRect>,standard:&mut HashMap<TextFont,StandardInk>)->EngineResult<()>{
+    pub(super) fn plan_workspace_overlays(&self,page:&PagePlan,intent:&WorkspaceReplacementIntent,chosen:&impl Fn(&str,usize)->bool,rows:&mut Vec<WorkspaceReplacementMatch>,patches:&mut Vec<WorkspaceOverlayReplacement>,snippet_view:Option<&AnnotationRect>,include_identities:bool,standard:&mut HashMap<TextFont,StandardInk>)->EngineResult<()>{
         let annotate=self.document(&page.source_id)?.policy.as_ref().is_none_or(|p|p.protection.permissions().annotate);
         let bounds = AnnotationRect { x: 0., y: 0., width: page.width, height: page.height };
         let viewport = page.crop.as_ref().unwrap_or(&bounds);
@@ -218,6 +218,13 @@ impl WorkerRuntime{
             characters_total=characters_total.checked_add(text.text.chars().count()).filter(|n|*n<=250_000).ok_or_else(invalid)?;
             let characters=self.workspace_overlay_characters(text,page)?;
             let mut offsets=Vec::with_capacity(characters.len()+1);let mut offset=0;for c in &characters{offsets.push(offset);offset+=c.text.len();}offsets.push(offset);
+            let owner=include_identities.then(|| {
+                let mut hash=Sha256::new();
+                hash.update((text.id.len() as u64).to_le_bytes());
+                hash.update(text.id.as_bytes());
+                hash.update(text.text.as_bytes());
+                hash.finalize()
+            });
             let mut edits=Vec::new();let start=rows.len();
             for range in SearchMatches::new(characters.iter().map(|c|c.text.as_str()),&intent.query,intent.options){
                 let rects=super::super::page_search::merge_rects(&characters[range.clone()],matches!(text.rotation,90|270));
@@ -227,12 +234,14 @@ impl WorkerRuntime{
                 let selected = chosen(&page.id, index);
                 if selected && !clipped { edits.push((offsets[range.start], offsets[range.end])); }
                 let snippet = if clipped { None } else {
-                    snippet_view.and_then(|view| super::super::replacement_plan::replacement_snippet(&characters, range, view, 1.))
+                    snippet_view.and_then(|view| super::super::replacement_plan::replacement_snippet(&characters, range.clone(), view, 1.))
                 };
                 let blocker = if clipped { Some(CLIPPED_MATCH.into()) } else {
                     (!annotate).then(|| "This PDF does not permit changes to added text annotations.".into())
                 };
-                rows.push(WorkspaceReplacementMatch{match_index:index,overlay_id:Some(text.id.clone()),rects,selected,blocker,blocker_code:None,paragraph_spans:vec![],snippet,source_object_path:None});
+                let match_identity=owner.as_ref().filter(|_|!clipped&&!rects.is_empty()).map(|owner|
+                    ReplacementMatchIdentity::for_range(b"Folio added text\0",owner,offsets[range.start],offsets[range.end],&rects,None));
+                rows.push(WorkspaceReplacementMatch{match_index:index,overlay_id:Some(text.id.clone()),rects,selected,blocker,blocker_code:None,paragraph_spans:vec![],match_identity,snippet,source_object_path:None});
                 if rows.len()>1000{return Err(invalid());}
             }
             if edits.is_empty()||!annotate{continue;}

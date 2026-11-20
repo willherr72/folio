@@ -3,7 +3,7 @@ use super::*;
 use serde::{Deserialize,Serialize};
 use super::workspace_text_batch::{WorkspaceTextBatchEdit,WorkspaceSourceReplacement};
 use super::physical_units::Scale;
-use super::replacement_plan::{ReplacementSnippet,TextReplacementPagePlan,TextReplacementMatch,TextReplacementBlocker};
+use super::replacement_plan::{ReplacementMatchIdentity,ReplacementSnippet,TextReplacementPagePlan,TextReplacementMatch,TextReplacementBlocker};
 use sha2::{Digest,Sha256};
 #[path="workspace_replacement_overlays.rs"]mod overlays;
 pub(crate) const MAX_PENDING_BYTES:usize=512*1024*1024;
@@ -29,6 +29,8 @@ pub struct WorkspaceReplacementMatch {
     pub(super) blocker_code:Option<TextReplacementBlocker>,
     #[serde(skip_serializing_if="Vec::is_empty")]
     pub(super) paragraph_spans:Vec<super::replacement_plan::ReplacementParagraphSpan>,
+    #[serde(skip_serializing_if="Option::is_none")]
+    match_identity:Option<ReplacementMatchIdentity>,
     #[serde(skip_serializing_if="Option::is_none")]
     snippet:Option<ReplacementSnippet>,
     #[serde(skip)]
@@ -152,7 +154,7 @@ fn bound_workspace_plan(plan:&mut WorkspaceReplacementPlan,include_paragraph_spa
         Err(_) if *include_paragraph_spans=>{
             // Optional handoff data must not prevent an otherwise valid Replace plan.
             *include_paragraph_spans=false;
-            for page in &mut plan.pages { for row in &mut page.matches { row.paragraph_spans.clear(); } }
+            for page in &mut plan.pages { for row in &mut page.matches { row.paragraph_spans.clear();row.match_identity=None; } }
             json_size(plan).map(|_|())
         }
         result=>result.map(|_|()),
@@ -263,7 +265,7 @@ impl WorkerRuntime {
     fn workspace_locked_discovery(&mut self,page:&PagePlan,intent:&WorkspaceReplacementIntent,binding:&str)->EngineResult<TextReplacementPagePlan>{
         let found=self.search_page(&page.source_id,page.page_index,&intent.query,intent.options)?;if found.truncated{return Err(invalid());}
         Ok(TextReplacementPagePlan{source_id:page.source_id.clone(),source_fingerprint:binding.into(),page_index:page.page_index,width:page.width,height:page.height,query:intent.query.clone(),replacement:intent.replacement.clone(),options:intent.options,
-            matches:found.matches.into_iter().enumerate().map(|(i,rects)|TextReplacementMatch{match_index:i,character_start:0,character_end:0,rects,source_range:None,selected:false,blocker:Some(TextReplacementBlocker::Ineligible),source_reason:None,paragraph_spans:vec![],snippet:None,changes_source:false}).collect(),edits:vec![],selected_count:0,blocked_count:0,batch_blocker:None,can_apply:false})
+            matches:found.matches.into_iter().enumerate().map(|(i,rects)|TextReplacementMatch{match_index:i,character_start:0,character_end:0,rects,source_range:None,selected:false,blocker:Some(TextReplacementBlocker::Ineligible),source_reason:None,paragraph_spans:vec![],snippet:None,changes_source:false,match_identity:None}).collect(),edits:vec![],selected_count:0,blocked_count:0,batch_blocker:None,can_apply:false})
     }
     pub(super) fn plan_workspace_replacement(&mut self,pages:&[PagePlan],intent:&WorkspaceReplacementIntent,control:&crate::ReplacementPlanningControl)->EngineResult<WorkspaceReplacementPlan>{
         let _reuse=crate::request_parse::Scope::enter();
@@ -286,7 +288,7 @@ impl WorkerRuntime {
             let viewport = page.crop.as_ref().unwrap_or(&page_rect);
             let snippet_view = include_snippets.then_some(viewport);
             let mut native=if editable{
-                self.plan_text_replacement_page_with_selection(&page.source_id,page.page_index,&intent.query,&intent.replacement,intent.options,snippet_view.map(|view|(view,unit)),|matches|{
+                self.plan_text_replacement_page_with_selection(&page.source_id,page.page_index,&intent.query,&intent.replacement,intent.options,snippet_view.map(|view|(view,unit)),include_paragraph_spans,|matches|{
                     let mut indices=Vec::new();
                     let mut ordinal=0;
                     for (index,rects) in matches.iter().enumerate(){
@@ -318,6 +320,7 @@ impl WorkerRuntime {
                     } else { found.blocker.map(blocker) },
                     blocker_code,
                     paragraph_spans: if include_paragraph_spans && !clipped { found.paragraph_spans } else { vec![] },
+                    match_identity: if clipped { None } else { found.match_identity },
                     snippet: if clipped { None } else { found.snippet },
                     source_object_path: if found.changes_source && !clipped && found.blocker.is_none(){found.source_range.map(|range|range.object_path)}else{None},
                 });
@@ -325,7 +328,7 @@ impl WorkerRuntime {
             let native_changed=!native.edits.is_empty();
             result.native_edits.extend(native.edits.into_iter().map(|edit|WorkspaceTextBatchEdit{page_id:page.id.clone(),edit}));
             let before=result.overlay_edits.len();
-            self.plan_workspace_overlays(page,intent,&chosen,&mut rows,&mut result.overlay_edits,snippet_view,&mut standard_overlay_ink)?;
+            self.plan_workspace_overlays(page,intent,&chosen,&mut rows,&mut result.overlay_edits,snippet_view,include_paragraph_spans,&mut standard_overlay_ink)?;
             if native_changed||result.overlay_edits.len()>before{budget.push_affected(&mut result,page.id.clone());}
             if rows.len()>1000{return Err(invalid());}total+=rows.len();if total>10000{return Err(invalid());}
             result.selected_count+=rows.iter().filter(|m|m.selected).count();result.blocked_count+=rows.iter().filter(|m|m.selected&&m.blocker.is_some()).count();

@@ -51,6 +51,36 @@ fn workspace_replacement_exports_font_blocker_and_routed_spans_for_checked_match
 }
 
 #[test]
+fn workspace_replacement_match_identity_survives_renumbering_of_untouched_text() {
+    let mut rt=runtime();
+    let info=rt.register_generated_document(fixture("Alpha Alpha",1.),"Authored.pdf").unwrap();
+    let mut original=page(&info.id,"page",1.);
+    original.crop=None;
+    original.overlays.push(added("Alpha annotation"));
+    let mut request=intent("Alpha","New");
+    request.selected=Some(vec![WorkspaceReplacementSelection{page_id:original.id.clone(),match_index:0}]);
+    let before=plan(&mut rt,std::slice::from_ref(&original),&request).unwrap();
+    let previous=serde_json::to_value(&before.pages[0].matches).unwrap();
+    assert_eq!(previous.as_array().unwrap().len(),4);
+    assert_eq!(previous[0]["matchIdentity"]["objectIndex"],0);
+    assert_eq!(previous[2]["matchIdentity"]["objectIndex"],1);
+    assert_eq!(previous[3]["overlayId"],"added");
+    let result=rt.preview_workspace_replacement(std::slice::from_ref(&original),&before,&Default::default()).unwrap();
+    let source=&result.sources[0];
+    original.source_id=source.document.id.clone();
+    original.page_index=source.page_indices[0];
+    request.selected=Some(vec![]);
+    let after=plan(&mut rt,&[original],&request).unwrap();
+    let current=serde_json::to_value(&after.pages[0].matches).unwrap();
+    assert_eq!(current.as_array().unwrap().len(),3);
+    assert_ne!(previous[1]["matchIdentity"]["key"],current[0]["matchIdentity"]["key"]);
+    for (old,new) in [(2,1),(3,2)] {
+        assert!(previous[old]["matchIdentity"]["key"].is_string());
+        assert_eq!(previous[old]["matchIdentity"]["key"],current[new]["matchIdentity"]["key"]);
+    }
+}
+
+#[test]
 fn workspace_replacement_refusal_reports_the_checked_matches_in_its_source_piece(){
     let mut rt=runtime();
     for (text,count) in [("Alpha",1),("Alpha Alpha",2)] {

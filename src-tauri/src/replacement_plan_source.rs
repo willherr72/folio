@@ -41,9 +41,9 @@ fn intersects(character:&PdfTextCharacter,bounds:&AnnotationRect)->bool {
 impl WorkerRuntime {
     pub(in crate::engine) fn plan_text_replacement_page_raw(&mut self,source:&str,page_index:usize,query:&str,replacement:&str,options:PageSearchOptions,selected:Option<&[usize]>)->EngineResult<TextReplacementPagePlan>{
         if selected.is_some_and(|s|s.len()>1000){return Err(invalid());}
-        self.plan_text_replacement_page_with_selection(source,page_index,query,replacement,options,None,|_|Ok(selected.map(<[usize]>::to_vec)))
+        self.plan_text_replacement_page_with_selection(source,page_index,query,replacement,options,None,false,|_|Ok(selected.map(<[usize]>::to_vec)))
     }
-    pub(in crate::engine) fn plan_text_replacement_page_with_selection(&mut self,source:&str,page_index:usize,query:&str,replacement:&str,options:PageSearchOptions,viewport:Option<(&AnnotationRect,f32)>,select:impl FnOnce(&[Vec<AnnotationRect>])->EngineResult<Option<Vec<usize>>>)->EngineResult<TextReplacementPagePlan>{
+    pub(in crate::engine) fn plan_text_replacement_page_with_selection(&mut self,source:&str,page_index:usize,query:&str,replacement:&str,options:PageSearchOptions,viewport:Option<(&AnnotationRect,f32)>,match_identities:bool,select:impl FnOnce(&[Vec<AnnotationRect>])->EngineResult<Option<Vec<usize>>>)->EngineResult<TextReplacementPagePlan>{
         self.copying_document(source)?;self.editing_document(source)?;
         validate_request(query,replacement)?;
         let _reuse=crate::request_parse::Scope::enter();
@@ -183,11 +183,20 @@ impl WorkerRuntime {
             let font=fonts.get(&runs[index].object_path)?;
             *coverage.entry(font.key()).or_insert_with(||font.first_missing_character(replacement))
         })?;
+        let mut owner_digests=HashMap::new();
         let matches=planned.matches.into_iter().zip(rects).enumerate().map(|(index,(found,rects))|{
             let source_reason=if let Some(character)=found.missing_character {
                 Some(format!("The original font cannot encode U+{:04X} ({character}).",u32::from(character)))
             } else if found.blocker==Some(Blocker::Ineligible){found.source.as_ref().and_then(|range|bindings[range.run_index].reason.clone())}else{None};
             let editable_source=found.source.as_ref().is_some_and(|range|runs[range.run_index].supported);
+            let match_identity=if match_identities&&editable_source&&!rects.is_empty(){
+                found.source.as_ref().map(|range|{
+                    let run=&runs[range.run_index];
+                    let owner=owner_digests.entry(range.run_index).or_insert_with(||Sha256::digest(run.text.as_bytes()));
+                    let root=(run.object_path.len()==1).then(||run.object_path[0]);
+                    ReplacementMatchIdentity::for_range(if root.is_some(){b"Folio root text\0"}else{b"Folio form text\0"},owner,range.start,range.end,&rects,root)
+                })
+            }else{None};
             let ranges=if editable_source&&matches!(found.blocker,None|Some(Blocker::NeedsParagraphLayout|Blocker::NeedsRemoval|Blocker::MissingFontCharacter)){found.source.as_slice()}else{&found.paragraph_ranges};
             let paragraph_spans=ranges.iter().map(|range|{
                 let run=&runs[range.run_index];
@@ -196,7 +205,7 @@ impl WorkerRuntime {
             }).collect::<Option<Vec<_>>>().unwrap_or_default();
             TextReplacementMatch{match_index:index,character_start:found.characters.start,character_end:found.characters.end,rects,
                 source_range:found.source.map(|range|TextReplacementSourceRange{object_path:bindings[range.run_index].run.object_path.clone(),start:range.start,end:range.end}),selected:found.selected,blocker:found.blocker,source_reason,paragraph_spans,changes_source:found.changes_source,
-                snippet:viewport.and_then(|(visible,unit)|replacement_snippet(&canonical.characters,found.characters,visible,unit))}
+                match_identity,snippet:viewport.and_then(|(visible,unit)|replacement_snippet(&canonical.characters,found.characters,visible,unit))}
         }).collect();
         let edits=planned.edits.into_iter().map(|edit|TextBatchEdit{page_index,object_path:edit.object_path,expected_text:bindings[edit.run_index].expected.clone(),replacement:edit.replacement,font_id:None}).collect();
         let mut result=TextReplacementPagePlan{

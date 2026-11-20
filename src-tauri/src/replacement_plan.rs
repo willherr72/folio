@@ -3,6 +3,7 @@ use super::{EngineError,EngineResult,PageSearchOptions,PdfEngine,WorkerRuntime,W
 use crate::TextBatchEdit;
 use super::search_matching::{SearchMatches,whitespace};
 use serde::{Deserialize,Serialize};
+use sha2::{Digest,Sha256};
 use std::collections::{BTreeMap,HashSet};
 use std::ops::Range;
 
@@ -34,6 +35,33 @@ pub struct TextReplacementMatch {
     #[serde(skip)]pub(super) paragraph_spans:Vec<ReplacementParagraphSpan>,
     #[serde(skip)]pub(super) snippet:Option<ReplacementSnippet>,
     #[serde(skip)]pub(super) changes_source:bool,
+    #[serde(skip)]pub(super) match_identity:Option<ReplacementMatchIdentity>,
+}
+
+#[derive(Debug,Clone,Serialize)]
+#[serde(rename_all="camelCase")]
+pub(super) struct ReplacementMatchIdentity {
+    key:String,
+    #[serde(skip_serializing_if="Option::is_none")]
+    object_index:Option<usize>,
+}
+
+impl ReplacementMatchIdentity {
+    pub(super) fn for_range(domain:&[u8], owner:&[u8], start:usize, end:usize, rects:&[AnnotationRect], object_index:Option<usize>)->Self {
+        let mut hash=Sha256::new();
+        hash.update(domain);
+        hash.update(owner);
+        hash.update((start as u64).to_le_bytes());
+        hash.update((end as u64).to_le_bytes());
+        // Object and match ordinals can shift when a neighboring paragraph is
+        // republished. The exact owned text range and its location survive.
+        for rect in rects {
+            for value in [rect.x,rect.y,rect.width,rect.height] {
+                hash.update((if value==0. {0} else {value.to_bits()}).to_le_bytes());
+            }
+        }
+        Self{key:hash.finalize().iter().map(|byte|format!("{byte:02x}")).collect(),object_index}
+    }
 }
 #[derive(Debug,Clone,Serialize)]
 pub(super) struct ReplacementSnippet {before:String,matched:String,after:String}
@@ -458,7 +486,7 @@ mod tests {
         let model=plan_page(&c,&r,"Σ","xx",PageSearchOptions::default(),None).unwrap();assert_eq!(model.edits.len(),64);assert!(model.batch_blocker.is_none());
         for extra in [false,true]{
             let mut plan=TextReplacementPagePlan{source_id:"source".into(),source_fingerprint:"0".repeat(64),page_index:0,width:400.,height:500.,query:"Σ".into(),replacement:"xx".into(),options:Default::default(),
-                matches:model.matches.iter().enumerate().map(|(i,m)|TextReplacementMatch{match_index:i,character_start:m.characters.start,character_end:m.characters.end,rects:vec![],source_range:None,selected:true,blocker:None,source_reason:None,paragraph_spans:vec![],snippet:None,changes_source:false}).collect(),
+                matches:model.matches.iter().enumerate().map(|(i,m)|TextReplacementMatch{match_index:i,character_start:m.characters.start,character_end:m.characters.end,rects:vec![],source_range:None,selected:true,blocker:None,source_reason:None,paragraph_spans:vec![],snippet:None,changes_source:false,match_identity:None}).collect(),
                 edits:model.edits.iter().map(|edit|TextBatchEdit{page_index:0,object_path:edit.object_path.clone(),expected_text:format!("{}{}",edit.source_text,if extra{" "}else{""}),replacement:edit.replacement.clone(),font_id:None}).collect(),selected_count:64,blocked_count:0,batch_blocker:None,can_apply:true};
             plan.enforce_batch_budget();assert_eq!(plan.matches.len(),64);
             if extra{assert_eq!(plan.batch_blocker,Some(Blocker::BatchBytes));assert!(plan.edits.is_empty());assert!(!plan.can_apply);}
