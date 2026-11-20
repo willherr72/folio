@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.74.0-dev.29 — Windows development candidate (2026-11-19)
+
+- Restore reviewed line previews when returning from paragraph editing.
+- Cancel a tentative grouped-text selection and recover the checked draft and its reviewed page.
+- Explain redaction capacity shared across sessions and how to retry.
+
 ## 0.74.0-dev.28 — Windows development candidate (2026-11-19)
 
 - Wrap an existing-text edit as a paragraph when the original PDF clip blocks line growth.
