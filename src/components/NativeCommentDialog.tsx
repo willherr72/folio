@@ -15,8 +15,10 @@ export function NativeCommentDialog({comment,page,pageNumber,reason,thread,onSwi
  const textInput=useRef<HTMLTextAreaElement>(null);
  const replyInput=useRef<HTMLTextAreaElement>(null);
  useEffect(()=>{alive.current=true;return()=>{alive.current=false;};},[]);
- const positionChanged=left!==String(bounds.x)||top!==String(bounds.y),colorChanged=!!comment.canChangeColor&&colorEdited&&color!==comment.color;
+ const isReply=comment.replyTo!==undefined;
+ const positionChanged=!isReply&&(left!==String(bounds.x)||top!==String(bounds.y)),colorChanged=!isReply&&!!comment.canChangeColor&&colorEdited&&color!==comment.color;
  const changed=text!==comment.text||positionChanged||colorChanged;
+ const validText=!isReply||!!text.trim();
  const x=Number(left),y=Number(top);
  const validPosition=!positionChanged||(left.trim()!==""&&top.trim()!==""&&Number.isFinite(x)&&Number.isFinite(y)&&x>=0&&y>=0&&x+bounds.width<=size.width+0.01&&y+bounds.height<=size.height+0.01);
  const close=()=>{if(!pending.current)onClose();};
@@ -27,7 +29,7 @@ export function NativeCommentDialog({comment,page,pageNumber,reason,thread,onSwi
   finally{pending.current=false;if(alive.current)setBusy(false);}
  };
  const apply=()=>{
-  if(!changed||!validPosition||reason||reply)return;
+  if(!changed||!validText||!validPosition||reason||reply)return;
   const changes:NativeCommentChanges={text};
   if(positionChanged)changes.position=nativeCommentPosition({...bounds,x,y},page);
   if(colorChanged)changes.color=color;
@@ -41,7 +43,7 @@ export function NativeCommentDialog({comment,page,pageNumber,reason,thread,onSwi
   const author=reply.author?.trim();
   void run(()=>onPostReply({text:reply.text,...(author?{author}:{})}),()=>setReply(null));
  };
- return <Modal className="release-dialog" title="PDF comment" description={`Page ${pageNumber}. The original comment icon and popup are preserved.`} onClose={close} initialFocusRef={textInput} fallbackFocus={focusOrigin}>
+ return <Modal className="release-dialog" title="PDF comment" description={isReply?`Page ${pageNumber}.`:`Page ${pageNumber}. The original comment icon and popup are preserved.`} onClose={close} initialFocusRef={textInput} fallbackFocus={focusOrigin}>
   <div className="release-form">
   {comment.author&&<p>Author: {comment.author}</p>}{comment.subject&&<p>Subject: {comment.subject}</p>}
   <label className="native-comment-text">Comment text<textarea ref={textInput} rows={8} value={text} readOnly={!!reason||composing} disabled={busy} onChange={event=>{setText(event.target.value);setError(null);}}/></label>
@@ -59,11 +61,11 @@ export function NativeCommentDialog({comment,page,pageNumber,reason,thread,onSwi
    })}</ol>
    {changed&&<p>Apply or discard your draft to switch comments.</p>}
   </section>}
-  <div className="native-comment-position">
+  {!isReply&&<div className="native-comment-position">
    <label>Left (pt)<input type="number" step="any" min={0} max={Math.max(0,size.width-bounds.width)} value={left} disabled={busy||!!reason||composing} onChange={event=>setLeft(event.target.value)}/></label>
    <label>Top (pt)<input type="number" step="any" min={0} max={Math.max(0,size.height-bounds.height)} value={top} disabled={busy||!!reason||composing} onChange={event=>setTop(event.target.value)}/></label>
    <label>Comment color<input type="color" value={color} disabled={busy||!!reason||!comment.canChangeColor||composing} onChange={event=>{setColor(event.target.value);setColorEdited(true);}}/></label>
-  </div>
+  </div>}
   {reply&&<fieldset className="native-comment-reply" disabled={busy}>
    <legend>Write a reply</legend>
    <label>Reply author (optional)<input value={reply.author??""} onChange={event=>setReply({...reply,author:event.target.value})}/></label>
@@ -74,15 +76,16 @@ export function NativeCommentDialog({comment,page,pageNumber,reason,thread,onSwi
    </div>
   </fieldset>}
   {!validPosition&&<p>Place the entire comment icon inside the page.</p>}
-  {comment.canChangeColor===false&&<p>This icon has a custom appearance. Its original color is preserved.</p>}
+  {!isReply&&comment.canChangeColor===false&&<p>This icon has a custom appearance. Its original color is preserved.</p>}
+  {changed&&!validText&&<p>Enter reply text.</p>}
   {reason&&<p>{reason}</p>}{!reason&&comment.deleteReason&&<p>{comment.deleteReason}</p>}
   {error&&<p role="alert" className="error-note">{error}</p>}{busy&&<p role="status">Updating comment…</p>}
   </div>
   <div className="dialog-actions">
-   {onDelete&&<button className="button danger" disabled={busy||!!reason||!!comment.deleteReason||composing} onClick={remove}>Delete comment</button>}
+   {onDelete&&<button className="button danger" disabled={busy||!!reason||!!comment.deleteReason||composing} onClick={remove}>{isReply?"Delete reply":"Delete comment"}</button>}
    {onPostReply&&!composing&&<button type="button" className="button" disabled={busy||changed} onClick={()=>{setReply({text:""});setError(null);}}>Reply</button>}
    <button className="button" disabled={busy} onClick={close}>{changed||reply?.text||reply?.author?"Discard draft":"Close"}</button>
-   <button className="button primary" disabled={busy||!!reason||!changed||!validPosition||composing} onClick={apply}>Apply comment</button>
+   <button className="button primary" disabled={busy||!!reason||!changed||!validText||!validPosition||composing} onClick={apply}>Apply comment</button>
   </div>
  </Modal>;
 }

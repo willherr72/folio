@@ -79,16 +79,34 @@ fn authored_replies_append_to_direct_and_indirect_comments_and_preserve_page_pix
         let notes=e.list_native_comments(&updated.id).unwrap();
         let child=notes.iter().find(|note|note.reply_to==Some(root.annotation_index)).unwrap();
         assert_eq!(child.text,reply.text);assert_eq!(child.author,reply.author);
-        assert!(child.can_reply);assert!(child.reason.is_some());
+        assert!(child.can_reply);assert!(child.reason.is_none());
         assert_eq!(notes[0].text,root.text);
         let next=e.reply_native_comment(&updated.id,ReplyNativeCommentRequest{annotation_index:child.annotation_index,
             expected_text:child.text.clone(),text:"Nested reply".into(),author:None,..reply}).unwrap();
         let notes=e.list_native_comments(&next.id).unwrap();
-        assert!(notes.iter().any(|note|note.reply_to==Some(child.annotation_index)&&note.text=="Nested reply"));
+        let leaf=notes.iter().find(|note|note.reply_to==Some(child.annotation_index)&&note.text=="Nested reply").unwrap();
+        let mut edit=EditNativeCommentRequest{page_index:0,annotation_index:child.annotation_index,
+            expected_text:child.text.clone(),text:"Corrected café 日本語".into(),position:None,color:Some("#000000".into())};
+        assert!(e.edit_native_comment(&next.id,edit.clone()).is_err());
+        edit.color=None;
+        assert!(e.edit_native_comment(&next.id,EditNativeCommentRequest{text:"  ".into(),..edit.clone()}).is_err());
+        let corrected=e.edit_native_comment(&next.id,edit.clone()).unwrap();
+        let changed=e.list_native_comments(&corrected.id).unwrap();
+        assert!(changed.iter().any(|note|note.text==edit.text&&note.reply_to==Some(root.annotation_index)&&note.author==child.author));
+        assert!(changed.iter().any(|note|note.text==leaf.text&&note.reply_to==Some(child.annotation_index)));
+        let remove=folio_engine::DeleteNativeCommentRequest{page_index:0,annotation_index:child.annotation_index,expected_text:edit.text};
+        assert!(e.delete_native_comment(&corrected.id,remove).is_err());
+        let removed=e.delete_native_comment(&corrected.id,folio_engine::DeleteNativeCommentRequest{
+            page_index:0,annotation_index:leaf.annotation_index,expected_text:leaf.text.clone()}).unwrap();
+        let remaining=e.list_native_comments(&removed.id).unwrap();
+        assert_eq!(remaining.len(),2);assert_eq!(remaining[1].reply_to,Some(root.annotation_index));
+        assert!(remaining[1].delete_reason.is_none());
+        assert_eq!(e.render_page(&removed.id,0,400).unwrap(),before);
         assert_eq!(e.render_page(&next.id,0,400).unwrap(),before);
         assert_eq!(e.list_native_comments(&source.id).unwrap().len(),1);
         assert_eq!(fs::read(&path).unwrap(),original);
         e.close_document(&source.id).unwrap();e.close_document(&updated.id).unwrap();e.close_document(&next.id).unwrap();
+        e.close_document(&corrected.id).unwrap();e.close_document(&removed.id).unwrap();
     }
 }
 
@@ -120,7 +138,10 @@ fn review_links_same_page_text_replies_but_ignores_groups_states_and_ambiguous_p
         assert_eq!(by_text("Reply")["canReply"],!ambiguous);
         assert_eq!(by_text("Nested")["canReply"],!ambiguous);
         assert_eq!(by_text("Group")["canReply"],false);
-        assert!(by_text("Reply")["reason"].is_string());
+        assert_eq!(by_text("Reply")["reason"].is_string(),ambiguous);
+        assert_eq!(by_text("Nested")["reason"].is_string(),ambiguous);
+        assert!(by_text("Group")["reason"].is_string());
+        assert!(by_text("State")["reason"].is_string());
         e.close_document(&source.id).unwrap();
     }
 }

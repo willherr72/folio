@@ -963,10 +963,13 @@ export function App({ initialDemo = new URLSearchParams(location.search).get("de
       setWorkspace(previous=>updateSession(previous,request.tabId,()=>next));orphan=null;
       const document=next.history.present;
       const page=document.pages.find(page=>page.id===request.page.id);
-      const keepOpen=action.kind==="reply"&&page&&workspaceCurrent.current.activeId===request.tabId;
-      setNativeComment(keepOpen?{...request,page,document}:null);
+      const isReply=request.comment.replyTo!==undefined;
+      const keepOpen=(action.kind==="reply"||(action.kind==="edit"&&isReply))&&page&&workspaceCurrent.current.activeId===request.tabId;
+      const comment=action.kind==="edit"?{...request.comment,text:action.changes.text}:request.comment;
+      setNativeComment(keepOpen?{...request,page,document,comment}:null);
       setNotice(action.kind==="reply"?"Reply added. Save a copy when finished."
-        :action.kind==="edit"?"Comment updated. Save a copy when finished.":"Comment deleted. Use Undo to restore it.");
+        :action.kind==="edit"?`${isReply?"Reply":"Comment"} updated. Save a copy when finished.`
+          :`${isReply?"Reply":"Comment"} deleted. Use Undo to restore it.`);
       return result.id;
     } finally {
       if(orphan)await request.adapter.closeDocument(orphan).catch(()=>{});
@@ -974,7 +977,7 @@ export function App({ initialDemo = new URLSearchParams(location.search).get("de
     }
   };
   const moveNativeComment=async(page:PagePlan,comment:NativeComment,position:InkPoint):Promise<string|null>=>{
-    if(blocked||!activeTab||!current||operation.current||!pageAllows(page,"annotate")||comment.reason||!adapter.editNativeComment)throw new Error("This comment cannot be moved.");
+    if(blocked||!activeTab||!current||operation.current||!pageAllows(page,"annotate")||comment.reason||comment.replyTo!==undefined||!adapter.editNativeComment)throw new Error("This comment cannot be moved.");
     if(current.pages.find(value=>value.id===page.id)!==page||!nativeReview.notes.get(page.sourceId)?.includes(comment))throw new Error("The comment changed. Select it again and retry.");
     return mutateNativeComment({kind:"edit",changes:{text:comment.text,position}},{tabId:activeTab.id,page,document:current,adapter,comment});
   };

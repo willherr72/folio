@@ -285,8 +285,8 @@ fn read(
                     Some("This comment has visibility behavior that cannot be edited yet.")
                 } else if data.has(b"RC") {
                     Some("Rich-text comments can be read here but cannot be edited yet.")
-                } else if data.has(b"IRT") || data.has(b"State") || data.has(b"StateModel") {
-                    Some("Comment replies and review states cannot be edited yet.")
+                } else if data.has(b"State") || data.has(b"StateModel") {
+                    Some("Comment review states cannot be edited yet.")
                 } else {
                     None
                 }
@@ -319,14 +319,9 @@ fn read(
             // direct annotation can be promoted when it has no linked popup.
             let can_reply = global_reason.is_none() && flags & (1 | 2 | 32 | 64 | 128 | 256 | 512) == 0
                 && (object.is_some() || !data.has(b"Popup"));
-            let delete_reason = reason.clone().or_else(|| {
-                object
-                    .filter(|id| reply_targets.contains(id))
-                    .map(|_| {
-                        "This comment has replies. Removing comment threads is not supported yet."
-                            .into()
-                    })
-            });
+            let delete_reason = object
+                .filter(|id| reply_targets.contains(id))
+                .map(|_| "This comment has dependent replies or annotations.".into());
             let has_appearance = data
                 .get(b"AP")
                 .ok()
@@ -382,7 +377,16 @@ fn read(
         while let Some(index)=pending.pop() {
             if rooted.insert(index) { pending.extend(children.remove(&index).unwrap_or_default()); }
         }
-        for note in notes { note.can_reply &= rooted.contains(&note.annotation_index); }
+        for note in notes {
+            note.can_reply &= rooted.contains(&note.annotation_index);
+            if !note.thread_root && !note.can_reply {
+                note.reason.get_or_insert_with(|| {
+                    "This comment's reply relationship could not be verified for editing.".into()
+                });
+            }
+            note.can_change_color &= note.reply_to.is_none();
+            note.delete_reason = note.reason.clone().or(note.delete_reason.take());
+        }
     }
     Ok(result)
 }
@@ -642,6 +646,14 @@ fn edit(
     if note.text != request.expected_text {
         return Err(bad("comment changed; reopen it before editing"));
     }
+    if note.reply_to.is_some() {
+        if request.position.is_some() || request.color.is_some() {
+            return Err(bad("Replies can only change their text."));
+        }
+        if request.text.trim().is_empty() {
+            return Err(bad("Enter reply text."));
+        }
+    }
     // Reuse the full-source form preflight to reject malformed/signed field trees
     // or XFA before any rewrite. No form value or appearance is regenerated.
     crate::acroforms::filling_document(bytes)?;
@@ -729,6 +741,7 @@ fn edit(
         n.page_index == request.page_index
             && n.annotation_index == request.annotation_index
             && n.text == request.text
+            && n.reply_to == note.reply_to
             && request
                 .color
                 .as_ref()

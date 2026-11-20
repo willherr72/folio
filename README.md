@@ -145,8 +145,9 @@ not separate applications needed for individual features.
   **Left / Top** fields, change a plain icon's color, or **Delete comment**.
   Position fields follow the displayed page rotation. Each applied change or
   deletion is undoable and survives save/reopen and recovery. Custom appearance
-  colors stay unchanged; locked, hidden, rich-text, reply/state and signed-document
-  comments remain read-only. Parent notes with replies cannot be deleted yet.
+  colors stay unchanged. Verified plain-text replies support text edits and
+  deletion when no replies or other annotations depend on them. Locked, hidden,
+  rich-text, review-state and signed-document comments remain read-only.
   PDF annotation permissions still apply. Older recovery drafts retain their
   original overlay ownership so edited or deleted notes do not return.
   Rich-text reply authoring remains a gap.
