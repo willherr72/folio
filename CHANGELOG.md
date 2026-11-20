@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.74.0-dev.18 — Windows development candidate (2026-11-19)
+
+- Apply a ready Find and Replace preview with Ctrl+Shift+Enter.
+- List partly cropped matches as blocked so replacing visible matches preserves hidden text.
+
 ## 0.74.0-dev.17 — Windows development candidate (2026-11-19)
 
 - In Find and Replace, preview the checked unblocked matches in one step.
