@@ -14,8 +14,17 @@ interface Props {request:WorkspaceReplacementRequest;query:string;initialReplace
 const message=(error:unknown)=>error instanceof Error?error.message:String(error);
 const revoke=(url:string)=>{if(url.startsWith('blob:'))URL.revokeObjectURL(url);};
 const MATCHES_PER_PAGE=100;
+const RECENT_COMPARISON_PAGES=2;
 const PREVIEW_VIEWS={both:'Both',before:'Before',after:'After'} as const;
 const EMPTY_RASTER={key:'',before:'',after:'',beforeLoaded:false,afterLoaded:false,error:null};
+type ComparisonImages=Pick<typeof EMPTY_RASTER,'before'|'after'>;
+function removeComparison(cache:Map<string,ComparisonImages>,pageId:string){
+ const images=cache.get(pageId);
+ if(!images)return;
+ cache.delete(pageId);
+ revoke(images.before);
+ if(images.after!==images.before)revoke(images.after);
+}
 type MatchFilter=ReplacementResultView['filter'];
 type RevisedSelection={
  selected:NonNullable<WorkspaceReplacementIntent['selected']>;
@@ -58,6 +67,7 @@ export function WorkspaceReplacementDialog(props:Props){
   catch(cause){return {ids:undefined,error:message(cause)};}
  },[props.request,pageRange]);
  const [raster,setRaster]=useState<{key:string;before:string;after:string;beforeLoaded:boolean;afterLoaded:boolean;error:string|null}>(EMPTY_RASTER);
+ const comparisons=useRef(new Map<string,ComparisonImages>());
  useEffect(()=>{
   let value:WorkspaceReplacementWorkflow;
   try{value=new WorkspaceReplacementWorkflow(props.request,{isCurrent:()=>latest.current.isCurrent(),borrowedIds:()=>latest.current.borrowedIds()});}
@@ -247,9 +257,20 @@ export function WorkspaceReplacementDialog(props:Props){
   const timer=window.setTimeout(()=>setExpired(true),remaining);return()=>window.clearTimeout(timer);
  },[preview]);
  useEffect(()=>{
+  const cache=comparisons.current;
+  return()=>{for(const id of cache.keys())removeComparison(cache,id);};
+ },[preview,props.request]);
+ useEffect(()=>{
   if(!preview||!pageId)return;let active=true;const urls:string[]=[];const key=rasterKey;
+  const cache=comparisons.current;
+  const cached=cache.get(pageId);
+  if(cached){
+   cache.delete(pageId);cache.set(pageId,cached);
+   setRaster({...EMPTY_RASTER,key,...cached});
+   return;
+  }
   const before=preview.before.find(p=>p.id===pageId),after=preview.after.find(p=>p.id===pageId);
-  setRaster({key,before:'',after:'',beforeLoaded:false,afterLoaded:false,error:null});
+  setRaster({...EMPTY_RASTER,key});
   if(!before||!after)return;
   const render=(page:typeof before)=>Promise.resolve().then(()=>{
    if(!active)throw new DOMException('Preview discarded.','AbortError');
@@ -257,12 +278,24 @@ export function WorkspaceReplacementDialog(props:Props){
   }).then(url=>{if(typeof url!=='string')throw new Error('Invalid page preview.');if(active)urls.push(url);else revoke(url);return url;});
   void Promise.allSettled([render(before),render(after)]).then(results=>{
    if(!active)return;
-   if(results[0].status==='fulfilled'&&results[1].status==='fulfilled')setRaster({key,before:results[0].value,after:results[1].value,beforeLoaded:false,afterLoaded:false,error:null});
-   else{urls.splice(0).forEach(revoke);setRaster({key,before:'',after:'',beforeLoaded:false,afterLoaded:false,error:'The page preview could not be rendered.'});}
+   if(results[0].status==='fulfilled'&&results[1].status==='fulfilled'){
+    const images={before:results[0].value,after:results[1].value};
+    urls.length=0;
+    cache.set(pageId,images);
+    const oldest=cache.keys().next().value;
+    if(cache.size>RECENT_COMPARISON_PAGES&&oldest!==undefined)removeComparison(cache,oldest);
+    setRaster({...EMPTY_RASTER,key,...images});
+   }else{urls.splice(0).forEach(revoke);setRaster({...EMPTY_RASTER,key,error:'The page preview could not be rendered.'});}
   });
   return()=>{active=false;urls.splice(0).forEach(revoke);};
  },[preview,pageId,rasterKey,props.request]);
  const rasterError=raster.key===rasterKey?raster.error:null;
+ const comparisonDecodeFailed=()=>{
+  const cache=comparisons.current;
+  const current=cache.get(pageId);
+  if(current?.before===raster.before&&current.after===raster.after)removeComparison(cache,pageId);
+  setRaster(value=>value.key===rasterKey?{...value,error:'The page preview could not be displayed.'}:value);
+ };
  const imagesLoaded=raster.key===rasterKey&&raster.beforeLoaded&&raster.afterLoaded&&!rasterError;
  const imagesReady=!!preview&&!expired&&imagesLoaded;
  async function apply(checkRemaining=false){
@@ -542,7 +575,7 @@ export function WorkspaceReplacementDialog(props:Props){
     <figcaption>{PREVIEW_VIEWS[side]}</figcaption>
     <div className={`replacement-preview-frame${detailImage?' replacement-preview-detail':''}`} style={{aspectRatio:previewAspect}}>
      {side===(previewView==='after'?'after':'before')&&!imagesLoaded&&!rasterError&&<span role="status" className="replacement-preview-loading">Loading page preview…</span>}
-     {raster.key===rasterKey&&raster[side]&&<img key={rasterKey+side} src={raster[side]} style={detailImage} alt={side==='before'?'Page before replacement':'Page after replacement'} onLoad={()=>setRaster(value=>value.key===rasterKey?{...value,[side==='before'?'beforeLoaded':'afterLoaded']:true}:value)} onError={()=>setRaster(value=>value.key===rasterKey?{...value,error:'The page preview could not be displayed.'}:value)}/>}
+     {raster.key===rasterKey&&raster[side]&&<img key={rasterKey+side} src={raster[side]} style={detailImage} alt={side==='before'?'Page before replacement':'Page after replacement'} onLoad={()=>setRaster(value=>value.key===rasterKey?{...value,[side==='before'?'beforeLoaded':'afterLoaded']:true}:value)} onError={comparisonDecodeFailed}/>}
      {side==='before'&&imagesLoaded&&markMatches&&previewArea&&previewMarkers.map(({index,rect})=>
       <span key={index} aria-hidden="true" className="replacement-preview-marker" data-testid="replacement-preview-marker" style={{
        left:`${100*(rect.x-previewArea.x)/previewArea.width}%`,top:`${100*(rect.y-previewArea.y)/previewArea.height}%`,

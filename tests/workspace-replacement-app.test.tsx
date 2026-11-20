@@ -40,7 +40,7 @@ beforeEach(()=>{
 });
 afterEach(()=>{
  cleanup();for(const name of names){const original=originals.get(name);if(original)Object.defineProperty(nativeAdapter,name,original);else delete(nativeAdapter as unknown as Record<string,unknown>)[name];}
- clearSearchTextCache(['replacement-source','replacement-candidate','other-source']);vi.restoreAllMocks();delete(window as any).__TAURI_INTERNALS__;
+ clearSearchTextCache(['replacement-source','replacement-candidate','other-source']);vi.restoreAllMocks();vi.unstubAllGlobals();delete(window as any).__TAURI_INTERNALS__;
 });
 const currentPages=()=>JSON.parse(screen.getByTestId('plans').textContent!);
 async function open(){render(<App initialDemo={false}/>);fireEvent.click(screen.getByRole('button',{name:'Open a PDF'}));await screen.findByRole('tab',{name:'Original.pdf'});}
@@ -587,6 +587,54 @@ it('marks only the visible original location on a cropped and rotated page',asyn
  fireEvent.click(toggle);
  expect(dialog.queryByTestId('replacement-preview-marker')).not.toBeInTheDocument();
  expect(dialog.getByRole('button',{name:'Apply replacements'})).toBeEnabled();
+});
+it('reuses recently viewed comparison images and releases them when leaving the preview',async()=>{
+ vi.mocked(nativeAdapter.openPdf).mockReset().mockResolvedValue({id:'replacement-source',name:'Original.pdf',pages:[size,size,size]});
+ const buildPreview=api.previewWorkspaceReplacement.getMockImplementation()!;
+ api.previewWorkspaceReplacement.mockImplementation(async()=>{
+  const candidate=await buildPreview();
+  candidate.result.sources[0].document.pages.push({...size});
+  return candidate;
+ });
+ await open();
+ const renderPage=vi.mocked(nativeAdapter.renderPagePlan!);
+ let serial=0;
+ renderPage.mockImplementation(async()=>`blob:comparison-${++serial}`);
+ const revoke=vi.fn();
+ vi.stubGlobal('URL',Object.assign(class extends URL {},{revokeObjectURL:revoke}));
+ const dialog=within(await preview());
+ const page=dialog.getByRole('combobox',{name:'Preview page'});
+ const before=dialog.getByAltText('Page before replacement').getAttribute('src');
+ const after=dialog.getByAltText('Page after replacement').getAttribute('src');
+ fireEvent.change(page,{target:{value:pages[1].id}});
+ fireEvent.load(await dialog.findByAltText('Page before replacement'));
+ fireEvent.load(dialog.getByAltText('Page after replacement'));
+ const renders=renderPage.mock.calls.length;
+ fireEvent.change(page,{target:{value:pages[0].id}});
+ const returnedBefore=await dialog.findByAltText('Page before replacement');
+ expect(renderPage).toHaveBeenCalledTimes(renders);
+ expect(returnedBefore).toHaveAttribute('src',before);
+ expect(dialog.getByAltText('Page after replacement')).toHaveAttribute('src',after);
+ expect(revoke).not.toHaveBeenCalled();
+ expect(dialog.getByRole('button',{name:'Apply replacements'})).toBeDisabled();
+ fireEvent.load(returnedBefore);
+ fireEvent.load(dialog.getByAltText('Page after replacement'));
+ expect(dialog.getByRole('button',{name:'Apply replacements'})).toBeEnabled();
+
+ fireEvent.change(page,{target:{value:pages[2].id}});
+ await dialog.findByAltText('Page before replacement');
+ expect(renderPage).toHaveBeenCalledTimes(renders+2);
+ expect(revoke.mock.calls.map(([url])=>url)).toEqual(['blob:comparison-3','blob:comparison-4']);
+ fireEvent.change(page,{target:{value:pages[1].id}});
+ await dialog.findByAltText('Page before replacement');
+ expect(renderPage).toHaveBeenCalledTimes(renders+4);
+ expect(revoke.mock.calls.map(([url])=>url).slice(2)).toEqual(['blob:comparison-1','blob:comparison-2']);
+
+ fireEvent.click(dialog.getByRole('button',{name:'Back to matches'}));
+ await waitFor(()=>expect(revoke.mock.calls.map(([url])=>url).sort()).toEqual([
+  'blob:comparison-1','blob:comparison-2','blob:comparison-3','blob:comparison-4',
+  'blob:comparison-5','blob:comparison-6','blob:comparison-7','blob:comparison-8',
+ ]));
 });
 it.each(['render','decode'])('retries a %s failure without replacing the checked preview',async failure=>{
  await open();
