@@ -2,13 +2,14 @@
  * palette; this model does not establish PDF/font admission or render HTML. */
 export interface StyledRun { readonly text:string; readonly styleId:number }
 export interface StyledParagraph { readonly runs:readonly StyledRun[]; readonly styleIds:readonly number[] }
-const MAX_BYTES=4096,MAX_STYLES=64;
+export const MAX_PARAGRAPH_TEXT_BYTES=4096;
+const MAX_STYLES=64;
 const encoder=new TextEncoder();
 const segmenter=new Intl.Segmenter(undefined,{granularity:"grapheme"});
 const fail=(message:string):never=>{throw new Error(message);};
 const validId=(id:number)=>Number.isSafeInteger(id)&&id>=0;
 function checkText(text:string){
-  if(text.length>MAX_BYTES||encoder.encode(text).length>MAX_BYTES)fail("Use at most 4096 UTF-8 bytes for a paragraph.");
+  if(text.length>MAX_PARAGRAPH_TEXT_BYTES||encoder.encode(text).length>MAX_PARAGRAPH_TEXT_BYTES)fail("Use at most 4096 UTF-8 bytes for a paragraph.");
   for(const c of text){const value=c.codePointAt(0)!;if(value>=0xd800&&value<=0xdfff)fail("Use well-formed Unicode text.");}
   if(text.includes("\r"))fail("Use LF line breaks in the paragraph draft.");
 }
@@ -20,11 +21,11 @@ export function styledText(doc:StyledParagraph):string{return doc.runs.map(run=>
 export function createStyledParagraph(runs:readonly StyledRun[],styleIds:readonly number[],emptyStyle=runs[0]?.styleId??styleIds[0]):StyledParagraph {
   if(!styleIds.length||styleIds.length>MAX_STYLES||new Set(styleIds).size!==styleIds.length||!styleIds.every(validId))fail("Use a unique paragraph palette of 1 to 64 styles.");
   if(!styleIds.includes(emptyStyle))fail("Unknown empty paragraph style.");
-  if(runs.length>MAX_BYTES)fail("The paragraph has too many style runs.");
+  if(runs.length>MAX_PARAGRAPH_TEXT_BYTES)fail("The paragraph has too many style runs.");
   const merged:{text:string;styleId:number}[]=[];let length=0;
   for(const run of runs){
     if(!validId(run.styleId)||!styleIds.includes(run.styleId))fail("Unknown paragraph style.");
-    length+=run.text.length;if(length>MAX_BYTES)fail("Use at most 4096 UTF-8 bytes for a paragraph.");
+    length+=run.text.length;if(length>MAX_PARAGRAPH_TEXT_BYTES)fail("Use at most 4096 UTF-8 bytes for a paragraph.");
     if(!run.text)continue;
     const last=merged.at(-1);if(last?.styleId===run.styleId)last.text+=run.text;else merged.push({...run});
   }
@@ -85,7 +86,7 @@ export function replaceStyledRange(doc:StyledParagraph,start:number,end:number,t
   checkRange(doc,start,end);const chosen=styleId??inheritedStyle(doc,start,end);checkStyle(doc,chosen);
   // A CRLF pair contracts to one LF. Bound raw work without rejecting a paste
   // whose normalized form fits; checkText and the constructor enforce byte limits.
-  if(text.length>MAX_BYTES*2)fail("Use at most 4096 UTF-8 bytes for a paragraph.");
+  if(text.length>MAX_PARAGRAPH_TEXT_BYTES*2)fail("Use at most 4096 UTF-8 bytes for a paragraph.");
   text=text.replace(/\r\n?/g,"\n");checkText(text);
   return createStyledParagraph([...sliceRuns(doc,0,start),{text,styleId:chosen},...sliceRuns(doc,end,styledText(doc).length)],doc.styleIds,chosen);
 }
@@ -121,17 +122,17 @@ export function diffParagraphText(source:string,replacement:string){
 
 /** Compose final runs from original coordinates; no partially edited snapshot. */
 export function replaceStyledRanges(doc:StyledParagraph,ranges:readonly {start:number;end:number}[],text:string):StyledParagraph {
- if(ranges.length>MAX_BYTES)fail("Use at most 4096 paragraph matches.");
+ if(ranges.length>MAX_PARAGRAPH_TEXT_BYTES)fail("Use at most 4096 paragraph matches.");
  let previous=0;const original=styledText(doc),edges=boundaries(original);
  for(const item of ranges){checkEndpoints(original,edges,item.start,item.end);if(item.start===item.end||item.start<previous)fail("Use ordered nonoverlapping paragraph matches.");previous=item.end;}
- if(text.length>MAX_BYTES*2)fail("Use at most 4096 UTF-8 bytes for a paragraph.");
+ if(text.length>MAX_PARAGRAPH_TEXT_BYTES*2)fail("Use at most 4096 UTF-8 bytes for a paragraph.");
  text=text.replace(/\r\n?/g,"\n");checkText(text);
  if(/[\u0000-\u0009\u000b-\u001f\u007f-\u009f]/.test(text))fail("Use plain text and line breaks.");
  const changes=ranges.filter(item=>original.slice(item.start,item.end)!==text);
  if(!changes.length)return doc;
  const insertedBytes=encoder.encode(text).length;
  const finalBytes=encoder.encode(original).length+changes.reduce((sum,item)=>sum+insertedBytes-encoder.encode(original.slice(item.start,item.end)).length,0);
- if(finalBytes>MAX_BYTES)fail("Use at most 4096 UTF-8 bytes for a paragraph.");
+ if(finalBytes>MAX_PARAGRAPH_TEXT_BYTES)fail("Use at most 4096 UTF-8 bytes for a paragraph.");
  const runs:StyledRun[]=[];
  const append=(run:StyledRun)=>{if(!run.text)return;const last=runs.at(-1);if(last?.styleId===run.styleId)runs[runs.length-1]={text:last.text+run.text,styleId:run.styleId};else runs.push(run);};
  let consumed=0,runIndex=0,runStart=0,emptyStyle=doc.runs[0].styleId;

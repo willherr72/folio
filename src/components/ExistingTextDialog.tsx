@@ -4,7 +4,8 @@ import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import type { EditableTextRun, PagePlan } from "../editor/types";
 import {TextPageComparison,type TextPagePreview,type TextPreviewPosition} from "./TextPageComparison";
 import {usePreviewQueue} from "./usePreviewQueue";
-import {isTextEditFontRefusal,isTextEditLayoutRefusal,type ExistingTextDraft} from "../editor/paragraph-draft";
+import {isBoundedParagraphText,isTextEditFontRefusal,isTextEditLayoutRefusal,PARAGRAPH_DRAFT_LENGTH_ERROR,PARAGRAPH_ONLY_DRAFT_HINT,type ExistingTextDraft} from "../editor/paragraph-draft";
+import {MAX_PARAGRAPH_TEXT_BYTES} from "../editor/styled-paragraph";
 import {MAX_SINGLE_LINE_LENGTH,SINGLE_LINE_LENGTH_ERROR,isParagraphBreakShortcut,prepareParagraphPaste,singleLinePasteExceedsLimit,type ParagraphPaste} from "../editor/paragraph-paste";
 import { Modal } from "./Modal";
 import "./existing-text.css";
@@ -24,12 +25,13 @@ interface ExistingTextDialogProps {
   onEditTogether?(draft:ExistingTextDraft): void;
   suspended?: boolean;
   onEditParagraph?(draft:ExistingTextDraft,previewOnOpen?:boolean): void;
+  supportsParagraphDraft?:boolean;
   onCancelParagraphSetup?(): void;
   paragraphSetupAtCapacity?: boolean;
   onCancel(): void;
 }
 
-export function ExistingTextDialog({ run, busy, error, paragraphSetupError, onApply, onPreview, previewPage, onCancel, onDraftChange, onEditTogether, onEditParagraph, onCancelParagraphSetup, paragraphSetupAtCapacity=false, suspended=false }: ExistingTextDialogProps) {
+export function ExistingTextDialog({ run, busy, error, paragraphSetupError, onApply, onPreview, previewPage, onCancel, onDraftChange, onEditTogether, onEditParagraph, supportsParagraphDraft=true, onCancelParagraphSetup, paragraphSetupAtCapacity=false, suspended=false }: ExistingTextDialogProps) {
   const originalText = run.sourceText ?? run.text;
   const displayFontSize = run.displayFontSize ?? run.fontSize;
   const [replacement, setReplacement] = useState(originalText);
@@ -111,14 +113,18 @@ export function ExistingTextDialog({ run, busy, error, paragraphSetupError, onAp
     else input?.select();
   }, [suspended, pickerOpen]);
   const activeText=paragraphInsertion?.prepared.replacement??replacement;
+  const canTransferDraft=!!onEditParagraph&&supportsParagraphDraft;
+  const paragraphDraftTooLong=canTransferDraft&&!isBoundedParagraphText(activeText);
   const invalid = paragraphInsertion ? (font&&customTextError(font,activeText)?pastedFontError:null) : !replacement.trim() ? "Enter replacement text."
     : /[\u0000-\u001f\u007f-\u009f]/.test(replacement) ? "Use a single line without control characters."
+    : paragraphDraftTooLong ? PARAGRAPH_DRAFT_LENGTH_ERROR
     : replacement.length > MAX_SINGLE_LINE_LENGTH ? SINGLE_LINE_LENGTH_ERROR : font ? customTextError(font, replacement) : null;
+  const paragraphOnly=canTransferDraft&&invalid===SINGLE_LINE_LENGTH_ERROR;
   const canEdit = (run.supported || (!!canSubstitute && !!font)) && !busy && !previewing && !suspended && !pickerOpen && !composing && !paragraphInsertion && !invalid && (replacement !== originalText || !!font);
   const canApply = canEdit && (previewReady || (!needsFontPreview && !checkedPreview.current));
   const canPreview = canEdit && pendingPreviews < maxPendingPreviews;
   const lineError=previewError ?? error;
-  const message = pasteError ?? paragraphSetupError ?? lineError ?? (paragraphInsertion || replacement !== originalText ? invalid : null);
+  const message = pasteError ?? paragraphSetupError ?? lineError ?? (!paragraphOnly && (paragraphInsertion || replacement !== originalText) ? invalid : null);
   const offerWrap = !!onEditParagraph && !paragraphInsertion && !invalid && replacement !== originalText
     && isTextEditLayoutRefusal(lineError);
   const originalFontRefused = !font && !paragraphInsertion && replacement !== originalText
@@ -186,7 +192,7 @@ export function ExistingTextDialog({ run, busy, error, paragraphSetupError, onAp
     return Object.freeze({originalText,replacement:paste?.replacement??replacement,selection:paste?.selection??replacementSelection(),font:copied});
   };
   const editParagraph=(paste?:ParagraphPaste,previewOnOpen=false)=>{
-    if(busy||suspended||paragraphSetupAtCapacity)return;
+    if(busy||suspended||paragraphSetupAtCapacity||paragraphDraftTooLong)return;
     automaticPreview.consume();
     setPasteError(null);
     returnSelection.current=replacementSelection();
@@ -229,13 +235,13 @@ export function ExistingTextDialog({ run, busy, error, paragraphSetupError, onAp
         <p className="existing-text-font">{run.fontDisplayName??run.fontName} · {Number(displayFontSize.toFixed(2))} pt</p>
         {run.objectPath && <p>Only this occurrence will change. Other copies of this text stay as they are.</p>}
         {editable ? <>
-          <label>Replacement text<input ref={inputRef} type="text" value={replacement} maxLength={MAX_SINGLE_LINE_LENGTH} readOnly={busy}
+          <label>Replacement text<input ref={inputRef} type="text" value={replacement} maxLength={canTransferDraft?MAX_PARAGRAPH_TEXT_BYTES:MAX_SINGLE_LINE_LENGTH} readOnly={busy}
             aria-describedby={`${hintId}${paragraphInsertion?` ${pasteHintId}`:""}${message ? ` ${errorId}` : ""}`} aria-invalid={!!message}
             onCompositionStart={()=>setComposing(true)} onCompositionEnd={()=>setComposing(false)}
             onKeyDown={event=>{
               if(composing||!isParagraphBreakShortcut(event.nativeEvent))return;
               event.preventDefault();
-              if(onEditParagraph&&!event.repeat&&!busy&&!suspended&&!pickerOpen&&!paragraphSetupAtCapacity&&!paragraphInsertion&&!applying.current){
+              if(canTransferDraft&&!event.repeat&&!busy&&!suspended&&!pickerOpen&&!paragraphSetupAtCapacity&&!paragraphInsertion&&!applying.current){
                 stageParagraphInsertion(event.currentTarget,"\n",true);
               }
             }}
@@ -244,7 +250,7 @@ export function ExistingTextDialog({ run, busy, error, paragraphSetupError, onAp
               if(busy||suspended){event.preventDefault();return;}
               const text=event.clipboardData.getData("text/plain");
               const input=event.currentTarget,tooLong=singleLinePasteExceedsLimit(input,text);
-              if(onEditParagraph&&(/[\r\n]/.test(text)||tooLong)){
+              if(canTransferDraft&&(/[\r\n]/.test(text)||tooLong)){
                 event.preventDefault();
                 stageParagraphInsertion(input,text);
               }else if(/[\u0000-\u001f\u007f-\u009f]/.test(text)){event.preventDefault();setPasteError("Use a single line without control characters.");}
@@ -252,7 +258,8 @@ export function ExistingTextDialog({ run, busy, error, paragraphSetupError, onAp
               else if(text){resetPreview();setPendingInsertion(null);setPasteError(null);}
             }} />
           </label>
-          <p id={hintId}>Longer text can extend into available space at the same size and position. Folio checks page edges and nearby source text and graphics; the page does not reflow.{onEditParagraph&&" Press Shift+Enter to add a line break in the paragraph editor."}</p>
+          <p id={hintId}>{paragraphOnly?PARAGRAPH_ONLY_DRAFT_HINT
+            : <>Longer text can extend into available space at the same size and position. Folio checks page edges and nearby source text and graphics; the page does not reflow.{canTransferDraft&&" Press Shift+Enter to add a line break in the paragraph editor."}</>}</p>
         </> : <><p className="existing-text-original">{run.text}</p><p>{run.reason ?? "This text cannot be edited safely with its original font and layout."}</p></>}
         {paragraphInsertion&&<div>
           <p id={pasteHintId} role="status">{paragraphInsertion.lineBreak
@@ -298,7 +305,7 @@ export function ExistingTextDialog({ run, busy, error, paragraphSetupError, onAp
       <footer className="dialog-actions">
         {editable&&onPreview&&<label><input type="checkbox" checked={automaticPreview.automatic} disabled={busy||suspended} onChange={event=>automaticPreview.setAutomatic(event.target.checked)}/>Preview as you edit</label>}
         {onPreview&&<button ref={previewButton} type="button" className="button" disabled={!canPreview} onClick={()=>void requestPreview(true)}>Preview on page</button>}
-        {onEditParagraph && !offerWrap && !offerCharacterFont && <button type="button" className="button" disabled={busy||paragraphSetupAtCapacity} onClick={()=>editParagraph(paragraphInsertion?.prepared)}>{paragraphInsertion?.lineBreak?"Continue in paragraph…":paragraphInsertion?"Paste as paragraph":"Edit paragraph…"}</button>}
+        {onEditParagraph && !offerWrap && !offerCharacterFont && <button type="button" className="button" disabled={busy||paragraphSetupAtCapacity||paragraphDraftTooLong} onClick={()=>editParagraph(paragraphInsertion?.prepared)}>{paragraphInsertion?.lineBreak?"Continue in paragraph…":paragraphInsertion?"Paste as paragraph":"Edit paragraph…"}</button>}
         {onEditTogether && !run.objectPath && <button type="button" className="button" disabled={busy||!!paragraphInsertion||!!font} onClick={editTogether}>Edit together…</button>}
         <button type="button" className="button" disabled={busy&&!onCancelParagraphSetup} onClick={cancel}>{onCancelParagraphSetup?"Cancel paragraph setup":"Cancel"}</button>
         {editable && <button type="submit" className="button primary" disabled={!canApply}>{busy ? "Applying…" : "Apply changes"}</button>}

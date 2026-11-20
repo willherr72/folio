@@ -478,6 +478,30 @@ describe("existing text dialog", () => {
     expect(props.onApply).toHaveBeenCalledWith("Updated text");
   });
 
+  it("keeps a longer typed replacement for paragraph editing within the byte limit",()=>{
+    const props=options(),onEditParagraph=vi.fn(),onPreview=vi.fn();
+    render(<ExistingTextDialog {...props} onEditParagraph={onEditParagraph} onPreview={onPreview}/>);
+    const input=screen.getByRole<HTMLInputElement>("textbox",{name:"Replacement text"});
+    expect(input).toHaveAttribute("maxlength","4096");
+    fireEvent.change(input,{target:{value:"é".repeat(2049)}});
+    expect(screen.getByRole("alert")).toHaveTextContent("4,096-byte");
+    const paragraph=screen.getByRole("button",{name:"Edit paragraph…"});
+    expect(paragraph).toBeDisabled();
+    const replacement="é".repeat(2048);
+    fireEvent.change(input,{target:{value:replacement}});
+    expect(input).toHaveValue(replacement);
+    input.setSelectionRange(1000,1010,"backward");
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    expect(screen.getByText(/keep this draft beyond the single-line limit/)).toBeVisible();
+    expect(screen.getByRole("button",{name:"Preview on page"})).toBeDisabled();
+    expect(screen.getByRole("button",{name:"Apply changes"})).toBeDisabled();
+    fireEvent.submit(input.closest("form")!);
+    fireEvent.click(paragraph);
+    expect(onEditParagraph).toHaveBeenCalledWith({originalText:run.text,replacement,font:null,selection:{start:1000,end:1010,direction:"backward"}});
+    expect(props.onApply).not.toHaveBeenCalled();
+    expect(onPreview).not.toHaveBeenCalled();
+  });
+
   it.each(["", "   ", "Original text", "control\u0001text", "x".repeat(1001)])("rejects invalid or unchanged replacement %j", value => {
     const props = options();
     render(<ExistingTextDialog {...props} />);

@@ -121,8 +121,15 @@ it.each([false,true])("opens a long checked group as a paragraph (edited=%s)",as
  fireEvent.click(screen.getByRole("button",{name:"Check selection"}));
  const field=await screen.findByRole<HTMLInputElement>("textbox",{name:"Replacement text"});
  const replacement=edited?group.text.replace("First ","Fresh "):group.text;
- if(edited)fireEvent.change(field,{target:{value:replacement}});
+ expect(field).toHaveAttribute("maxlength","4096");
+ if(edited){
+  fireEvent.change(field,{target:{value:"é".repeat(2049)}});
+  expect(screen.getByRole("alert")).toHaveTextContent("4,096-byte");
+  expect(screen.getByRole("button",{name:"Edit as paragraph…"})).toBeDisabled();
+  fireEvent.change(field,{target:{value:replacement}});
+ }
  expect(field).toHaveValue(replacement);
+ expect(screen.queryByRole("alert")).not.toBeInTheDocument();
  field.setSelectionRange(538,545,"backward");
  expect(screen.getByRole("button",{name:"Preview on page"})).toBeDisabled();
  expect(screen.getByRole("button",{name:"Apply changes"})).toBeDisabled();

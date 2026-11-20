@@ -7,7 +7,7 @@ import {paragraphEditorKind,supportsOccurrenceParagraph} from "./paragraph-trans
 import {normalizeSearchQuery} from "./search-matching";
 import type {ReplacementParagraphSpan,WorkspaceReplacementIntent} from "./workspace-replacement-transport";
 import {createStyledEditor,editStyledEditor,type StyledEditorRange,type StyledEditorState} from "./styled-paragraph-editor";
-import {diffParagraphText,snapStyledCaret,styledRangeStyle,type StyledRun} from "./styled-paragraph";
+import {diffParagraphText,MAX_PARAGRAPH_TEXT_BYTES,snapStyledCaret,styledRangeStyle,type StyledRun} from "./styled-paragraph";
 export interface ExistingTextDraft {
  readonly originalText:string;readonly replacement:string;
  readonly selection:StyledEditorRange;readonly font:FontInfo|null;
@@ -46,8 +46,10 @@ function fail():never{throw new Error("The paragraph draft could not be matched 
 const utf8=new TextEncoder(),segmenter=new Intl.Segmenter(undefined,{granularity:"grapheme"});
 const edges=(s:string)=>new Set([0,s.length,...Array.from(segmenter.segment(s),p=>p.index)]);
 export function isBoundedParagraphText(text:unknown):text is string {
- return typeof text==="string"&&text.length<=4096&&utf8.encode(text).length<=4096;
+ return typeof text==="string"&&text.length<=MAX_PARAGRAPH_TEXT_BYTES&&utf8.encode(text).length<=MAX_PARAGRAPH_TEXT_BYTES;
 }
+export const PARAGRAPH_DRAFT_LENGTH_ERROR="Shorten the draft to fit within the 4,096-byte paragraph limit.";
+export const PARAGRAPH_ONLY_DRAFT_HINT="Use the paragraph editor to keep this draft beyond the single-line limit.";
 export function validateParagraphMapping(value:ParagraphDraftMapping,owner:MappingOwner):ParagraphDraftMapping {
  if(!value||value.sourceId!==owner.sourceId||value.pageIndex!==owner.pageIndex||value.anchorIndex!==owner.anchorIndex
   ||value.paragraphText!==owner.paragraphText||value.sourceText!==owner.sourceText
