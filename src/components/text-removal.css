@@ -14,6 +14,7 @@
 .text-removal-page .text-removal-disclosure {position:absolute;inset:0;pointer-events:none}
 .text-removal-review-pages {display:flex;flex-wrap:wrap;gap:8px;margin:8px 0}
 .text-removal-mark {fill:rgba(190,35,45,.09);stroke:#b52832;stroke-width:1;vector-effect:non-scaling-stroke;pointer-events:none}
+.text-removal-draft {cursor:move;pointer-events:all}
 .text-removal-dialog fieldset {margin:12px 0;min-width:0}
 .text-removal-selections ol {max-height:140px;overflow:auto;margin:6px 0;padding-left:24px}
 .text-removal-selections li {margin:5px 0}

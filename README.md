@@ -287,7 +287,8 @@ not separate applications needed for individual features.
   focused handle; Shift makes larger steps. Each completed change can be undone.
 - **Content removal (development builds):** choose **Remove content…**, mark areas,
   and preview text, graphic and image removal together. Use **Edit** beside a
-  selection to adjust its coordinates, then preview the updated marks. Review every affected page
+  selection to move it on the page or adjust its coordinates. Update the selection,
+  then preview the revised marks. Review every affected page
   and any disclosed expansion or omitted document information before applying.
   Other copies elsewhere in the PDF remain. Apply supports Undo/Redo; **Save a copy**
   writes the result. Unsupported PDFs or edits that disturb retained content are

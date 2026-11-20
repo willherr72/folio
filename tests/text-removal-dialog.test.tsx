@@ -91,3 +91,36 @@ it('does not apply an old preview while a new pointer selection is in progress',
  fireEvent.pointerDown(svg,{button:0,pointerId:1,clientX:20,clientY:40});expect(screen.getByRole('button',{name:'Apply removal'})).toBeDisabled();expect(screen.getByRole('button',{name:'Preview removal'})).toBeDisabled();
  fireEvent.pointerCancel(svg,{pointerId:1});expect(screen.getByRole('button',{name:'Apply removal'})).toBeEnabled();
 });
+it('moves an existing mark as a bounded pointer draft and waits for Update selection',async()=>{
+ vi.stubGlobal('PointerEvent',class extends MouseEvent{pointerId:number;constructor(type:string,init:PointerEventInit){super(type,init);this.pointerId=init.pointerId??1;}});
+ const {props,adapter}=fixture();render(<TextRemovalDialog {...props}/>);await prepared();mark();await preview();
+ const svg=screen.getByLabelText('Select text to remove');
+ vi.spyOn(svg,'getBoundingClientRect').mockReturnValue({x:0,y:0,left:0,top:0,right:250,bottom:150,width:250,height:150,toJSON:()=>({})});
+ fireEvent.click(screen.getByRole('button',{name:'Edit selection 1'}));
+ const draft=screen.getByTestId('removal-selection-draft');
+ const left=screen.getByLabelText('Left (pt)');
+ const top=screen.getByLabelText('Top (pt)');
+ const update=screen.getByRole('button',{name:'Update selection'});
+
+ fireEvent.pointerDown(draft,{button:0,pointerId:1,clientX:20,clientY:25});
+ fireEvent.pointerMove(svg,{pointerId:1,clientX:280,clientY:200});
+ expect(draft).toHaveAttribute('x','440');expect(draft).toHaveAttribute('y','280');
+ expect(update).toBeDisabled();
+ fireEvent.pointerCancel(svg,{pointerId:1});
+ expect(draft).toHaveAttribute('x','20');expect(draft).toHaveAttribute('y','40');
+ expect(left).toHaveValue(20);expect(top).toHaveValue(40);
+
+ fireEvent.pointerDown(draft,{button:0,pointerId:2,clientX:20,clientY:25});
+ fireEvent.pointerUp(svg,{pointerId:2,clientX:40,clientY:30});
+ expect(left).toHaveValue(60);expect(top).toHaveValue(50);
+ expect(draft).toHaveAttribute('width','60');expect(draft).toHaveAttribute('height','20');
+ expect(adapter.discardTextRemovalPreview).not.toHaveBeenCalled();
+ expect(screen.getByRole('button',{name:'Apply removal'})).toBeDisabled();
+ fireEvent.click(update);
+ expect(screen.getByText('1 of 64 selections')).toBeVisible();
+ await waitFor(()=>expect(adapter.discardTextRemovalPreview).toHaveBeenCalledWith('session','preview'));
+ vi.mocked(adapter.previewSourceTextRemoval).mockRejectedValueOnce(new Error('Verify shifted coordinates'));
+ fireEvent.click(screen.getByRole('button',{name:'Preview removal'}));
+ await waitFor(()=>expect(adapter.previewSourceTextRemoval).toHaveBeenLastCalledWith('session','working',[{pageIndex:0,rect:{...rect,x:60,y:50}}]));
+ expect(adapter.applyTextRemovalPreview).not.toHaveBeenCalled();
+});
