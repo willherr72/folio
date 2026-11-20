@@ -13,10 +13,12 @@ it("previews the checked group by shortcut and applies only after the image load
  render(<TextGroupDialog {...props} onPreview={onPreview}/>);
  const piece=screen.getByRole("checkbox",{name:"world"});
  fireEvent.click(piece);
- expect(fireEvent.keyDown(piece,{key:"Enter",ctrlKey:true})).toBe(false);
+ expect(fireEvent.keyDown(piece,{key:"Enter",ctrlKey:true,shiftKey:true})).toBe(false);
  expect(onPreview).not.toHaveBeenCalled();
- fireEvent.click(screen.getByRole("button",{name:"Check selection"}));
+ expect(props.onInspect).not.toHaveBeenCalled();
+ expect(fireEvent.keyDown(piece,{key:"Enter",ctrlKey:true})).toBe(false);
  const field=await screen.findByRole("textbox",{name:"Replacement text"});
+ expect(props.onInspect).toHaveBeenCalledWith([0,1]);
  fireEvent.change(field,{target:{value:"Updated group"}});
  const apply=()=>fireEvent.keyDown(field,{key:"Enter",ctrlKey:true,shiftKey:true});
  expect(apply()).toBe(false);
@@ -30,6 +32,51 @@ it("previews the checked group by shortcut and applies only after the image load
  expect(apply()).toBe(false);
  expect(candidate.apply).toHaveBeenCalledOnce();
  expect(props.onApply).not.toHaveBeenCalled();
+});
+it("stops a keyboard check without losing the selected pieces or accepting a late result",async()=>{
+ const props=options();
+ let finish!:(result:TextGroupPreview)=>void;
+ props.onInspect.mockReturnValueOnce(new Promise(resolve=>{finish=resolve;}));
+ render(<TextGroupDialog {...props}/>);
+ const piece=screen.getByRole("checkbox",{name:"world"});
+ fireEvent.click(piece);
+ fireEvent.keyDown(piece,{key:"Enter",ctrlKey:true});
+ const stop=screen.getByRole("button",{name:"Stop check"});
+ expect(stop).toHaveFocus();
+ fireEvent.keyDown(stop,{key:"Escape"});
+ const check=screen.getByRole("button",{name:"Check selection"});
+ expect(check).toHaveFocus();
+ expect(piece).toBeChecked();
+ await act(async()=>finish(preview));
+ expect(screen.queryByRole("textbox",{name:"Replacement text"})).not.toBeInTheDocument();
+ expect(props.onCancel).not.toHaveBeenCalled();
+ fireEvent.keyDown(check,{key:"Enter",ctrlKey:true});
+ expect(await screen.findByRole("textbox",{name:"Replacement text"})).toHaveValue("Hello world");
+ expect(props.onInspect).toHaveBeenCalledTimes(2);
+});
+it("restores the caret and exact reviewed page when stopping a same-group recheck",async()=>{
+ const props=options(),candidate={url:"data:image/png;base64,AA",apply:vi.fn(),release:vi.fn().mockResolvedValue(undefined)};
+ render(<TextGroupDialog {...props} onPreview={vi.fn().mockResolvedValue(candidate)}/>);
+ fireEvent.click(screen.getByRole("checkbox",{name:"world"}));
+ fireEvent.click(screen.getByRole("button",{name:"Check selection"}));
+ const field=await screen.findByRole<HTMLInputElement>("textbox",{name:"Replacement text"});
+ fireEvent.change(field,{target:{value:"Updated group"}});
+ fireEvent.click(screen.getByRole("button",{name:"Preview on page"}));
+ const image=await screen.findByRole("img",{name:"Rendered PDF page with replacement text"});
+ fireEvent.load(image);
+ field.setSelectionRange(0,7,"backward");
+ let finish!:(reason:Error)=>void;
+ props.onInspect.mockReturnValueOnce(new Promise((_,reject)=>{finish=reject;}));
+ fireEvent.click(screen.getByRole("button",{name:"Check selection"}));
+ expect(screen.getByRole("button",{name:"Apply changes"})).toBeDisabled();
+ fireEvent.click(screen.getByRole("button",{name:"Stop check"}));
+ await act(async()=>finish(new Error("The check is no longer applicable.")));
+ expect(field).toHaveFocus();
+ expect([field.selectionStart,field.selectionEnd,field.selectionDirection]).toEqual([0,7,"backward"]);
+ expect(screen.getByRole("img",{name:"Rendered PDF page with replacement text"})).toBe(image);
+ expect(candidate.release).not.toHaveBeenCalled();
+ expect(screen.getByRole("button",{name:"Apply changes"})).toBeEnabled();
+ expect(screen.queryByRole("alert")).not.toBeInTheDocument();
 });
 it.each([
  {kind:"layout",message:"The replacement would extend outside the visible page.",action:"Wrap in paragraph…"},

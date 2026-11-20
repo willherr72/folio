@@ -69,10 +69,13 @@ export function TextGroupDialog({anchor,runs,busy,error,paragraphSetupError,load
   const applying=useRef(false);
   const input=useRef<HTMLInputElement>(null);
   const cancelAdjustmentButton=useRef<HTMLButtonElement>(null);
+  const stopCheckButton=useRef<HTMLButtonElement>(null);
+  const restoreCheckFocus=useRef(false);
   const checkedDraft=useRef<{indices:readonly number[];text:string;draft:GroupDraft}|null>(null);
   const desiredSelection=useRef<GroupDraft["selection"]|null>(null);
   const adjusting=!!preview&&(selected.length!==preview.objectIndices.length
     ||selected.some((index,position)=>index!==preview.objectIndices[position]));
+  const checkingSelection=!preview||adjusting;
   const hintId=useId();
   const errorId=useId();
   const pasteHintId=useId();
@@ -85,6 +88,14 @@ export function TextGroupDialog({anchor,runs,busy,error,paragraphSetupError,load
   const clearPage=()=>{releasePage();setPageUrl(null);setPageReady(false);};
   useEffect(()=>{alive.current=true;return ()=>{alive.current=false;request.current++;releasePage();};},[]);
   useLayoutEffect(()=>{if(suspended&&!pageReady)clearPage();},[suspended]);
+  useLayoutEffect(()=>{
+    if(suspended)return;
+    if(checking&&!adjusting)stopCheckButton.current?.focus({preventScroll:true});
+    else if(restoreCheckFocus.current){
+      restoreCheckFocus.current=false;
+      shortcuts.previewButton.current?.focus({preventScroll:true});
+    }
+  },[checking,adjusting,suspended]);
   useEffect(()=>{
     if(!preview||suspended||pickerOpen||adjusting)return;
     const range=desiredSelection.current;
@@ -114,7 +125,7 @@ export function TextGroupDialog({anchor,runs,busy,error,paragraphSetupError,load
   const invalid=invalidText ?? (onEditParagraph&&!withinParagraphLimit ? PARAGRAPH_DRAFT_LENGTH_ERROR
     : exceedsLineLimit ? SINGLE_LINE_LENGTH_ERROR : null);
   const lineError=checkError ?? error;
-  const message=adjusting ? adjustmentError
+  const message=checking ? null : adjusting ? adjustmentError
     : pasteError ?? paragraphSetupError ?? lineError ?? (!paragraphOnly && preview && replacement!==preview.text ? invalid : null);
   const renderingCurrent=pendingRender===renderGeneration.current;
   const paragraphSetupAvailable=!busy&&!checking&&!suspended&&!adjusting&&!paragraphSetupAtCapacity;
@@ -151,6 +162,15 @@ export function TextGroupDialog({anchor,runs,busy,error,paragraphSetupError,load
     invalidateSelectionCheck();
     setSelected([...preview.objectIndices]);
   };
+  const stopCheck=()=>{
+    if(!checking||adjusting||busy||suspended)return;
+    if(preview){
+      const range=checkedDraft.current?.draft.selection;
+      input.current?.focus({preventScroll:true});
+      if(range)input.current?.setSelectionRange(range.start,range.end,range.direction);
+    }else restoreCheckFocus.current=true;
+    invalidateSelectionCheck();
+  };
   const check=async()=>{
     if(!canCheck||applying.current)return;
     if(adjusting)cancelAdjustmentButton.current?.focus({preventScroll:true});
@@ -163,7 +183,6 @@ export function TextGroupDialog({anchor,runs,busy,error,paragraphSetupError,load
     if(!adjusting&&!retained)clearPage();
     const token=++request.current;setChecking(true);
     if(adjusting)setAdjustmentError(null);
-    else{setPasteError(null);setCheckError(null);onDraftChange?.();}
     try {
       const value=await onInspect([...indices]);
       if(!alive.current || token!==request.current)return;
@@ -174,11 +193,11 @@ export function TextGroupDialog({anchor,runs,busy,error,paragraphSetupError,load
       if(!same){
         clearPage();
         previewPosition.current={zoomed:false};
-        setParagraphInsertion(null);setPasteError(null);setCheckError(null);
-        if(adjusting)onDraftChange?.();
+        setParagraphInsertion(null);
       }else if(retained&&(retained.fontName!==result.fontName||retained.fontSize!==result.fontSize||
         retained.fontDisplayName!==result.fontDisplayName||retained.displayFontSize!==result.displayFontSize||
         retained.lineEditRefusal!==result.lineEditRefusal))clearPage();
+      setPasteError(null);setCheckError(null);onDraftChange?.();
       desiredSelection.current=draft?.selection??null;
       checkedDraft.current={indices:result.objectIndices,text:result.text,draft:draft??{replacement:result.text,selection:{start:0,end:result.text.length,direction:"forward"}}};
       setPreview(result);setReplacement(draft?.replacement??result.text);
@@ -186,7 +205,7 @@ export function TextGroupDialog({anchor,runs,busy,error,paragraphSetupError,load
       if(alive.current && token===request.current){
         const message=error instanceof Error ? error.message : String(error);
         if(adjusting)setAdjustmentError(message);
-        else{clearPage();setPreview(null);setCheckError(message);}
+        else{restoreCheckFocus.current=true;clearPage();setPreview(null);setPasteError(null);setCheckError(message);onDraftChange?.();}
       }
     } finally {if(alive.current && token===request.current)setChecking(false);}
   };
@@ -261,7 +280,7 @@ export function TextGroupDialog({anchor,runs,busy,error,paragraphSetupError,load
     catch(error) {if(alive.current)setCheckError(error instanceof Error ? error.message : String(error));}
     finally {applying.current=false;}
   };
-  return <><Modal active={!suspended&&!pickerOpen} title="Edit text together" className={`existing-text-dialog${pageUrl&&!adjusting?" has-page-preview":""}`} onClose={cancel} onEscape={adjusting?cancelAdjustment:paragraphInsertion&&!busy?discardInsertion:cancel} onKeyDown={shortcuts.onKeyDown}>
+  return <><Modal active={!suspended&&!pickerOpen} title="Edit text together" className={`existing-text-dialog${pageUrl&&!adjusting?" has-page-preview":""}`} onClose={cancel} onEscape={adjusting?cancelAdjustment:checking?stopCheck:paragraphInsertion&&!busy?discardInsertion:cancel} onKeyDown={shortcuts.onKeyDown}>
     <form aria-busy={busy || checking || loading || renderingCurrent} onSubmit={event=>{event.preventDefault();void submit();}}>
       <div className="existing-text-preview-body">
       <div className="existing-text-fields">
@@ -276,7 +295,9 @@ export function TextGroupDialog({anchor,runs,busy,error,paragraphSetupError,load
         </fieldset>}
         {!explicitSelection&&suggestedNext!==undefined&&!preview&&<p>Folio suggested the next piece. Check the selection or change it.</p>}
         {!consecutive && <p>Select consecutive pieces, including the text between them.</p>}
-        <button type="button" className="button text-group-check" disabled={!canCheck} onClick={()=>void check()}>{checking ? "Checking selection…" : "Check selection"}</button>
+        <button ref={checkingSelection?shortcuts.previewButton:undefined} aria-keyshortcuts={checkingSelection?"Control+Enter":undefined} title={checkingSelection?"Ctrl+Enter":undefined}
+          type="button" className="button text-group-check" disabled={!canCheck} onClick={()=>void check()}>{checking ? "Checking selection…" : "Check selection"}</button>
+        {checking&&!adjusting&&<button ref={stopCheckButton} type="button" className="button text-group-check" disabled={busy} onClick={stopCheck}>Stop check</button>}
         {adjusting&&<button ref={cancelAdjustmentButton} type="button" className="button text-group-check" disabled={busy} onClick={cancelAdjustment}>Cancel adjustment</button>}
         {preview && <div className="text-group-draft" hidden={adjusting}>
           {preview.lineEditRefusal&&<p role="status">{preview.lineEditRefusal}{onEditParagraph&&" Use Edit as paragraph to preview these pieces together."}</p>}
