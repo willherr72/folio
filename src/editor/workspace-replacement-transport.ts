@@ -4,7 +4,7 @@ import type {WorkspaceReplacementResult} from './workspace-replacement';
 
 export interface WorkspaceReplacementIntent {query:string;replacement:string;options:PageSearchOptions;selected?:Array<{pageId:string;matchIndex:number}>|null;scopePageId?:string;scopePageIds?:string[]}
 export interface ReplacementResultView {filter:'all'|'checked'|'blocked';pageId?:string}
-export interface ReplacementPageRefusal {pageId:string;message:string}
+export interface ReplacementPageRefusal {pageId:string;message:string;matchIndex?:number}
 export type WorkspaceReplacementDraft=WorkspaceReplacementIntent&{pageRange?:string;resultView?:ReplacementResultView;pageRefusal?:ReplacementPageRefusal};
 export interface ReplacementParagraphSpan {objectIndex:number;start:number;end:number}
 export interface WorkspaceReplacementMatch {matchIndex:number;overlayId:string|null;rects:AnnotationRect[];selected:boolean;blocker:string|null;paragraphSpans?:ReplacementParagraphSpan[];snippet?:{before:string;matched:string;after:string}}

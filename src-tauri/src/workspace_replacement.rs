@@ -29,6 +29,8 @@ pub struct WorkspaceReplacementMatch {
     pub(super) paragraph_spans:Vec<super::replacement_plan::ReplacementParagraphSpan>,
     #[serde(skip_serializing_if="Option::is_none")]
     snippet:Option<ReplacementSnippet>,
+    #[serde(skip)]
+    source_object_path:Option<Vec<usize>>,
 }
 #[derive(Debug,Clone,Serialize)]
 #[serde(rename_all="camelCase")]
@@ -304,11 +306,13 @@ impl WorkerRuntime {
             for found in native.matches.into_iter().filter(|found|visible(&found.rects,viewport)){
                 let ordinal = rows.len();
                 let clipped = !match_fits_crop(&found.rects, viewport);
+                let selected=chosen(&page.id,ordinal);
                 rows.push(WorkspaceReplacementMatch {
-                    match_index: ordinal, overlay_id: None, rects: found.rects, selected: chosen(&page.id, ordinal),
+                    match_index: ordinal, overlay_id: None, rects: found.rects, selected,
                     blocker: if clipped { Some(CLIPPED_MATCH.into()) } else { found.blocker.map(blocker) },
                     paragraph_spans: if include_paragraph_spans && !clipped { found.paragraph_spans } else { vec![] },
                     snippet: if clipped { None } else { found.snippet },
+                    source_object_path: if selected && !clipped && found.blocker.is_none(){found.source_range.map(|range|range.object_path)}else{None},
                 });
             }
             let native_changed=!native.edits.is_empty();
@@ -332,7 +336,14 @@ impl WorkerRuntime {
     pub(super) fn preview_workspace_replacement(&mut self,pages:&[PagePlan],plan:&WorkspaceReplacementPlan,control:&crate::ReplacementPlanningControl)->EngineResult<WorkspaceReplacementResult>{
         control.check()?;if !plan.can_apply||plan.batch_blocker.is_some()||self.workspace_binding(pages,control)?!=plan.binding{return Err(invalid());}
         let raw=self.raw_workspace(pages,control)?;
-        let staged=if plan.native_edits.is_empty(){vec![]}else{self.replace_workspace_text_batch(&raw,&plan.native_edits,control)?.sources};
+        let match_for_edit=|page_id:&str,path:&[usize]|{
+            let page=plan.pages.iter().find(|page|page.page_id==page_id)?;
+            let mut rows=page.matches.iter().filter(|row|row.source_object_path.as_deref()==Some(path));
+            let first=rows.next()?;
+            // Several checked matches can produce one native text operation.
+            rows.next().is_none().then_some(first.match_index)
+        };
+        let staged=if plan.native_edits.is_empty(){vec![]}else{self.replace_workspace_text_batch_with_matches(&raw,&plan.native_edits,control,&match_for_edit)?.sources};
         let mut result=WorkspaceReplacementResult{sources:staged,overlays:plan.overlay_edits.clone(),retained_bytes:0};
         let operation=(||{
             result.retained_bytes=self.workspace_candidate_bytes(result.sources.iter().map(|source|source.document.id.as_str()))?;

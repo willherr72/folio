@@ -46,7 +46,7 @@ export function WorkspaceReplacementDialog(props:Props){
  const [ready,setReady]=useState(false),[busy,setBusy]=useState<string|null>('Preparing document…'),[error,setError]=useState<string|null>(null);
  const [progress,setProgress]=useState<WorkspaceReplacementProgress|null>(null);
  const [plan,setPlan]=useState<WorkspaceReplacementPlan|null>(null),[preview,setPreview]=useState<CheckedWorkspaceReplacementPreview|null>(null);
- const [previewFailure,setPreviewFailure]=useState<{message:string;pageId?:string}|null>(null);
+ const [previewFailure,setPreviewFailure]=useState<{message:string;pageId?:string;matchIndex?:number}|null>(null);
  const [pageId,setPageId]=useState('');
  const [detailIndex,setDetailIndex]=useState<number|null>(null);
  const [markMatches,setMarkMatches]=useState(true);
@@ -192,7 +192,10 @@ export function WorkspaceReplacementDialog(props:Props){
      // Only the native workspace text-batch diagnostic identifies a page.
      const pageNumber=Number(/^invalid request: Could not replace text on page ([1-9][0-9]{0,4})\. /.exec(detail)?.[1]);
      const failedPage=props.request.document.pages[pageNumber-1];
-     setPreviewFailure({message:detail,pageId:failedPage&&checkedPlan?.affectedPageIds.includes(failedPage.id)?failedPage.id:undefined});
+     const pageId=failedPage&&checkedPlan?.affectedPageIds.includes(failedPage.id)?failedPage.id:undefined;
+     const matchIndex=Number(/ \(Checked match ([1-9][0-9]{0,3})\.\)$/.exec(detail)?.[1])-1;
+     const reported=pageId&&checkedPlan?.pages.find(page=>page.pageId===pageId)?.matches[matchIndex];
+     setPreviewFailure({message:detail,pageId,matchIndex:reported&&reported.selected&&reported.overlayId===null?matchIndex:undefined});
     }
    }
   }
@@ -315,9 +318,10 @@ export function WorkspaceReplacementDialog(props:Props){
  const refusedPageNumber=refusedPageId===undefined?undefined:pageNumbers.get(refusedPageId);
  const remainingAfterRefusal=refusedPageId===undefined?[]:checked.filter(row=>row.pageId!==refusedPageId);
  const checkedOnRefusedPage=refusedPageId===undefined?[]:checked.filter(row=>row.pageId===refusedPageId);
+ const reportedPosition=checkedOnRefusedPage.findIndex(row=>row.match.matchIndex===previewFailure?.matchIndex);
  const pageFilterId=props.request.document.pages[Number(matchPageNumber)-1]?.id;
  function draft():WorkspaceReplacementDraft {
-  const pageRefusal=previewFailure?.pageId?{pageId:previewFailure.pageId,message:previewFailure.message}:undefined;
+  const pageRefusal=previewFailure?.pageId?{...previewFailure,pageId:previewFailure.pageId}:undefined;
   return {...intent,pageRange,resultView:{filter:matchFilter,pageId:pageFilterId},pageRefusal};
  }
  const pageMatches=matchPageNumber===''?listed:listed.filter(row=>row.pageId===pageFilterId);
@@ -458,7 +462,7 @@ export function WorkspaceReplacementDialog(props:Props){
    <button type="button" disabled={!!busy} onClick={()=>{
     setMatchFilter('checked');
     setMatchPageNumber(String(refusedPageNumber));
-    setMatchPage(0);
+    setMatchPage(Math.floor(Math.max(0,reportedPosition)/MATCHES_PER_PAGE));
     (matchPageInput.current??matchFilterPicker.current)?.focus();
    }}>Review checked matches on page {refusedPageNumber}</button>
    {remainingAfterRefusal.length>0&&<button type="button" disabled={!!busy} onClick={skipRefusedPage}>
@@ -523,6 +527,7 @@ export function WorkspaceReplacementDialog(props:Props){
     <span>Page {number}, match {match.matchIndex+1} · {match.overlayId?'added text':'PDF text'}
      {match.snippet&&<bdi className="replacement-match-snippet">{match.snippet.before}<mark>{match.snippet.matched}</mark>{match.snippet.after}</bdi>}
      {blocker&&<span className="replacement-error">{blocker}</span>}
+     {pageId===refusedPageId&&match.matchIndex===previewFailure?.matchIndex&&<span className="replacement-error">Reported by preview</span>}
     </span>
    </label>
     <div className="replacement-match-actions">

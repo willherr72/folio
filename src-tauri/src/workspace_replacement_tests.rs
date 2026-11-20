@@ -17,6 +17,26 @@ fn intent(query:&str,replacement:&str)->WorkspaceReplacementIntent{WorkspaceRepl
 fn plan(rt:&mut WorkerRuntime,pages:&[PagePlan],intent:&WorkspaceReplacementIntent)->EngineResult<WorkspaceReplacementPlan>{rt.plan_workspace_replacement(pages,intent,&Default::default())}
 
 #[test]
+fn workspace_replacement_refusal_reports_only_a_unique_checked_match(){
+    let mut rt=runtime();
+    for (text,count) in [("Alpha",1),("Alpha Alpha",2)] {
+        let info=rt.register_generated_document(fixture(text,1.),"Authored.pdf").unwrap();
+        let mut page=page(&info.id,"one",1.);
+        page.crop.as_mut().unwrap().width=110.;
+        let pages=[page];
+        let request=intent("Alpha",&"Long ".repeat(18));
+        let checked=plan(&mut rt,&pages,&request).unwrap();
+        assert!(checked.can_apply);
+        assert_eq!(checked.selected_count,count);
+        let before=rt.documents.len();
+        let failure=rt.preview_workspace_replacement(&pages,&checked,&Default::default()).unwrap_err().to_string();
+        assert!(failure.starts_with("invalid request: Could not replace text on page 1."),"{failure}");
+        assert_eq!(failure.ends_with(" (Checked match 1.)"),count==1,"{failure}");
+        assert_eq!(rt.documents.len(),before);
+    }
+}
+
+#[test]
 fn workspace_replacement_plans_visible_imported_duplicate_and_added_matches_without_mutation(){
     let mut rt=runtime();let a=source(&mut rt,1.);let b=source(&mut rt,1.7);let before=rt.documents.len();
     let mut pages=vec![page(&a.id,"first",1.),page(&b.id,"imported",1.7),page(&a.id,"duplicate",1.)];pages[0].overlays.push(added("Alpha added"));

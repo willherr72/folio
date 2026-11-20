@@ -56,6 +56,9 @@ impl WorkerRuntime {
         }
     }
     pub(super) fn replace_workspace_text_batch(&mut self,pages:&[PagePlan],edits:&[WorkspaceTextBatchEdit],control:&crate::ReplacementPlanningControl)->EngineResult<WorkspaceTextBatchResult>{
+        self.replace_workspace_text_batch_with_matches(pages,edits,control,&|_,_|None)
+    }
+    pub(super) fn replace_workspace_text_batch_with_matches(&mut self,pages:&[PagePlan],edits:&[WorkspaceTextBatchEdit],control:&crate::ReplacementPlanningControl,match_for_edit:&dyn Fn(&str,&[usize])->Option<usize>)->EngineResult<WorkspaceTextBatchResult>{
         control.check()?;
         self.validate_replacement_raw_workspace(pages,control)?;
         let locations=pages.iter().enumerate().map(|(i,page)|(page.id.as_str(),i)).collect::<HashMap<_,_>>();
@@ -105,7 +108,13 @@ impl WorkerRuntime {
                 }else{
                     self.replace_complete_form_text_occurrence_within(source,&order,selected,&edit.object_path,&edit.expected_text,&edit.replacement,edit.font_id.as_deref(),crop)
                 }.map_err(|error|match error{
-                    EngineError::InvalidRequest(reason)=>EngineError::InvalidRequest(format!("Could not replace text on page {}. {reason}",index+1)),
+                    EngineError::InvalidRequest(reason)=>{
+                        let mut message=format!("Could not replace text on page {}. {reason}",index+1);
+                        if let Some(match_index)=match_for_edit(&page.id,&edit.object_path){
+                            message.push_str(&format!(" (Checked match {}.)",match_index+1));
+                        }
+                        EngineError::InvalidRequest(message)
+                    },
                     other=>other,
                 })?;
                 if original_ids.contains(next.document.id.as_str())||staged.values().any(|c|c.document.id==next.document.id){return Err(invalid());}

@@ -387,7 +387,7 @@ it.each(['direct','failed paragraph setup','back from paragraph'])('skips the re
  expect(apply).toBeEnabled();
  expect(api.previewWorkspaceReplacement).toHaveBeenLastCalledWith('replacement-session','retained-page-only',expect.any(Function));
 });
-it('skips one match on a refused page and previews the other checked matches on that page',async()=>{
+it.each([1,3,undefined])('skips one match on a refused page and previews the other checked matches on that page (reported match %s)',async reported=>{
  await open();
  const dialog=within(await enter());
  const basePlan=api.planWorkspaceReplacement.getMockImplementation()!;
@@ -404,9 +404,12 @@ it('skips one match on a refused page and previews the other checked matches on 
  fireEvent.click(dialog.getByRole('button',{name:'Check matches'}));
  await dialog.findByText('3 matches · 3 selected · 0 blocked');
  expect(dialog.queryByRole('button',{name:/Skip match/})).not.toBeInTheDocument();
- api.previewWorkspaceReplacement.mockRejectedValueOnce('invalid request: Could not replace text on page 2. The replacement would extend outside the visible page.');
+ const reason='invalid request: Could not replace text on page 2. The replacement would extend outside the visible page.';
+ api.previewWorkspaceReplacement.mockRejectedValueOnce(reported===undefined?reason:`${reason} (Checked match ${reported}.)`);
  fireEvent.click(dialog.getByRole('button',{name:'Preview replacements'}));
  expect(await dialog.findByRole('alert')).toHaveTextContent('Could not replace text on page 2.');
+ if(reported===1)expect(dialog.getByText('Reported by preview')).toBeVisible();
+ else expect(dialog.queryByText('Reported by preview')).not.toBeInTheDocument();
  expect(dialog.queryByRole('button',{name:/Skip match 1 on page 1/})).not.toBeInTheDocument();
  fireEvent.click(dialog.getByRole('button',{name:'Skip match 1 on page 2 and preview remaining matches'}));
  await waitFor(()=>expect(api.planWorkspaceReplacement).toHaveBeenLastCalledWith('replacement-session',expect.objectContaining({selected:[{pageId:pages[0].id,matchIndex:0},{pageId:pages[1].id,matchIndex:1}]}),expect.any(Function)));
