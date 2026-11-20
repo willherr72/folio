@@ -29,7 +29,8 @@ a page where the replacement cannot be made, review that page's matches or skip
 the page and preview the remaining checked matches.
 
 Replacement includes imported and duplicate page occurrences and editable added
-text. Matches partly outside a workspace crop are listed as blocked. Local crop/rotation,
+text. Matches partly outside the visible page are listed as blocked, including
+after saving and reopening a cropped PDF. Local crop/rotation,
 workspace metadata/bookmarks, unrelated annotations and native protection remain
 part of the preserved document. Original source files are not overwritten.
 

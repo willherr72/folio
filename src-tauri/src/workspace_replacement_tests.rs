@@ -157,6 +157,46 @@ fn workspace_replacement_checks_italic_ink_against_a_saved_pdf_crop() {
 }
 
 #[test]
+fn workspace_replacement_respects_the_saved_page_boundary_after_reopen() {
+    let mut rt = runtime();
+    let mut pdf = Document::load_mem(&fixture("Alpha", 1.)).unwrap();
+    let page_id = pdf.get_pages()[&1];
+    pdf.get_dictionary_mut(page_id).unwrap().set("CropBox", vec![10.into(), 250.into(), 45.into(), 500.into()]);
+    let info = rt.register_generated_document(crate::pdf_output::save(&mut pdf).unwrap(), "Reopened crop.pdf").unwrap();
+    let mut cropped = page(&info.id, "reopened", 1.);
+    cropped.crop = None;
+    cropped.width = info.pages[0].width;
+    cropped.height = info.pages[0].height;
+    assert_eq!((cropped.width, cropped.height), (35., 250.));
+    let Overlay::Text(mut text) = added("Alpha\nAlpha") else { unreachable!() };
+    text.x = 20.;
+    text.y = 240.;
+    cropped.overlays.push(Overlay::Text(text));
+    let uncropped = source(&mut rt, 1.);
+    let pages = [cropped, page(&uncropped.id, "whole", 1.)];
+    let mut request = intent("Alpha", "I");
+
+    let blocked = plan(&mut rt, &pages, &request).unwrap();
+    assert_eq!(blocked.pages[0].matches.len(), 2, "completely hidden matches should be absent");
+    assert_eq!(blocked.selected_count, 3);
+    assert_eq!(blocked.blocked_count, 2);
+    assert!(!blocked.can_apply);
+    for row in &blocked.pages[0].matches {
+        assert_eq!(row.blocker.as_deref(), Some("Part of this match is outside the visible page crop."));
+        assert!(row.paragraph_spans.is_empty() && row.snippet.is_none());
+    }
+
+    request.selected = Some(vec![WorkspaceReplacementSelection { page_id: "whole".into(), match_index: 0 }]);
+    let checked = plan(&mut rt, &pages, &request).unwrap();
+    assert!(checked.can_apply);
+    assert_eq!(checked.affected_page_ids, ["whole"]);
+    let preview = rt.preview_workspace_replacement(&pages, &checked, &Default::default()).unwrap();
+    assert_eq!(preview.sources.len(), 1);
+    assert_eq!(preview.sources[0].source_id, uncropped.id);
+    assert!(preview.overlays.is_empty());
+}
+
+#[test]
 fn workspace_replacement_crop_measures_italic_ink_past_the_advance() {
     let mut rt = runtime();
     let info = source(&mut rt, 1.);

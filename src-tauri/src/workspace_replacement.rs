@@ -175,8 +175,8 @@ fn validate_intent<'a>(pages:&[PagePlan],intent:&'a WorkspaceReplacementIntent)-
     if let Some(selected)=&intent.selected{let mut seen=HashSet::new();if selected.iter().any(|s|s.page_id.is_empty()||s.page_id.len()>256||s.match_index>=1000||scope.as_ref().is_some_and(|ids|!ids.contains(s.page_id.as_str()))||!seen.insert(s)){return Err(invalid());}}
     Ok(scope)
 }
-fn visible(rects:&[AnnotationRect],crop:Option<&AnnotationRect>)->bool {
-    crop.is_none_or(|crop|rects.iter().any(|r|r.x<crop.x+crop.width&&r.x+r.width>crop.x&&r.y<crop.y+crop.height&&r.y+r.height>crop.y))
+fn visible(rects:&[AnnotationRect],crop:&AnnotationRect)->bool {
+    rects.iter().any(|r|r.x<crop.x+crop.width&&r.x+r.width>crop.x&&r.y<crop.y+crop.height&&r.y+r.height>crop.y)
 }
 const CLIPPED_MATCH: &str = "Part of this match is outside the visible page crop.";
 fn match_fits_crop(rects: &[AnnotationRect], crop: &AnnotationRect) -> bool {
@@ -277,19 +277,22 @@ impl WorkerRuntime {
         for (index,(page,raw_page))in scoped_pages.enumerate(){
             control.check()?;let editable=self.editing_document(&page.source_id).is_ok();let unit=self.source_page_unit(&page.source_id,page.page_index)?;
             let page_rect=AnnotationRect{x:0.,y:0.,width:page.width,height:page.height};
-            let snippet_view=include_snippets.then(||page.crop.as_ref().unwrap_or(&page_rect));
+            // After reopening a cropped PDF, its displayed dimensions already describe the saved crop.
+            let viewport = page.crop.as_ref().unwrap_or(&page_rect);
+            let snippet_view = include_snippets.then_some(viewport);
             let mut native=if editable{
                 self.plan_text_replacement_page_with_selection(&page.source_id,page.page_index,&intent.query,&intent.replacement,intent.options,snippet_view.map(|view|(view,unit)),|matches|{
-                    if selected.is_none()&&page.crop.is_none(){return Ok(None);}
                     let mut indices=Vec::new();
                     let mut ordinal=0;
                     for (index,rects) in matches.iter().enumerate(){
-                        let fits = if let Some(crop)=page.crop.as_ref(){
-                            let mut physical=rects.clone();physical.scale(unit)?;
-                            if !visible(&physical,Some(crop)){continue;}
-                            match_fits_crop(&physical, crop)
-                        } else { true };
-                        if fits && chosen(&page.id,ordinal){indices.push(index);}
+                        let mut physical;
+                        let rects = if unit == 1. { rects } else {
+                            physical = rects.clone();
+                            physical.scale(unit)?;
+                            &physical
+                        };
+                        if !visible(rects, viewport) { continue; }
+                        if match_fits_crop(rects, viewport) && chosen(&page.id,ordinal){indices.push(index);}
                         ordinal+=1;
                     }
                     Ok(Some(indices))
@@ -298,9 +301,9 @@ impl WorkerRuntime {
             native.scale(unit)?;
             if native.batch_blocker.is_some(){result.batch_blocker=Some("The selected native text exceeds a page batch limit.".into());}
             let mut rows=Vec::new();
-            for found in native.matches.into_iter().filter(|found|visible(&found.rects,page.crop.as_ref())){
+            for found in native.matches.into_iter().filter(|found|visible(&found.rects,viewport)){
                 let ordinal = rows.len();
-                let clipped = page.crop.as_ref().is_some_and(|crop| !match_fits_crop(&found.rects, crop));
+                let clipped = !match_fits_crop(&found.rects, viewport);
                 rows.push(WorkspaceReplacementMatch {
                     match_index: ordinal, overlay_id: None, rects: found.rects, selected: chosen(&page.id, ordinal),
                     blocker: if clipped { Some(CLIPPED_MATCH.into()) } else { found.blocker.map(blocker) },

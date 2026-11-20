@@ -210,6 +210,8 @@ impl WorkerRuntime{
     }
     pub(super) fn plan_workspace_overlays(&self,page:&PagePlan,intent:&WorkspaceReplacementIntent,chosen:&impl Fn(&str,usize)->bool,rows:&mut Vec<WorkspaceReplacementMatch>,patches:&mut Vec<WorkspaceOverlayReplacement>,snippet_view:Option<&AnnotationRect>,standard:&mut HashMap<TextFont,StandardInk>)->EngineResult<()>{
         let annotate=self.document(&page.source_id)?.policy.as_ref().is_none_or(|p|p.protection.permissions().annotate);
+        let bounds = AnnotationRect { x: 0., y: 0., width: page.width, height: page.height };
+        let viewport = page.crop.as_ref().unwrap_or(&bounds);
         let mut characters_total=0usize;
         for overlay in &page.overlays{
             let Overlay::Text(text)=overlay else{continue};
@@ -218,8 +220,9 @@ impl WorkerRuntime{
             let mut offsets=Vec::with_capacity(characters.len()+1);let mut offset=0;for c in &characters{offsets.push(offset);offset+=c.text.len();}offsets.push(offset);
             let mut edits=Vec::new();let start=rows.len();
             for range in SearchMatches::new(characters.iter().map(|c|c.text.as_str()),&intent.query,intent.options){
-                let rects=super::super::page_search::merge_rects(&characters[range.clone()],matches!(text.rotation,90|270));if !visible(&rects,page.crop.as_ref()){continue;}
-                let clipped = page.crop.as_ref().is_some_and(|crop| !match_fits_crop(&rects, crop));
+                let rects=super::super::page_search::merge_rects(&characters[range.clone()],matches!(text.rotation,90|270));
+                if !visible(&rects, viewport) { continue; }
+                let clipped = !match_fits_crop(&rects, viewport);
                 let index = rows.len();
                 let selected = chosen(&page.id, index);
                 if selected && !clipped { edits.push((offsets[range.start], offsets[range.end])); }
@@ -242,15 +245,12 @@ impl WorkerRuntime{
                 if !replacement.is_empty(){
                     let mut candidate = text.clone();
                     candidate.text = replacement.clone();
-                    let bounds = AnnotationRect { x: 0., y: 0., width: page.width, height: page.height };
                     let does_not_fit = "The replacement does not fit the page or its saved text area with the current font.";
                     reason = match self.workspace_overlay_characters(&candidate, page) {
                         Ok(layout) if layout.iter().filter(|c| !c.text.chars().all(whitespace))
                             .all(|c| character_fits(c, &bounds)) => {
-                            // The source dimensions already reflect the PDF's saved crop.
-                            let visible = page.crop.as_ref().unwrap_or(&bounds);
                             match self.added_text_fits_crop(
-                                text, &characters, &layout, &offsets, &edits, intent.replacement.len(), visible, standard,
+                                text, &characters, &layout, &offsets, &edits, intent.replacement.len(), viewport, standard,
                             ) {
                                 Ok(true) => None,
                                 Ok(false) => Some("The replacement would extend outside the visible page."),
