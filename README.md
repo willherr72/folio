@@ -143,6 +143,8 @@ not separate applications needed for individual features.
   reply. A posted reply is one Undo step and travels with the saved PDF.
   Use **Filter review** to find comment text, authors, subjects, replies and
   highlight notes. Select a matching reply to open it directly in its thread.
+  Review also opens notes on native underlines, strikeouts, squiggles and
+  highlights kept in the source PDF. Editing these notes preserves the mark.
   Select a note to edit plain text, move it with
   **Left / Top** fields, change a plain icon's color, or **Delete comment**.
   Position fields follow the displayed page rotation. Each applied change or

@@ -59,6 +59,58 @@ fn request(text: &str) -> EditNativeCommentRequest {
 }
 
 #[test]
+fn native_text_markup_notes_edit_and_reopen_without_changing_the_mark() {
+    let e = engine();
+    let dir = tempfile::tempdir().unwrap();
+    let quads = vec![70.into(), 248.into(), 88.into(), 247.into(), 70.into(), 230.into(), 88.into(), 230.into()];
+    for (subtype, label) in [("Highlight", "highlight"), ("Underline", "underline"), ("StrikeOut", "strikeout"), ("Squiggly", "squiggly")] {
+        let fixture = fixture(4, false, false, 0);
+        let mut document = Document::load_mem(&fixture).unwrap();
+        let id = document.objects.iter().find_map(|(id, value)| {
+            let data = value.as_dict().ok()?;
+            (data.get(b"Subtype").ok()?.as_name().ok()? == b"Text").then_some(*id)
+        }).unwrap();
+        let mark = document.get_dictionary_mut(id).unwrap();
+        mark.set("Subtype", subtype);
+        mark.set("QuadPoints", quads.clone());
+        let path = dir.path().join(format!("{label}.pdf"));
+        document.save(&path).unwrap();
+        let original = fs::read(&path).unwrap();
+        let source = e.open_document(&path).unwrap();
+        assert_eq!(source.pages[0].overlays.len(), 1);
+        let notes = e.list_native_comments(&source.id).unwrap();
+        assert_eq!(notes.len(), 1, "{subtype}");
+        assert_eq!(serde_json::to_value(&notes[0]).unwrap()["markup"], label);
+        assert!(notes[0].reason.is_none());
+        assert!(!notes[0].can_change_color);
+        let before = e.render_page(&source.id, 0, 400).unwrap();
+        let edit = request("Reviewed café 日本語");
+        assert!(e.edit_native_comment(&source.id, EditNativeCommentRequest{color:Some("#ff0000".into()),..edit.clone()}).is_err());
+        let updated = e.edit_native_comment(&source.id, edit.clone()).unwrap();
+        assert_eq!(e.render_page(&updated.id, 0, 400).unwrap(), before, "{subtype}");
+        let size = &updated.pages[0];
+        let plan = serde_json::from_value(serde_json::json!({"id":"p","sourceId":updated.id,"pageIndex":0,"width":size.width,"height":size.height,"rotation":0,"overlays":size.overlays})).unwrap();
+        let saved = dir.path().join(format!("{label}-saved.pdf"));
+        e.export_pdf(ExportRequest{pages:vec![plan],flatten:false},&saved).unwrap();
+        let output = Document::load(&saved).unwrap();
+        let page = output.get_pages()[&1];
+        let marks = output.get_page_annotations(page).unwrap();
+        let mark = marks.iter().find(|mark| mark.get(b"Subj").is_ok()).unwrap();
+        assert_eq!(mark.get(b"Subtype").unwrap().as_name().unwrap(), subtype.as_bytes());
+        assert_eq!(mark.get(b"QuadPoints").unwrap().as_array().unwrap(), &quads);
+        let popup = output.get_dictionary(mark.get(b"Popup").unwrap().as_reference().unwrap()).unwrap();
+        assert_eq!(output.get_dictionary(popup.get(b"Parent").unwrap().as_reference().unwrap()).unwrap(), *mark);
+        let reopened = e.open_document(&saved).unwrap();
+        assert_eq!(e.list_native_comments(&reopened.id).unwrap()[0].text, edit.text);
+        assert_eq!(e.render_page(&reopened.id, 0, 400).unwrap(), before, "{subtype}");
+        assert_eq!(fs::read(&path).unwrap(), original);
+        for id in [&source.id, &updated.id, &reopened.id] {
+            e.close_document(id).unwrap();
+        }
+    }
+}
+
+#[test]
 fn authored_replies_append_to_direct_and_indirect_comments_and_preserve_page_pixels() {
     let e=engine();
     let dir=tempfile::tempdir().unwrap();

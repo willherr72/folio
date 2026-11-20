@@ -1,7 +1,7 @@
 import { Highlighter, MessageSquare } from "lucide-react";
 import { useMemo, useState } from "react";
 import type { Overlay, PagePlan, NativeComment } from "../editor/types";
-import { groupNativeComments } from "../editor/native-comments";
+import { groupNativeComments, nativeMarkupLabel } from "../editor/native-comments";
 import "./review.css";
 
 function searchable(text: string) {
@@ -48,7 +48,8 @@ export function ReviewList({pages,selectedPageId,selectedOverlayId,disabled,onSe
        const {note,replies,isReply}=entry;
        const replyCount=replies===1?"1 reply":replies?`${replies} replies`:undefined;
        const title=note.text.trim()||"Empty comment";
-       return <button key={`native:${page.id}:${note.annotationIndex}`} className="review-entry" disabled={disabled} aria-label={`Page ${index+1}: ${title}`} aria-description={isReply?"PDF reply":replyCount} onClick={()=>onSelectNative?.(page.id,note)}><MessageSquare size={15}/><span><small>Page {index+1} · {isReply?"PDF reply":"PDF comment"}{note.author?` · ${note.author}`:""}{query&&note.subject?` · ${note.subject}`:""}{!isReply&&replyCount?` · ${replyCount}`:""}</small><span>{title}</span></span></button>;
+       const label=isReply?"PDF reply":note.markup?nativeMarkupLabel[note.markup]:"PDF comment";
+       return <button key={`native:${page.id}:${note.annotationIndex}`} className="review-entry" disabled={disabled} aria-label={`Page ${index+1}: ${title}`} aria-description={isReply?"PDF reply":replyCount} onClick={()=>onSelectNative?.(page.id,note)}>{note.markup==="highlight"?<Highlighter size={15}/>:<MessageSquare size={15}/>}<span><small>Page {index+1} · {label}{note.author?` · ${note.author}`:""}{query&&note.subject?` · ${note.subject}`:""}{!isReply&&replyCount?` · ${replyCount}`:""}</small><span>{title}</span></span></button>;
      }
      const {overlay}=entry;
      const title=overlay.type==="comment" ? overlay.text.trim()||"Empty comment" : overlay.type==="highlight" ? overlay.text?.trim()||"Highlight" : "";

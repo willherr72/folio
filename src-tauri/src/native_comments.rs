@@ -1,13 +1,40 @@
-//! Review native Text annotations without rebuilding their icons or popups.
+//! Review native notes without rebuilding annotation appearances or popups.
 use super::*;
 use lopdf::{dictionary, Dictionary, Document, Object, ObjectId, StringFormat};
 use serde::{Deserialize, Serialize};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum NativeMarkupKind {
+    Highlight,
+    Underline,
+    Strikeout,
+    Squiggly,
+}
+
+impl NativeMarkupKind {
+    fn from_name(name: &[u8]) -> Option<Self> {
+        match name {
+            b"Highlight" => Some(Self::Highlight),
+            b"Underline" => Some(Self::Underline),
+            b"StrikeOut" => Some(Self::Strikeout),
+            b"Squiggly" => Some(Self::Squiggly),
+            _ => None,
+        }
+    }
+}
+
+fn note_subtype(name: &[u8]) -> bool {
+    name == b"Text" || NativeMarkupKind::from_name(name).is_some()
+}
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct NativeComment {
     pub page_index: usize,
     pub annotation_index: usize,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub markup: Option<NativeMarkupKind>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub reply_to: Option<usize>,
     #[serde(default)]
@@ -252,9 +279,10 @@ fn read(
                 .ok()
                 .map(|v| resolve(doc, v))
                 .transpose()?;
-            if !subtype.is_some_and(|v| v.as_name().is_ok_and(|s| s == b"Text")) {
+            let Some(subtype) = subtype.and_then(|v| v.as_name().ok()).filter(|name| note_subtype(name)) else {
                 continue;
-            }
+            };
+            let markup = NativeMarkupKind::from_name(subtype);
             if result.len() >= 10_000 {
                 return Err(bad("document exceeds 10000 native comments"));
             }
@@ -321,7 +349,8 @@ fn read(
                 && (object.is_some() || !data.has(b"Popup"));
             let delete_reason = object
                 .filter(|id| reply_targets.contains(id))
-                .map(|_| "This comment has dependent replies or annotations.".into());
+                .map(|_| "This comment has dependent replies or annotations.".into())
+                .or_else(|| markup.map(|_| "Removing native text markup is unavailable in Review.".into()));
             let has_appearance = data
                 .get(b"AP")
                 .ok()
@@ -331,6 +360,7 @@ fn read(
             result.push(NativeComment {
                 page_index,
                 annotation_index,
+                markup,
                 reply_to: None,
                 can_reply,
                 thread_root,
@@ -339,11 +369,11 @@ fn read(
                 subject,
                 reason,
                 color: color(doc, data),
-                can_change_color: !has_appearance,
+                can_change_color: markup.is_none() && !has_appearance,
                 delete_reason,
-                on_page: flags & (1 | 2 | 32 | 256) == 0,
+                on_page: markup.is_none() && flags & (1 | 2 | 32 | 256) == 0,
                 no_rotate: flags & 16 != 0,
-                default_appearance: !has_appearance,
+                default_appearance: markup.is_none() && !has_appearance,
                 hit_bounds: AnnotationRect {
                     x: 0.0,
                     y: 0.0,
@@ -385,6 +415,7 @@ fn read(
                 });
             }
             note.can_change_color &= note.reply_to.is_none();
+            note.can_reply &= note.markup.is_none();
             note.delete_reason = note.reason.clone().or(note.delete_reason.take());
         }
     }
@@ -475,7 +506,7 @@ pub(super) fn preserve_geometry(
                         d.get(b"Subtype")
                             .ok()
                             .and_then(|v| resolve(&original, v).ok())
-                            .is_some_and(|v| v.as_name().is_ok_and(|n| n == b"Text"))
+                            .is_some_and(|v| v.as_name().is_ok_and(note_subtype))
                     })
             }) {
                 continue;
@@ -489,15 +520,16 @@ pub(super) fn preserve_geometry(
             }
             for (output_annotation, (_, original_value)) in kept.iter().enumerate() {
                 let data = resolve(&original, original_value)?.as_dict().map_err(bad)?;
-                if !data
+                let Some(subtype) = data
                     .get(b"Subtype")
                     .ok()
                     .map(|v| resolve(&original, v))
                     .transpose()?
-                    .is_some_and(|v| v.as_name().is_ok_and(|n| n == b"Text"))
-                {
+                    .and_then(|v| v.as_name().ok())
+                    .filter(|name| note_subtype(name))
+                else {
                     continue;
-                }
+                };
                 let target = resolve(output, &destination[output_annotation])?
                     .as_dict()
                     .map_err(bad)?;
@@ -506,7 +538,7 @@ pub(super) fn preserve_geometry(
                     .ok()
                     .map(|v| resolve(output, v))
                     .transpose()?
-                    .is_some_and(|v| v.as_name().is_ok_and(|n| n == b"Text"))
+                    .is_some_and(|v| v.as_name().is_ok_and(|n| n == subtype))
                     || text(&original, data, b"Contents")? != text(output, target, b"Contents")?
                 {
                     return Err(bad("copied comment identity changed"));
@@ -557,7 +589,7 @@ pub(super) fn preserve_geometry(
 }
 
 /// PDFium's page copy can turn Popup.Parent into a self-reference. The unique
-/// forward Text.Popup link identifies the owner without relying on object numbers
+/// forward annotation Popup link identifies the owner without relying on object numbers
 /// from a different document. Run before forms/overlay finalization and publication.
 pub(super) fn repair_popup_parents(doc: &mut Document) -> EngineResult<bool> {
     let mut owners = HashMap::new();
@@ -573,7 +605,7 @@ pub(super) fn repair_popup_parents(doc: &mut Document) -> EngineResult<bool> {
         for value in annots.as_array().map_err(bad)? {
             let data = resolve(doc, value)?.as_dict().map_err(bad)?;
             if !data.get(b"Subtype").is_ok_and(|v| {
-                resolve(doc, v).is_ok_and(|v| v.as_name().is_ok_and(|n| n == b"Text"))
+                resolve(doc, v).is_ok_and(|v| v.as_name().is_ok_and(note_subtype))
             }) {
                 continue;
             }
@@ -645,6 +677,9 @@ fn edit(
     }
     if note.text != request.expected_text {
         return Err(bad("comment changed; reopen it before editing"));
+    }
+    if note.markup.is_some() && (request.position.is_some() || request.color.is_some()) {
+        return Err(bad("Only the note text can change on native text markup."));
     }
     if note.reply_to.is_some() {
         if request.position.is_some() || request.color.is_some() {
@@ -741,6 +776,7 @@ fn edit(
         n.page_index == request.page_index
             && n.annotation_index == request.annotation_index
             && n.text == request.text
+            && n.markup == note.markup
             && n.reply_to == note.reply_to
             && request
                 .color

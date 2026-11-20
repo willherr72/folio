@@ -5,6 +5,10 @@ import type {FolioAdapter} from "./adapter";
 import type {DocumentInfo,EditorDocument,NativeComment,PagePlan,AnnotationRect} from "./types";
 import type {DocumentSession} from "./workspace";
 
+export const nativeMarkupLabel:Record<NonNullable<NativeComment["markup"]>,string>={
+ highlight:"Highlight", underline:"Underline", strikeout:"Strikeout", squiggly:"Squiggly underline",
+};
+
 export function useNativeComments(adapter:FolioAdapter,pages:PagePlan[]){
  const key=JSON.stringify([...new Set(pages.map(page=>page.sourceId))]);
  const [state,setState]=useState<{adapter:FolioAdapter;key:string;notes:Map<string,NativeComment[]>;errors:string[];loading:boolean}|null>(null);

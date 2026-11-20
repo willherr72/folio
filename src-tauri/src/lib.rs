@@ -193,7 +193,7 @@ pub mod bookmarks;
 pub use bookmarks::{DocumentBookmark,PdfValue};
 pub use fonts::{FontAsset, FontInfo, FontRegistry, InstalledFont};
 
-pub use engine::native_comments::{NativeComment,EditNativeCommentRequest,DeleteNativeCommentRequest,ReplyNativeCommentRequest};
+pub use engine::native_comments::{NativeComment,NativeMarkupKind,EditNativeCommentRequest,DeleteNativeCommentRequest,ReplyNativeCommentRequest};
 pub use engine::reader_link_inspection::{PageLinks,PageLink,LinkTarget,LinkPoint};
 pub use engine::{EngineError, EngineResult, PdfEngine};
 pub use engine::text_batch::TextBatchEdit;

@@ -17,6 +17,21 @@ beforeEach(()=>{
 });
 afterEach(()=>{cleanup();vi.restoreAllMocks();});
 async function open(){const view=render(<App initialDemo={false}/>);fireEvent.click(screen.getByRole("button",{name:"Open a PDF"}));await screen.findByRole("button",{name:"Page 2: Original sticky note"});return view;}
+it("edits a native underline note through Review without offering icon controls",async()=>{
+ const underline:NativeComment={...note,annotationIndex:4,markup:"underline",text:"Double check the total",onPage:false};
+ vi.mocked(nativeAdapter.listNativeComments!).mockResolvedValue([note,underline]);
+ await open();
+ const result=screen.getByRole("button",{name:"Page 2: Double check the total"});
+ expect(result).toHaveTextContent("Underline");
+ fireEvent.click(result);
+ expect(screen.getByRole("dialog",{name:"Underline note"})).toBeInTheDocument();
+ expect(screen.queryByRole("spinbutton",{name:"Left (pt)"})).not.toBeInTheDocument();
+ expect(screen.queryByLabelText("Comment color")).not.toBeInTheDocument();
+ expect(screen.queryByRole("button",{name:"Delete comment"})).not.toBeInTheDocument();
+ fireEvent.change(screen.getByRole("textbox",{name:"Comment text"}),{target:{value:"Checked total"}});
+ fireEvent.click(screen.getByRole("button",{name:"Apply comment"}));
+ await waitFor(()=>expect(nativeAdapter.editNativeComment).toHaveBeenCalledWith("source",{pageIndex:1,annotationIndex:4,expectedText:underline.text,text:"Checked total"}));
+});
 it("opens a filtered reply directly and returns focus to its result",async()=>{
  const reply={...note,annotationIndex:3,replyTo:note.annotationIndex,text:"Shipping is included",author:"Second reviewer"};
  vi.mocked(nativeAdapter.listNativeComments!).mockResolvedValue([note,reply]);

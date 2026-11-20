@@ -977,7 +977,7 @@ export function App({ initialDemo = new URLSearchParams(location.search).get("de
     }
   };
   const moveNativeComment=async(page:PagePlan,comment:NativeComment,position:InkPoint):Promise<string|null>=>{
-    if(blocked||!activeTab||!current||operation.current||!pageAllows(page,"annotate")||comment.reason||comment.replyTo!==undefined||!adapter.editNativeComment)throw new Error("This comment cannot be moved.");
+    if(blocked||!activeTab||!current||operation.current||!pageAllows(page,"annotate")||comment.reason||comment.markup||comment.replyTo!==undefined||!adapter.editNativeComment)throw new Error("This comment cannot be moved.");
     if(current.pages.find(value=>value.id===page.id)!==page||!nativeReview.notes.get(page.sourceId)?.includes(comment))throw new Error("The comment changed. Select it again and retry.");
     return mutateNativeComment({kind:"edit",changes:{text:comment.text,position}},{tabId:activeTab.id,page,document:current,adapter,comment});
   };

@@ -185,6 +185,7 @@ export interface StyledParagraphLayoutRequest {baselineAnchor?:ParagraphBaseline
 
 export interface NativeComment {
   pageIndex:number; annotationIndex:number; text:string;
+  markup?:"highlight"|"underline"|"strikeout"|"squiggly";
   replyTo?:number;
   canReply?:boolean;
   author?:string|null; subject?:string|null; bounds:AnnotationRect; reason?:string|null;
