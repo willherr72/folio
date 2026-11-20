@@ -144,9 +144,12 @@ impl Codebook {
     }
 
     /// Search the verified repertoire, including characters inside sequences.
-    /// Use only after a failed encoding, so ordinary edits avoid this scan.
+    /// A character inside a sequence is present even without a standalone code.
     pub(super) fn first_absent_character(&self, text: &str) -> Option<(usize, char)> {
-        let mut absent: BTreeSet<_> = text.chars().collect();
+        let mut absent: BTreeSet<_> = text.chars().filter(|ch| !self.first.contains_key(ch)).collect();
+        if absent.is_empty() {
+            return None;
+        }
         for symbol in self.symbols.values() {
             for ch in symbol.text.chars() {
                 absent.remove(&ch);
@@ -275,6 +278,10 @@ fn span_allowed(boundaries: &[usize], start: usize, end: usize) -> bool {
 }
 
 impl BoundText {
+    pub(super) fn codebook(&self) -> &Arc<Codebook> {
+        &self.book
+    }
+
     pub(super) fn retained_bytes(&self) -> usize {
         std::mem::size_of::<Self>()
             + 128

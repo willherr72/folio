@@ -353,7 +353,7 @@ fn workspace_replacement_measures_each_page_without_serializing_the_growing_plan
     let mut rt=runtime();
     let info=source(&mut rt,1.);
     let pages=(0..40).map(|i|page(&info.id,&format!("occurrence-\"{i}"),1.)).collect::<Vec<_>>();
-    let mut request=intent("Alpha","Néw");
+    let mut request=intent("Alpha","NŁw");
     request.selected=Some(vec![WorkspaceReplacementSelection{page_id:pages[39].id.clone(),match_index:0}]);
     PLANNING_PAGE_SERIALIZATIONS.with(|count|count.set(0));
     let plan=plan(&mut rt,&pages,&request).unwrap();

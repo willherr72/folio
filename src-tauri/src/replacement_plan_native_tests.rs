@@ -29,6 +29,32 @@ fn native_replacement_planning_root_binds_exact_source_without_registering_a_can
     let result=apply(&mut rt,&info.id,&plan.edits);assert!(rt.extract_text(&result.document.id,0).unwrap().contains("First"));assert!(rt.extract_text(&info.id,0).unwrap().contains("Alpha"));rt.discard_unpublished_source(&result.document.id);
 }
 #[test]
+fn native_replacement_planning_reports_missing_font_characters_before_preview(){
+    let bytes=fixture(0,1.);
+    let mut rt=runtime();
+    let info=rt.register_generated_document(bytes.clone(),"Font.pdf").unwrap();
+    let count=rt.documents.len();
+
+    let root=rt.plan_text_replacement_page_raw(&info.id,0,"Alpha","Ω",Default::default(),None).unwrap();
+    assert!(!root.can_apply);
+    assert_eq!(root.blocked_count,1);
+    assert!(root.edits.is_empty());
+    assert!(root.matches[0].source_reason.as_deref().is_some_and(|reason|reason.contains("U+03A9")));
+    assert_eq!(root.matches[0].paragraph_spans.len(),1);
+
+    let nested=rt.plan_text_replacement_page_raw(&info.id,0,"Shared","Ω",Default::default(),Some(&[1])).unwrap();
+    assert!(!nested.can_apply);
+    assert_eq!(nested.blocked_count,1);
+    assert!(nested.matches[0].blocker.is_none());
+    assert!(nested.matches[1].source_reason.as_deref().is_some_and(|reason|reason.contains("U+03A9")));
+    assert!(nested.matches[1].source_range.as_ref().is_some_and(|range|range.object_path.len()>1));
+
+    let allowed=rt.plan_text_replacement_page_raw(&info.id,0,"Alpha","Ł",Default::default(),None).unwrap();
+    assert!(allowed.can_apply);
+    assert_eq!(rt.documents.len(),count);
+    assert_eq!(fingerprint(&rt.document(&info.id).unwrap().bytes().unwrap()),fingerprint(&bytes));
+}
+#[test]
 fn native_replacement_planning_keeps_an_exact_match_in_a_long_source_run_unchanged(){
     let mut pdf=Document::load_mem(&fixture(0,1.)).unwrap();
     let page=pdf.get_pages()[&1];
@@ -218,6 +244,10 @@ fn native_replacement_planning_source_ligature_keeps_the_full_logical_match(){
     }
     assert!(plan.can_apply,"{:?}",plan.matches);let range=plan.matches[0].source_range.as_ref().unwrap();assert_eq!((range.start,range.end),(1,4));assert_eq!(plan.edits[0].expected_text,"AffiB");assert_eq!(plan.edits[0].replacement,"ACB");
     let changed=apply(&mut rt,&info.id,&plan.edits);assert!(rt.extract_text(&changed.document.id,0).unwrap().contains("ACB"));rt.discard_unpublished_source(&changed.document.id);assert_eq!(fingerprint(&rt.document(&info.id).unwrap().bytes().unwrap()),fingerprint(&bytes));
+    let missing=rt.plan_text_replacement_page_raw(&info.id,0,"ffi","Ω",Default::default(),None).unwrap();
+    assert!(!missing.can_apply);
+    assert!(missing.matches[0].source_reason.as_deref().is_some_and(|reason|reason.contains("U+03A9")));
+    assert_eq!(missing.matches[0].paragraph_spans.len(),1);
 }
 
 #[test]

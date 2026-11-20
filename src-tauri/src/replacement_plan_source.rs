@@ -1,6 +1,7 @@
 //! Native reading order and object ownership for read-only replacement plans.
 use super::*;
 use crate::engine::{page_geometry,reading_characters,PageText,PdfTextCharacter};
+use crate::engine::text_edit::ReplacementFont;
 use pdfium_render::prelude::*;
 use std::collections::HashMap;
 
@@ -49,7 +50,10 @@ impl WorkerRuntime {
         #[cfg(test)]PAGE_READS.with(|reads|reads.set(reads.get()+1));
         // Form discovery can register a private projection, so finish it
         // before borrowing the original PDFium page and its character ordinals.
-        let nested=self.list_complete_form_text_runs(source,page_index)?;
+        let mut fonts:HashMap<Vec<usize>,ReplacementFont>=HashMap::new();
+        let nested=self.list_complete_form_text_runs_with(source,page_index,|path,run|{
+            if let Some(font)=run.replacement_font(){fonts.insert(path.to_vec(),font);}
+        })?;
         const CHARACTER_LIMIT:usize=250_000;
         #[cfg(feature="shaped-text")]
         let ocr=self.read_ocr_page_text(source,page_index,Some(CHARACTER_LIMIT))?;
@@ -90,7 +94,9 @@ impl WorkerRuntime {
             return Ok(base);
         }
         #[cfg(test)]ROOT_PROOFS.with(|proofs|proofs.set(proofs.get()+1));
-        let roots=self.list_transaction_text_runs(source,page_index,true)?;
+        let roots=self.list_transaction_text_runs_with(source,page_index,true,|index,run|{
+            if let Some(font)=run.replacement_font(){fonts.insert(vec![index],font);}
+        })?;
         let mut bindings=Vec::with_capacity(roots.runs.len()+nested.runs.len());
         for run in roots.runs {
             let expected=run.text;let text=run.source_text.unwrap_or_else(||expected.clone());
@@ -172,11 +178,17 @@ impl WorkerRuntime {
         let rotated=matches!(canonical.intrinsic_rotation,90|270);
         let rects=ranges.iter().map(|range|crate::engine::page_search::merge_rects(&canonical.characters[range.clone()],rotated)).collect::<Vec<_>>();
         let selected=select(&rects)?;
-        let planned=plan_page_matches(&owned,&runs,ranges,replacement,selected.as_deref())?;
+        let mut coverage=HashMap::new();
+        let planned=plan_page_matches(&owned,&runs,ranges,replacement,selected.as_deref(),|index|{
+            let font=fonts.get(&runs[index].object_path)?;
+            *coverage.entry(font.key()).or_insert_with(||font.first_missing_character(replacement))
+        })?;
         let matches=planned.matches.into_iter().zip(rects).enumerate().map(|(index,(found,rects))|{
-            let source_reason=if found.blocker==Some(Blocker::Ineligible){found.source.as_ref().and_then(|range|bindings[range.run_index].reason.clone())}else{None};
+            let source_reason=if let Some(character)=found.missing_character {
+                Some(format!("The original font cannot encode U+{:04X} ({character}).",u32::from(character)))
+            } else if found.blocker==Some(Blocker::Ineligible){found.source.as_ref().and_then(|range|bindings[range.run_index].reason.clone())}else{None};
             let editable_source=found.source.as_ref().is_some_and(|range|runs[range.run_index].supported);
-            let ranges=if editable_source&&matches!(found.blocker,None|Some(Blocker::NeedsParagraphLayout|Blocker::NeedsRemoval)){found.source.as_slice()}else{&found.paragraph_ranges};
+            let ranges=if editable_source&&matches!(found.blocker,None|Some(Blocker::NeedsParagraphLayout|Blocker::NeedsRemoval|Blocker::MissingFontCharacter)){found.source.as_slice()}else{&found.paragraph_ranges};
             let paragraph_spans=ranges.iter().map(|range|{
                 let run=&runs[range.run_index];
                 if run.object_path.len()!=1{return None;}

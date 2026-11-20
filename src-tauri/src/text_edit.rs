@@ -133,7 +133,7 @@ pub(crate) fn list_source_glyphs(page:&PdfPage<'_>,limit:usize)->EngineResult<Ve
 }
 
 #[derive(Debug, Clone, PartialEq)]
-struct RunSnapshot {
+pub(super) struct RunSnapshot {
     index: usize,
     text: String,
     font: String,
@@ -151,7 +151,51 @@ struct RunSnapshot {
     direct_embedded: bool,
 }
 
+pub(super) struct ReplacementFont(ReplacementEncoding);
+
+enum ReplacementEncoding {
+    Codebook(Arc<source_glyphs::Codebook>),
+    Embedded(Arc<VerifiedFont>),
+    Standard(Arc<standard_font::StandardFont>),
+}
+
+impl ReplacementFont {
+    // The planner keeps every proof alive until these request-local keys are discarded.
+    pub(super) fn key(&self) -> *const () {
+        match &self.0 {
+            ReplacementEncoding::Codebook(book) => Arc::as_ptr(book).cast(),
+            ReplacementEncoding::Embedded(font) => Arc::as_ptr(font).cast(),
+            ReplacementEncoding::Standard(font) => Arc::as_ptr(font).cast(),
+        }
+    }
+
+    pub(super) fn first_missing_character(&self, text: &str) -> Option<char> {
+        // This diagnostic is for a character that another font could supply.
+        // Leave unsupported layout and shaping to their existing checks.
+        if !embedded_font::unshaped(text) {
+            return None;
+        }
+        match &self.0 {
+            ReplacementEncoding::Codebook(book) => book.first_absent_character(text).map(|(_, ch)| ch),
+            ReplacementEncoding::Embedded(font) => font.first_absent_character(text),
+            ReplacementEncoding::Standard(font) => font.first_unencodable_character(text),
+        }
+    }
+}
+
 impl RunSnapshot {
+    pub(super) fn replacement_font(&self) -> Option<ReplacementFont> {
+        let book = self.source_encoding.as_ref().map(|bound| bound.codebook())
+            .or_else(|| self.proof.as_ref().and_then(|font| font.codebook()));
+        if let Some(book) = book {
+            return Some(ReplacementFont(ReplacementEncoding::Codebook(Arc::clone(book))));
+        }
+        if let Some(font) = &self.proof {
+            return Some(ReplacementFont(ReplacementEncoding::Embedded(Arc::clone(font))));
+        }
+        self.standard.as_ref().map(|font| ReplacementFont(ReplacementEncoding::Standard(Arc::clone(font))))
+    }
+
     fn allows_source_text(&self,text:&str)->bool {
         if let Some(proof)=&self.proof {proof.allows_source_text(text)}
         else if self.embedded || self.standard.is_some() {embedded_font::unshaped(text)}
@@ -1005,6 +1049,13 @@ impl WorkerRuntime {
     pub(super) fn list_transaction_text_runs(
         &self, source_id: &str, page_index: usize, complete_source: bool,
     ) -> EngineResult<TextRuns> {
+        self.list_transaction_text_runs_with(source_id, page_index, complete_source, |_, _| {})
+    }
+
+    pub(super) fn list_transaction_text_runs_with(
+        &self, source_id: &str, page_index: usize, complete_source: bool,
+        mut observe: impl FnMut(usize, &RunSnapshot),
+    ) -> EngineResult<TextRuns> {
         let _phase=crate::native_phase!("discovery.total");
         let _reuse=complete_source.then(crate::request_parse::Scope::enter);
         if let Some(reason) = self.source_text_edit_restriction(source_id)? {
@@ -1046,6 +1097,9 @@ impl WorkerRuntime {
                 Ok(None)=>None,
             };
             let reason = source_edit_run(run, value).reason.or(context_reason).or_else(|| page_reason.clone());
+            if reason.is_none() {
+                observe(run.index, run);
+            }
             let p1 = geometry.pdf_to_displayed(run.bounds[0], run.bounds[1]);
             let p2 = geometry.pdf_to_displayed(run.bounds[2], run.bounds[3]);
             runs.push(EditableTextRun {

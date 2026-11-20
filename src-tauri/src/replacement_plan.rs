@@ -14,10 +14,10 @@ pub(super) struct SourceRange {pub run_index:usize,pub start:usize,pub end:usize
 pub(super) struct OwnedCharacter {pub text:String,pub source:Option<SourceRange>}
 #[derive(Debug,Clone,Copy,PartialEq,Eq,Serialize,Deserialize)]
 #[serde(rename_all="camelCase")]
-pub enum TextReplacementBlocker {Unmapped,CrossObject,Ineligible,InvalidMapping,OverlappingSource,NeedsRemoval,NeedsParagraphLayout,ReplacementTooLong,TooManyEdits,BatchBytes}
+pub enum TextReplacementBlocker {Unmapped,CrossObject,Ineligible,InvalidMapping,OverlappingSource,NeedsRemoval,NeedsParagraphLayout,MissingFontCharacter,ReplacementTooLong,TooManyEdits,BatchBytes}
 use TextReplacementBlocker as Blocker;
 #[derive(Debug,PartialEq,Eq)]
-pub(super) struct PlanMatch {pub characters:Range<usize>,pub source:Option<SourceRange>,pub paragraph_ranges:Vec<SourceRange>,pub selected:bool,pub blocker:Option<Blocker>,pub changes_source:bool}
+pub(super) struct PlanMatch {pub characters:Range<usize>,pub source:Option<SourceRange>,pub paragraph_ranges:Vec<SourceRange>,pub selected:bool,pub blocker:Option<Blocker>,pub changes_source:bool,pub missing_character:Option<char>}
 #[derive(Debug,PartialEq,Eq)]
 pub(super) struct PlannedRunEdit {pub run_index:usize,pub object_path:Vec<usize>,pub source_text:String,pub replacement:String}
 #[derive(Debug,PartialEq,Eq)]
@@ -233,7 +233,7 @@ fn map_match(range:Range<usize>,characters:&[OwnedCharacter],runs:&[PlanningRun]
             }
         }
     }
-    PlanMatch{characters:range,source,paragraph_ranges:paragraph_ranges_for_match,selected,blocker,changes_source:false}
+    PlanMatch{characters:range,source,paragraph_ranges:paragraph_ranges_for_match,selected,blocker,changes_source:false,missing_character:None}
 }
 
 #[cfg(test)]
@@ -242,14 +242,14 @@ fn plan_page(characters:&[OwnedCharacter],runs:&[PlanningRun],query:&str,replace
     validate_request(query,replacement)?;
     validate_runs(runs)?;
     validate_characters(text.clone())?;
-    plan_page_matches(characters,runs,find_page_ranges(text,query,options)?,replacement,selected)
+    plan_page_matches(characters,runs,find_page_ranges(text,query,options)?,replacement,selected,|_|None)
 }
 fn find_page_ranges<'a>(characters:impl IntoIterator<Item=&'a str>,query:&str,options:PageSearchOptions)->EngineResult<Vec<Range<usize>>>{
     let matches=SearchMatches::new(characters,query,options).take(1001).collect::<Vec<_>>();
     if matches.len()>1000{return Err(invalid());}
     Ok(matches)
 }
-fn plan_page_matches(characters:&[OwnedCharacter],runs:&[PlanningRun],ranges:Vec<Range<usize>>,replacement:&str,selected:Option<&[usize]>)->EngineResult<PagePlan>{
+fn plan_page_matches(characters:&[OwnedCharacter],runs:&[PlanningRun],ranges:Vec<Range<usize>>,replacement:&str,selected:Option<&[usize]>,mut missing_character:impl FnMut(usize)->Option<char>)->EngineResult<PagePlan>{
     let selected_set=selected.map(|indices|indices.iter().copied().collect::<HashSet<_>>());
     if selected.is_some_and(|indices|indices.len()>1000||selected_set.as_ref().unwrap().len()!=indices.len()||indices.iter().any(|index|*index>=ranges.len())){return Err(invalid());}
     let overlaps=ownership_overlap(characters,runs);let mut matches=Vec::with_capacity(ranges.len());
@@ -281,6 +281,13 @@ fn plan_page_matches(characters:&[OwnedCharacter],runs:&[PlanningRun],ranges:Vec
         if final_text==run.text {continue;}
         if final_text.chars().any(|c|matches!(c,'\r'|'\n'|'\u{000b}'|'\u{000c}'|'\u{0085}'|'\u{2028}'|'\u{2029}')){for index in indices{matches[index].blocker=Some(Blocker::NeedsParagraphLayout);}continue;}
         if final_text.trim().is_empty(){for index in indices{matches[index].blocker=Some(Blocker::NeedsRemoval);}continue;}
+        if let Some(character)=missing_character(run_index) {
+            for index in indices {
+                matches[index].blocker=Some(Blocker::MissingFontCharacter);
+                matches[index].missing_character=Some(character);
+            }
+            continue;
+        }
         if edits.len()==64 {batch_blocker.get_or_insert(Blocker::TooManyEdits);continue;}
         bytes=bytes.checked_add(run.text.len()).and_then(|n|n.checked_add(final_text.len())).ok_or_else(invalid)?;
         if bytes>512*1024 {batch_blocker.get_or_insert(Blocker::BatchBytes);continue;}

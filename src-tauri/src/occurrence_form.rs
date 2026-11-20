@@ -27,12 +27,17 @@ impl PdfEngine {
 
 impl WorkerRuntime {
     pub(super) fn list_complete_form_text_runs(&mut self,source:&str,page:usize)->EngineResult<FormTextRuns>{
+        self.list_complete_form_text_runs_with(source,page,|_, _| {})
+    }
+    pub(super) fn list_complete_form_text_runs_with(
+        &mut self, source:&str, page:usize, observe: impl FnMut(&[usize], &super::text_edit::RunSnapshot),
+    )->EngineResult<FormTextRuns>{
         let _reuse=crate::request_parse::Scope::enter();
         let result=(|| {
             if self.form_source_empty_page(source,page)? {return Ok(FormTextRuns{runs:vec![],reason:None});}
             self.form_source_admission(source,true)?;
             if !self.text_page_has_form_objects(source,page)? {return Ok(FormTextRuns{runs:vec![],reason:None});}
-            self.with_text_projection(source,page,|rt,id|rt.list_transaction_form_text_runs(id,0,true))
+            self.with_text_projection(source,page,|rt,id|rt.list_transaction_form_text_runs_with(id,0,true,observe))
         })();
         match result {Err(EngineError::InvalidRequest(reason))=>Ok(FormTextRuns{runs:vec![],reason:Some(reason)}),other=>other}
     }

@@ -1058,10 +1058,16 @@ impl WorkerRuntime {
     pub(in crate::engine) fn list_transaction_form_text_runs(
         &self,source_id:&str,page_index:usize,annotations:bool,
     )->EngineResult<FormTextRuns>{
+        self.list_transaction_form_text_runs_with(source_id,page_index,annotations,|_, _| {})
+    }
+    pub(in crate::engine) fn list_transaction_form_text_runs_with(
+        &self,source_id:&str,page_index:usize,annotations:bool,
+        mut observe: impl FnMut(&[usize], &RunSnapshot),
+    )->EngineResult<FormTextRuns>{
         if page_index >= self.editing_document(source_id)?.document.page_count() as usize {
             return Err(invalid("The requested page index is out of range."));
         }
-        let inspect = || -> EngineResult<FormTextRuns> {
+        let mut inspect = || -> EngineResult<FormTextRuns> {
             if !source_has_forms(self.editing_document(source_id)?.bytes()?.as_ref())? {
                 return Ok(FormTextRuns {
                     runs: vec![],
@@ -1078,6 +1084,7 @@ impl WorkerRuntime {
                 .zip(&model.occurrences)
                 .filter(|(_, o)| o.path.len() > 1)
                 .map(|(r, o)| {
+                    observe(&o.path, r);
                     let a = geometry.pdf_to_displayed(r.bounds[0], r.bounds[1]);
                     let b = geometry.pdf_to_displayed(r.bounds[2], r.bounds[3]);
                     FormTextRun {

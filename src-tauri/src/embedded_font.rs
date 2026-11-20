@@ -214,6 +214,14 @@ impl VerifiedFont {
         self.code_len == 1
     }
 
+    pub(super) fn codebook(&self) -> Option<&Arc<Codebook>> {
+        self.book.as_ref()
+    }
+
+    pub(super) fn first_absent_character(&self, text: &str) -> Option<char> {
+        text.chars().find(|ch| !self.characters.contains_key(ch))
+    }
+
     pub(super) fn encode(&self, text: &str) -> EngineResult<Vec<u8>> {
         if let Some(book)=&self.book {return encode_book(book,text).map(|text|text.bytes().to_vec());}
         self.supports(text)?;
@@ -237,10 +245,8 @@ impl VerifiedFont {
     }
     pub(super) fn supports(&self, text: &str) -> EngineResult<()> {
         if let Some(book)=&self.book {return encode_book(book,text).map(|_|());}
-        for c in text.chars() {
-            if !self.characters.contains_key(&c) {
-                return Err(missing_glyph(c));
-            }
+        if let Some(c) = self.first_absent_character(text) {
+            return Err(missing_glyph(c));
         }
         Ok(())
     }

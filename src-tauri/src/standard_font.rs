@@ -93,6 +93,10 @@ impl StandardFont {
         value.chars().map(|c| self.code(c)).collect()
     }
 
+    pub(super) fn first_unencodable_character(&self, text: &str) -> Option<char> {
+        text.chars().find(|&ch| self.code(ch).is_err())
+    }
+
     pub(super) fn decode(&self, bytes: &[u8]) -> EngineResult<String> {
         if bytes.len() > 4096 { return Err(invalid("The standard font operand exceeds the text limit.")); }
         let mut text = String::new();

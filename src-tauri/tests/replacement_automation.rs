@@ -27,6 +27,35 @@ fn execute(engine:&PdfEngine,request:Request,protected:bool)->serde_json::Value{
     automation::execute(engine,request,protected.then_some("reader")).unwrap()
 }
 #[test]
+fn replacement_automation_checks_original_font_before_creating_a_preview() {
+    let engine=PdfEngine::start(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("resources/pdfium/pdfium.dll")).unwrap();
+    let temp=tempfile::tempdir().unwrap();
+    let original=fixture();
+    let input=temp.path().join("Input.pdf");
+    let intent=temp.path().join("Intent.json");
+    let parent=temp.path().join("Previews");
+    fs::write(&input,&original).unwrap();
+    fs::create_dir(&parent).unwrap();
+    let mut request=serde_json::json!({"version":1,"query":"Shared","replacement":"Ω"});
+    fs::write(&intent,serde_json::to_vec(&request).unwrap()).unwrap();
+
+    let plan=execute(&engine,Request::PlanReplacement{input:input.clone(),request_file:intent.clone()},false);
+    assert_eq!(plan["canApply"],false);
+    assert_eq!(plan["blockedCount"],3);
+    assert_eq!(plan["editCount"],0);
+    for page in plan["pages"].as_array().unwrap() {
+        for found in page["matches"].as_array().unwrap() {
+            assert_eq!(found["blocker"],"missingFontCharacter");
+            assert!(found["sourceReason"].as_str().is_some_and(|reason|reason.contains("U+03A9")));
+        }
+    }
+    request["expectedPlanId"]=plan["planId"].clone();
+    fs::write(&intent,serde_json::to_vec(&request).unwrap()).unwrap();
+    assert!(automation::execute(&engine,Request::PreviewReplacement{input:input.clone(),request_file:intent,parent:parent.clone()},None).is_err());
+    assert_eq!(fs::read_dir(parent).unwrap().count(),0);
+    assert_eq!(fs::read(input).unwrap(),original);
+}
+#[test]
 fn replacement_automation_public_complete_plans_preview_save_reopen(){
     let engine=PdfEngine::start(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("resources/pdfium/pdfium.dll")).unwrap();let temp=tempfile::tempdir().unwrap();
     for(name,query,replacement,selected,protected,count)in [

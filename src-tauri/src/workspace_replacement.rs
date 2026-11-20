@@ -193,6 +193,7 @@ fn blocker(value:TextReplacementBlocker)->String {
     match value{
         NeedsRemoval=>"This replacement would remove an entire PDF text piece.",
         NeedsParagraphLayout=>"This replacement needs paragraph layout.",
+        MissingFontCharacter=>"The original font cannot encode a replacement character.",
         CrossObject=>"This match spans separate PDF text objects.",
         Ineligible=>"The original text cannot be edited with its current font or permissions.",
         ReplacementTooLong|TooManyEdits|BatchBytes=>"The selected native text exceeds the replacement batch limits.",
@@ -309,7 +310,9 @@ impl WorkerRuntime {
                 let selected=chosen(&page.id,ordinal);
                 rows.push(WorkspaceReplacementMatch {
                     match_index: ordinal, overlay_id: None, rects: found.rects, selected,
-                    blocker: if clipped { Some(CLIPPED_MATCH.into()) } else { found.blocker.map(blocker) },
+                    blocker: if clipped { Some(CLIPPED_MATCH.into()) } else if found.blocker==Some(TextReplacementBlocker::MissingFontCharacter) {
+                        found.source_reason.or_else(||found.blocker.map(blocker))
+                    } else { found.blocker.map(blocker) },
                     paragraph_spans: if include_paragraph_spans && !clipped { found.paragraph_spans } else { vec![] },
                     snippet: if clipped { None } else { found.snippet },
                     source_object_path: if found.changes_source && !clipped && found.blocker.is_none(){found.source_range.map(|range|range.object_path)}else{None},
