@@ -6,6 +6,30 @@ const runs: EditableTextRun[] = ["Hello ", "world", "!"].map((text, objectIndex)
 const preview: TextGroupPreview = {objectIndices:[0,1],text:"Hello world",fontName:"Helvetica",fontSize:12};
 const options=()=>({anchor:runs[0],runs,busy:false,error:null,onInspect:vi.fn().mockResolvedValue(preview),onApply:vi.fn(),onCancel:vi.fn()});
 afterEach(cleanup);
+it.each([false,true])("opens a long checked group as a paragraph (edited=%s)",async edited=>{
+ const props=options(),onEditParagraph=vi.fn(),onPreview=vi.fn();
+ const pieces=[{...runs[0],text:"First ".repeat(90)},{...runs[1],text:"second ".repeat(70)+"end"}];
+ const group={...preview,text:pieces[0].text+pieces[1].text};
+ props.onInspect.mockResolvedValue(group);
+ render(<TextGroupDialog {...props} anchor={pieces[0]} runs={pieces} onPreview={onPreview} onEditParagraph={onEditParagraph}/>);
+ fireEvent.click(screen.getByRole("checkbox",{name:/^second /}));
+ fireEvent.click(screen.getByRole("button",{name:"Check selection"}));
+ const field=await screen.findByRole<HTMLInputElement>("textbox",{name:"Replacement text"});
+ const replacement=edited?group.text.replace("First ","Fresh "):group.text;
+ if(edited)fireEvent.change(field,{target:{value:replacement}});
+ expect(field).toHaveValue(replacement);
+ field.setSelectionRange(538,545,"backward");
+ expect(screen.getByRole("button",{name:"Preview on page"})).toBeDisabled();
+ expect(screen.getByRole("button",{name:"Apply changes"})).toBeDisabled();
+ const transfer=screen.getByRole("button",{name:"Edit as paragraph…"});
+ expect(transfer).toBeEnabled();
+ fireEvent.click(transfer);
+ expect(onEditParagraph).toHaveBeenCalledWith(group,{
+  originalText:group.text,replacement,selection:{start:538,end:545,direction:"backward"},font:null,
+ });
+ expect(onPreview).not.toHaveBeenCalled();
+ expect(props.onApply).not.toHaveBeenCalled();
+});
 it("resets the zoom when the selected group changes",async()=>{
  const props=options(),wider={...preview,objectIndices:[0,1,2],text:"Hello world!"};
  props.onInspect.mockResolvedValueOnce(preview).mockResolvedValueOnce(wider);

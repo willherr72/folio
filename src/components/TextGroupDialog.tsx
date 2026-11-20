@@ -4,7 +4,7 @@ import {Modal} from "./Modal";
 import {FontPicker} from "./FontPicker";
 import type {FontInfo} from "../editor/custom-fonts";
 import {ownGroupPreview,transferGroupDraft,type GroupDraft} from "../editor/group-draft";
-import {isTextEditFontRefusal,isTextEditLayoutRefusal,type ExistingTextDraft} from "../editor/paragraph-draft";
+import {isBoundedParagraphText,isTextEditFontRefusal,isTextEditLayoutRefusal,type ExistingTextDraft} from "../editor/paragraph-draft";
 import {MAX_SINGLE_LINE_LENGTH,SINGLE_LINE_LENGTH_ERROR,isParagraphBreakShortcut,prepareParagraphPaste,singleLinePasteExceedsLimit,type ParagraphPaste} from "../editor/paragraph-paste";
 import {TextPageComparison,type TextPagePreview,type TextPreviewPosition} from "./TextPageComparison";
 import {usePreviewQueue} from "./usePreviewQueue";
@@ -95,16 +95,18 @@ export function TextGroupDialog({anchor,runs,busy,error,loading=false,onInspect,
   const nearby=anchorPosition<0 ? [anchor] : ordered.slice(Math.max(0,anchorPosition-8),anchorPosition+9);
   const consecutive=selected.every((index,position)=>position===0 || index===selected[position-1]+1);
   const canCheck=!busy && !suspended && !loading && !checking && selected.length>=2 && consecutive;
-  const invalid=!replacement.trim() ? "Enter replacement text."
-    : /[\u0000-\u001f\u007f-\u009f]/.test(replacement) ? "Use a single line without control characters."
-    : replacement.length>MAX_SINGLE_LINE_LENGTH ? SINGLE_LINE_LENGTH_ERROR : null;
+  const invalidText=!replacement.trim() ? "Enter replacement text."
+    : /[\u0000-\u001f\u007f-\u009f]/.test(replacement) ? "Use a single line without control characters." : null;
+  const exceedsLineLimit=replacement.length>MAX_SINGLE_LINE_LENGTH;
+  const invalid=invalidText ?? (exceedsLineLimit ? SINGLE_LINE_LENGTH_ERROR : null);
   const message=pasteError ?? checkError ?? error ?? (preview && replacement!==preview.text ? invalid : null);
   const renderingCurrent=pendingRender===renderGeneration.current;
   const paragraphSetupAvailable=!busy&&!checking&&!suspended&&!paragraphSetupAtCapacity;
   const validLine=!!preview&&!renderingCurrent&&!composing&&!invalid;
+  const validParagraphDraft=!!preview&&!renderingCurrent&&!composing&&!invalidText&&isBoundedParagraphText(replacement);
   const canEdit=validLine&&!busy&&!checking&&!suspended&&!paragraphInsertion&&replacement!==preview.text;
   const canApply=canEdit&&(!checkedPage.current||pageReady);
-  const canEditParagraph=!!preview&&paragraphSetupAvailable&&(!!paragraphInsertion||validLine);
+  const canEditParagraph=!!preview&&paragraphSetupAvailable&&(!!paragraphInsertion||validParagraphDraft);
   const offerWrap=!!preview&&!!onEditParagraph&&!paragraphInsertion&&!invalid&&replacement!==preview.text&&isTextEditLayoutRefusal(message);
   const offerSubstitute=!!preview&&!!onEditParagraph&&!paragraphInsertion&&!invalid&&replacement!==preview.text&&isTextEditFontRefusal(message);
   const toggle=(index:number)=>{
@@ -152,7 +154,7 @@ export function TextGroupDialog({anchor,runs,busy,error,loading=false,onInspect,
   };
   const back=()=>{if(busy||applying.current)return;automaticPreview.consume();request.current++;setChecking(false);onBack?.();};
   const editParagraph=(font:FontInfo|null=null,prepared=paragraphInsertion?.prepared)=>{
-    if(!preview||!paragraphSetupAvailable||(!prepared&&!validLine)||!onEditParagraph||applying.current){
+    if(!preview||!paragraphSetupAvailable||(!prepared&&!validParagraphDraft)||!onEditParagraph||applying.current){
       if(font)throw new Error("The group changed. Check the selection before choosing a font again.");
       return;
     }
@@ -258,7 +260,9 @@ export function TextGroupDialog({anchor,runs,busy,error,loading=false,onInspect,
               else if(text)setParagraphInsertion(null);
               setPasteError(problem);
             }}/></label>
-          <p id={hintId}>The replacement uses the original font, size and starting position. Longer text can use available space; the page does not reflow.{onEditParagraph&&" Press Shift+Enter to add a line break in the paragraph editor."}</p>
+          <p id={hintId}>{onEditParagraph&&exceedsLineLimit&&validParagraphDraft
+            ? "Use Edit as paragraph to keep this draft beyond the single-line limit."
+            : <>The replacement uses the original font, size and starting position. Longer text can use available space; the page does not reflow.{onEditParagraph&&" Press Shift+Enter to add a line break in the paragraph editor."}</>}</p>
           {paragraphInsertion&&<div>
             <p id={pasteHintId} role="status">{paragraphInsertion.lineBreak
               ? "The line break is ready to open in the paragraph editor."
