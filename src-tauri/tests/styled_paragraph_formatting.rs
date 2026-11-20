@@ -67,6 +67,121 @@ fn explicit_substitute_supplies_missing_subset_glyph_without_changing_other_runs
 }
 
 #[test]
+fn reopened_paragraph_locates_missing_glyphs_in_a_saved_substitute() {
+    let _guard = REGISTRY.lock().unwrap();
+    let engine = engine();
+    let serif = engine
+        .fonts()
+        .register(
+            std::fs::read(root().join("../tests/fixtures/corpus/fonts/DejaVuSerif.ttf")).unwrap(),
+        )
+        .unwrap();
+    let temp = tempfile::tempdir().unwrap();
+    let input = temp.path().join("input.pdf");
+    fixture(&input);
+    let source = engine.open_document(&input).unwrap();
+    let mut initial = draft();
+    initial["styleChanges"][0]["fontId"] = json!(serif.id);
+    let mut uncovered = initial.clone();
+    uncovered["runs"][1]["text"] = json!("ѠѠ large ");
+    let error = engine
+        .layout_styled_paragraph(&source.id, 0, &request(uncovered))
+        .unwrap_err()
+        .to_string();
+    assert!(
+        error.ends_with("(Paragraph character 7, U+0460.)"),
+        "{error}"
+    );
+    let preview = engine
+        .preview_styled_paragraph(&source.id, 0, &request(initial))
+        .unwrap();
+    let saved = temp.path().join("saved.pdf");
+    save(&engine, &preview, &saved);
+    engine.close_document(&preview.id).unwrap();
+    engine.fonts().remove(&serif.id).unwrap();
+    let reopened = engine.open_document(&saved).unwrap();
+    let runs = engine.list_text_runs(&reopened.id, 0).unwrap().runs;
+    let indices = runs
+        .iter()
+        .filter(|run| run.text != "Neighbor")
+        .map(|run| run.object_index)
+        .collect::<Vec<_>>();
+    let selected = engine
+        .inspect_styled_paragraph(&reopened.id, 0, &indices)
+        .unwrap();
+    let word = selected
+        .runs
+        .iter()
+        .position(|run| run.text.contains("large"))
+        .unwrap();
+    let position = selected.runs[..word]
+        .iter()
+        .map(|run| run.text.chars().count())
+        .sum::<usize>()
+        + 1;
+    let mut rejected = selected.runs.clone();
+    let old_word = rejected[word].clone();
+    rejected[word].text = format!("ѠѠ{}", old_word.text);
+    let mut edit = json!({"objectIndices":indices,"expectedText":selected.text,"runs":rejected,
+  "bounds":selected.bounds,"alignment":selected.alignment,"lineSpacing":selected.line_spacing});
+    let refusal = request(edit.clone());
+    let expected = format!("(Paragraph character {position}, U+0460.)");
+    for error in [
+        engine
+            .fit_styled_paragraph(&reopened.id, 0, &refusal)
+            .unwrap_err(),
+        engine
+            .preview_styled_paragraph(&reopened.id, 0, &refusal)
+            .unwrap_err(),
+    ] {
+        assert!(error.to_string().ends_with(&expected), "{error}");
+    }
+
+    let sans = engine
+        .fonts()
+        .register(
+            std::fs::read(root().join("../tests/fixtures/shaped-text/DejaVuSans.ttf")).unwrap(),
+        )
+        .unwrap();
+    let new_style = selected.styles.len();
+    let mut recovered = selected.runs.clone();
+    recovered.insert(
+        word,
+        folio_engine::StyledParagraphRun {
+            text: "ѠѠ".into(),
+            style_id: new_style,
+        },
+    );
+    edit["runs"] = json!(recovered);
+    edit["styleChanges"] =
+        json!([{"styleId":new_style,"sourceStyleId":old_word.style_id,"fontId":sans.id}]);
+    let recovered = engine
+        .preview_styled_paragraph(&reopened.id, 0, &request(edit))
+        .unwrap();
+    let inspected = engine.list_text_runs(&recovered.id, 0).unwrap().runs;
+    for (text, font) in [
+        ("ѠѠ", format!("Folio{}Paragraph", sans.id)),
+        ("large", format!("Folio{}Paragraph", serif.id)),
+        ("Neighbor", "Courier".into()),
+    ] {
+        assert!(
+            inspected
+                .iter()
+                .any(|run| run.text.trim() == text && run.font_name == font),
+            "{text}"
+        );
+    }
+    assert_eq!(
+        engine.source_bytes(&reopened.id).unwrap().as_ref(),
+        std::fs::read(saved).unwrap()
+    );
+    for id in [&source.id, &reopened.id, &recovered.id] {
+        engine.close_document(id).unwrap();
+    }
+    engine.fonts().remove(&sans.id).unwrap();
+}
+
+#[test]
 fn palette_limit_and_legacy_json_are_explicit(){
  let e=engine();let temp=tempfile::tempdir().unwrap();let path=temp.path().join("input.pdf");fixture(&path);let source=e.open_document(&path).unwrap();let mut v=draft();v["runs"]=json!([{"text":"plain","styleId":0}]);v.as_object_mut().unwrap().remove("styleChanges");assert!(request(v.clone()).style_changes.is_empty());assert!(e.layout_styled_paragraph(&source.id,0,&request(v.clone())).is_ok());
  v["styleChanges"]=Value::Array((2..64).map(|id|json!({"styleId":id,"sourceStyleId":0})).collect());v["runs"][0]["styleId"]=json!(63);assert!(e.layout_styled_paragraph(&source.id,0,&request(v.clone())).is_ok());

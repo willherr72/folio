@@ -148,6 +148,8 @@ for unsupported character…** opens the picker for that character alone and
 checks a new paragraph preview after you choose a font.
 If that character repeats in the same draft style, you can choose one font for
 the matching characters. The group changes in a single undoable step.
+This recovery also works when you reopen a paragraph with a previously embedded
+Folio substitute and type a character that font cannot encode.
 An imported font travels inside the saved PDF. Preview failures retain the
 draft. Editing is bounded to 4096 UTF-8 bytes and 64 styles; changed manual
 selections support at most 64 pieces. Larger saved selections require verified

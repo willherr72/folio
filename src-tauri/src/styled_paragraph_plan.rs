@@ -256,6 +256,13 @@ pub(super) fn measure(document:&PdfDocument<'_>,runs:&[StyledParagraphRun],style
     measure_scalar_styles(document,runs,styles,|_|true)
 }
 
+fn paragraph_character_error(error:EngineError,position:usize,ch:char)->EngineError {
+    match error {
+        EngineError::InvalidRequest(reason)=>invalid(&format!("{reason} (Paragraph character {position}, U+{:04X}.)",ch as u32)),
+        other=>other,
+    }
+}
+
 pub(super) fn measure_scalar_styles(
     document:&PdfDocument<'_>,runs:&[StyledParagraphRun],styles:&[ResolvedStyle],measure_style:impl Fn(usize)->bool,
 )->EngineResult<Vec<StyleMetrics>> {
@@ -277,10 +284,11 @@ pub(super) fn measure_scalar_styles(
             if let Some(asset)=&style.substitute {
                 let face=asset.face()?;let scale=size/face.units_per_em() as f32;
                 let mut glyphs=HashMap::new();
-                for &(_,ch) in &characters {
+                for &(position,ch) in &characters {
                     if glyphs.contains_key(&ch){continue;}
                     if !embedded_font::unshaped(&format!("a{ch}")){return Err(invalid("This paragraph supports bounded unshaped text only."));}
-                    let glyph=asset.glyph_id(ch)?;let bbox=face.glyph_bounding_box(ttf_parser::GlyphId(glyph));
+                    let glyph=asset.glyph_id(ch).map_err(|error|paragraph_character_error(error,position,ch))?;
+                    let bbox=face.glyph_bounding_box(ttf_parser::GlyphId(glyph));
                     let ink=if ch==' ' {[0.;4]}else{bbox.map_or([0.;4],|b|[b.x_min as f32*scale,b.y_min as f32*scale,b.x_max as f32*scale,b.y_max as f32*scale])};
                     glyphs.insert(ch,GlyphMetric{advance:style.advance(ch)?,ink});
                 }
@@ -302,8 +310,11 @@ pub(super) fn measure_scalar_styles(
                 // CFF programs still need the ordinary native ink measurement.
                 if let Some(face)=ttf_parser::Face::parse(&bytes,0).ok().filter(|face|face.tables().glyf.is_some() && face.tables().hmtx.is_some() && face.tables().cff.is_none()) {
                 let scale=size/face.units_per_em() as f32;let proof=run.proof.as_ref().unwrap();let mut glyphs=HashMap::new();
-                for &(_,ch) in &characters {
-                    if glyphs.contains_key(&ch){continue;}let glyph=proof.glyph(ch).ok_or_else(||invalid("Missing saved paragraph glyph."))?;
+                for &(position,ch) in &characters {
+                    if glyphs.contains_key(&ch){continue;}
+                    let glyph=proof.glyph(ch).ok_or_else(||paragraph_character_error(
+                        invalid("The saved paragraph font cannot encode this character. Choose a substitute font."),position,ch,
+                    ))?;
                     let ink=if ch==' ' {[0.;4]}else{face.glyph_bounding_box(ttf_parser::GlyphId(glyph)).map_or([0.;4],|b|[b.x_min as f32*scale,b.y_min as f32*scale,b.x_max as f32*scale,b.y_max as f32*scale])};
                     glyphs.insert(ch,GlyphMetric{advance:style.advance(ch)?,ink});
                 }
@@ -318,10 +329,7 @@ pub(super) fn measure_scalar_styles(
                 let value=ch.to_string();
                 // Prove that the writer can encode this exact glyph using
                 // the bound source font; display metadata is not sufficient.
-                positioned_text::encoded(run,&value).map_err(|error|match error {
-                    EngineError::InvalidRequest(reason)=>invalid(&format!("{reason} (Paragraph character {position}, U+{:04X}.)",ch as u32)),
-                    other=>other,
-                })?;
+                positioned_text::encoded(run,&value).map_err(|error|paragraph_character_error(error,position,ch))?;
                 let width=advance(run,&value)?*size;
                 let probe=PdfPageTextObject::new(document,&value,token,PdfPoints::new(size))?;
                 let rect=probe.bounds()?;
