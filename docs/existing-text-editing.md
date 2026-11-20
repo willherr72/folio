@@ -375,8 +375,10 @@ it verifies the expanded group. Preview the new group before applying.
 Membership is explicit. The pieces must use the same underlying PDF font,
 size, color and linear transform, and must join without changing any character's
 position or the page appearance. Folio checks the encoded characters as well as
-the extracted text; a generated space or silently omitted character is a reason
-to refuse the group. Identical font names alone do not establish compatibility.
+the extracted text. If a generated separator appears in the reader, Folio checks
+the reopened PDF's encoded text before accepting it. If a merge cannot preserve
+the page appearance, verified adjacent pieces can still be opened as a paragraph.
+Identical font names alone do not establish compatibility.
 
 This first grouping stage supports the existing verified, unshaped Latin font
 subset. Tagged documents, marked content, explicit spacing, nested forms,

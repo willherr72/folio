@@ -86,6 +86,44 @@ fn fixture(path: &Path, stream: &str, rotation: u16) {
 }
 
 #[test]
+fn helvetica_subgroups_with_generated_separators_only_apply_when_merge_is_faithful() {
+    let temp = tempfile::tempdir().unwrap();
+    let engine = engine();
+    for (name, x, cropped) in [("page", 40, false), ("crop", 60, true)] {
+        let path = temp.path().join(format!("{name}.pdf"));
+        fixture(&path, &format!("BT /F1 18 Tf {x} 255 Td (Old) Tj ( words) Tj ( again) Tj 0 -50 Td (Neighbor stays.) Tj ET"), 0);
+        let mut pdf = lopdf::Document::load(&path).unwrap();
+        let page = pdf.get_pages()[&1];
+        let resources = pdf.get_dictionary(page).unwrap().get(b"Resources").unwrap().as_dict().unwrap();
+        let font = resources.get(b"Font").unwrap().as_dict().unwrap().get(b"F1").unwrap().as_reference().unwrap();
+        pdf.get_dictionary_mut(font).unwrap().set("BaseFont",lopdf::Object::Name(b"Helvetica".to_vec()));
+        if !cropped { pdf.get_dictionary_mut(page).unwrap().remove(b"CropBox"); }
+        pdf.save(&path).unwrap();
+
+        let source = engine.open_document(&path).unwrap();
+        let original = engine.source_bytes(&source.id).unwrap();
+        let subgroup = engine.inspect_occurrence_text_group(&source.id, 0, &[0, 1]).unwrap();
+        assert_eq!(subgroup.text, "Old words");
+        assert_eq!(subgroup.line_edit_refusal.is_some(), cropped);
+        let result = engine.replace_text_group_occurrence(&source.id, &[0], 0, &[0, 1], &subgroup.text, "Ed words");
+        if cropped {
+            assert!(result.unwrap_err().to_string().contains("without changing character positions or appearance."));
+            let paragraph = engine.inspect_occurrence_styled_paragraph(&source.id, 0, &[0, 1]).unwrap();
+            assert_eq!(paragraph.text, "Old words");
+        } else {
+            let result = result.unwrap();
+            let changed = engine.extract_text(&result.document.id, 0).unwrap();
+            assert_eq!(changed.split_whitespace().collect::<Vec<_>>(), ["Ed", "words", "again", "Neighbor", "stays."]);
+            let expanded = engine.inspect_occurrence_text_group(&source.id, 0, &[0, 1, 2]).unwrap();
+            assert_eq!(expanded.text, "Old words again");
+            engine.close_document(&result.document.id).unwrap();
+        }
+        assert_eq!(engine.source_bytes(&source.id).unwrap(), original);
+        engine.close_document(&source.id).unwrap();
+    }
+}
+
+#[test]
 fn checks_fractional_group_for_paragraph_editing_when_the_line_merge_drifts() {
     use lopdf::{Document, Object};
 

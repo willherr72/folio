@@ -7,7 +7,7 @@ const GROUP_MERGE_REFUSAL: &str = "These pieces cannot be joined without changin
 struct PreparedGroup {
     preview: TextGroupPreview,
     original: Arc<[u8]>,
-    merged: Option<Arc<[u8]>>,
+    merged: Option<(Arc<[u8]>, String)>,
 }
 
 fn isolated_raster_change(
@@ -421,7 +421,11 @@ impl WorkerRuntime {
             .iter()
             .find(|r| r.index == indices[0])
             .ok_or_else(|| invalid("The merged text could not be reopened."))?;
-        if selected.text != logical
+        // PDFium can add a reading separator beside an unselected neighbor.
+        // Bind the actual operands before allowing a mismatch in reader text.
+        let exact_text = selected.text == logical
+            || source_text::selected(&bytes, &after, selected.index).as_deref() == Some(logical.as_str());
+        if !exact_text
             || !same_style(first, selected)
             || before.len() != after.len() + indices.len() - 1
         {
@@ -456,8 +460,13 @@ impl WorkerRuntime {
             // without treating explicit gaps or overlapping paint as a group.
             let same_text = baseline_glyphs.len() == candidate_glyphs.len()
                 && baseline_glyphs.iter().zip(&candidate_glyphs).all(|(a, b)| a.text == b.text);
-            if glyphs_preserved || !adjacent_shows || !same_text
-                || !isolated_raster_change(&original, &before, indices, None, &original_raster, &candidate_raster)?
+            // When the only text mismatch is a renderer separator and the
+            // exact positioned glyphs agree, inspection may still hand the
+            // original pieces to paragraph editing. Never retain this merge.
+            let reader_separator = selected.text != logical && glyphs_preserved;
+            if !adjacent_shows || !same_text
+                || !reader_separator && (glyphs_preserved
+                    || !isolated_raster_change(&original, &before, indices, None, &original_raster, &candidate_raster)?)
             {
                 return Err(invalid(GROUP_MERGE_REFUSAL));
             }
@@ -467,7 +476,7 @@ impl WorkerRuntime {
         // Paragraph editing can prove and reflow the original pieces directly.
         // An unfaithful merge must never become a source for line replacement.
         let merged = if merge_preserved {
-            Some(bytes)
+            Some((bytes, selected.text.clone()))
         } else {
             preview.line_edit_refusal = Some(GROUP_MERGE_REFUSAL.into());
             None
@@ -506,7 +515,7 @@ impl WorkerRuntime {
     ) -> EngineResult<DocumentInfo> {
         let prepared = self.prepare_text_group(source_id, page_index, indices)?;
         let preview = prepared.preview;
-        let merged = prepared.merged.ok_or_else(|| invalid(GROUP_MERGE_REFUSAL))?;
+        let (merged, expected_merged_text) = prepared.merged.ok_or_else(|| invalid(GROUP_MERGE_REFUSAL))?;
         if preview.text != expected_text {
             return Err(invalid(
                 "The text changed since it was selected. Check the selection again.",
@@ -587,7 +596,7 @@ impl WorkerRuntime {
         }
         // No `?` between insertion and removal: even validation errors release
         // the private source. Only replace_text's final immutable source escapes.
-        let result = self.replace_transaction_text(&temporary, 0, indices[0], &preview.text, replacement, None, false, crop);
+        let result = self.replace_transaction_text(&temporary, 0, indices[0], &expected_merged_text, replacement, None, false, crop);
         self.documents.remove(&temporary);
         result
     }
