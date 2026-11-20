@@ -507,6 +507,55 @@ it.each([1,3,undefined])('skips one match on a refused page and previews the oth
  expect(dialog.getByRole('combobox',{name:'Preview area'})).toHaveDisplayValue('Match 2 detail');
  expect(api.applyWorkspaceReplacement).not.toHaveBeenCalled();
 });
+it.each(['verified','invalid member','duplicate member'])('recovers only the exact matches in one refused text piece (%s)',async mode=>{
+ const text='Alpha Alpha Alpha';
+ const bounds={x:30,y:40,width:180,height:16};
+ const original={...styledEditorFixture(),text,objectIndices:[0],runs:[{text,styleId:0}],styles:[{...styledEditorFixture().styles[0],objectIndices:[0]}]};
+ const adapter=nativeAdapter as Required<typeof nativeAdapter>;
+ vi.spyOn(adapter,'listOccurrenceTextRuns').mockResolvedValue({runs:[{objectIndex:0,text,fontName:'Courier',fontSize:12,bounds,supported:true}]});
+ vi.spyOn(adapter,'suggestOccurrenceStyledParagraph').mockResolvedValue(original);
+ vi.spyOn(adapter,'mapParagraphDraft').mockImplementation(async(sourceId,pageIndex,objectIndices,paragraphText,anchorIndex,sourceText)=>({
+  sourceId,pageIndex,objectIndices,paragraphText,anchorIndex,sourceText,sourceStart:0,sourceEnd:text.length,paragraphStart:0,paragraphEnd:text.length,
+ }));
+ await open();const before=currentPages();const dialog=within(await enter());
+ const base=api.planWorkspaceReplacement.getMockImplementation()!;
+ api.planWorkspaceReplacement.mockImplementation(async(session:string,intent:WorkspaceReplacementIntent)=>{
+  const plan:WorkspaceReplacementPlan=await base(session,intent);
+  const page=plan.pages[1];
+  page.matches=[0,1,2].map(matchIndex=>({...page.matches[0],matchIndex,
+   selected:intent.selected==null||intent.selected.some(row=>row.pageId===page.pageId&&row.matchIndex===matchIndex),
+   paragraphSpans:[{objectIndex:0,start:matchIndex*6,end:matchIndex*6+5}]}));
+  return {...plan,selectedCount:intent.selected?.length??4};
+ });
+ fireEvent.change(dialog.getByLabelText('Find text'),{target:{value:'Alpha'}});
+ fireEvent.change(dialog.getByLabelText('Replace with'),{target:{value:'Ω'}});
+ fireEvent.click(dialog.getByRole('button',{name:'Check matches'}));
+ await dialog.findByText('4 matches · 4 selected · 0 blocked');
+ const suffix=mode==='verified'?'1, 2':mode==='invalid member'?'1, 4':'1, 1';
+ api.previewWorkspaceReplacement.mockRejectedValueOnce(`invalid request: Could not replace text on page 2. The embedded font has no verified glyph for U+03A9 (Ω). (Checked matches ${suffix}.)`);
+ fireEvent.click(dialog.getByRole('button',{name:'Preview replacements'}));
+ expect(await dialog.findByRole('alert')).toHaveTextContent('U+03A9');
+ const handoff='Edit 2 reported matches on page 2 in paragraph…';
+ const skip='Skip 2 reported matches on page 2 and preview remaining matches';
+ if(mode!=='verified'){
+  expect(dialog.queryByRole('button',{name:handoff})).not.toBeInTheDocument();
+  expect(dialog.queryByRole('button',{name:skip})).not.toBeInTheDocument();
+  expect(dialog.queryByText('Reported by preview')).not.toBeInTheDocument();
+  return;
+ }
+ expect(dialog.getAllByText('Reported by preview')).toHaveLength(2);
+ fireEvent.click(dialog.getByRole('button',{name:handoff}));
+ expect(await screen.findByRole('textbox',{name:'Paragraph text'})).toHaveTextContent('Ω Ω Alpha');
+ expect(currentPages()).toEqual(before);
+ fireEvent.click(screen.getByRole('button',{name:'Back to Replace'}));
+ const reopened=within(await screen.findByRole('dialog',{name:'Replace text'}));
+ fireEvent.click(await reopened.findByRole('button',{name:skip}));
+ await waitFor(()=>expect(api.planWorkspaceReplacement).toHaveBeenLastCalledWith(expect.any(String),expect.objectContaining({selected:[
+  {pageId:before[0].id,matchIndex:0},{pageId:before[1].id,matchIndex:2},
+ ]}),expect.any(Function)));
+ expect(api.applyWorkspaceReplacement).not.toHaveBeenCalled();
+});
+
 it('retries a reported match with remaining selections on other pages',async()=>{
  await open();
  const dialog=within(await enter());

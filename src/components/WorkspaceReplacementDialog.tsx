@@ -48,7 +48,7 @@ export function WorkspaceReplacementDialog(props:Props){
  const [ready,setReady]=useState(false),[busy,setBusy]=useState<string|null>('Preparing document…'),[error,setError]=useState<string|null>(null);
  const [progress,setProgress]=useState<WorkspaceReplacementProgress|null>(null);
  const [plan,setPlan]=useState<WorkspaceReplacementPlan|null>(null),[preview,setPreview]=useState<CheckedWorkspaceReplacementPreview|null>(null);
- const [previewFailure,setPreviewFailure]=useState<{message:string;pageId?:string;matchIndex?:number}|null>(null);
+ const [previewFailure,setPreviewFailure]=useState<{message:string;pageId?:string;matchIndices?:number[]}|null>(null);
  const [pageId,setPageId]=useState('');
  const [detailIndex,setDetailIndex]=useState<number|null>(null);
  const [markMatches,setMarkMatches]=useState(true);
@@ -195,9 +195,10 @@ export function WorkspaceReplacementDialog(props:Props){
      const pageNumber=Number(/^invalid request: Could not replace text on page ([1-9][0-9]{0,4})\. /.exec(detail)?.[1]);
      const failedPage=props.request.document.pages[pageNumber-1];
      const pageId=failedPage&&checkedPlan?.affectedPageIds.includes(failedPage.id)?failedPage.id:undefined;
-     const matchIndex=Number(/ \(Checked match ([1-9][0-9]{0,3})\.\)$/.exec(detail)?.[1])-1;
-     const reported=pageId&&checkedPlan?.pages.find(page=>page.pageId===pageId)?.matches[matchIndex];
-     setPreviewFailure({message:detail,pageId,matchIndex:reported&&reported.selected&&reported.overlayId===null?matchIndex:undefined});
+     const single=/ \(Checked match ([1-9][0-9]{0,3})\.\)$/.exec(detail)?.[1];
+     const group=/ \(Checked matches ([1-9][0-9]{0,3}(?:, [1-9][0-9]{0,3}){1,999})\.\)$/.exec(detail)?.[1];
+     const matchIndices=(single??group)?.split(', ').map(index=>Number(index)-1);
+     setPreviewFailure({message:detail,pageId,matchIndices});
     }
    }
   }
@@ -324,9 +325,14 @@ export function WorkspaceReplacementDialog(props:Props){
  const refusedPageNumber=refusedPageId===undefined?undefined:pageNumbers.get(refusedPageId);
  const remainingAfterRefusal=refusedPageId===undefined?[]:checked.filter(row=>row.pageId!==refusedPageId);
  const checkedOnRefusedPage=refusedPageId===undefined?[]:checked.filter(row=>row.pageId===refusedPageId);
- const reportedPosition=checkedOnRefusedPage.findIndex(row=>row.match.matchIndex===previewFailure?.matchIndex);
- const reportedMatch=checkedOnRefusedPage[reportedPosition];
- const reportedSpans=reportedMatch?.match.paragraphSpans;
+ const reportedIndices=new Set(previewFailure?.matchIndices);
+ const reportedCandidates=checkedOnRefusedPage.filter(({match})=>match.overlayId===null&&reportedIndices.has(match.matchIndex));
+ const reported=reportedCandidates.length===previewFailure?.matchIndices?.length&&reportedCandidates.length===reportedIndices.size
+  ?reportedCandidates:[];
+ const reportedCount=reported.length;
+ const reportedPosition=checkedOnRefusedPage.indexOf(reported[0]);
+ const reportedSpans=reportedCount&&reported.every(row=>row.match.paragraphSpans)?reported.map(row=>row.match.paragraphSpans!):null;
+ const reportedLabel=reportedCount===1?`reported match ${reported[0].match.matchIndex+1}`:`${reportedCount} reported matches`;
  const editedPageNumber=props.editedPageId&&plan?.pages.find(page=>page.pageId===props.editedPageId)?.matches.some(match=>!match.selected)
   ?pageNumbers.get(props.editedPageId):undefined;
  const pageFilterId=props.request.document.pages[Number(matchPageNumber)-1]?.id;
@@ -406,22 +412,25 @@ export function WorkspaceReplacementDialog(props:Props){
   setMatchFilter('checked');setMatchPageNumber('');setMatchPage(0);
   previewSelection(remainingAfterRefusal.map(({pageId,match})=>({pageId,matchIndex:match.matchIndex})));
  }
- function withoutMatch(pageId:string,index:number){
-  return checked.filter(row=>row.pageId!==pageId||row.match.matchIndex!==index)
+ function withoutMatches(pageId:string,indices:ReadonlySet<number>){
+  return checked.filter(row=>row.pageId!==pageId||!indices.has(row.match.matchIndex))
    .map(({pageId,match})=>({pageId,matchIndex:match.matchIndex}));
  }
- function skipRefusedMatch(pageId:string,index:number){
-  const next=checkedOnRefusedPage.find(row=>row.match.matchIndex>index)
-   ??checkedOnRefusedPage.find(row=>row.match.matchIndex<index)
+ function skipRefusedMatches(pageId:string,indices:ReadonlySet<number>){
+  if(busy||!indices.size)return;
+  const last=Math.max(...indices);
+  const remaining=checkedOnRefusedPage.filter(row=>!indices.has(row.match.matchIndex));
+  const next=remaining.find(row=>row.match.matchIndex>last)
+   ??remaining[0]
    ??remainingAfterRefusal[0];
-  if(busy||!next)return;
-  previewSelection(withoutMatch(pageId,index),{pageId:next.pageId,index:next.match.matchIndex});
+  if(!next)return;
+  previewSelection(withoutMatches(pageId,indices),{pageId:next.pageId,index:next.match.matchIndex});
  }
  function uncheckReviewedMatch(){
   const current=reviewTargets[activeReview];
   if(!current||busy)return;
   const review=reviewTargets[activeReview+1]??reviewTargets[activeReview-1];
-  previewSelection(withoutMatch(current.pageId,current.index),review);
+  previewSelection(withoutMatches(current.pageId,new Set([current.index])),review);
  }
  const locate=(pageId:string,rect:SearchRect)=>{
   if(busy||!props.isCurrent())return;
@@ -489,13 +498,13 @@ export function WorkspaceReplacementDialog(props:Props){
   {error&&<p role="alert" className="replacement-error">{error}</p>}
   {refusedPageNumber!==undefined&&previewFailure?.message!==error&&<p className="replacement-error">{previewFailure?.message}</p>}
   {refusedPageNumber!==undefined&&<div className="replacement-options">
-   {props.onEditParagraph&&reportedMatch&&reportedSpans&&<button type="button" disabled={!!busy}
-    onClick={()=>void editParagraph(reportedMatch.pageId,[reportedSpans])}>
-    Edit reported match {reportedMatch.match.matchIndex+1} on page {refusedPageNumber} in paragraph…
+   {props.onEditParagraph&&reportedSpans&&refusedPageId&&<button type="button" disabled={!!busy}
+    onClick={()=>void editParagraph(refusedPageId,reportedSpans)}>
+    Edit {reportedLabel} on page {refusedPageNumber} in paragraph…
    </button>}
-   {reportedMatch&&checked.length>1&&<button type="button" disabled={!!busy}
-    onClick={()=>skipRefusedMatch(reportedMatch.pageId,reportedMatch.match.matchIndex)}>
-    Skip reported match {reportedMatch.match.matchIndex+1} on page {refusedPageNumber} and preview remaining matches
+   {reportedCount>0&&checked.length>reportedCount&&refusedPageId&&<button type="button" disabled={!!busy}
+    onClick={()=>skipRefusedMatches(refusedPageId,reportedIndices)}>
+    Skip {reportedLabel} on page {refusedPageNumber} and preview remaining matches
    </button>}
    <button type="button" disabled={!!busy} onClick={()=>reviewPageMatches(refusedPageNumber,'checked',reportedPosition)}>
     Review checked matches on page {refusedPageNumber}
@@ -572,7 +581,7 @@ export function WorkspaceReplacementDialog(props:Props){
     <span>Page {number}, match {match.matchIndex+1} · {match.overlayId?'added text':'PDF text'}
      {match.snippet&&<bdi className="replacement-match-snippet">{match.snippet.before}<mark>{match.snippet.matched}</mark>{match.snippet.after}</bdi>}
      {blocker&&<span className="replacement-error">{blocker}</span>}
-     {pageId===refusedPageId&&match.matchIndex===previewFailure?.matchIndex&&<span className="replacement-error">Reported by preview</span>}
+     {pageId===refusedPageId&&reportedCount>0&&reportedIndices.has(match.matchIndex)&&<span className="replacement-error">Reported by preview</span>}
     </span>
    </label>
     <div className="replacement-match-actions">
@@ -586,7 +595,7 @@ export function WorkspaceReplacementDialog(props:Props){
       onClick={()=>reviewRemoval([{pageId,rects:match.rects}])}>Review removal…</button>}
      {pageId===refusedPageId&&match.selected&&checkedOnRefusedPage.length>1&&<button type="button" disabled={!!busy}
       aria-label={`Skip match ${match.matchIndex+1} on page ${number} and preview remaining matches`}
-      onClick={()=>skipRefusedMatch(pageId,match.matchIndex)}>Skip this match and preview</button>}
+      onClick={()=>skipRefusedMatches(pageId,new Set([match.matchIndex]))}>Skip this match and preview</button>}
      {canEditParagraph&&spans&&<button type="button" disabled={!!busy} aria-label={`Edit match ${match.matchIndex+1} on page ${number} in paragraph`} onClick={()=>void editParagraph(pageId,[spans])}>Edit in paragraph…</button>}
      {canEditParagraph&&match.selected&&spans&&checkedSpans&&checkedSpans.length>1&&
       <button type="button" disabled={!!busy} aria-label={`Edit checked matches in paragraph of match ${match.matchIndex+1} on page ${number}`}

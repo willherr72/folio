@@ -34,7 +34,7 @@ fn workspace_whole_text_piece_removal_exports_its_verified_paragraph_range() {
 }
 
 #[test]
-fn workspace_replacement_refusal_reports_only_a_unique_checked_match(){
+fn workspace_replacement_refusal_reports_the_checked_matches_in_its_source_piece(){
     let mut rt=runtime();
     for (text,count) in [("Alpha",1),("Alpha Alpha",2)] {
         let info=rt.register_generated_document(fixture(text,1.),"Authored.pdf").unwrap();
@@ -48,7 +48,8 @@ fn workspace_replacement_refusal_reports_only_a_unique_checked_match(){
         let before=rt.documents.len();
         let failure=rt.preview_workspace_replacement(&pages,&checked,&Default::default()).unwrap_err().to_string();
         assert!(failure.starts_with("invalid request: Could not replace text on page 1."),"{failure}");
-        assert_eq!(failure.ends_with(" (Checked match 1.)"),count==1,"{failure}");
+        let expected=if count==1 {" (Checked match 1.)"}else{" (Checked matches 1, 2.)"};
+        assert!(failure.ends_with(expected),"{failure}");
         assert_eq!(rt.documents.len(),before);
     }
 }

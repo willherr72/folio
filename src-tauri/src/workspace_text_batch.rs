@@ -56,9 +56,9 @@ impl WorkerRuntime {
         }
     }
     pub(super) fn replace_workspace_text_batch(&mut self,pages:&[PagePlan],edits:&[WorkspaceTextBatchEdit],control:&crate::ReplacementPlanningControl)->EngineResult<WorkspaceTextBatchResult>{
-        self.replace_workspace_text_batch_with_matches(pages,edits,control,&|_,_|None)
+        self.replace_workspace_text_batch_with_matches(pages,edits,control,&|_,_|Vec::new())
     }
-    pub(super) fn replace_workspace_text_batch_with_matches(&mut self,pages:&[PagePlan],edits:&[WorkspaceTextBatchEdit],control:&crate::ReplacementPlanningControl,match_for_edit:&dyn Fn(&str,&[usize])->Option<usize>)->EngineResult<WorkspaceTextBatchResult>{
+    pub(super) fn replace_workspace_text_batch_with_matches(&mut self,pages:&[PagePlan],edits:&[WorkspaceTextBatchEdit],control:&crate::ReplacementPlanningControl,matches_for_edit:&dyn Fn(&str,&[usize])->Vec<usize>)->EngineResult<WorkspaceTextBatchResult>{
         control.check()?;
         self.validate_replacement_raw_workspace(pages,control)?;
         let locations=pages.iter().enumerate().map(|(i,page)|(page.id.as_str(),i)).collect::<HashMap<_,_>>();
@@ -110,8 +110,13 @@ impl WorkerRuntime {
                 }.map_err(|error|match error{
                     EngineError::InvalidRequest(reason)=>{
                         let mut message=format!("Could not replace text on page {}. {reason}",index+1);
-                        if let Some(match_index)=match_for_edit(&page.id,&edit.object_path){
-                            message.push_str(&format!(" (Checked match {}.)",match_index+1));
+                        match matches_for_edit(&page.id,&edit.object_path).as_slice() {
+                            []=>(),
+                            [index]=>message.push_str(&format!(" (Checked match {}.)",index+1)),
+                            indices=>{
+                                let positions=indices.iter().map(|index|(index+1).to_string()).collect::<Vec<_>>().join(", ");
+                                message.push_str(&format!(" (Checked matches {positions}.)"));
+                            }
                         }
                         EngineError::InvalidRequest(message)
                     },

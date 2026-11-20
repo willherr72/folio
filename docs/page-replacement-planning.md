@@ -38,15 +38,14 @@ for the next replacement.
 **Back to Replace** rechecks the previous selection and discards the unapplied
 paragraph draft. If a preview had identified a refused page, the page warning
 and **Skip page and preview remaining matches** return after the same selection
-is checked again. When Folio can trace the refusal to one checked match, use
-**Skip reported match and preview remaining matches** in the warning to retry
-the rest of the selection. If Folio also has verified paragraph spans for the
-match, **Edit reported match in paragraph…** opens a draft for that match.
+is checked again. When Folio can trace the refusal to one checked match or to
+several checked matches in the same PDF text piece, use
+the **Skip … and preview remaining matches** action in the warning to retry the
+rest of the selection. **Edit … in paragraph…** opens a draft for the reported
+matches when Folio has verified their source text ranges.
 If the refused page has multiple checked matches, use
 **Skip this match and preview** to retry without that match and keep the other
-checked matches on the page. When a single native edit would change several
-checked matches, Folio reports the page. Exact no-ops do not count toward that
-warning.
+checked matches on the page. Exact no-ops do not count toward the reported set.
 
 Use **Go to match** to inspect the text on the PDF. Press **Ctrl+H** to return to
 Replace. If the document and search scope are still the same, Folio rechecks the
