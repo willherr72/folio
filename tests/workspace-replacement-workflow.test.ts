@@ -24,6 +24,24 @@ it('detaches preview data without freezing or mutating the live editor model',as
  expect(Object.isFrozen(value.session.history.present.pages[0].crop)).toBe(false);expect(Object.isFrozen(value.session.history.present.pages[0].overlays[0])).toBe(false);
  expect(value.session.history.present.pages[0].sourceId).toBe('source');value.flow.dispose();
 });
+it('rejects a plan that omits a checked match and accepts a complete recheck',async()=>{
+ const value=setup(),pageId=value.request.document.pages[0].id;
+ const intent={...value.intent,selected:[{pageId,matchIndex:0},{pageId,matchIndex:1}]};
+ await value.flow.begin();
+ await expect(value.flow.check(intent)).rejects.toThrow('Replace could not find every checked match. Review your selection and check matches again.');
+ expect(value.adapter.previewWorkspaceReplacement).not.toHaveBeenCalled();
+
+ const basePlan=value.adapter.planWorkspaceReplacement.getMockImplementation()!;
+ value.adapter.planWorkspaceReplacement.mockImplementationOnce(async(session,request)=>{
+  const plan=await basePlan(session,request);
+  plan.pages[0].matches.push({...plan.pages[0].matches[0],matchIndex:1});
+  return {...plan,planId:'complete-plan',selectedCount:2};
+ });
+ const complete=await value.flow.check(intent);
+ expect(complete.selectedCount).toBe(2);
+ await expect(value.flow.preview(complete)).resolves.toMatchObject({affectedPageIds:[pageId]});
+ value.flow.dispose();
+});
 it('releases a session whose Begin response arrives after disposal',async()=>{
  const value=setup(),pending=deferred<string>();value.adapter.beginWorkspaceReplacement.mockImplementationOnce(()=>pending.promise);
  const begin=value.flow.begin();value.flow.dispose();pending.resolve('late-session');await expect(begin).rejects.toThrow(/cancelled/);

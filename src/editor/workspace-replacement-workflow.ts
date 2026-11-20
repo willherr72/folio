@@ -90,6 +90,8 @@ export class WorkspaceReplacementWorkflow {
      if(match.selected){selected++;if(match.blocker!==null)blocked++;}total++;requireValue(total<=10_000);
     }
    }
+   // Each returned row is unique and its checked state has been verified above.
+   requireValue(chosen===null||selected===requested.selected?.length,'Replace could not find every checked match. Review your selection and check matches again.');
    requireValue(plan.selectedCount===selected&&plan.blockedCount===blocked&&Array.isArray(plan.affectedPageIds)&&plan.affectedPageIds.length<=32&&new Set(plan.affectedPageIds).size===plan.affectedPageIds.length&&plan.affectedPageIds.every(page=>known.has(page)&&plan.pages.some(p=>p.pageId===page&&p.matches.some(m=>m.selected&&m.blocker===null))));
    requireValue(!plan.canApply||(selected>0&&blocked===0&&plan.batchBlocker===null&&plan.affectedPageIds.length>0));
    this.planValue=frozen(plan);return this.planValue;
