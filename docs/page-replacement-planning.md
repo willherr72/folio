@@ -18,6 +18,9 @@ a checked match, Folio checks the combined selection before it opens the draft.
 For a multiline replacement with mapped matches on one page, press
 **Ctrl+Enter** in **Replace with** to check matches, then press it again to
 preview the replacement in the paragraph editor with its line breaks.
+To delete a whole PDF text piece, leave **Replace with** blank and choose
+**Edit in paragraph…** if the surrounding paragraph still contains text.
+Use **Remove text…** to remove an entire paragraph.
 If the full paragraph exceeds its text limit or cannot fit around nearby
 content, Folio can open the verified pieces from the first checked match to the
 last. Text between those matches stays in the draft.
@@ -144,8 +147,9 @@ Current limits include 1,024 UTF-8 bytes/query, 4,096 bytes/replacement,
 250,000 reading entries, 1,000 matches/page and 2 MiB serialized page results.
 Native batch limits of 64 changed objects and 512 KiB expected/replacement bytes
 also apply. Exceeding limits fails or reports a batch blocker without a truncated
-successful plan. Whole-object deletion and inserted line breaks require further
-removal/paragraph integration. Existing source-font eligibility remains in force;
+successful plan. Native batch plans exclude whole-object deletion and inserted
+line breaks. The desktop can handle eligible edits through paragraph preview
+as described above. Existing source-font eligibility remains in force;
 an exactly mapped supplementary character can still be ineligible for editing.
 
 `PdfEngine::plan_text_replacement_document` accepts the same source/query/options,

@@ -191,7 +191,7 @@ fn match_fits_crop(rects: &[AnnotationRect], crop: &AnnotationRect) -> bool {
 fn blocker(value:TextReplacementBlocker)->String {
     use TextReplacementBlocker::*;
     match value{
-        NeedsRemoval=>"Removing this entire native text object needs the text-removal tool.",
+        NeedsRemoval=>"This replacement would remove an entire PDF text piece.",
         NeedsParagraphLayout=>"This replacement needs paragraph layout.",
         CrossObject=>"This match spans separate PDF text objects.",
         Ineligible=>"The original text cannot be edited with its current font or permissions.",

@@ -315,7 +315,11 @@ export async function prepareReplacementParagraph(adapter:FolioAdapter,page:Page
    return {start,end};
   });
   if(scoped)ranges.sort((a,b)=>a.start-b.start);
-  return editStyledEditor(original,{type:"replace-many",expectedText:checked.text,ranges,text:intent.replacement});
+  const updated=editStyledEditor(original,{type:"replace-many",expectedText:checked.text,ranges,text:intent.replacement});
+  if(!updated.present.draft.runs.some(run=>run.text.trim())){
+   throw new Error("This would remove all text in the paragraph. Use Remove text… to remove the entire selection.");
+  }
+  return updated;
  };
  let editor:StyledEditorState;
  let selectionOnly:PreparedParagraphDraft["selectionOnly"]=useExact?(paragraphMatches.length>1?"matched-batch":"matched-pieces"):undefined;

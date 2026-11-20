@@ -17,6 +17,23 @@ fn intent(query:&str,replacement:&str)->WorkspaceReplacementIntent{WorkspaceRepl
 fn plan(rt:&mut WorkerRuntime,pages:&[PagePlan],intent:&WorkspaceReplacementIntent)->EngineResult<WorkspaceReplacementPlan>{rt.plan_workspace_replacement(pages,intent,&Default::default())}
 
 #[test]
+fn workspace_whole_text_piece_removal_exports_its_verified_paragraph_range() {
+    let mut rt = runtime();
+    let info = source(&mut rt, 1.);
+    let pages = [page(&info.id, "page", 1.)];
+    let result = plan(&mut rt, &pages, &intent("Alpha", "")).unwrap();
+    assert!(!result.can_apply);
+    assert!(result.native_edits.is_empty());
+    assert_eq!(result.blocked_count, 1);
+    let matches = &result.pages[0].matches;
+    assert_eq!(matches.len(), 1);
+    let [span] = matches[0].paragraph_spans.as_slice() else {
+        panic!("Expected one verified source text span");
+    };
+    assert_eq!((span.object_index, span.start, span.end), (0, 0, 5));
+}
+
+#[test]
 fn workspace_replacement_refusal_reports_only_a_unique_checked_match(){
     let mut rt=runtime();
     for (text,count) in [("Alpha",1),("Alpha Alpha",2)] {

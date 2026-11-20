@@ -7,6 +7,31 @@ import {styledEditorFixture} from "./fixtures/styled-editor-data";
 const selected=()=>({...styledEditorFixture(),text:"one one",runs:[{text:"one ",styleId:0},{text:"one",styleId:1}]});
 const mapping=(change:Partial<ParagraphDraftMapping>={}):ParagraphDraftMapping=>({sourceId:"source",pageIndex:0,objectIndices:[0,1],anchorIndex:1,paragraphText:"one one",sourceText:"one",sourceStart:0,sourceEnd:3,paragraphStart:4,paragraphEnd:7,...change});
 const draft=(replacement:string,originalText="one"):ExistingTextDraft=>({originalText,replacement,selection:{start:replacement.length,end:replacement.length,direction:"forward"},font:null});
+it.each([true,false])("handles removal of an entire mapped piece (retained paragraph text: %s)",async retainText=>{
+ const fixture=selected();
+ const text=retainText?"Keep obsolete":"obsolete";
+ const ids=retainText?[0,1]:[0],index=retainText?1:0;
+ const selection={...fixture,text,objectIndices:ids,runs:[{text,styleId:0}],
+  styles:[{...fixture.styles[0],objectIndices:ids}]};
+ const anchor={objectIndex:index,text:"obsolete",fontName:"Helvetica",fontSize:12,bounds:fixture.bounds,supported:true};
+ const adapter:FolioAdapter={...createDemoAdapter(),
+  listOccurrenceTextRuns:async()=>({runs:[anchor]}),
+  suggestOccurrenceStyledParagraph:async()=>selection,inspectOccurrenceStyledParagraph:async()=>selection,
+  previewStyledParagraphOccurrence:vi.fn(),
+  mapParagraphDraft:async(sourceId,pageIndex,objectIndices,paragraphText,anchorIndex,sourceText)=>({
+   sourceId,pageIndex,objectIndices,paragraphText,anchorIndex,sourceText,
+   sourceStart:0,sourceEnd:8,paragraphStart:text.length-8,paragraphEnd:text.length,
+  }),
+ };
+ const page={id:"p",sourceId:"source",pageIndex:0,width:400,height:500,rotation:0 as const,overlays:[]};
+ const prepared=prepareReplacementParagraph(adapter,page,[[{objectIndex:index,start:0,end:8}]],
+  {query:"obsolete",replacement:"",options:{matchCase:true,wholeWords:false}},()=>true);
+ if(retainText){
+  const {draft}=await prepared;
+  expect(styledEditorRequest(draft.editor)).toMatchObject({objectIndices:[0,1],expectedText:"Keep obsolete",runs:[{text:"Keep ",styleId:0}]});
+ }else await expect(prepared).rejects.toThrow("Use Remove text");
+ expect(adapter.previewStyledParagraphOccurrence).not.toHaveBeenCalled();
+});
 it.each(["single","checked batch","refused","still too large"])("recovers an oversized Find and Replace paragraph with verified match coverage (%s)",async mode=>{
  const batch=mode!=="single";
  const pieces=["unselected ".repeat(90),"Old", " bridge ","Old"," tail".repeat(20)];
