@@ -260,7 +260,7 @@ impl WorkerRuntime {
     fn workspace_locked_discovery(&mut self,page:&PagePlan,intent:&WorkspaceReplacementIntent,binding:&str)->EngineResult<TextReplacementPagePlan>{
         let found=self.search_page(&page.source_id,page.page_index,&intent.query,intent.options)?;if found.truncated{return Err(invalid());}
         Ok(TextReplacementPagePlan{source_id:page.source_id.clone(),source_fingerprint:binding.into(),page_index:page.page_index,width:page.width,height:page.height,query:intent.query.clone(),replacement:intent.replacement.clone(),options:intent.options,
-            matches:found.matches.into_iter().enumerate().map(|(i,rects)|TextReplacementMatch{match_index:i,character_start:0,character_end:0,rects,source_range:None,selected:false,blocker:Some(TextReplacementBlocker::Ineligible),source_reason:None,paragraph_spans:vec![],snippet:None}).collect(),edits:vec![],selected_count:0,blocked_count:0,batch_blocker:None,can_apply:false})
+            matches:found.matches.into_iter().enumerate().map(|(i,rects)|TextReplacementMatch{match_index:i,character_start:0,character_end:0,rects,source_range:None,selected:false,blocker:Some(TextReplacementBlocker::Ineligible),source_reason:None,paragraph_spans:vec![],snippet:None,changes_source:false}).collect(),edits:vec![],selected_count:0,blocked_count:0,batch_blocker:None,can_apply:false})
     }
     pub(super) fn plan_workspace_replacement(&mut self,pages:&[PagePlan],intent:&WorkspaceReplacementIntent,control:&crate::ReplacementPlanningControl)->EngineResult<WorkspaceReplacementPlan>{
         let _reuse=crate::request_parse::Scope::enter();
@@ -312,7 +312,7 @@ impl WorkerRuntime {
                     blocker: if clipped { Some(CLIPPED_MATCH.into()) } else { found.blocker.map(blocker) },
                     paragraph_spans: if include_paragraph_spans && !clipped { found.paragraph_spans } else { vec![] },
                     snippet: if clipped { None } else { found.snippet },
-                    source_object_path: if selected && !clipped && found.blocker.is_none(){found.source_range.map(|range|range.object_path)}else{None},
+                    source_object_path: if found.changes_source && !clipped && found.blocker.is_none(){found.source_range.map(|range|range.object_path)}else{None},
                 });
             }
             let native_changed=!native.edits.is_empty();

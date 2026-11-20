@@ -30,8 +30,9 @@ the rest of the selection. If Folio also has verified paragraph spans for the
 match, **Edit reported match in paragraph…** opens a draft for that match.
 If the refused page has multiple checked matches, use
 **Skip this match and preview** to retry without that match and keep the other
-checked matches on the page. When several matches share a single native text
-edit, Folio reports the page.
+checked matches on the page. When a single native edit would change several
+checked matches, Folio reports the page. Exact no-ops do not count toward that
+warning.
 
 Use **Go to match** to inspect the text on the PDF. Press **Ctrl+H** to return to
 Replace. If the document and search scope are still the same, Folio rechecks the

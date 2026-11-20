@@ -37,6 +37,25 @@ fn workspace_replacement_refusal_reports_only_a_unique_checked_match(){
 }
 
 #[test]
+fn workspace_replacement_refusal_ignores_unchanged_matches_in_the_failed_run(){
+    let mut rt=runtime();
+    let info=rt.register_generated_document(fixture("ALPHA alpha",1.),"Authored.pdf").unwrap();
+    let mut page=page(&info.id,"one",1.);
+    let original=rt.list_transaction_text_runs(&info.id,0,true).unwrap().runs[0].bounds.clone();
+    let crop=page.crop.as_mut().unwrap();
+    crop.width=original.x+original.width+1.-crop.x;
+    let pages=[page];
+    let checked=plan(&mut rt,&pages,&intent("alpha","ALPHA")).unwrap();
+    assert!(checked.can_apply);
+    assert_eq!((checked.selected_count,checked.blocked_count),(2,0));
+    let before=rt.documents.len();
+    let failure=rt.preview_workspace_replacement(&pages,&checked,&Default::default()).unwrap_err().to_string();
+    assert!(failure.starts_with("invalid request: Could not replace text on page 1."),"{failure}");
+    assert!(failure.ends_with(" (Checked match 2.)"),"{failure}");
+    assert_eq!(rt.documents.len(),before);
+}
+
+#[test]
 fn workspace_replacement_plans_visible_imported_duplicate_and_added_matches_without_mutation(){
     let mut rt=runtime();let a=source(&mut rt,1.);let b=source(&mut rt,1.7);let before=rt.documents.len();
     let mut pages=vec![page(&a.id,"first",1.),page(&b.id,"imported",1.7),page(&a.id,"duplicate",1.)];pages[0].overlays.push(added("Alpha added"));

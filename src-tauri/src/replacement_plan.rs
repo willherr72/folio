@@ -17,7 +17,7 @@ pub(super) struct OwnedCharacter {pub text:String,pub source:Option<SourceRange>
 pub enum TextReplacementBlocker {Unmapped,CrossObject,Ineligible,InvalidMapping,OverlappingSource,NeedsRemoval,NeedsParagraphLayout,ReplacementTooLong,TooManyEdits,BatchBytes}
 use TextReplacementBlocker as Blocker;
 #[derive(Debug,PartialEq,Eq)]
-pub(super) struct PlanMatch {pub characters:Range<usize>,pub source:Option<SourceRange>,pub paragraph_ranges:Vec<SourceRange>,pub selected:bool,pub blocker:Option<Blocker>}
+pub(super) struct PlanMatch {pub characters:Range<usize>,pub source:Option<SourceRange>,pub paragraph_ranges:Vec<SourceRange>,pub selected:bool,pub blocker:Option<Blocker>,pub changes_source:bool}
 #[derive(Debug,PartialEq,Eq)]
 pub(super) struct PlannedRunEdit {pub run_index:usize,pub object_path:Vec<usize>,pub source_text:String,pub replacement:String}
 #[derive(Debug,PartialEq,Eq)]
@@ -33,6 +33,7 @@ pub struct TextReplacementMatch {
     pub source_range:Option<TextReplacementSourceRange>,pub selected:bool,pub blocker:Option<TextReplacementBlocker>,pub source_reason:Option<String>,
     #[serde(skip)]pub(super) paragraph_spans:Vec<ReplacementParagraphSpan>,
     #[serde(skip)]pub(super) snippet:Option<ReplacementSnippet>,
+    #[serde(skip)]pub(super) changes_source:bool,
 }
 #[derive(Debug,Clone,Serialize)]
 pub(super) struct ReplacementSnippet {before:String,matched:String,after:String}
@@ -232,7 +233,7 @@ fn map_match(range:Range<usize>,characters:&[OwnedCharacter],runs:&[PlanningRun]
             }
         }
     }
-    PlanMatch{characters:range,source,paragraph_ranges:paragraph_ranges_for_match,selected,blocker}
+    PlanMatch{characters:range,source,paragraph_ranges:paragraph_ranges_for_match,selected,blocker,changes_source:false}
 }
 
 #[cfg(test)]
@@ -264,6 +265,7 @@ fn plan_page_matches(characters:&[OwnedCharacter],runs:&[PlanningRun],ranges:Vec
             // Exact no-ops require a verified source range, but no writable run.
             found.blocker=None;
         } else if found.blocker.is_none() {
+            found.changes_source=true;
             grouped.entry(source.run_index).or_default().push(index);
         }
     }
@@ -449,7 +451,7 @@ mod tests {
         let model=plan_page(&c,&r,"Σ","xx",PageSearchOptions::default(),None).unwrap();assert_eq!(model.edits.len(),64);assert!(model.batch_blocker.is_none());
         for extra in [false,true]{
             let mut plan=TextReplacementPagePlan{source_id:"source".into(),source_fingerprint:"0".repeat(64),page_index:0,width:400.,height:500.,query:"Σ".into(),replacement:"xx".into(),options:Default::default(),
-                matches:model.matches.iter().enumerate().map(|(i,m)|TextReplacementMatch{match_index:i,character_start:m.characters.start,character_end:m.characters.end,rects:vec![],source_range:None,selected:true,blocker:None,source_reason:None,paragraph_spans:vec![],snippet:None}).collect(),
+                matches:model.matches.iter().enumerate().map(|(i,m)|TextReplacementMatch{match_index:i,character_start:m.characters.start,character_end:m.characters.end,rects:vec![],source_range:None,selected:true,blocker:None,source_reason:None,paragraph_spans:vec![],snippet:None,changes_source:false}).collect(),
                 edits:model.edits.iter().map(|edit|TextBatchEdit{page_index:0,object_path:edit.object_path.clone(),expected_text:format!("{}{}",edit.source_text,if extra{" "}else{""}),replacement:edit.replacement.clone(),font_id:None}).collect(),selected_count:64,blocked_count:0,batch_blocker:None,can_apply:true};
             plan.enforce_batch_budget();assert_eq!(plan.matches.len(),64);
             if extra{assert_eq!(plan.batch_blocker,Some(Blocker::BatchBytes));assert!(plan.edits.is_empty());assert!(!plan.can_apply);}
