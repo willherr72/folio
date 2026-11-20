@@ -88,6 +88,7 @@ fn redaction_area_jpeg_combined_reader_bounds_export_actual_saved_transactions()
             let page = crate::redaction_core::Page {
                 width: Object::Real(192.125),
                 height: Object::Real(160.25),
+                auxiliary_boxes: Default::default(),
                 fonts: vec![],
                 graphics: vec![],
                 images: vec![image],

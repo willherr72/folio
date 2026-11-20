@@ -37,6 +37,7 @@ fn page(image: Arc<Image>, matrix: [f32; 6]) -> Page {
     Page {
         width: 192.into(),
         height: 160.into(),
+        auxiliary_boxes: Default::default(),
         fonts: vec![],
         graphics: vec![],
         images: vec![image],

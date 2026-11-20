@@ -11,6 +11,7 @@ use std::{
 
 const PAGE_BYTES: usize = 8 * 1024 * 1024;
 const TOTAL_BYTES: usize = 64 * 1024 * 1024;
+const AUXILIARY_BOXES: [&str; 3] = ["TrimBox", "BleedBox", "ArtBox"];
 pub(crate) struct TextBlock {
     pub page_index: usize,
     pub block_index: usize,
@@ -25,6 +26,7 @@ pub(crate) struct RedactedTextPdf {
 pub(super) struct Page {
     pub width: Object,
     pub height: Object,
+    pub auxiliary_boxes: [Option<[Object; 4]>; AUXILIARY_BOXES.len()],
     pub fonts: Vec<std::sync::Arc<crate::redaction_fonts::Font>>,
     pub graphics: Vec<std::sync::Arc<crate::redaction_graphics::State>>,
     pub images: Vec<std::sync::Arc<crate::redaction_images::Image>>,
@@ -75,15 +77,13 @@ fn inherited<'a>(d: &'a Dictionary, mut i: Inherited<'a>) -> Inherited<'a> {
     }
     i
 }
-fn box_values(doc: &Document, o: &Object) -> EngineResult<[f64; 4]> {
+fn box_operands<'a>(doc: &'a Document, o: &'a Object) -> EngineResult<[&'a Object; 4]> {
     let a = resolve(doc, o)?.as_array().map_err(|_| invalid())?;
     require(a.len() == 4)?;
-    Ok([
-        number(resolve(doc, &a[0])?)?,
-        number(resolve(doc, &a[1])?)?,
-        number(resolve(doc, &a[2])?)?,
-        number(resolve(doc, &a[3])?)?,
-    ])
+    Ok([resolve(doc, &a[0])?, resolve(doc, &a[1])?, resolve(doc, &a[2])?, resolve(doc, &a[3])?])
+}
+fn box_values([left, bottom, right, top]: [&Object; 4]) -> EngineResult<[f64; 4]> {
+    Ok([number(left)?, number(bottom)?, number(right)?, number(top)?])
 }
 fn page_content(doc: &Document, d: &Dictionary, total: &mut usize) -> EngineResult<Vec<u8>> {
     let Some(o) = d.get(b"Contents").ok() else {
@@ -222,7 +222,8 @@ impl<'a> Builder<'a, '_> {
                 self.omitted.insert("page metadata");
             }
         }
-        let media = box_values(self.doc, i.media.ok_or_else(invalid)?)?;
+        let media_operands = box_operands(self.doc, i.media.ok_or_else(invalid)?)?;
+        let media = box_values(media_operands)?;
         require(
             media[0] == 0.0
                 && media[1] == 0.0
@@ -230,11 +231,16 @@ impl<'a> Builder<'a, '_> {
                 && (1.0..=20_000.0).contains(&media[3]),
         )?;
         if let Some(crop) = i.crop {
-            require(box_values(self.doc, crop)? == media)?;
+            require(box_values(box_operands(self.doc, crop)?)? == media)?;
         }
-        for key in [b"TrimBox".as_slice(), b"BleedBox", b"ArtBox"] {
-            if let Ok(v) = d.get(key) {
-                require(box_values(self.doc, v)? == media)?;
+        let mut auxiliary_boxes: [Option<[Object; 4]>; AUXILIARY_BOXES.len()] = Default::default();
+        for (index, key) in AUXILIARY_BOXES.iter().enumerate() {
+            if let Ok(value) = d.get(key.as_bytes()) {
+                let operands = box_operands(self.doc, value)?;
+                let [left, bottom, right, top] = box_values(operands)?;
+                require(left >= media[0] && bottom >= media[1] && right <= media[2]
+                    && top <= media[3] && right > left && top > bottom)?;
+                auxiliary_boxes[index] = Some(operands.map(Object::clone));
             }
         }
         if let Some(v) = i.rotate {
@@ -286,12 +292,10 @@ impl<'a> Builder<'a, '_> {
             &mut self.budget,
         )?;
         let fonts = resolver.fonts;
-        let a = resolve(self.doc, i.media.unwrap())?
-            .as_array()
-            .map_err(|_| invalid())?;
         self.pages.push(Page {
-            width: resolve(self.doc, &a[2])?.clone(),
-            height: resolve(self.doc, &a[3])?.clone(),
+            width: media_operands[2].clone(),
+            height: media_operands[3].clone(),
+            auxiliary_boxes,
             fonts,
             graphics: graphics.states,
             images: images.images,
@@ -389,6 +393,17 @@ fn prepare_mode(
     for p in &b.pages {
         hash_piece(&mut h, &number(&p.width)?.to_be_bytes());
         hash_piece(&mut h, &number(&p.height)?.to_be_bytes());
+        if p.auxiliary_boxes.iter().any(Option::is_some) {
+            h.update(b"Folio auxiliary page boxes v1");
+        }
+        for (key, coordinates) in AUXILIARY_BOXES.iter().zip(&p.auxiliary_boxes) {
+            if let Some(coordinates) = coordinates {
+                hash_piece(&mut h, key.as_bytes());
+                for coordinate in coordinates {
+                    hash_piece(&mut h, &number(coordinate)?.to_be_bytes());
+                }
+            }
+        }
         h.update((p.fonts.len() as u64).to_be_bytes());
         for f in &p.fonts {
             hash_piece(&mut h, &f.digest);
@@ -557,7 +572,13 @@ pub(super) fn publish(pages: Vec<Page>) -> EngineResult<Vec<u8>> {
         require(contents.len() <= TOTAL_BYTES)?;
         crate::redaction_content::preflight(&contents, &mut ContentBudget::default())?;
         let stream = out.add_object(Stream::new(dictionary! {}, contents));
-        let page=out.add_object(dictionary!{"Type"=>"Page","Parent"=>tree,"MediaBox"=>vec![0.into(),0.into(),page.width,page.height],"Resources"=>resources,"Contents"=>stream});
+        let mut dictionary = dictionary!{"Type"=>"Page","Parent"=>tree,"MediaBox"=>vec![0.into(),0.into(),page.width,page.height],"Resources"=>resources,"Contents"=>stream};
+        for (key, coordinates) in AUXILIARY_BOXES.into_iter().zip(page.auxiliary_boxes) {
+            if let Some(coordinates) = coordinates {
+                dictionary.set(key, Object::Array(coordinates.into()));
+            }
+        }
+        let page = out.add_object(dictionary);
         kids.push(Object::Reference(page));
     }
     out.objects.insert(

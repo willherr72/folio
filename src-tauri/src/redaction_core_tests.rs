@@ -9,7 +9,7 @@ fn redaction_publish_rechecks_newly_generated_numeric_operands() {
     use crate::redaction_content::Program;
     use lopdf::content::Operation;
     let make=|value:f32| Page {
-        width:256.into(),height:256.into(),fonts:vec![],graphics:vec![],images:vec![],
+        width:256.into(),height:256.into(),auxiliary_boxes:Default::default(),fonts:vec![],graphics:vec![],images:vec![],
         program:Program{blocks:vec![],operations:vec![Operation::new("cm",
             vec![1.into(),0.into(),0.into(),1.into(),value.into(),0.into()])]}
     };
@@ -155,6 +155,48 @@ fn bytes(doc: &Document) -> Vec<u8> {
 }
 fn content(doc: &Document, page: ObjectId) -> String {
     String::from_utf8(doc.get_page_content(page)).unwrap()
+}
+
+#[test]
+fn redaction_preserves_distinct_auxiliary_page_boxes() {
+    let (mut doc, page) = source();
+    let trim = Object::Array(vec![5.25.into(), 10.into(), 295.into(), 190.into()]);
+    let bleed = Object::Array(vec![2.into(), 3.into(), 298.into(), 197.into()]);
+    let art = Object::Array(vec![9.into(), 14.into(), 290.into(), 186.into()]);
+    let indirect_trim = doc.add_object(trim.clone());
+    let dictionary = doc.get_dictionary_mut(page).unwrap();
+    dictionary.set("TrimBox", indirect_trim);
+    dictionary.set("BleedBox", bleed.clone());
+    dictionary.set("ArtBox", art.clone());
+    let original = bytes(&doc);
+    let selection = inspect_standard_text(&doc).unwrap()[0].selection_id.clone();
+    let removed = remove_standard_text(&doc, &[selection.clone()]).unwrap();
+    assert_eq!(removed.removed_blocks, 1);
+    assert_eq!(bytes(&doc), original);
+    let saved = Document::load_mem(&removed.bytes).unwrap();
+    let saved_page = saved.get_pages()[&1];
+    let saved_dict = saved.get_dictionary(saved_page).unwrap();
+    for (key, expected) in [(b"TrimBox".as_slice(), trim), (b"BleedBox".as_slice(), bleed), (b"ArtBox".as_slice(), art)] {
+        assert_eq!(saved_dict.get(key).unwrap(), &expected);
+    }
+    assert_eq!(saved_dict.get(b"MediaBox").unwrap(), doc.get_dictionary(page).unwrap().get(b"MediaBox").unwrap());
+    assert!(!content(&saved, saved_page).contains(SECRET));
+    assert!(content(&saved, saved_page).contains("Public remainder."));
+
+    let mut changed = doc.clone();
+    changed.get_dictionary_mut(page).unwrap().set("ArtBox", vec![9.into(), 14.into(), 289.into(), 186.into()]);
+    assert!(remove_standard_text(&changed, &[selection]).is_err());
+}
+
+#[test]
+fn redaction_still_refuses_malformed_auxiliary_page_boxes() {
+    for values in [[-1, 3, 298, 197], [2, 3, 301, 197], [2, 3, 2, 197], [2, 4, 298, 3]] {
+        let (mut doc, page) = source();
+        doc.get_dictionary_mut(page).unwrap().set("TrimBox", values.into_iter().map(Object::Integer).collect::<Vec<_>>());
+        let original = bytes(&doc);
+        assert!(inspect_standard_text(&doc).is_err());
+        assert_eq!(bytes(&doc), original);
+    }
 }
 
 #[test]

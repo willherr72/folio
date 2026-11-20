@@ -166,6 +166,7 @@ fn redaction_area_jpeg_private_parser_editor_publisher_exports_transformed_saved
         let page = crate::redaction_core::Page {
             width: 192.into(),
             height: 160.into(),
+            auxiliary_boxes: Default::default(),
             fonts: vec![],
             graphics: vec![],
             images: vec![source],

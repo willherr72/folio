@@ -10,6 +10,7 @@ fn page(image: Arc<Image>, data: &[u8]) -> Page {
     Page {
         width: 400.into(),
         height: 200.into(),
+        auxiliary_boxes: Default::default(),
         fonts: vec![],
         graphics: vec![],
         images: vec![image],

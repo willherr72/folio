@@ -292,9 +292,10 @@ not separate applications needed for individual features.
   affected page that still needs review. Acknowledge any disclosed expansion or
   omitted document information before applying.
   Other copies elsewhere in the PDF remain. Apply supports Undo/Redo; **Save a copy**
-  writes the result. Unsupported PDFs or edits that disturb retained content are
-  refused. **Remove text…** remains available for text-only removal. This workflow
-  is new in 0.31 development builds; older packages remain available.
+  writes the result, preserving supported trim, bleed and art boxes. Unsupported
+  PDFs or edits that disturb retained content are refused. **Remove text…** remains
+  available for text-only removal. This workflow is new in 0.31 development builds;
+  older packages remain available.
 - **Save a copy:** save a portable PDF with editable text, images, drawings and signatures,
   alongside highlights and comments. Reopening in Folio restores their controls,
   including on rotated or reorganized pages. No original files or sidecars are needed.
