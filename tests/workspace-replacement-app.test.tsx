@@ -77,6 +77,34 @@ it('checks and previews with the keyboard without applying from a text field',as
  fireEvent.click(apply);
  await waitFor(()=>expect(api.applyWorkspaceReplacement).toHaveBeenCalledOnce());
 });
+it.each([true,false])('explains a completed replacement check without changes (matches found: %s)',async found=>{
+ await open();
+ const dialog=within(await enter());
+ const replacement=dialog.getByLabelText('Replace with');
+ const check=dialog.getByRole('button',{name:'Check matches'});
+ const preview=dialog.getByRole('button',{name:'Preview replacements'});
+ const basePlan=api.planWorkspaceReplacement.getMockImplementation()!;
+ api.planWorkspaceReplacement.mockImplementationOnce(async(session:string,intent:WorkspaceReplacementIntent)=>{
+  const plan:WorkspaceReplacementPlan=await basePlan(session,intent);
+  return {...plan,planId:'unchanged-plan',pages:found?plan.pages:[],selectedCount:found?plan.selectedCount:0,canApply:false,affectedPageIds:[]};
+ });
+ fireEvent.change(replacement,{target:{value:'Alpha'}});
+ await waitFor(()=>expect(check).toBeEnabled());
+ fireEvent.click(check);
+ const feedback=found?'The selected matches already contain the replacement text.':'No matches found in the search scope.';
+ expect(await dialog.findByText(feedback)).toBeVisible();
+ expect(preview).toBeDisabled();
+ expect(dialog.getByRole('button',{name:'Apply replacements'})).toBeDisabled();
+ expect(api.previewWorkspaceReplacement).not.toHaveBeenCalled();
+ if(found){
+  fireEvent.change(replacement,{target:{value:'New'}});
+  expect(dialog.queryByText(feedback)).not.toBeInTheDocument();
+  expect(preview).toBeEnabled();
+  fireEvent.click(preview);
+  expect(await dialog.findByRole('region',{name:'Replacement preview'})).toBeVisible();
+  expect(api.planWorkspaceReplacement.mock.lastCall?.[1].replacement).toBe('New');
+ }
+});
 it('checks a revised replacement and a valid page range before keyboard preview',async()=>{
  await open();
  const dialog=within(await enter());

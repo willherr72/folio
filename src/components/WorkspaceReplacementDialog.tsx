@@ -491,6 +491,9 @@ export function WorkspaceReplacementDialog(props:Props){
   {range.error&&<p role={pageRange?.trim()?'alert':undefined} className="replacement-error">{range.error}</p>}
   {plan&&<section ref={matchResults} tabIndex={-1} aria-label="Replacement matches">
    <p role="status">{total} match{total===1?'':'es'} · {plan.selectedCount} selected{!replacementChanged&&` · ${plan.blockedCount} blocked`}</p>
+   {!busy&&!recheckReason&&total===0&&<p role="status">No matches found in the search scope.</p>}
+   {!busy&&!recheckReason&&plan.selectedCount>0&&plan.blockedCount===0&&!plan.canApply&&!plan.batchBlocker&&
+    <p role="status">The selected matches already contain the replacement text.</p>}
    <div className="replacement-options">
     <label>Show matches<select ref={matchFilterPicker} value={matchFilter} onChange={event=>{
      setMatchFilter(event.target.value as MatchFilter);
