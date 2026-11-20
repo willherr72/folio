@@ -11,10 +11,10 @@ Check the matches you want, click **Check matches** again if you changed the
 selection, then preview before applying. One Undo restores the previous
 document. The current-page scope treats a duplicate as its own page.
 
-For source text that needs paragraph layout, **Edit in paragraph…** preserves
-the replacement draft. Use **Edit selected in paragraph…** when the checked
-matches belong to one paragraph. If the suggestion misses a piece of a checked
-match, Folio checks the combined selection before it opens the draft.
+After checking matches, **Edit in paragraph…** opens a mapped source match
+with the replacement draft. Use **Edit selected in paragraph…** when the
+checked matches belong to one paragraph. If the suggestion misses a piece of
+a checked match, Folio checks the combined selection before it opens the draft.
 If the full paragraph exceeds its text limit or cannot fit around nearby
 content, Folio can open the verified pieces from the first checked match to the
 last. Text between those matches stays in the draft.

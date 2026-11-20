@@ -356,7 +356,7 @@ export function WorkspaceReplacementDialog(props:Props){
   smallerBatchSize=withinCounts<checked.length?withinCounts:Math.ceil(checked.length/2);
  }
  const checkedPage=checked[0]?.pageId;
- const offerParagraphForChecked=!recheckReason&&(previewFailure!==null||props.recheckOnOpen);
+ const offerParagraphForChecked=!recheckReason&&(previewFailure!==null||props.recheckOnOpen||(!preview&&plan?.canApply));
  const canEditChecked=props.onEditParagraph&&!recheckReason&&checked.length>1&&(offerParagraphForChecked||checked.some(row=>row.match.blocker))
   &&checked.every(row=>row.pageId===checkedPage&&row.match.paragraphSpans);
  function chooseMatches(selected:WorkspaceReplacementIntent['selected']){
