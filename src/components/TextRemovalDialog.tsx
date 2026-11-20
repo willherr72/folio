@@ -62,10 +62,14 @@ export function TextRemovalDialog(props:TextRemovalDialogProps){
  const candidateReady=!!result.url&&!result.loading&&!result.error&&candidateLoaded===result.key&&imageError!==result.key;
  const disclosureReady=!!paired.disclosure&&disclosureLoaded===paired.disclosure&&imageError!==paired.disclosure;
  useEffect(()=>{
-  if(!combined||!workflow||!preview||!paired.raster||!sourceReady||!candidateReady||!disclosureReady)return;
-  try{workflow.reviewRaster(paired.raster);const key=`${preview.previewId}:${pageIndex}`;setReviewed(previous=>previous.has(key)?previous:new Set([...previous,key]));}
-  catch(cause){setError(message(cause));workflow.invalidate();setPreview(null);}
- },[combined,workflow,preview,paired.raster,sourceReady,candidateReady,disclosureReady,pageIndex]);
+  if(!workflow||!preview||!sourceReady||!candidateReady||!preview.pages.some(page=>page.pageIndex===pageIndex))return;
+  if(combined){
+   if(!paired.raster||!disclosureReady)return;
+   try{workflow.reviewRaster(paired.raster);}
+   catch(cause){setError(message(cause));workflow.invalidate();setPreview(null);return;}
+  }else if(mask.key!==maskKey||!mask.ready||mask.error)return;
+  setReviewed(previous=>previous.has(maskKey)?previous:new Set([...previous,maskKey]));
+ },[combined,workflow,preview,paired.raster,sourceReady,candidateReady,disclosureReady,pageIndex,mask,maskKey]);
  useEffect(()=>{setExpansionAck(false);setReviewed(new Set());},[preview]);
  const locked=!!busy||closed||applied;
  const editingPage=editing===null?null:marks[editing].pageIndex;
@@ -149,18 +153,16 @@ export function TextRemovalDialog(props:TextRemovalDialogProps){
   try{
    const value=await current.preview(marks);
    if(flow.current!==current)return;
-   if(isContentRemoval(value)){
-    const affected=value.pages.find(page=>page.pageIndex===pageIndex)??value.pages[0];
-    showReviewPage(affected.pageIndex);
-   }
+   const affected=value.pages.find(page=>page.pageIndex===pageIndex)??value.pages[0];
+   if(isContentRemoval(value)||affected.pageIndex!==pageIndex)showReviewPage(affected.pageIndex);
    setPreview(value);
   }catch(cause){if(flow.current===current)setError(message(cause));}finally{if(flow.current===current)setBusy(null);}
  };
  const contentPreview=preview&&isContentRemoval(preview)?preview:null;
- const awaitingReview=contentPreview?.pages.filter(page=>!reviewed.has(`${contentPreview.previewId}:${page.pageIndex}`))??[];
+ const awaitingReview=preview?.pages.filter(page=>!reviewed.has(`${preview.previewId}:${page.pageIndex}`))??[];
  const nextReview=awaitingReview.find(page=>page.pageIndex>pageIndex)??awaitingReview[0];
  const expanded=contentPreview?.pages.some(p=>p.extendsBeyondMarks);
- const reviewReady=contentPreview?disclosureReady&&awaitingReview.length===0:mask.key===maskKey&&mask.ready&&!mask.error;
+ const reviewReady=awaitingReview.length===0&&(contentPreview?disclosureReady:mask.key===maskKey&&mask.ready&&!mask.error);
  const canApply=!!preview&&!locked&&!drag&&editing===null&&!expired&&sourceReady&&candidateReady&&reviewReady&&(!expanded||expansionAck)&&(!preview.omittedMetadata.length||ack);
  const failedImage=(key:string)=>{setImageError(key);if(combined){setError('The page preview could not be displayed. Preview the selections again.');flow.current?.invalidate();setPreview(null);}};
  const apply=async()=>{
@@ -176,12 +178,12 @@ export function TextRemovalDialog(props:TextRemovalDialogProps){
    <button className="button" disabled={locked} onClick={()=>{clearGesture();flow.current?.dispose();setRefresh(value=>value+1);}}>Refresh working copy</button>
   </div>
   {busy&&<p role="status">{busy==='prepare'?'Preparing your current edits…':busy==='preview'?'Preparing removal preview…':'Applying removal…'}</p>}
-  {props.request.initialMarks&&<p>Find and Replace added the match area. Preview the removal and check the highlighted glyphs before applying.</p>}
+  {props.request.initialMarks&&<p>Find and Replace added the match areas. Check the highlighted glyphs on each affected page before applying.</p>}
   {error&&<p role="alert" className="error-note">{error} Refresh the working copy if it has expired.</p>}
   <div ref={comparison} role="group" aria-label="Removal page comparison" tabIndex={-1} className="text-removal-views">
    <figure><figcaption>{editing===null?`Current page · drag to select ${combined?'content':'text'}`:'Current page · drag the selection to move it or drag its corner to resize'}</figcaption><div className="text-removal-page" style={viewStyle}>
     {original.url&&<img key={original.key} src={original.url} alt="Current edited page" onLoad={()=>setSourceLoaded(original.key)} onError={()=>failedImage(original.key)}/>}
-    {combined?paired.disclosure&&<img key={paired.disclosure} className="text-removal-disclosure" src={paired.disclosure} alt="Removal bounds and rendering influence" onLoad={()=>setDisclosureLoaded(paired.disclosure!)} onError={()=>failedImage(paired.disclosure!)}/>:<TextRemovalGlyphMask workflow={workflow} preview={preview&&!isContentRemoval(preview)?preview:null} pageIndex={pageIndex} width={dimensions.width} height={dimensions.height} onReady={maskReady}/>}
+    {combined?paired.disclosure&&<img key={paired.disclosure} className="text-removal-disclosure" src={paired.disclosure} alt="Removal bounds and rendering influence" onLoad={()=>setDisclosureLoaded(paired.disclosure!)} onError={()=>failedImage(paired.disclosure!)}/>:<TextRemovalGlyphMask key={maskKey} workflow={workflow} preview={preview&&!isContentRemoval(preview)?preview:null} pageIndex={pageIndex} width={dimensions.width} height={dimensions.height} onReady={maskReady}/>}
     <svg aria-label={combined?'Select content to remove':'Select text to remove'} viewBox={`0 0 ${dimensions.width} ${dimensions.height}`} onPointerDown={beginDrag} onPointerMove={moveDrag} onPointerUp={event=>finish(event)} onPointerCancel={event=>finish(event,true)} onLostPointerCapture={event=>finish(event,true)}>
      {marks.map((mark,index)=>mark.pageIndex===pageIndex&&editing!==index?<rect key={index} {...mark.rect} className="text-removal-mark"/>:null)}
      {draftRect&&<rect ref={draftMark} {...draftRect}
@@ -211,14 +213,15 @@ export function TextRemovalDialog(props:TextRemovalDialogProps){
   {preview&&<section aria-label="Removal summary">{isContentRemoval(preview)?<>
    <p>{preview.removedCharacters} characters, {preview.removedPaths} graphic{preview.removedPaths===1?'':'s'} and {preview.affectedImages} image occurrence{preview.affectedImages===1?'':'s'} affected on {preview.pages.length} page{preview.pages.length===1?'':'s'}.</p>
    <p>Red shading shows conservative removal bounds. Amber shading shows additional rendering influence, including image resampling; it does not select more source content.</p>
-   <div className="text-removal-review-pages">
+   {expanded&&<label className="text-removal-ack"><input type="checkbox" checked={expansionAck} disabled={locked} onChange={event=>setExpansionAck(event.target.checked)}/>I understand that removal extends beyond the drawn marks.</label>}
+  </>:<p>{preview.removedCharacters} characters removed on {preview.pages.length} page{preview.pages.length===1?'':'s'}: {preview.pages.map(p=>p.pageIndex+1).join(', ')}. Red shading shows the selected glyphs.</p>}
+   {(contentPreview||preview.pages.length>1)&&<div className="text-removal-review-pages">
     <span role="status">{preview.pages.length-awaitingReview.length} of {preview.pages.length} affected pages reviewed</span>
     {preview.pages.length>1&&<button className="button" disabled={locked||expired||!nextReview||nextReview.pageIndex===pageIndex}
      onClick={()=>{if(nextReview)showReviewPage(nextReview.pageIndex);}}>Review next page</button>}
     {preview.pages.map(p=><button key={p.pageIndex} className="button" disabled={locked} onClick={()=>showReviewPage(p.pageIndex)}>Page {p.pageIndex+1} · {reviewed.has(`${preview.previewId}:${p.pageIndex}`)?'Reviewed':'Review required'}</button>)}
-   </div>
-   {expanded&&<label className="text-removal-ack"><input type="checkbox" checked={expansionAck} disabled={locked} onChange={event=>setExpansionAck(event.target.checked)}/>I understand that removal extends beyond the drawn marks.</label>}
-  </>:<p>{preview.removedCharacters} characters removed on {preview.pages.length} page{preview.pages.length===1?'':'s'}: {preview.pages.map(p=>p.pageIndex+1).join(', ')}. Red shading shows the selected glyphs.</p>}{mask.key===maskKey&&mask.error&&<p role="alert" className="error-note">{mask.error}</p>}{expired&&<p role="alert">This preview expired. Preview the selections again, or refresh the working copy.</p>}{preview.omittedMetadata.length>0&&<><p>The resulting copy also omits:</p><ul>{preview.omittedMetadata.map(item=><li key={item}>{item}</li>)}</ul><label className="text-removal-ack"><input type="checkbox" checked={ack} disabled={locked} onChange={event=>setAck(event.target.checked)}/>I understand that the listed information will be omitted.</label></>}</section>}
+   </div>}
+   {mask.key===maskKey&&mask.error&&<p role="alert" className="error-note">{mask.error}</p>}{expired&&<p role="alert">This preview expired. Preview the selections again, or refresh the working copy.</p>}{preview.omittedMetadata.length>0&&<><p>The resulting copy also omits:</p><ul>{preview.omittedMetadata.map(item=><li key={item}>{item}</li>)}</ul><label className="text-removal-ack"><input type="checkbox" checked={ack} disabled={locked} onChange={event=>setAck(event.target.checked)}/>I understand that the listed information will be omitted.</label></>}</section>}
   <div className="dialog-actions"><button className="button" onClick={cancel}>{props.request.initialMarks?'Back to Replace':'Cancel'}</button><button className="button" disabled={locked||!!drag||editing!==null||!sourceReady||!marks.length} onClick={()=>void preparePreview()}>Preview removal</button><button className="button primary" disabled={!canApply} onClick={()=>void apply()}>Apply removal</button></div>
  </Modal>;
 }

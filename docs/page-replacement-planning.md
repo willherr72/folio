@@ -23,7 +23,9 @@ To delete a whole PDF text piece, leave **Replace with** blank and choose
 When a checked match fills an entire PDF text piece, **Review removal…** opens
 **Remove text** with the match area selected. Preview the result and check the
 highlighted glyphs before applying. **Back to Replace** restores the checked
-search.
+search. When all checked matches need whole-piece removal, you can review
+their areas together. Open the preview for every affected page before applying
+the batch as one Undo step.
 If the full paragraph exceeds its text limit or cannot fit around nearby
 content, Folio can open the verified pieces from the first checked match to the
 last. Text between those matches stays in the draft.

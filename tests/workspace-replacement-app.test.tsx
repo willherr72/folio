@@ -46,14 +46,18 @@ const currentPages=()=>JSON.parse(screen.getByTestId('plans').textContent!);
 async function open(){render(<App initialDemo={false}/>);fireEvent.click(screen.getByRole('button',{name:'Open a PDF'}));await screen.findByRole('tab',{name:'Original.pdf'});}
 async function enter(){fireEvent.click(screen.getByRole('button',{name:'Find'}));fireEvent.change(screen.getByRole('searchbox'),{target:{value:'Alpha'}});fireEvent.click(screen.getByRole('button',{name:'Replace text'}));return screen.findByRole('dialog',{name:'Replace text'});}
 async function preview(){const dialog=await enter();fireEvent.change(within(dialog).getByLabelText('Replace with'),{target:{value:'New'}});fireEvent.click(within(dialog).getByRole('button',{name:'Check matches'}));await waitFor(()=>expect(within(dialog).getByRole('button',{name:'Preview replacements'})).toBeEnabled());fireEvent.click(within(dialog).getByRole('button',{name:'Preview replacements'}));fireEvent.load(await within(dialog).findByAltText('Page before replacement'));fireEvent.load(await within(dialog).findByAltText('Page after replacement'));await waitFor(()=>expect(within(dialog).getByRole('button',{name:'Apply replacements'})).toBeEnabled());return dialog;}
-it('opens the matched area for removal review and returns to the same checked search on cancel',async()=>{
+it.each(['single','batch','mixed'])('opens checked match areas for removal and restores the search on cancel (%s)',async mode=>{
  const rect={x:30,y:40,width:30,height:12};
- const selected=[{pageId:'',matchIndex:0}];
+ const batch=mode==='batch';
+ const mixed=mode==='mixed';
+ const selected:Array<{pageId:string;matchIndex:number}>=[];
  api.planWorkspaceReplacement.mockImplementation(async(_session:string,intent:WorkspaceReplacementIntent)=>{
-  selected[0].pageId=pages[1].id;
+  const targets=batch||mixed?pages:[pages[1]];
+  selected.splice(0,selected.length,...targets.map(page=>({pageId:page.id,matchIndex:0})));
   return {planId:'remove-mapped-piece',query:intent.query,replacement:intent.replacement,options:intent.options,
-   pages:[{pageId:pages[1].id,matches:[{matchIndex:0,selected:true,overlayId:null,rects:[rect],
-    blocker:'This replacement would remove an entire PDF text piece.'}]}],selectedCount:1,blockedCount:1,affectedPageIds:[],batchBlocker:null,canApply:false};
+   pages:targets.map((page,index)=>({pageId:page.id,matches:[{matchIndex:0,selected:true,overlayId:null,rects:[rect],
+    blocker:mixed&&index===0?null:'This replacement would remove an entire PDF text piece.'}]})),selectedCount:targets.length,blockedCount:mixed?1:targets.length,
+   affectedPageIds:[],batchBlocker:null,canApply:false};
  });
  const adapter=nativeAdapter as Required<typeof nativeAdapter>;
  vi.spyOn(HTMLCanvasElement.prototype,'getContext').mockReturnValue({clearRect:vi.fn()} as unknown as CanvasRenderingContext2D);
@@ -67,16 +71,17 @@ it('opens the matched area for removal review and returns to the same checked se
  const check=replace.getByRole('button',{name:'Check matches'});
  await waitFor(()=>expect(check).toBeEnabled());
  fireEvent.click(check);
- const review=await replace.findByRole('button',{name:'Review removal of match 1 on page 2'});
+ const review=await replace.findByRole('button',{name:batch?'Review removal of 2 checked matches…':'Review removal of match 1 on page 2'});
+ if(mixed)expect(replace.queryByRole('button',{name:'Review removal of 2 checked matches…'})).not.toBeInTheDocument();
  fireEvent.click(review);
  const removal=within(await screen.findByRole('dialog',{name:'Remove text'}));
- expect(removal.getByLabelText('Removal page')).toHaveValue(2);
- expect(removal.getByText('1 of 64 selections')).toBeVisible();
+ expect(removal.getByLabelText('Removal page')).toHaveValue(batch?1:2);
+ expect(removal.getByText(`${batch?2:1} of 64 selections`)).toBeVisible();
  expect(preview).not.toHaveBeenCalled();
  expect(removal.getByRole('button',{name:'Apply removal'})).toBeDisabled();
  fireEvent.load(await removal.findByAltText('Current edited page'));
  fireEvent.click(removal.getByRole('button',{name:'Preview removal'}));
- await waitFor(()=>expect(preview).toHaveBeenCalledWith('removal-session','working',[{pageIndex:1,rect}]));
+ await waitFor(()=>expect(preview).toHaveBeenCalledWith('removal-session','working',batch?[{pageIndex:0,rect},{pageIndex:1,rect}]:[{pageIndex:1,rect}]));
  await removal.findByRole('alert');
  fireEvent.click(removal.getByRole('button',{name:'Back to Replace'}));
  const returned=within(await screen.findByRole('dialog',{name:'Replace text'}));

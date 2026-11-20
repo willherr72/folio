@@ -15,6 +15,7 @@ export interface RemovalRequest {
  readonly document:EditorDocument;
  readonly initialMarks?:readonly TextRemovalMark[];
 }
+export interface MatchRemovalArea {readonly pageId:string;readonly rects:readonly AnnotationRect[]}
 const clone=<T>(value:T):T=>structuredClone(value);
 function frozen<T>(value:T):T {
  if(value&&typeof value==='object'){Object.freeze(value);for(const child of Object.values(value))frozen(child);}
@@ -78,20 +79,24 @@ export function captureTextRemoval(session:DocumentSession,mode:'text'|'content'
  return Object.freeze({mode,tabId:session.id,adapter:session.adapter,history:session.history,document:frozen(clone(document))});
 }
 /** Find results use source coordinates. Removal marks use the composed page. */
-export function captureMatchRemoval(session:DocumentSession,pageId:string,rects:readonly AnnotationRect[]):RemovalRequest {
+export function captureMatchRemoval(session:DocumentSession,areas:readonly MatchRemovalArea[]):RemovalRequest {
  const request=captureTextRemoval(session);
- const pageIndex=request.document.pages.findIndex(page=>page.id===pageId);
- const page=request.document.pages[pageIndex];
- requireValue(page&&rects.length>0&&rects.length<=64,'This match does not have a usable removal area.');
- const crop=page.crop??{x:0,y:0,width:page.width,height:page.height};
- const visible=pageVisibleRect(page);
- const marks=rects.map(rect=>{
-  requireValue(rectValid({...rect,x:rect.x-crop.x,y:rect.y-crop.y},crop.width,crop.height),
-   'Keep the whole match inside the visible page before reviewing removal.');
-  const start=toDisplayPoint(rect,page.width,page.height,page.rotation);
-  const end=toDisplayPoint({x:rect.x+rect.width,y:rect.y+rect.height},page.width,page.height,page.rotation);
-  return {pageIndex,rect:{x:Math.min(start.x,end.x)-visible.x,y:Math.min(start.y,end.y)-visible.y,
-   width:Math.abs(end.x-start.x),height:Math.abs(end.y-start.y)}};
+ const count=areas.reduce((total,{rects})=>total+rects.length,0);
+ requireValue(count>0&&count<=64,'Review up to 64 match areas at a time.');
+ const marks=areas.flatMap(({pageId,rects})=>{
+  const pageIndex=request.document.pages.findIndex(page=>page.id===pageId);
+  const page=request.document.pages[pageIndex];
+  requireValue(page&&rects.length>0,'This match does not have a usable removal area.');
+  const crop=page.crop??{x:0,y:0,width:page.width,height:page.height};
+  const visible=pageVisibleRect(page);
+  return rects.map(rect=>{
+   requireValue(rectValid({...rect,x:rect.x-crop.x,y:rect.y-crop.y},crop.width,crop.height),
+    'Keep the whole match inside the visible page before reviewing removal.');
+   const start=toDisplayPoint(rect,page.width,page.height,page.rotation);
+   const end=toDisplayPoint({x:rect.x+rect.width,y:rect.y+rect.height},page.width,page.height,page.rotation);
+   return {pageIndex,rect:{x:Math.min(start.x,end.x)-visible.x,y:Math.min(start.y,end.y)-visible.y,
+    width:Math.abs(end.x-start.x),height:Math.abs(end.y-start.y)}};
+  });
  });
  return Object.freeze({...request,initialMarks:frozen(marks)});
 }

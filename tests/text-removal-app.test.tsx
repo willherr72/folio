@@ -1,4 +1,4 @@
-import {cleanup,fireEvent,render,screen,waitFor} from '@testing-library/react';
+import {cleanup,fireEvent,render,screen,waitFor,within} from '@testing-library/react';
 import {afterEach,beforeEach,expect,it,vi} from 'vitest';
 import {App} from '../src/App';
 import {nativeAdapter,type FolioAdapter} from '../src/editor/adapter';
@@ -26,6 +26,31 @@ afterEach(()=>{cleanup();clearSearchTextCache(['source','other','candidate']);vi
 const plans=()=>JSON.parse(screen.getByTestId('plans').textContent!);
 async function open(){render(<App initialDemo={false}/>);fireEvent.click(screen.getByRole('button',{name:'Open a PDF'}));await screen.findByRole('tab',{name:'Original.pdf'});fireEvent.click(screen.getByRole('button',{name:'Duplicate'}));}
 async function preview(){fireEvent.click(screen.getByRole('button',{name:'Remove text…'}));fireEvent.load(await screen.findByAltText('Current edited page'));fireEvent.click(screen.getByRole('button',{name:'Add selection'}));fireEvent.click(screen.getByRole('button',{name:'Preview removal'}));fireEvent.load(await screen.findByAltText('Page after text removal'));await waitFor(()=>expect(screen.getByRole('button',{name:'Apply removal'})).toBeEnabled());}
+it('requires the complete glyph and raster preview for each affected text removal page',async()=>{
+ const provider=vi.mocked(adapter.previewSourceTextRemoval);
+ const build=provider.getMockImplementation()!;
+ provider.mockImplementation(async(...args)=>{
+  const result=await build(...args);
+  return {...result,removedCharacters:12,affectedBlocks:2,pages:[0,1].map(pageIndex=>({...result.pages[0],pageIndex}))};
+ });
+ await open();
+ fireEvent.click(screen.getByRole('button',{name:'Remove text…'}));
+ fireEvent.load(await screen.findByAltText('Current edited page'));
+ fireEvent.click(screen.getByRole('button',{name:'Add selection'}));
+ fireEvent.click(within(screen.getByRole('dialog',{name:'Remove text'})).getByRole('button',{name:'Previous page'}));
+ fireEvent.load(await screen.findByAltText('Current edited page'));
+ fireEvent.click(screen.getByRole('button',{name:'Add selection'}));
+ fireEvent.click(screen.getByRole('button',{name:'Preview removal'}));
+ fireEvent.load(await screen.findByAltText('Page after text removal'));
+ expect(await screen.findByText('1 of 2 affected pages reviewed')).toBeVisible();
+ expect(screen.getByRole('button',{name:'Apply removal'})).toBeDisabled();
+ fireEvent.click(screen.getByRole('button',{name:'Review next page'}));
+ fireEvent.load(await screen.findByAltText('Current edited page'));
+ expect(screen.getByRole('button',{name:'Apply removal'})).toBeDisabled();
+ fireEvent.load(await screen.findByAltText('Page after text removal'));
+ expect(await screen.findByText('2 of 2 affected pages reviewed')).toBeVisible();
+ expect(screen.getByRole('button',{name:'Apply removal'})).toBeEnabled();
+});
 it('offers combined removal explicitly and adopts it through the same duplicate-aware Undo transaction',async()=>{
  let url=0;vi.stubGlobal('URL',class extends URL {static createObjectURL=vi.fn(()=>`blob:app-removal-${++url}`);static revokeObjectURL=vi.fn();});
  vi.spyOn(adapter,'previewSourceContentRemoval').mockResolvedValue({previewId:'content-preview',sourceId:'working',candidate:{id:'candidate',name:'Removed.pdf',pages:[size,size,size],bookmarks:[]},removedCharacters:0,removedPaths:1,affectedImages:0,expiresInSeconds:900,omittedMetadata:[],pages:[{pageIndex:1,...size,removedCharacters:0,removedPaths:1,affectedImages:0,removedImagePixels:0,extendsBeyondMarks:true,extent:rect}]});

@@ -1486,12 +1486,12 @@ export function App({ initialDemo = new URLSearchParams(location.search).get("de
       setReplacementRequest(null);
       return true;
     }} onReviewRemoval={supportsTextRemoval(replacementRequest.request.adapter)&&!replacementRequest.request.document.bookmarkError&&
-      replacementRequest.request.document.pages.length<=1000&&replacementRequest.request.document.pages.every(page=>!page.protection&&pageAllows(page,'editContent')&&pageAllows(page,'copyContent'))?(pageId,rects,draft)=>{
+      replacementRequest.request.document.pages.length<=1000&&replacementRequest.request.document.pages.every(page=>!page.protection&&pageAllows(page,'editContent')&&pageAllows(page,'copyContent'))?(areas,draft)=>{
       const {request}=replacementRequest;
       if(operation.current||!replacementIsCurrent(request))return false;
       const tab=workspaceCurrent.current.tabs.find(tab=>tab.id===request.tabId);
       if(!tab)return false;
-      const removal=captureMatchRemoval(tab,pageId,rects);
+      const removal=captureMatchRemoval(tab,areas);
       rememberReplacement(tab.id,tab.history.present.pages,draft,true);
       setTextRemoval(removal);
       setReplacementRequest(null);

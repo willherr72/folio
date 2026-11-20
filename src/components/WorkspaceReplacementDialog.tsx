@@ -2,7 +2,8 @@ import {useEffect,useId,useLayoutEffect,useMemo,useRef,useState,type CSSProperti
 import {Modal} from './Modal';
 import type {WorkspaceReplacementRequest,WorkspaceReplacementResult} from '../editor/workspace-replacement';
 import {WorkspaceReplacementWorkflow,type CheckedWorkspaceReplacementPreview} from '../editor/workspace-replacement-workflow';
-import type {ReplacementPageRefusal,ReplacementParagraphSpan,ReplacementResultView,WorkspaceReplacementDraft,WorkspaceReplacementIntent,WorkspaceReplacementPlan,WorkspaceReplacementProgress} from '../editor/workspace-replacement-transport';
+import type {ReplacementPageRefusal,ReplacementParagraphSpan,ReplacementResultView,WorkspaceReplacementDraft,WorkspaceReplacementIntent,WorkspaceReplacementMatch,WorkspaceReplacementPlan,WorkspaceReplacementProgress} from '../editor/workspace-replacement-transport';
+import type {MatchRemovalArea} from '../editor/text-removal-workflow';
 import {normalizeSearchQuery} from '../editor/search-matching';
 import {PAGE_RANGE_EXAMPLE,selectPages} from '../editor/page-selection';
 import {searchNavigationRect,type SearchRect} from '../editor/search';
@@ -10,7 +11,7 @@ import {pageVisibleRect} from '../editor/geometry';
 import type {PagePlan} from '../editor/types';
 import './workspace-replacement.css';
 
-interface Props {request:WorkspaceReplacementRequest;query:string;initialReplacement?:string;initialSelection?:WorkspaceReplacementIntent['selected'];currentPageId?:string;initialScopePageId?:string;initialPageRange?:string;initialResultView?:ReplacementResultView;initialPageRefusal?:ReplacementPageRefusal;editedPageId?:string;recheckOnOpen?:boolean;options:WorkspaceReplacementIntent['options'];isCurrent():boolean;borrowedIds():Iterable<string>;onApply(result:WorkspaceReplacementResult,draft:WorkspaceReplacementDraft,checkRemaining:boolean):boolean;onCancel(draft?:WorkspaceReplacementDraft):void;onLocate?(pageId:string,rect:SearchRect,draft:WorkspaceReplacementDraft):boolean;onReviewRemoval?(pageId:string,rects:readonly SearchRect[],draft:WorkspaceReplacementDraft):boolean;onEditParagraph?(pageId:string,matches:readonly (readonly ReplacementParagraphSpan[])[],draft:WorkspaceReplacementDraft,isCurrent:()=>boolean,scope?:'anchor-paragraph'):Promise<boolean>}
+interface Props {request:WorkspaceReplacementRequest;query:string;initialReplacement?:string;initialSelection?:WorkspaceReplacementIntent['selected'];currentPageId?:string;initialScopePageId?:string;initialPageRange?:string;initialResultView?:ReplacementResultView;initialPageRefusal?:ReplacementPageRefusal;editedPageId?:string;recheckOnOpen?:boolean;options:WorkspaceReplacementIntent['options'];isCurrent():boolean;borrowedIds():Iterable<string>;onApply(result:WorkspaceReplacementResult,draft:WorkspaceReplacementDraft,checkRemaining:boolean):boolean;onCancel(draft?:WorkspaceReplacementDraft):void;onLocate?(pageId:string,rect:SearchRect,draft:WorkspaceReplacementDraft):boolean;onReviewRemoval?(areas:readonly MatchRemovalArea[],draft:WorkspaceReplacementDraft):boolean;onEditParagraph?(pageId:string,matches:readonly (readonly ReplacementParagraphSpan[])[],draft:WorkspaceReplacementDraft,isCurrent:()=>boolean,scope?:'anchor-paragraph'):Promise<boolean>}
 const message=(error:unknown)=>error instanceof Error?error.message:String(error);
 const wholePieceRemoval='This replacement would remove an entire PDF text piece.';
 const revoke=(url:string)=>{if(url.startsWith('blob:'))URL.revokeObjectURL(url);};
@@ -315,6 +316,10 @@ export function WorkspaceReplacementDialog(props:Props){
  const total=plan?.pages.reduce((n,p)=>n+p.matches.length,0)??0;
  const listed=plan?.pages.flatMap(page=>page.matches.map(match=>({pageId:page.pageId,match})))??[];
  const checked=listed.filter(row=>row.match.selected);
+ const canReviewRemoval=(match:WorkspaceReplacementMatch)=>props.onReviewRemoval&&!recheckReason&&match.selected
+  &&!match.overlayId&&match.blocker===wholePieceRemoval&&match.rects.length>0&&match.rects.length<=64;
+ const canReviewRemovalBatch=checked.length>1&&checked.every(({match})=>canReviewRemoval(match))
+  &&checked.reduce((count,{match})=>count+match.rects.length,0)<=64;
  const refusedPageId=previewFailure?.pageId;
  const refusedPageNumber=refusedPageId===undefined?undefined:pageNumbers.get(refusedPageId);
  const remainingAfterRefusal=refusedPageId===undefined?[]:checked.filter(row=>row.pageId!==refusedPageId);
@@ -422,12 +427,12 @@ export function WorkspaceReplacementDialog(props:Props){
   if(busy||!props.isCurrent())return;
   if(props.onLocate?.(pageId,rect,draft()))flow.current?.dispose();
  };
- const reviewRemoval=(pageId:string,rects:readonly SearchRect[])=>{
+ const reviewRemoval=(areas:readonly MatchRemovalArea[])=>{
   if(busy||recheckReason||!props.isCurrent())return;
   const saved=draft();
   const selected=checked.map(({pageId,match})=>({pageId,matchIndex:match.matchIndex}));
   try{
-   if(props.onReviewRemoval?.(pageId,rects,{...saved,selected}))flow.current?.dispose();
+   if(props.onReviewRemoval?.(areas,{...saved,selected}))flow.current?.dispose();
   }catch(cause){setError(message(cause));}
  };
  const editParagraph=async(pageId:string,matches:readonly (readonly ReplacementParagraphSpan[])[],scope?:'anchor-paragraph')=>{
@@ -544,6 +549,9 @@ export function WorkspaceReplacementDialog(props:Props){
     <button type="button" disabled={!!busy||pageMatches.every(({match})=>!match.selected)} onClick={()=>selectPageMatches(false)}>Uncheck all on page {pageNumbers.get(pageFilterId)}</button>
    </div>}
    {canEditChecked&&checkedPageSpans&&<button type="button" disabled={!!busy} onClick={()=>void editParagraph(checkedPage,checkedPageSpans)}>Edit selected in paragraph…</button>}
+   {canReviewRemovalBatch&&<button type="button" disabled={!!busy} onClick={()=>reviewRemoval(checked.map(({pageId,match})=>({pageId,rects:match.rects})))}>
+    Review removal of {checked.length} checked matches…
+   </button>}
    {multilineParagraph&&!busy&&<p role="status">Press Ctrl+Enter in Replace with to open the paragraph preview.</p>}
    {needsRecheck&&<p role="status">{!canPreview?'Select a match to preview replacements.'
     :replacementChanged?'Replacement text changed. Preview will check the new text.'
@@ -558,8 +566,6 @@ export function WorkspaceReplacementDialog(props:Props){
     const checkedSpans=checkedSpansByPage.get(pageId);
     const blocker=replacementChanged?null:match.blocker;
     const canEditParagraph=props.onEditParagraph&&spans&&(blocker||(offerParagraphForChecked&&match.selected));
-    const canReviewRemoval=props.onReviewRemoval&&!recheckReason&&match.selected&&!match.overlayId&&blocker===wholePieceRemoval
-      &&match.rects.length>0&&match.rects.length<=64;
     const canReview=match.selected&&rect&&preview?.affectedPageIds.includes(pageId);
     return <div className="replacement-match-row" key={JSON.stringify([pageId,match.matchIndex])}><label>
     <input type="checkbox" checked={match.selected} disabled={!!busy} onChange={event=>selectMatch(pageId,match.matchIndex,event.target.checked)}/>
@@ -576,8 +582,8 @@ export function WorkspaceReplacementDialog(props:Props){
       previewPicker.current?.focus();
      }}>Review change</button>}
      {props.onLocate&&rect&&<button type="button" disabled={!!busy} aria-label={`Go to match ${match.matchIndex+1} on page ${number}`} onClick={()=>locate(pageId,rect)}>Go to match</button>}
-     {canReviewRemoval&&<button type="button" disabled={!!busy} aria-label={`Review removal of match ${match.matchIndex+1} on page ${number}`}
-      onClick={()=>reviewRemoval(pageId,match.rects)}>Review removal…</button>}
+     {canReviewRemoval(match)&&<button type="button" disabled={!!busy} aria-label={`Review removal of match ${match.matchIndex+1} on page ${number}`}
+      onClick={()=>reviewRemoval([{pageId,rects:match.rects}])}>Review removal…</button>}
      {pageId===refusedPageId&&match.selected&&checkedOnRefusedPage.length>1&&<button type="button" disabled={!!busy}
       aria-label={`Skip match ${match.matchIndex+1} on page ${number} and preview remaining matches`}
       onClick={()=>skipRefusedMatch(pageId,match.matchIndex)}>Skip this match and preview</button>}
