@@ -29,6 +29,52 @@ async function open(){render(<App initialDemo={false}/>);fireEvent.click(screen.
 async function edit(){fireEvent.click(screen.getByRole("button",{name:"Choose text"}));fireEvent.click(await screen.findByRole("button",{name:"Edit paragraph…"}));await screen.findByRole("textbox",{name:"Paragraph text"});fireEvent.click(screen.getByRole("button",{name:"Preview paragraph"}));}
 async function apply(){fireEvent.load(await screen.findByTestId("edited-paragraph-raster"));await waitFor(()=>expect(screen.getByRole("button",{name:"Apply paragraph"})).toBeEnabled());fireEvent.click(screen.getByRole("button",{name:"Apply paragraph"}));}
 
+it.each(["styled","uniform"])("reviews only the cleared paragraph's verified source pieces (%s)",async mode=>{
+ const adapter=nativeAdapter as Required<typeof nativeAdapter>;
+ const second={...run,objectIndex:1,text:"two",bounds:{x:45,y:173,width:30,height:20}};
+ vi.mocked(adapter.listOccurrenceTextRuns).mockResolvedValue({runs:[run,second,{...second,objectIndex:2,text:"Unselected"}]});
+ vi.spyOn(HTMLCanvasElement.prototype,"getContext").mockReturnValue({clearRect:vi.fn()} as unknown as CanvasRenderingContext2D);
+ vi.spyOn(adapter,"beginTextRemovalSession").mockResolvedValue("removal-session");
+ vi.spyOn(adapter,"prepareTextRemovalSource").mockResolvedValue({document:{id:"working",name:"Working",pages:[{width:400,height:300},{width:400,height:300},size]},omittedMetadata:[]});
+ const preview=vi.spyOn(adapter,"previewSourceTextRemoval").mockRejectedValue(new Error("Preview withheld"));
+ vi.spyOn(adapter,"releaseTextRemovalSession").mockResolvedValue();
+ const keys=["inspectOccurrenceStyledParagraph","suggestOccurrenceStyledParagraph","previewStyledParagraphOccurrence","inspectStyledParagraph","suggestStyledParagraph","previewStyledParagraph"] as const;
+ const previous=Object.fromEntries(keys.map(key=>[key,adapter[key]]));
+ if(mode==="uniform"){
+  for(const key of keys)Reflect.set(adapter,key,undefined);
+  vi.spyOn(adapter,"suggestOccurrenceTextParagraph").mockResolvedValue({objectIndices:[0,1],text:"one two",fontName:"Courier",fontSize:12,bounds:selection.bounds});
+ }
+ try{
+  await open();const before=plans();
+  fireEvent.click(screen.getByRole("button",{name:"Edit paragraphs"}));fireEvent.click(screen.getByRole("button",{name:"Choose text"}));
+  const input=await screen.findByRole("textbox",{name:"Paragraph text"});
+  expect(screen.queryByRole("button",{name:"Review removal…"})).not.toBeInTheDocument();
+  if(mode==="uniform")fireEvent.change(input,{target:{value:""}});
+  else act(()=>{
+   const all=document.createRange();all.selectNodeContents(input);
+   const caret=getSelection()!;caret.removeAllRanges();caret.addRange(all);
+   input.dispatchEvent(new InputEvent("beforeinput",{bubbles:true,cancelable:true,inputType:"deleteContentBackward"}));
+  });
+  expect(screen.getByRole("button",{name:"Apply paragraph"})).toBeDisabled();
+  const review=screen.getByRole("button",{name:"Review removal…"});
+  act(()=>review.focus());fireEvent.click(review);
+  expect(screen.getByRole("dialog",{name:"Remove text"})).toBeVisible();
+  expect(screen.queryByRole("textbox",{name:"Paragraph text"})).not.toBeInTheDocument();
+  expect(preview).not.toHaveBeenCalled();
+  fireEvent.load(await screen.findByAltText("Current edited page"));
+  fireEvent.click(screen.getByRole("button",{name:"Preview removal"}));
+  await waitFor(()=>expect(preview).toHaveBeenCalledWith("removal-session","working",[
+   {pageIndex:1,rect:{x:235,y:40,width:20,height:100}},
+   {pageIndex:1,rect:{x:207,y:45,width:20,height:30}},
+  ]));
+  fireEvent.click(screen.getByRole("button",{name:"Back to Edit paragraph"}));
+  expect(screen.getByRole("textbox",{name:"Paragraph text"})).toBe(input);
+  if(mode==="uniform")expect(input).toHaveValue("");else expect(input.textContent).toBe("");
+  await waitFor(()=>expect(review).toHaveFocus());
+  expect(plans()).toEqual(before);
+ }finally{if(mode==="uniform")Object.assign(adapter,previous);}
+});
+
 it("reviews removal of the cleared text piece and returns to its draft without changing the PDF",async()=>{
  const adapter=nativeAdapter as Required<typeof nativeAdapter>;
  vi.spyOn(HTMLCanvasElement.prototype,"getContext").mockReturnValue({clearRect:vi.fn()} as unknown as CanvasRenderingContext2D);

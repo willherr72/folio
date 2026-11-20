@@ -28,6 +28,8 @@ interface Props {
  /** True transfers ownership of the preview document to the workspace. */
  onApply(document:DocumentInfo,replacement?:PageContentReplacement):boolean;onCancel():void;onBackToReplacement?():void;
  onApplyAndContinue?(document:DocumentInfo,replacement?:PageContentReplacement):boolean;
+ onReviewRemoval?(indices:readonly number[],runs:readonly EditableTextRun[]):void;
+ removalOpen?:boolean;
 }
 type Candidate=ParagraphPreview&{url:string};
 type PreviewFit={bounds:AnnotationRect;mode:"automatic"|"explicit";notice?:string};
@@ -49,7 +51,7 @@ function NumberField({label,value,min,max,onChange,onValidity,resetKey,resetSign
  }}/></label>;
 }
 
-export function StyledParagraphDialog({adapter:baseAdapter,occurrence,canvas,sourceId,pageIndex,pageWidth,pageHeight,crop,overlays=NO_PARAGRAPH_OVERLAYS,anchor,initialDraft,previewOnOpen,onApply,onCancel,onBackToReplacement,onApplyAndContinue}:Props) {
+export function StyledParagraphDialog({adapter:baseAdapter,occurrence,canvas,sourceId,pageIndex,pageWidth,pageHeight,crop,overlays=NO_PARAGRAPH_OVERLAYS,anchor,initialDraft,previewOnOpen,onApply,onCancel,onBackToReplacement,onApplyAndContinue,onReviewRemoval,removalOpen}:Props) {
  const flight=useRef(false),[nativeBusy,setNativeBusy]=useState(false);
  const adapter=useMemo(()=>paragraphReadAdapter(baseAdapter,occurrence,"styled"),[baseAdapter,occurrence]);
  const fitHelpId=useId();
@@ -405,6 +407,11 @@ export function StyledParagraphDialog({adapter:baseAdapter,occurrence,canvas,sou
     <div className="paragraph-commit-actions">
      {onBackToReplacement&&<button className="button" onClick={()=>leave(onBackToReplacement)}>Back to Replace</button>}
      <button className="button" onClick={cancel}>Cancel</button>
+     {onReviewRemoval&&editor&&!choosing&&text===""&&<button className="button" disabled={working||dragging||provisionalInput} onClick={()=>{
+      if(pending.current||flight.current||picker)return;
+      canvasPreview.consume();
+      try{onReviewRemoval(editor.original.objectIndices,runs);}catch(error){setError(message(error));}
+     }}>Review removal…</button>}
      <button ref={fitAndPreview?undefined:shortcuts.previewButton} aria-keyshortcuts={fitAndPreview?undefined:"Control+Enter"} title={fitAndPreview?undefined:"Ctrl+Enter in paragraph text"} className="button" disabled={!canPreview||working||dragging} onClick={()=>void makePreview(true)}>Preview paragraph</button>
      <button ref={shortcuts.applyButton} aria-keyshortcuts="Control+Shift+Enter" title="Ctrl+Shift+Enter in paragraph text" className="button primary" disabled={!canPreview||!preview||working||dragging||!rasterReady} onClick={()=>apply()}>Apply paragraph</button>
      {onApplyAndContinue&&<button className="button" disabled={!canPreview||!preview||working||dragging||!rasterReady} onClick={()=>apply(onApplyAndContinue)}>Apply and check remaining matches</button>}
@@ -412,6 +419,6 @@ export function StyledParagraphDialog({adapter:baseAdapter,occurrence,canvas,sou
    </div>
   </footer>
  </>;
- if(canvas)return <ParagraphWorkspace canvas={canvas} adapter={adapter} sourceId={sourceId} pageIndex={pageIndex} pageWidth={pageWidth} pageHeight={pageHeight} overlays={overlays} candidate={preview} comparison={canvasPreview.comparison} onComparisonChange={canvasPreview.setComparison} onReady={onCanvasReady} runs={runs} selected={selected} bounds={!choosing?snapshot?.bounds:undefined} choosing={choosing} loading={loading} enabled={!loading&&!working&&(choosing||canCheckDraft)} dragging={dragging} picker={pickerView} onToggle={toggle} onChange={bounds=>{transact({type:"area",bounds});canvasPreview.queue();}} onGestureActive={setDragging} onCancelAdjustment={adjusting&&editor?cancelAdjustment:undefined}>{content}</ParagraphWorkspace>;
- return <><Modal active={!pickerView} title="Edit paragraph" className="existing-text-dialog paragraph-dialog" onClose={cancel} onEscape={adjusting&&editor?cancelAdjustment:cancel}>{content}</Modal>{pickerView}</>;
+ if(canvas)return <ParagraphWorkspace canvas={canvas} adapter={adapter} sourceId={sourceId} pageIndex={pageIndex} pageWidth={pageWidth} pageHeight={pageHeight} overlays={overlays} candidate={preview} comparison={canvasPreview.comparison} onComparisonChange={canvasPreview.setComparison} onReady={onCanvasReady} runs={runs} selected={selected} bounds={!choosing?snapshot?.bounds:undefined} choosing={choosing} loading={loading} enabled={!loading&&!working&&(choosing||canCheckDraft)} dragging={dragging} picker={pickerView} suspended={removalOpen} onToggle={toggle} onChange={bounds=>{transact({type:"area",bounds});canvasPreview.queue();}} onGestureActive={setDragging} onCancelAdjustment={adjusting&&editor?cancelAdjustment:undefined}>{content}</ParagraphWorkspace>;
+ return <><Modal active={!pickerView&&!removalOpen} title="Edit paragraph" className="existing-text-dialog paragraph-dialog" onClose={cancel} onEscape={adjusting&&editor?cancelAdjustment:cancel}>{content}</Modal>{pickerView}</>;
 }

@@ -38,10 +38,10 @@ interface Props {
  canvas:ParagraphCanvasPresentation;adapter:FolioAdapter;sourceId:string;pageIndex:number;pageWidth:number;pageHeight:number;overlays:Overlay[];
  candidate:ParagraphPreview|null;comparison:ParagraphComparison;onComparisonChange(comparison:ParagraphComparison):void;
  onReady(candidate:ParagraphPreview|null,pixels:number):void;
- runs:EditableTextRun[];selected:number[];bounds?:AnnotationRect;choosing:boolean;enabled:boolean;loading?:boolean;dragging?:boolean;picker?:ReactNode;
+ runs:EditableTextRun[];selected:number[];bounds?:AnnotationRect;choosing:boolean;enabled:boolean;loading?:boolean;dragging?:boolean;picker?:ReactNode;suspended?:boolean;
  onToggle(index:number):void;onChange(bounds:AnnotationRect):void;onGestureActive(active:boolean):void;onCancelAdjustment?():void;children:ReactNode;
 }
-export function ParagraphWorkspace({canvas,adapter,sourceId,pageIndex,pageWidth,pageHeight,overlays,candidate,comparison,onComparisonChange,onReady,runs,selected,bounds,choosing,enabled,loading=false,dragging,picker,onToggle,onChange,onGestureActive,onCancelAdjustment,children}:Props){
+export function ParagraphWorkspace({canvas,adapter,sourceId,pageIndex,pageWidth,pageHeight,overlays,candidate,comparison,onComparisonChange,onReady,runs,selected,bounds,choosing,enabled,loading=false,dragging,picker,suspended,onToggle,onChange,onGestureActive,onCancelAdjustment,children}:Props){
  const panelRef=useRef<HTMLElement>(null),entryFocusPending=useRef(true);
  const onAdjustmentEscapeChange=canvas.onAdjustmentEscapeChange;
  useLayoutEffect(()=>{
@@ -73,10 +73,10 @@ export function ParagraphWorkspace({canvas,adapter,sourceId,pageIndex,pageWidth,
  const raster=showEdited?edited:original;
  const waitingForEdited=wantsEdited&&!showEdited;
  const editedRaster=edited.url?{url:edited.url,onImageLoad:edited.onImageLoad,onImageError:edited.onImageError}:undefined;
- const view={pageId:canvas.pageId,sessionKey:canvas.sessionKey,bounds,runs,selected,choosing,enabled:enabled&&!picker&&!waitingForEdited&&!raster.loading&&!!raster.url,raster,editedRaster,showEdited,onChange,onToggle,onGestureActive};
+ const view={pageId:canvas.pageId,sessionKey:canvas.sessionKey,bounds,runs,selected,choosing,enabled:enabled&&!picker&&!suspended&&!waitingForEdited&&!raster.loading&&!!raster.url,raster,editedRaster,showEdited,onChange,onToggle,onGestureActive};
  const hosted=useParagraphViewport(view);
  const panel=<>
-  <section ref={panelRef} tabIndex={-1} className="paragraph-workspace-panel existing-text-dialog" aria-label="Edit paragraph">
+  <section ref={panelRef} tabIndex={-1} className="paragraph-workspace-panel existing-text-dialog" aria-label="Edit paragraph" aria-hidden={suspended||undefined}>
    <header><h2>Edit paragraph</h2><p>Drag the area or its handles on the page. Preview checks the PDF before applying.</p>
     <div className="paragraph-workspace-toolbar"><button className="button" disabled={dragging||!!picker} onClick={canvas.onLocate}>Locate paragraph</button><button className="button" aria-pressed={!showEdited} disabled={dragging||choosing||!original.url} onClick={()=>onComparisonChange("original")}>Original</button><button className="button" aria-pressed={showEdited} disabled={dragging||choosing||!candidate} onClick={()=>onComparisonChange("edited")}>Edited</button></div>
     {raster.loading?<p role="status">Rendering paragraph page…</p>:candidate&&!choosing&&!edited.loaded&&!edited.error?<p role="status">Rendering edited paragraph page…</p>:null}

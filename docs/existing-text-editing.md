@@ -81,6 +81,9 @@ Folio suggests
 adjacent pieces and supported wrapped lines, including mixed fonts, sizes, colors
 and verified source highlights. Review the selected text and piece count. Use
 **Adjust selection** and **Check selection** when the suggestion needs correction.
+To remove a verified paragraph from page text, clear **Paragraph text** and choose
+**Review removal…**. Check the highlighted glyphs before applying, or choose
+**Back to Edit paragraph** to return to your draft. Undo restores the removal in one step.
 To adjust on the page with the keyboard, press **Tab** to reach the paragraph's
 text pieces. Use the arrow keys to move, **Home** or **End** to jump to the first
 or last available piece, and **Enter** or **Space** to select or deselect it.

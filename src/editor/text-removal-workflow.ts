@@ -1,4 +1,4 @@
-import type {AnnotationRect,DocumentInfo,EditorDocument} from './types';
+import type {AnnotationRect,DocumentInfo,EditableTextRun,EditorDocument} from './types';
 import type {DocumentSession} from './workspace';
 import type {FolioAdapter} from './adapter';
 import {pageVisibleRect,toDisplayPoint} from './geometry';
@@ -14,7 +14,7 @@ export interface RemovalRequest {
  readonly history:DocumentSession['history'];
  readonly document:EditorDocument;
  readonly initialMarks?:readonly TextRemovalMark[];
- readonly origin?:'replace'|'text-edit'|'text-group';
+ readonly origin?:'replace'|'text-edit'|'text-group'|'text-paragraph';
 }
 export interface MatchRemovalArea {readonly pageId:string;readonly rects:readonly AnnotationRect[]}
 const clone=<T>(value:T):T=>structuredClone(value);
@@ -100,6 +100,14 @@ export function captureMatchRemoval(session:DocumentSession,areas:readonly Match
   });
  });
  return Object.freeze({...request,initialMarks:frozen(marks),origin});
+}
+
+export function captureCheckedTextRemoval(session:DocumentSession,pageId:string,indices:readonly number[],runs:readonly EditableTextRun[],origin:'text-group'|'text-paragraph'):RemovalRequest {
+ const selected=new Set(indices);
+ const matched=runs.filter(run=>selected.has(run.objectIndex));
+ requireValue(selected.size===indices.length&&matched.length===indices.length&&new Set(matched.map(run=>run.objectIndex)).size===selected.size&&matched.every(run=>!run.objectPath),
+  'The checked pieces could not be matched to their source removal areas.');
+ return captureMatchRemoval(session,[{pageId,rects:matched.map(run=>run.bounds)}],origin);
 }
 function validateDocument(info:DocumentInfo,request:RemovalRequest):void {
  requireValue(info&&validId(info.id)&&typeof info.name==='string'&&!info.protection&&!info.bookmarkError);

@@ -14,6 +14,8 @@ const labels={x:'Left (pt)',y:'Top (pt)',width:'Width (pt)',height:'Height (pt)'
 type Fields=Record<keyof typeof labels,string>;
 type MarkGesture=Point&{id:number;original:AnnotationRect|null;resize:boolean};
 const fieldsFor=({x,y,width,height}:AnnotationRect):Fields=>({x:String(x),y:String(y),width:String(width),height:String(height)});
+const backLabels={replace:'Back to Replace','text-edit':'Back to Edit text','text-group':'Back to Edit together','text-paragraph':'Back to Edit paragraph'};
+
 export function TextRemovalDialog(props:TextRemovalDialogProps){
  const combined=props.request.mode==='content';
  const latest=useRef(props);latest.current=props;
@@ -222,6 +224,6 @@ export function TextRemovalDialog(props:TextRemovalDialogProps){
     {preview.pages.map(p=><button key={p.pageIndex} className="button" disabled={locked} onClick={()=>showReviewPage(p.pageIndex)}>Page {p.pageIndex+1} · {reviewed.has(`${preview.previewId}:${p.pageIndex}`)?'Reviewed':'Review required'}</button>)}
    </div>}
    {mask.key===maskKey&&mask.error&&<p role="alert" className="error-note">{mask.error}</p>}{expired&&<p role="alert">This preview expired. Preview the selections again, or refresh the working copy.</p>}{preview.omittedMetadata.length>0&&<><p>The resulting copy also omits:</p><ul>{preview.omittedMetadata.map(item=><li key={item}>{item}</li>)}</ul><label className="text-removal-ack"><input type="checkbox" checked={ack} disabled={locked} onChange={event=>setAck(event.target.checked)}/>I understand that the listed information will be omitted.</label></>}</section>}
-  <div className="dialog-actions"><button className="button" onClick={cancel}>{props.request.origin==='text-group'?'Back to Edit together':props.request.origin==='text-edit'?'Back to Edit text':props.request.origin==='replace'?'Back to Replace':'Cancel'}</button><button className="button" disabled={locked||!!drag||editing!==null||!sourceReady||!marks.length} onClick={()=>void preparePreview()}>Preview removal</button><button className="button primary" disabled={!canApply} onClick={()=>void apply()}>Apply removal</button></div>
+  <div className="dialog-actions"><button className="button" onClick={cancel}>{(props.request.origin&&backLabels[props.request.origin])??'Cancel'}</button><button className="button" disabled={locked||!!drag||editing!==null||!sourceReady||!marks.length} onClick={()=>void preparePreview()}>Preview removal</button><button className="button primary" disabled={!canApply} onClick={()=>void apply()}>Apply removal</button></div>
  </Modal>;
 }

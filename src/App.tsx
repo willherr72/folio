@@ -5,7 +5,7 @@ import {captureWorkspaceReplacement,commitWorkspaceReplacement,type WorkspaceRep
 import {supportsWorkspaceReplacement} from './editor/workspace-replacement-workflow';
 import type {WorkspaceReplacementDraft,WorkspaceReplacementIntent} from './editor/workspace-replacement-transport';
 import type {PageSearchOptions} from './editor/types';
-import {captureMatchRemoval,captureTextRemoval,commitTextRemoval,supportsTextRemoval,supportsContentRemoval,type RemovalRequest} from './editor/text-removal-workflow';
+import {captureCheckedTextRemoval,captureMatchRemoval,captureTextRemoval,commitTextRemoval,supportsTextRemoval,supportsContentRemoval,type RemovalRequest} from './editor/text-removal-workflow';
 import type {CanvasParagraphView} from "./editor/paragraph-canvas";
 import type {CanvasImageView} from "./editor/existing-image-canvas";
 import {ImageReplacementDialog} from "./components/ImageReplacementDialog";
@@ -822,17 +822,18 @@ export function App({ initialDemo = new URLSearchParams(location.search).get("de
     const tab=workspaceCurrent.current.tabs.find(tab=>tab.id===request.tabId);
     if(!tab)return;
     try{
-      let rects=[request.run.bounds];
-      if(group){
-        const indices=new Set(group.objectIndices);
-        const runs=textGroup?.runs.filter(run=>indices.has(run.objectIndex))??[];
-        if(runs.some(run=>run.objectPath)||new Set(runs.map(run=>run.objectIndex)).size!==indices.size||runs.length!==indices.size){
-          throw new Error("The checked pieces do not have distinct removal areas.");
-        }
-        rects=runs.map(run=>run.bounds);
-      }
-      setTextRemoval(captureMatchRemoval(tab,[{pageId:request.page.id,rects}],group?'text-group':'text-edit'));
+      setTextRemoval(group
+        ?captureCheckedTextRemoval(tab,request.page.id,group.objectIndices,textGroup?.runs??[],'text-group')
+        :captureMatchRemoval(tab,[{pageId:request.page.id,rects:[request.run.bounds]}],'text-edit'));
     }catch(error){(group?setTextGroupError:setTextEditError)(errorMessage(error));}
+  };
+  const reviewParagraphRemoval=(indices:readonly number[],runs:readonly EditableTextRun[])=>{
+    const request=textParagraph,value=workspaceCurrent.current;
+    const tab=value.tabs.find(tab=>tab.id===value.activeId);
+    if(operation.current||!mounted.current||!request||!tab||tab.id!==request.tabId||tab.adapter!==request.adapter||tab.history.present.pages!==request.document.pages){
+      throw new Error("The page changed. Close the paragraph editor and select the text again.");
+    }
+    setTextRemoval(captureCheckedTextRemoval(tab,request.page.id,indices,runs,'text-paragraph'));
   };
   const adoptTextEdit=(request:NonNullable<typeof textEdit>,candidate:ExistingTextCandidate)=>{
     if(!textEditIsCurrent(request))throw new Error("The document changed. Close this dialog and try again.");
@@ -1445,7 +1446,7 @@ export function App({ initialDemo = new URLSearchParams(location.search).get("de
       const next=commitPageReplacement(session,request.document,request.page,result);
       setWorkspace(value=>updateSession(value,request.tabId,()=>next));setImageReplacement(null);setNotice("Image edited. Use Undo to restore it, or save a copy when finished.");return true;
     }}/>:renderImageViewport();
-  const paragraphWorkspace=imageReplacement?imageWorkspace:<ParagraphViewportHost key={activeTab?.id} session={textParagraph?{pageId:textParagraph.page.id,sessionKey:`${textParagraph.tabId}:${textParagraph.page.id}:${textParagraph.page.sourceId}`}:undefined} renderViewport={view=>renderImageViewport(undefined,view)}>{textParagraph ? (()=>{const ParagraphDialog=paragraphEditorKind(textParagraph.adapter)==="styled"?StyledParagraphDialog:TextParagraphDialog;return <ParagraphDialog key={`${textParagraph.tabId}:${textParagraph.page.id}:${textParagraph.page.sourceId}`} canvas={{pageId:textParagraph.page.id,sessionKey:`${textParagraph.tabId}:${textParagraph.page.id}:${textParagraph.page.sourceId}`,zoom,renderCanvas:view=>renderImageViewport(undefined,view),onLocate:()=>navigateReading(textParagraph.page.id,textParagraph.run.bounds),onModalChange:setParagraphModal,onAdjustmentEscapeChange:setParagraphAdjustmentEscape}} occurrence={paragraphOccurrence} crop={textParagraph.page.crop} adapter={textParagraph.adapter} sourceId={textParagraph.page.sourceId} pageIndex={textParagraph.page.pageIndex} pageWidth={textParagraph.page.width} pageHeight={textParagraph.page.height} overlays={textParagraph.page.overlays} anchor={textParagraph.run} initialDraft={textParagraph.initialDraft} previewOnOpen={textParagraph.previewOnOpen} onBackToReplacement={textParagraph.fromReplacement?backToReplacement:undefined} onApplyAndContinue={textParagraph.fromReplacement?(result,replacement)=>applyTextParagraph(result,replacement,true):undefined} onApply={applyTextParagraph} onCancel={()=>setTextParagraph(null)}/>;})():null}</ParagraphViewportHost>;
+  const paragraphWorkspace=imageReplacement?imageWorkspace:<ParagraphViewportHost key={activeTab?.id} session={textParagraph?{pageId:textParagraph.page.id,sessionKey:`${textParagraph.tabId}:${textParagraph.page.id}:${textParagraph.page.sourceId}`}:undefined} renderViewport={view=>renderImageViewport(undefined,view)}>{textParagraph ? (()=>{const ParagraphDialog=paragraphEditorKind(textParagraph.adapter)==="styled"?StyledParagraphDialog:TextParagraphDialog;return <ParagraphDialog key={`${textParagraph.tabId}:${textParagraph.page.id}:${textParagraph.page.sourceId}`} canvas={{pageId:textParagraph.page.id,sessionKey:`${textParagraph.tabId}:${textParagraph.page.id}:${textParagraph.page.sourceId}`,zoom,renderCanvas:view=>renderImageViewport(undefined,view),onLocate:()=>navigateReading(textParagraph.page.id,textParagraph.run.bounds),onModalChange:setParagraphModal,onAdjustmentEscapeChange:setParagraphAdjustmentEscape}} occurrence={paragraphOccurrence} crop={textParagraph.page.crop} adapter={textParagraph.adapter} sourceId={textParagraph.page.sourceId} pageIndex={textParagraph.page.pageIndex} pageWidth={textParagraph.page.width} pageHeight={textParagraph.page.height} overlays={textParagraph.page.overlays} anchor={textParagraph.run} initialDraft={textParagraph.initialDraft} previewOnOpen={textParagraph.previewOnOpen} onBackToReplacement={textParagraph.fromReplacement?backToReplacement:undefined} onApplyAndContinue={textParagraph.fromReplacement?(result,replacement)=>applyTextParagraph(result,replacement,true):undefined} onReviewRemoval={activeTab?.adapter===textParagraph.adapter&&!textParagraph.run.objectPath&&canReviewTextRemoval(textParagraph.adapter,textParagraph.document)?reviewParagraphRemoval:undefined} removalOpen={textRemoval?.origin==='text-paragraph'} onApply={applyTextParagraph} onCancel={()=>setTextParagraph(null)}/>;})():null}</ParagraphViewportHost>;
   const dialogs = <>
     {ocr&&<OcrDialog document={ocr.document} adapter={ocr.adapter} knownSourceIds={()=>new Set(workspaceCurrent.current.tabs.flatMap(tab=>tab.sourceIds))} onAdopt={adoptOcr} onClose={()=>setOcr(null)}/>}
     {passwords.prompt&&<PasswordDialog {...passwords.prompt} onSubmit={passwords.submit} onCancel={passwords.cancel}/>}
@@ -1493,8 +1494,9 @@ export function App({ initialDemo = new URLSearchParams(location.search).get("de
       const value=workspaceCurrent.current,session=value.tabs.find(tab=>tab.id===textRemoval.tabId);
       if(!mounted.current||operation.current||value.activeId!==textRemoval.tabId||!session||value.tabs.some(tab=>tab.sourceIds.includes(info.id)))return false;
       const next=commitTextRemoval(session,textRemoval,info),updated=updateSession(value,textRemoval.tabId,()=>next);
-      if(textRemoval.origin==='text-edit'||textRemoval.origin==='text-group'){setTextEdit(null);setTextEditError(null);setParagraphSetupError(null);}
-      if(textRemoval.origin==='text-group'){groupGeneration.current++;setTextGroup(null);setTextGroupError(null);}
+      if(textRemoval.origin==='text-edit'||textRemoval.origin==='text-group'||textRemoval.origin==='text-paragraph'){setTextEdit(null);setTextEditError(null);setParagraphSetupError(null);}
+      if(textRemoval.origin==='text-group'||textRemoval.origin==='text-paragraph'){groupGeneration.current++;setTextGroup(null);setTextGroupError(null);}
+      if(textRemoval.origin==='text-paragraph')setTextParagraph(null);
       workspaceCurrent.current=updated;setWorkspace(updated);setTextRemoval(null);setTool('select');setNotice(`${textRemoval.mode==='content'?'Content':'Text'} removed. Use Undo to restore it, or save a copy.`);return true;
     }}/>} 
     {replacementRequest&&<WorkspaceReplacementDialog key={replacementRequest.generation} {...replacementRequest} isCurrent={()=>replacementIsCurrent(replacementRequest.request)}
