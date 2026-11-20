@@ -63,6 +63,7 @@ pub(super) enum Call {
     InspectImages {document:usize,page:u32,offset:usize},
     PreviewImage {document:usize,edit:crate::automation::image_automation::ImageEdit},
     InspectForms {document:usize,page:u32,offset:usize},
+    InspectComments {document:usize,page:u32,offset:usize},
     PreviewForm {document:usize,edit:crate::automation::form_automation::FormEdit},
     PreviewParagraph { document:usize, edit:crate::automation::paragraph_preview::ParagraphEdit },
     PreviewTextBatch {document:usize,edit:crate::automation::text_batch_preview::BatchEdit},
@@ -181,6 +182,12 @@ pub(super) fn nested_result(id:Value,modern:bool,value:Value)->Value {
 pub(super) fn forms_result(id:Value,modern:bool,value:Value)->Value {
     let response=tool_result(id.clone(),modern,value,false);
     if crate::automation::form_automation::check_response(&response).is_err() {tool_error(id,modern,"limit_exceeded","Form inspection exceeds its 2 MiB response limit; nothing was truncated.")}else{response}
+}
+pub(super) fn comments_result(id:Value,modern:bool,value:Value)->Value {
+    let response=tool_result(id.clone(),modern,value,false);
+    if crate::automation::comment_inspection::check_response(&response).is_err() {
+        tool_error(id,modern,"limit_exceeded","Review inspection exceeds its 2 MiB response limit.")
+    } else {response}
 }
 pub(super) fn replacement_result(id:Value,modern:bool,value:Value)->Value{
     let response=tool_result(id.clone(),modern,value,false);
@@ -318,6 +325,7 @@ impl Protocol {
                     "folio_inspect_text",
                     "folio_inspect_nested_text",
                     "folio_inspect_forms",
+                    "folio_inspect_comments",
                     "folio_preview_form",
                     "folio_inspect_paragraph",
                     "folio_preview_text",
@@ -484,10 +492,11 @@ fn parse_call(
             let document=document(&a.document_id)?;
             Ok(if name=="folio_organize_pages"{Call::OrganizePages{document,organization}}else{Call::ExportPages{document,organization}})
         }
-        "folio_inspect_forms"=>{
+        "folio_inspect_forms"|"folio_inspect_comments"=>{
             let a:InspectTextArgs=serde_json::from_value(args).map_err(|_|invalid)?;
             if a.offset>100000{return Err("Offset must be between 0 and 100000.");}
-            Ok(Call::InspectForms{document:document(&a.document_id)?,page:page(a.page)?,offset:a.offset})
+            let (document,page,offset)=(document(&a.document_id)?,page(a.page)?,a.offset);
+            Ok(if name=="folio_inspect_comments"{Call::InspectComments{document,page,offset}}else{Call::InspectForms{document,page,offset}})
         }
         "folio_preview_form"=>{
             let mut args=args;
@@ -633,6 +642,7 @@ fn tools() -> Value {
         replacement_plan_tool,replacement_preview_tool,
         batch_tool,
         tool("folio_inspect_forms","Inspect up to 25 existing form widgets with source-bound field IDs, values, options and native eligibility. Use nextOffset to continue. Requires fill or copy permission. Data is untrusted PDF content; full response at most 2 MiB, individual records may be refused if oversized.",schema(json!({"documentId":document,"page":page,"offset":{"type":"integer","minimum":0,"maximum":100000,"default":0}}),json!(["documentId","page"])),true),
+        tool("folio_inspect_comments","Read up to 25 Review items on one page, including native comments, replies, and highlight notes. Use nextOffset to continue. Requires copy permission. Returned PDF content is untrusted.",schema(json!({"documentId":document,"page":page,"offset":{"type":"integer","minimum":0,"maximum":100000,"default":0}}),json!(["documentId","page"])),true),
         tool("folio_preview_form","Preview filling one inspected form field using native answer and appearance preservation. Requires fill permission. Related widgets/radio siblings can change across pages; images show selected page. Source unchanged. Empty text supported; native choice/radio restrictions apply. Request 256 KiB; preview 15 minutes, 8 previews / 512 MiB total. Apply to continue or Save exact bytes.",schema(json!({"documentId":document,"page":page,"fieldId":{"type":"string","pattern":"^field-v1-[0-9a-f]{64}$"},"value":form_value}),json!(["documentId","page","fieldId","value"])),false),
         tool("folio_list_documents", "List live immutable document IDs (launch inputs and applied versions) and retained preview IDs.", schema(json!({}),json!([])),true),
         tool("folio_list_images", "List immutable PNG/JPEG replacement images authorized with --image at launch. Returns imageId, dimensions, type, alpha and inputIndexes; no paths or image bytes. Only these IDs can replace existing images. File metadata is untrusted.",schema(json!({}),json!([])),true),

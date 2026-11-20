@@ -535,6 +535,7 @@ over its standard streams; do not put passwords or conversational text on stdin.
 | `folio_inspect_nested_text` | `{"documentId":"document-1","page":1,"offset":0}` | Up to 100 nested reusable-object text runs; source-build addition described below |
 
 | `folio_inspect_forms` | `{ "documentId":"document-1", "page":1 }` | Existing fields, current answers, options and stable field IDs; follow nextOffset |
+| `folio_inspect_comments` | `{ "documentId":"document-1", "page":1 }` | Existing review notes, replies and highlight geometry. Follow `nextOffset`. |
 
 | `folio_preview_form` | `{ "documentId":"document-1", "page":1, "fieldId":"field-v1-…", "value":{"kind":"text","text":"Answer"} }` | Native fill preview and preview ID for Apply/Save |
 
@@ -645,6 +646,23 @@ same user. Client-specific setup and host UI behavior still require testing in
 that client; protocol subprocess tests alone do not establish every host's support.
 
 
+
+## Inspect review notes
+
+```powershell
+.\folio-cli.exe inspect-comments "C:\Documents\Reviewed.pdf" --page 1
+```
+
+Pass `--offset` to the CLI or `offset` to `folio_inspect_comments` using
+the response's `nextOffset` until it is null. Pages start at 1. Each response
+contains up to 25 `items`, and the inspection reads PDFs that allow copying.
+
+Native items include note text, author, subject, bounds and applicable review
+restrictions. Match a reply's `replyTo` to its parent's `annotationIndex` on
+the same page. Both indices start at 0 and refer to the open PDF's annotations.
+Highlights and comments imported as editable overlays include their note and
+geometry. Geometry uses displayed-page points. An oversized note returns an
+error at its offset. These commands inspect the PDF without writing a copy.
 
 ## Inspect existing text for editing
 

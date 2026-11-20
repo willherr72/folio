@@ -96,14 +96,21 @@ fn editable_highlight_with_an_existing_reply_stays_native_across_save_reopen() {
     }).unwrap();
     let before = e.render_page(&source.id, 0, 400).unwrap();
     assert_eq!(e.render_page(&updated.id, 0, 400).unwrap(), before);
-    let plan = serde_json::from_value(serde_json::json!({"id":"p","sourceId":updated.id,"pageIndex":0,"width":size.width,"height":size.height,"rotation":0,"overlays":size.overlays})).unwrap();
+    let pages = [(updated.id.as_str(), 0), (source.id.as_str(), 90), (updated.id.as_str(), 0)]
+        .into_iter().enumerate().map(|(index, (id, rotation))| serde_json::from_value(serde_json::json!({
+            "id":format!("p-{index}"),"sourceId":id,"pageIndex":0,
+            "width":size.width,"height":size.height,"rotation":rotation,"overlays":size.overlays
+        })).unwrap()).collect();
     let saved = dir.path().join("saved-thread.pdf");
-    e.export_pdf(ExportRequest{pages:vec![plan],flatten:false},&saved).unwrap();
+    e.export_pdf(ExportRequest{pages,flatten:false},&saved).unwrap();
     let reopened = e.open_document(&saved).unwrap();
     let notes = e.list_native_comments(&reopened.id).unwrap();
-    let root = notes.iter().find(|note| note.markup.is_some()).unwrap();
-    assert!(notes.iter().any(|note| note.reply_to == Some(root.annotation_index) && note.text == "Reviewed independently"));
-    assert_eq!(reopened.pages[0].overlays.len(), 1);
+    for (page_index, expected) in ["Reviewed independently", "Original note", "Reviewed independently"].into_iter().enumerate() {
+        let root = notes.iter().find(|note| note.page_index == page_index && note.markup.is_some()).unwrap();
+        assert!(notes.iter().any(|note| note.page_index == page_index &&
+            note.reply_to == Some(root.annotation_index) && note.text == expected), "page {page_index}");
+        assert_eq!(reopened.pages[page_index].overlays.len(), 1);
+    }
     assert_eq!(e.render_page(&reopened.id, 0, 400).unwrap(), before);
     assert_eq!(fs::read(path).unwrap(), original);
     for id in [&source.id, &updated.id, &reopened.id] {

@@ -1,4 +1,52 @@
 use serde_json::Value;
+#[path = "support/review_inspection.rs"]
+mod review_inspection;
+
+#[test]
+fn inspect_comments_returns_threaded_and_overlay_notes_with_page_local_pagination() {
+    let dir = tempfile::tempdir().unwrap();
+    let input = dir.path().join("notes.pdf");
+    let bytes = review_inspection::fixture(25, "Check the total");
+    std::fs::write(&input, &bytes).unwrap();
+    let inspect = |page, offset| invoke("inspect-comments", &input, &[OsStr::new("--page"), OsStr::new(page), OsStr::new("--offset"), OsStr::new(offset)], None);
+    let first = success(inspect("1", "0"));
+    assert_eq!(first["coordinateSpace"], "displayed-page-points");
+    assert_eq!(first["totalItems"], 28);
+    assert_eq!(first["nextOffset"], 25);
+    assert_eq!(first["items"][0]["markup"], "highlight");
+    assert_eq!(first["items"][1]["replyTo"], first["items"][0]["annotationIndex"]);
+    assert_eq!(first["items"][1]["text"], "Check the total");
+    let rest = success(inspect("1", "25"));
+    assert_eq!(rest["items"][2]["kind"], "highlight");
+    assert_eq!(rest["items"][2]["text"], "Standalone highlight");
+    assert!(rest["nextOffset"].is_null());
+    assert_eq!(success(inspect("2", "0"))["items"], serde_json::json!([]));
+    assert!(!inspect("3", "0").status.success());
+    assert!(!inspect("1", "29").status.success());
+    assert_eq!(std::fs::read(input).unwrap(), bytes);
+}
+
+#[test]
+fn inspect_comments_respects_copy_permission_and_response_size() {
+    use lopdf::encryption::Permissions;
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("protected.pdf");
+    let bytes = review_inspection::fixture(0, "Private reply");
+    let restricted = protected_fixture::encrypt(&bytes, Permissions::ANNOTABLE);
+    std::fs::write(&path, &restricted).unwrap();
+    let args = &[OsStr::new("--page"), OsStr::new("1"), OsStr::new("--password-stdin")];
+    failure(invoke("inspect-comments", &path, args, Some(b"reader")), 1, "permission_denied");
+    assert_eq!(std::fs::read(&path).unwrap(), restricted);
+    let allowed = protected_fixture::encrypt(&bytes, Permissions::COPYABLE);
+    std::fs::write(&path, &allowed).unwrap();
+    assert_eq!(success(invoke("inspect-comments", &path, args, Some(b"reader")))["items"][1]["text"], "Private reply");
+    let large = review_inspection::fixture(0, &"Escaped \" text\n".repeat(20_000));
+    std::fs::write(&path, &large).unwrap();
+    let first = success(invoke("inspect-comments", &path, &[OsStr::new("--page"), OsStr::new("1")], None));
+    assert_eq!(first["nextOffset"], 1);
+    assert_eq!(first["items"].as_array().unwrap().len(), 1);
+    failure(invoke("inspect-comments", &path, &[OsStr::new("--page"), OsStr::new("1"), OsStr::new("--offset"), OsStr::new("1")], None), 1, "invalid_request");
+}
 
 #[cfg(windows)]
 #[test]

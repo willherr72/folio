@@ -1,4 +1,28 @@
 use serde_json::{json, Value};
+#[path = "support/review_inspection.rs"]
+mod review_inspection;
+
+#[test]
+fn inspect_comments_uses_the_authorized_document_and_publishes_no_files() {
+    let dir = tempfile::tempdir().unwrap();
+    let input = dir.path().join("thread.pdf");
+    let bytes = review_inspection::fixture(0, "MCP reply");
+    std::fs::write(&input, &bytes).unwrap();
+    let output = dir.path().join("out");
+    std::fs::create_dir(&output).unwrap();
+    let mut session = Session::start(&input, &output);
+    let args = json!({"documentId":"document-1","page":1});
+    let first = success(call(&mut session, 1, "folio_inspect_comments", args.clone()));
+    assert_eq!(first["items"][1]["text"], "MCP reply");
+    assert_eq!(first["items"][1]["replyTo"], first["items"][0]["annotationIndex"]);
+    assert_eq!(first["items"][2]["kind"], "highlight");
+    assert_eq!(success(call(&mut session, 2, "folio_inspect_comments", args)), first);
+    let denied = call(&mut session, 3, "folio_inspect_comments", json!({"documentId":"document-999","page":1}));
+    assert_eq!(denied["result"]["isError"], true);
+    session.stop();
+    assert_eq!(std::fs::read(input).unwrap(), bytes);
+    assert_eq!(std::fs::read_dir(output).unwrap().count(), 0);
+}
 #[path="support/credential_mcp.rs"]
 mod credential_mcp;
 #[path="support/composition_mcp.rs"]
@@ -274,7 +298,7 @@ fn current_discovery_tools_and_metadata_validation() {
         .contains(&json!("2026-07-28")));
     let v = s.request(2, "tools/list", json!({}));
     let tools = v["result"]["tools"].as_array().unwrap();
-    assert_eq!(tools.len(), 26);
+    assert_eq!(tools.len(), 27);
     let batch=tools.iter().find(|tool|tool["name"]=="folio_preview_text_batch").unwrap();
     assert_eq!(batch["inputSchema"]["properties"]["edits"]["maxItems"],64);
     assert_eq!(batch["annotations"]["readOnlyHint"],false);
@@ -282,6 +306,9 @@ fn current_discovery_tools_and_metadata_validation() {
     let fonts=tools.iter().find(|tool|tool["name"]=="folio_list_fonts").unwrap();
     assert_eq!(fonts["annotations"]["readOnlyHint"],true);
     assert_eq!(fonts["inputSchema"]["properties"],json!({}));
+    let comments=tools.iter().find(|tool|tool["name"]=="folio_inspect_comments").unwrap();
+    assert_eq!(comments["annotations"]["readOnlyHint"],true);
+    assert_eq!(comments["inputSchema"]["required"],json!(["documentId","page"]));
     let paragraph=tools.iter().find(|tool|tool["name"]=="folio_preview_paragraph").unwrap();
     assert_eq!(paragraph["inputSchema"]["properties"]["fontOverrides"]["maxItems"],64);
     assert!(tools
@@ -317,7 +344,7 @@ fn legacy_handshake_and_modern_requests_do_not_share_version_state() {
     s.send(json!({"jsonrpc":"2.0","method":"notifications/initialized"}));
     s.send(json!({"jsonrpc":"2.0","id":2,"method":"tools/list"}));
     let v = s.receive();
-    assert_eq!(v["result"]["tools"].as_array().unwrap().len(), 26);
+    assert_eq!(v["result"]["tools"].as_array().unwrap().len(), 27);
     assert!(v["result"]["tools"].as_array().unwrap().iter().any(|tool|tool["name"]=="folio_preview_text_batch"));
     assert!(v["result"].get("resultType").is_none());
     let v = s.request(3, "tools/list", json!({}));

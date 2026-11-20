@@ -1,5 +1,6 @@
 //! Saved-file automation using the desktop engine. Not a network authorization boundary.
 mod inspection;
+pub(crate) mod comment_inspection;
 pub(crate) mod image_automation;
 pub(crate) mod image_inputs;
 mod original_snapshot;
@@ -35,6 +36,7 @@ pub enum Request {
     ExportPages {input:PathBuf,request_file:Option<PathBuf>,output:PathBuf},
     InspectNestedText {input:PathBuf,page:u32,offset:usize},
     InspectForms {input:PathBuf,page:u32,offset:usize},
+    InspectComments {input:PathBuf,page:u32,offset:usize},
     PreviewForm {input:PathBuf,request_file:PathBuf,parent:PathBuf},
     PreviewParagraph {input:PathBuf,request_file:PathBuf,parent:PathBuf},
     InspectParagraph {input:PathBuf,page:u32,selection_id:String},
@@ -72,6 +74,7 @@ impl Request {
             Self::ExportPages {..}=>"export-pages",
             Self::InspectNestedText {..}=>"inspect-nested-text",
             Self::InspectForms {..}=>"inspect-forms",
+            Self::InspectComments {..}=>"inspect-comments",
             Self::PreviewForm {..}=>"preview-form",
             Self::InspectParagraph {..}=>"inspect-paragraph",
             Self::PreviewParagraph {..}=>"preview-paragraph",
@@ -91,7 +94,7 @@ impl Request {
             Self::PlanReplacement{input,..}|Self::PreviewReplacement{input,..}=>input,
             Self::ExportPages {input,..}=>input,
             Self::InspectNestedText {input,..} | Self::InspectForms {input,..} | Self::PreviewForm {input,..} | Self::Info { input } | Self::Text { input, .. } | Self::Render { input, .. }
-            | Self::InspectText { input, .. } | Self::InspectParagraph {input,..} => input,
+            | Self::InspectText { input, .. } | Self::InspectParagraph {input,..} | Self::InspectComments {input,..} => input,
             Self::PreviewParagraph {input,..}|Self::PreviewTextBatch {input,..}|Self::PreviewText {input,..}|Self::SaveTextPreview {input,..}=>input,
         }
     }
@@ -190,6 +193,7 @@ pub(crate) fn execute_with_assets(
         Request::ExportPages {output,..}=>page_organization::export(engine,info,organization.as_ref(),original.as_ref().ok_or_else(||invalid("Missing immutable page-organization input."))?,&output,password),
         Request::InspectNestedText {page,offset,..}=>nested_inspection::inspect(engine,info,page,offset),
         Request::InspectForms {page,offset,..}=>form_automation::inspect(engine,info,page,offset),
+        Request::InspectComments {page,offset,..}=>comment_inspection::inspect(engine,info,page,offset),
         Request::PreviewForm {request_file,parent,..}=>form_automation::preview(engine,info,form_automation::FormEdit::read(&request_file)?,&parent,password),
         Request::InspectParagraph {page,selection_id,..}=>paragraph_inspection::inspect(engine,info,page,&selection_id),
         Request::PreviewParagraph {request_file,parent,..}=>paragraph_preview::preview(engine,info,paragraph_preview::ParagraphEdit::read(&request_file)?,&parent,password,original.as_ref().ok_or_else(||invalid("Missing immutable preview input."))?,fonts),

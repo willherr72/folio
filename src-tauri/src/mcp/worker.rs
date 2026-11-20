@@ -30,6 +30,7 @@ enum Kind {
     InspectNestedText,
     InspectParagraph,
     InspectForms,
+    InspectComments,
     InspectImages,
     PreviewImage,
     PreviewForm,
@@ -136,6 +137,7 @@ impl Worker {
             Call::OrganizePages {document,..}=>(*document,Kind::OrganizePages),
             Call::ExportPages {document,..}=>(*document,Kind::ExportPages),
             Call::InspectForms {document,..}=>(*document,Kind::InspectForms),
+            Call::InspectComments {document,..}=>(*document,Kind::InspectComments),
             Call::InspectImages {document,..}=>(*document,Kind::InspectImages),
             Call::PreviewImage {document,..}=>(*document,Kind::PreviewImage),
             Call::PreviewForm {document,..}=>(*document,Kind::PreviewForm),
@@ -197,7 +199,7 @@ impl Worker {
         };
         let directory = if matches!(
             kind,
-            Kind::PlanReplacement | Kind::PreviewReplacement | Kind::Info | Kind::InspectForms | Kind::PreviewForm | Kind::InspectImages | Kind::PreviewImage | Kind::InspectText | Kind::InspectNestedText | Kind::InspectParagraph | Kind::Preview | Kind::PreviewBatch | Kind::PreviewParagraph | Kind::Apply | Kind::OrganizePages | Kind::MergeDocuments
+            Kind::PlanReplacement | Kind::PreviewReplacement | Kind::Info | Kind::InspectForms | Kind::InspectComments | Kind::PreviewForm | Kind::InspectImages | Kind::PreviewImage | Kind::InspectText | Kind::InspectNestedText | Kind::InspectParagraph | Kind::Preview | Kind::PreviewBatch | Kind::PreviewParagraph | Kind::Apply | Kind::OrganizePages | Kind::MergeDocuments
         ) {
             tempfile::tempdir()
         } else {
@@ -214,6 +216,7 @@ impl Worker {
             Kind::OrganizePages | Kind::ExportPages=>"export-pages",
             Kind::Info => "info",
             Kind::InspectForms => "inspect-forms",
+            Kind::InspectComments => "inspect-comments",
             Kind::InspectImages => "inspect-images",
             Kind::PreviewImage => "preview-image",
             Kind::PreviewForm => "preview-form",
@@ -277,7 +280,7 @@ impl Worker {
                 let request=directory.path().join("edit.json");std::fs::write(&request,bytes).map_err(|_|"Cannot store the image edit.")?;
                 command.arg("--request").arg(request).arg("--out-dir").arg(directory.path());
             }
-            Call::InspectForms {page,offset,..}=>{command.arg("--page").arg(page.to_string()).arg("--offset").arg(offset.to_string());}
+            Call::InspectForms {page,offset,..}|Call::InspectComments {page,offset,..}=>{command.arg("--page").arg(page.to_string()).arg("--offset").arg(offset.to_string());}
             Call::PreviewForm {edit,..}=>{
                 let request=directory.path().join("edit.json");
                 let bytes=serde_json::to_vec(&edit).map_err(|_|"Cannot serialize the form request.")?;
@@ -547,7 +550,7 @@ impl Worker {
                             }
                         }
                     }
-                    Kind::PlanReplacement | Kind::Render | Kind::InspectText | Kind::InspectNestedText | Kind::InspectParagraph | Kind::InspectForms | Kind::InspectImages | Kind::Save | Kind::OrganizePages | Kind::ExportPages | Kind::MergeDocuments | Kind::ExportComposition => {}
+                    Kind::PlanReplacement | Kind::Render | Kind::InspectText | Kind::InspectNestedText | Kind::InspectParagraph | Kind::InspectForms | Kind::InspectComments | Kind::InspectImages | Kind::Save | Kind::OrganizePages | Kind::ExportPages | Kind::MergeDocuments | Kind::ExportComposition => {}
                 }
                 if matches!(self.kind,Kind::InspectImages|Kind::PreviewImage){
                     return Some(match protocol::image_result(self.id.clone(),self.modern,result.clone()){
@@ -562,7 +565,7 @@ impl Worker {
                 // already uses lossless native-path JSON rather than serializing PathBuf.
                 let response = if matches!(self.kind,Kind::InspectParagraph) {
                     protocol::paragraph_result(self.id.clone(), self.modern, result)
-                } else if matches!(self.kind,Kind::PlanReplacement|Kind::PreviewReplacement){protocol::replacement_result(self.id.clone(),self.modern,result)} else if matches!(self.kind,Kind::InspectNestedText) {protocol::nested_result(self.id.clone(),self.modern,result)} else if matches!(self.kind,Kind::InspectForms) {protocol::forms_result(self.id.clone(),self.modern,result)} else {protocol::tool_result(self.id.clone(), self.modern, result, false)};
+                } else if matches!(self.kind,Kind::PlanReplacement|Kind::PreviewReplacement){protocol::replacement_result(self.id.clone(),self.modern,result)} else if matches!(self.kind,Kind::InspectNestedText) {protocol::nested_result(self.id.clone(),self.modern,result)} else if matches!(self.kind,Kind::InspectForms) {protocol::forms_result(self.id.clone(),self.modern,result)} else if matches!(self.kind,Kind::InspectComments) {protocol::comments_result(self.id.clone(),self.modern,result)} else {protocol::tool_result(self.id.clone(), self.modern, result, false)};
                 if matches!(self.kind, Kind::Text | Kind::Render | Kind::Save) {
                     let _ = self.directory.take().unwrap().keep();
                 }
