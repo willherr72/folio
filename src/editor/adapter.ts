@@ -9,7 +9,7 @@ import {openProtectedPdf,type OpenPdfOptions} from "./password-native";
 import type {SourceReplacement,PageSearchResult,PageSearchOptions,PageContentReplacement} from "./types";
 import type {StyledParagraphSelection,StyledParagraphLayoutRequest,FormParagraphRuns} from "./types";
 import type {FormField,FillFormFieldRequest} from "./types";
-import type {NativeComment,EditNativeCommentRequest,DeleteNativeCommentRequest,ReplyNativeCommentRequest} from "./types";
+import type {NativeComment,CreateNativeCommentRequest,EditNativeCommentRequest,DeleteNativeCommentRequest,ReplyNativeCommentRequest} from "./types";
 import type {OcrPreparedPage,OcrUpdate} from "./ocr/types";
 import type { DocumentInfo, PagePlan, PageText, TextRuns, TextGroupPreview, TextParagraphSelection, AnnotationRect, FormTextRuns, ImagePageOptions, DocumentBookmark } from "./types";
 
@@ -28,6 +28,7 @@ export interface FolioAdapter extends Partial<TextRemovalAdapter>,Partial<Conten
   previewFormStyledParagraphOccurrence?(sourceId:string,occurrences:number[],selectedOccurrence:number,objectPath:number[],request:StyledParagraphLayoutRequest):Promise<PageContentReplacement>;
   kind: "native" | "demo";
   listNativeComments?(sourceId:string):Promise<NativeComment[]>;
+  createNativeComment?(sourceId:string,request:CreateNativeCommentRequest):Promise<DocumentInfo>;
   deleteNativeComment?(sourceId:string,request:DeleteNativeCommentRequest):Promise<DocumentInfo>;
   replyNativeComment?(sourceId:string,request:ReplyNativeCommentRequest):Promise<DocumentInfo>;
   editNativeComment?(sourceId:string,request:EditNativeCommentRequest):Promise<DocumentInfo>;
@@ -119,6 +120,7 @@ export const nativeAdapter: FolioAdapter = {
   previewFormStyledParagraphOccurrence:(sourceId,occurrences,selectedOccurrence,objectPath,request)=>invoke("preview_form_styled_paragraph_occurrence",{sourceId,occurrences,selectedOccurrence,objectPath,request}),
   kind: "native",
   listNativeComments:sourceId=>invoke<NativeComment[]>("list_native_comments",{sourceId}),
+  createNativeComment:(sourceId,request)=>invoke<DocumentInfo>("create_native_comment",{sourceId,request}),
   deleteNativeComment:(sourceId,request)=>invoke<DocumentInfo>("delete_native_comment",{sourceId,request}),
   replyNativeComment:(sourceId,request)=>invoke<DocumentInfo>("reply_native_comment",{sourceId,request}),
   editNativeComment:(sourceId,request)=>invoke<DocumentInfo>("edit_native_comment",{sourceId,request}),

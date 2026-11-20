@@ -8,8 +8,9 @@ function searchable(text: string) {
  return text.normalize("NFC").toLowerCase();
 }
 
-export function ReviewList({pages,selectedPageId,selectedOverlayId,disabled,onSelect,nativeNotes=new Map(),nativeErrors=[],nativeLoading=false,onSelectNative}:{
+export function ReviewList({pages,selectedPageId,selectedOverlayId,disabled,onSelect,nativeNotes=new Map(),nativeErrors=[],nativeLoading=false,onSelectNative,onCreateNative}:{
  nativeNotes?:Map<string,NativeComment[]>;nativeErrors?:string[];nativeLoading?:boolean;onSelectNative?(pageId:string,note:NativeComment):void;
+ onCreateNative?():void;
  pages:PagePlan[];selectedPageId:string|null;selectedOverlayId:string|null;disabled:boolean;onSelect(pageId:string,overlay:Overlay):void;
 }){
  const [filter,setFilter]=useState("");
@@ -36,6 +37,7 @@ export function ReviewList({pages,selectedPageId,selectedOverlayId,disabled,onSe
  ).map(overlay=>({page,index,overlay})));
  const ordered=[...nativeEntries.map(entry=>({...entry,kind:"native" as const})),...entries.map(entry=>({...entry,kind:"overlay" as const}))].sort((a,b)=>a.index-b.index);
  return <section className="property-section review-list" aria-label="Document review"><h3>Review <span>{entries.length+nativeEntries.length}</span></h3>
+   {onCreateNative&&<button type="button" className="button" disabled={disabled} onClick={onCreateNative}>New PDF comment</button>}
    {(filter||ordered.length>0)&&<input type="text" className="review-filter" aria-label="Filter review" placeholder="Filter review" disabled={disabled} value={filter} onChange={event=>setFilter(event.target.value)}/>}
    {!ordered.length&&!nativeLoading&&!nativeErrors.length&&(query
     ? <p role="status">No matching review items.</p>

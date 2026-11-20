@@ -184,7 +184,7 @@ export function PageView(props: PageViewProps) {
   const [linkHover,setLinkHover]=useState(false);
   useEffect(()=>{linkGesture.current=null;setLinkHover(false);},[linkView,linksAllowed]);
   useSyncExternalStore(subscribeShapedText, shapedTextRevision);
-  const cursor = pendingSignature || tool === "image" || tool === "draw" || tool === "comment" || tool === "area" ? "crosshair" : tool === "text" || tool === "highlight" ? "text" : linkHover&&linksActive?'pointer':"default";
+  const cursor = pendingSignature || tool === "image" || tool === "draw" || tool === "comment" || tool === "review-comment" || tool === "area" ? "crosshair" : tool === "text" || tool === "highlight" ? "text" : linkHover&&linksActive?'pointer':"default";
 
   const originalPoint = (event: Pick<React.PointerEvent,'clientX'|'clientY'>) => {
     const rect = svgRef.current!.getBoundingClientRect();
@@ -268,7 +268,7 @@ export function PageView(props: PageViewProps) {
       svgRef.current?.setPointerCapture(event.pointerId);
     } else if (previewEnabled) { setSignaturePoint(null); props.onPlaceSignature(point); }
     else if (tool === "text") { event.preventDefault(); props.onAddText(point); }
-    else if (tool === "comment") { event.preventDefault(); props.onAddComment?.(point); }
+    else if (tool === "comment" || tool === "review-comment") { event.preventDefault(); props.onAddComment?.(point); }
     else {
       const highlight=highlightAt(point);
       if(highlight){linkGesture.current=null;setLinkHover(false);}

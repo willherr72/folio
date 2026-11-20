@@ -86,11 +86,15 @@ pub struct ReplyNativeCommentRequest {
     pub author: Option<String>,
 }
 
+#[derive(Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub(crate) struct CreateNativeCommentRequest {
     pub page_index: usize,
     pub position: Point,
     pub text: String,
     pub author: Option<String>,
+    #[serde(default)]
+    pub visible_bounds: Option<AnnotationRect>,
 }
 fn bad(message: impl std::fmt::Display) -> EngineError {
     EngineError::InvalidRequest(format!("PDF comments: {message}"))
@@ -969,6 +973,13 @@ fn create_note(bytes:&[u8], excluded:&HashMap<usize,HashSet<usize>>, request:&Cr
     const ICON:f32=20.0;
     if !x.is_finite() || !y.is_finite() || x<0.0 || y<0.0 || x+ICON>size.width || y+ICON>size.height {
         return Err(bad("The entire comment icon must fit inside the page."));
+    }
+    if let Some(bounds)=&request.visible_bounds {
+        if ![bounds.x,bounds.y,bounds.width,bounds.height].iter().all(|value|value.is_finite())
+            || x<bounds.x || y<bounds.y || x+ICON>bounds.x+bounds.width || y+ICON>bounds.y+bounds.height
+        {
+            return Err(bad("The entire comment icon must fit inside the visible page crop."));
+        }
     }
     let a=geometry.displayed_to_pdf(Point{x,y});
     let b=geometry.displayed_to_pdf(Point{x:x+ICON,y:y+ICON});

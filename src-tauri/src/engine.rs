@@ -239,6 +239,7 @@ impl PdfEngine {
     }
     pub(crate) fn create_native_comment(&self,source_id:&str,mut request:native_comments::CreateNativeCommentRequest)->EngineResult<DocumentInfo> {
         request.position=self.in_raw(source_id,request.page_index,&request.position)?;
+        request.visible_bounds=self.in_raw(source_id,request.page_index,&request.visible_bounds)?;
         let (reply,receive)=mpsc::channel();self.send(WorkerRequest::CreateNativeComment{source_id:source_id.into(),request,reply})?;
         self.document_in_points(receive.recv().map_err(|_|EngineError::WorkerStopped)?)
     }

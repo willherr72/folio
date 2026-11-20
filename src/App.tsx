@@ -14,6 +14,7 @@ import {paragraphEditorKind,supportsOccurrenceParagraph,type ParagraphOccurrence
 import {prepareFormParagraph,supportsFormParagraph} from "./editor/form-paragraph";
 import {prepareParagraphDraft,prepareReplacementParagraph,type ExistingTextDraft,type GroupedParagraphSource,type PreparedParagraphDraft} from "./editor/paragraph-draft";
 import {NativeCommentDialog} from "./components/NativeCommentDialog";
+import {NewNativeCommentDialog} from "./components/NewNativeCommentDialog";
 import {useNativeComments,commitNativeCommentReplacement,groupNativeComments} from "./editor/native-comments";
 import type {NativeComment,NativeCommentChanges,NativeCommentReply} from "./editor/types";
 import {useWorkspaceImages} from "./editor/use-image-resources";
@@ -116,6 +117,7 @@ import { ReviewList } from "./components/ReviewList";
 
 interface AppProps { initialDemo?: boolean }
 type Tool = EditorTool;
+type NativeCommentSource={tabId:string;page:PagePlan;document:EditorDocument;adapter:FolioAdapter};
 type Confirmation = { title: string; description: string; confirmLabel: string };
 function errorMessage(error: unknown) { return error instanceof Error ? error.message : String(error); }
 
@@ -214,7 +216,8 @@ export function App({ initialDemo = new URLSearchParams(location.search).get("de
     isSourceRetained:id=>workspaceCurrent.current.tabs.some(tab=>tab.sourceIds.includes(id)),
   }:undefined,[textParagraph]);
   const [textEditError,setTextEditError] = useState<string|null>(null);
-  const [nativeComment,setNativeComment]=useState<{tabId:string;page:PagePlan;document:EditorDocument;adapter:FolioAdapter;comment:NativeComment;focusOrigin?:ModalFocusOrigin|null}|null>(null);
+  const [nativeComment,setNativeComment]=useState<(NativeCommentSource&{comment:NativeComment;focusOrigin?:ModalFocusOrigin|null})|null>(null);
+  const [nativeCommentDraft,setNativeCommentDraft]=useState<(NativeCommentSource&{position:InkPoint;focusOrigin:ModalFocusOrigin|null})|null>(null);
   const [formFill,setFormFill]=useState<{tabId:string;page:PagePlan;document:EditorDocument;adapter:FolioAdapter}|null>(null);
   const [formOverview,setFormOverview]=useState(false),[formDraftDirty,setFormDraftDirty]=useState(false);
   const [formTarget,setFormTarget]=useState<{annotationIndex?:number;revision:number}>({revision:0});
@@ -311,7 +314,7 @@ export function App({ initialDemo = new URLSearchParams(location.search).get("de
     if(priorImageSession.current&&!imageReplacement)imageToolButton.current?.focus({preventScroll:true});
     priorImageSession.current=!!imageReplacement;
   },[imageReplacement]);
-  const modalOpen = !!replacementRequest || !!documentProperties || !!textRemoval || !!formFrame || !!formRemoval || !!formChoices || !!formProperties || !!formTextAppearance || !!formPosition || !!formAuthor || !!securityCopy || !!pdfSave || !!organizer || !!pdfSplit || !!textExport || !!pageReplacement || !!imageExport || !!cropRequest || !!nativeComment || !!passwords.prompt || !!ocr || (!!formFill&&formOverview) || !!fontPicker || (!!(textEdit||textGroup)&&!textParagraph) || paragraphModal || signatureOpen || settingsOpen || printOpen || !!extraction || !!blankRequest || !!imageRequest || !!bookmarkDialog || pageJump || !!confirmation || !recovery.ready;
+  const modalOpen = !!replacementRequest || !!documentProperties || !!textRemoval || !!formFrame || !!formRemoval || !!formChoices || !!formProperties || !!formTextAppearance || !!formPosition || !!formAuthor || !!securityCopy || !!pdfSave || !!organizer || !!pdfSplit || !!textExport || !!pageReplacement || !!imageExport || !!cropRequest || !!nativeComment || !!nativeCommentDraft || !!passwords.prompt || !!ocr || (!!formFill&&formOverview) || !!fontPicker || (!!(textEdit||textGroup)&&!textParagraph) || paragraphModal || signatureOpen || settingsOpen || printOpen || !!extraction || !!blankRequest || !!imageRequest || !!bookmarkDialog || pageJump || !!confirmation || !recovery.ready;
   const imagePlacement=useImagePlacement({workspace,setWorkspace,disabled:modalOpen||!!busy,onPlaced:()=>{setTool("select");setNotice("Image placed. Save a copy when finished.");}});
   const nativeReview=useNativeComments(adapter,current?.pages??[]);
   const nativeCommentThread=useMemo(()=>{
@@ -941,8 +944,36 @@ export function App({ initialDemo = new URLSearchParams(location.search).get("de
     navigateReading(nativeComment.page.id,comment.bounds);
     setNativeComment({...nativeComment,comment});
   };
+  const publishNativeCommentChange=async(request:NativeCommentSource,send:()=>Promise<DocumentInfo>|undefined)=>{
+    if(operation.current||!pageAllows(request.page,"annotate"))throw new Error("Comment editing is unavailable.");
+    operation.current=true;setBusy("Updating comment…");let orphan:string|null=null;
+    try {
+      const result=await send();
+      if(!result?.id||workspaceCurrent.current.tabs.some(tab=>tab.sourceIds.includes(result.id)))throw new Error("The comment update must return a new PDF source.");
+      orphan=result.id;
+      const session=workspaceCurrent.current.tabs.find(tab=>tab.id===request.tabId);
+      if(!mounted.current||!session||session.adapter!==request.adapter)return null;
+      const next=commitNativeCommentReplacement(session,request.document,request.page.sourceId,result);
+      setWorkspace(previous=>updateSession(previous,request.tabId,()=>next));orphan=null;
+      return {id:result.id,document:next.history.present};
+    } finally {
+      if(orphan)await request.adapter.closeDocument(orphan).catch(()=>{});
+      operation.current=false;if(mounted.current)setBusy(null);
+    }
+  };
+  const postNativeComment=async(note:NativeCommentReply,position:InkPoint)=>{
+    const request=nativeCommentDraft;
+    if(!request)throw new Error("Reopen the new comment draft.");
+    const {page,adapter:owner}=request;
+    const result=await publishNativeCommentChange(request,()=>owner.createNativeComment?.(page.sourceId,{
+      ...note,position,pageIndex:page.pageIndex,...(page.crop?{visibleBounds:page.crop}:{}),
+    }));
+    if(!result)throw new Error("The document changed. Place the comment again.");
+    setNativeCommentDraft(null);
+    setNotice("Comment posted. Save a copy when finished.");
+  };
   const mutateNativeComment=async(action:{kind:"edit";changes:NativeCommentChanges}|{kind:"delete"}|{kind:"reply";reply:NativeCommentReply},request=nativeComment):Promise<string|null>=>{
-    if(!request||operation.current||!pageAllows(request.page,"annotate"))throw new Error("Comment editing is unavailable.");
+    if(!request)throw new Error("Comment editing is unavailable.");
     const target={pageIndex:request.comment.pageIndex,annotationIndex:request.comment.annotationIndex,expectedText:request.comment.text};
     const {adapter:owner,page:{sourceId}}=request;
     const send=()=>{
@@ -952,31 +983,20 @@ export function App({ initialDemo = new URLSearchParams(location.search).get("de
         case "reply": return owner.replyNativeComment?.(sourceId,{...target,...action.reply});
       }
     };
-    operation.current=true;setBusy("Updating comment…");let orphan:string|null=null;
-    try {
-      const result=await send();
-      if(!result)throw new Error("Comment editing is unavailable.");
-      if(result.id&&!workspaceCurrent.current.tabs.some(tab=>tab.sourceIds.includes(result.id)))orphan=result.id;
-      const session=workspaceCurrent.current.tabs.find(tab=>tab.id===request.tabId);
-      if(!mounted.current||!session||session.adapter!==request.adapter)return null;
-      const next=commitNativeCommentReplacement(session,request.document,request.page.sourceId,result);
-      setWorkspace(previous=>updateSession(previous,request.tabId,()=>next));orphan=null;
-      const document=next.history.present;
-      const page=document.pages.find(page=>page.id===request.page.id);
-      const isReply=request.comment.replyTo!==undefined;
-      const keepOpen=(action.kind==="reply"||(action.kind==="edit"&&isReply))&&page&&workspaceCurrent.current.activeId===request.tabId;
-      let comment=request.comment;
-      if(action.kind==="edit")comment={...comment,text:action.changes.text};
-      if(action.kind==="reply")comment={...comment,deleteReason:comment.deleteReason??"This comment has dependent replies or annotations."};
-      setNativeComment(keepOpen?{...request,page,document,comment}:null);
-      setNotice(action.kind==="reply"?"Reply added. Save a copy when finished."
-        :action.kind==="edit"?`${isReply?"Reply":"Comment"} updated. Save a copy when finished.`
-          :`${request.comment.markup?"Markup":isReply?"Reply":"Comment"} deleted. Use Undo to restore it.`);
-      return result.id;
-    } finally {
-      if(orphan)await request.adapter.closeDocument(orphan).catch(()=>{});
-      operation.current=false;if(mounted.current)setBusy(null);
-    }
+    const updated=await publishNativeCommentChange(request,send);
+    if(!updated)return null;
+    const {document,id}=updated;
+    const page=document.pages.find(page=>page.id===request.page.id);
+    const isReply=request.comment.replyTo!==undefined;
+    const keepOpen=(action.kind==="reply"||(action.kind==="edit"&&isReply))&&page&&workspaceCurrent.current.activeId===request.tabId;
+    let comment=request.comment;
+    if(action.kind==="edit")comment={...comment,text:action.changes.text};
+    if(action.kind==="reply")comment={...comment,deleteReason:comment.deleteReason??"This comment has dependent replies or annotations."};
+    setNativeComment(keepOpen?{...request,page,document,comment}:null);
+    setNotice(action.kind==="reply"?"Reply added. Save a copy when finished."
+      :action.kind==="edit"?`${isReply?"Reply":"Comment"} updated. Save a copy when finished.`
+        :`${request.comment.markup?"Markup":isReply?"Reply":"Comment"} deleted. Use Undo to restore it.`);
+    return id;
   };
   const moveNativeComment=async(page:PagePlan,comment:NativeComment,position:InkPoint):Promise<string|null>=>{
     if(blocked||!activeTab||!current||operation.current||!pageAllows(page,"annotate")||comment.reason||comment.markup||comment.replyTo!==undefined||!adapter.editNativeComment)throw new Error("This comment cannot be moved.");
@@ -1272,6 +1292,13 @@ export function App({ initialDemo = new URLSearchParams(location.search).get("de
     setNotice("Highlight added");
   };
   const addComment = (pageId: string, point: InkPoint) => {
+    if(tool==="review-comment"){
+      const page=current?.pages.find(page=>page.id===pageId);
+      if(blocked||!activeTab||!current||!page||!adapter.createNativeComment||!pageAllows(page,"annotate"))return;
+      setNativeCommentDraft({page,position:point,tabId:activeTab.id,document:current,adapter,focusOrigin:captureModalFocus()});
+      setTool("select");
+      return;
+    }
     if(!pageAllows(current?.pages.find(page=>page.id===pageId),"annotate"))return;
     const id = uniqueId("comment");
     edit(document => ({...document, selectedPageId:pageId, selectedOverlayId:id,
@@ -1649,6 +1676,8 @@ export function App({ initialDemo = new URLSearchParams(location.search).get("de
       setPageReplacement(null);setTool("select");setNotice("Page content replaced. Use Undo to restore it, or save a copy when finished.");
       return true;
     }}/>} 
+    {nativeCommentDraft&&<NewNativeCommentDialog position={nativeCommentDraft.position} pageNumber={nativeCommentDraft.document.pages.findIndex(page=>page.id===nativeCommentDraft.page.id)+1}
+      focusOrigin={nativeCommentDraft.focusOrigin} onPost={postNativeComment} onClose={()=>setNativeCommentDraft(null)}/>}
     {nativeComment&&<NativeCommentDialog key={`${nativeComment.page.sourceId}:${nativeComment.comment.annotationIndex}`} comment={nativeComment.comment} page={nativeComment.page} pageNumber={nativeComment.document.pages.findIndex(page=>page.id===nativeComment.page.id)+1} thread={nativeCommentThread} onSwitchComment={switchNativeComment} focusOrigin={nativeComment.focusOrigin} reason={!pageAllows(nativeComment.page,"annotate")?"This PDF does not permit changing annotations.":!nativeComment.adapter.editNativeComment?"Comment editing is unavailable in this build.":nativeComment.comment.reason} onApply={async changes=>{await mutateNativeComment({kind:"edit",changes});}} onDelete={nativeComment.adapter.deleteNativeComment?async()=>{await mutateNativeComment({kind:"delete"});}:undefined} onPostReply={nativeComment.comment.canReply&&pageAllows(nativeComment.page,"annotate")&&nativeComment.adapter.replyNativeComment?async reply=>{if(!await mutateNativeComment({kind:"reply",reply}))throw new Error("The comment changed. Reopen it and try again.");}:undefined} onClose={()=>{if(!operation.current)setNativeComment(null);}}/>}
     {formFill&&formOverview&&<FormFillDialog page={formFill.page} pageNumber={formFill.document.pages.findIndex(page=>page.id===formFill.page.id)+1} adapter={formFill.adapter} selectedAnnotationIndex={activeFormField?.annotationIndex??formTarget.annotationIndex} onDraftChange={updateFormDirty} onSelectionChange={updateFormSelection} onPosition={formFill.adapter.positionFormField&&pageAllows(formFill.page,"editContent")&&pageAllows(formFill.page,"annotate")?beginFormPosition:undefined} onChoices={formFill.adapter.setFormChoices&&formFill.adapter.inspectFormChoices&&pageAllows(formFill.page,'editContent')&&pageAllows(formFill.page,'annotate')?beginFormChoices:undefined} onRemove={formFill.adapter.removeFormField&&formFill.adapter.inspectFormRemoval&&pageAllows(formFill.page,'editContent')&&pageAllows(formFill.page,'annotate')?beginFormRemoval:undefined} onProperties={formFill.adapter.setFormProperties&&formFill.adapter.inspectFormProperties&&pageAllows(formFill.page,'editContent')&&pageAllows(formFill.page,'annotate')?beginFormProperties:undefined} onTextAppearance={formFill.adapter.setFormTextAppearance&&formFill.adapter.inspectFormTextAppearance&&pageAllows(formFill.page,"editContent")&&pageAllows(formFill.page,"annotate")?beginFormTextAppearance:undefined} onFrameAppearance={formFill.adapter.setFormFrame&&formFill.adapter.inspectFormFrame&&pageAllows(formFill.page,"editContent")&&pageAllows(formFill.page,"annotate")?beginFormFrame:undefined} onApply={applyFormField} onClose={()=>{if(!operation.current){setFormOverview(false);updateFormDirty(false);}}}/>}
     {printOpen&&current&&<PrintDialog adapter={adapter} pages={current.pages} currentPageId={selectedPage?.id??null} active={!busy} onClose={()=>setPrintOpen(false)} onPrint={(pages,options)=>void startPrint(pages,options)}/>}
@@ -1749,6 +1778,12 @@ export function App({ initialDemo = new URLSearchParams(location.search).get("de
         {tool === "edit" && !textParagraph && <div className="placement-banner"><TextCursorInput size={16}/> {textEditMode==="paragraph"?"Click outlined text to edit its paragraph, or use Tab, arrow keys, and Enter.":"Click outlined text to edit it, or use Tab, arrow keys, and Enter."}</div>}
         {tool === "highlight" && <div className="placement-banner"><Highlighter size={16}/> Drag across selectable text to highlight it. Scanned pages need a text layer.</div>}
         {tool === "comment" && <div className="placement-banner"><MessageSquare size={16}/> Click a page to add a comment.</div>}
+        {tool === "review-comment" && <div className="placement-banner"><MessageSquare size={16}/> Click a page to place a PDF comment.
+          {selectedPage&&<button type="button" className="button" onClick={()=>{
+            const bounds=selectedPage.crop??{x:0,y:0,width:selectedPage.width,height:selectedPage.height};
+            addComment(selectedPage.id,{x:bounds.x+bounds.width/2,y:bounds.y+bounds.height/2});
+          }}>Use page center</button>}
+        </div>}
         {tool === "area" && <div className="placement-banner"><Square size={16}/> Drag a box for your text, then choose a font. Esc cancels.</div>}
         {pendingSignature && <div className="placement-banner"><PenLine size={16}/> Click a page to place your signature <button aria-label="Cancel signature placement" onClick={() => { setPendingSignature(null); setTool("select"); }}><X size={15}/></button></div>}
         {imagePlacement.pending&&<div className="placement-banner">Click this page to place your image · Enter to place · Esc to cancel <button autoFocus disabled={blocked} onClick={()=>imagePlacement.place()}>Place image</button><button aria-label="Cancel image placement" onClick={()=>{imagePlacement.cancel();setTool("select");}}><X size={15}/></button></div>}
@@ -1767,7 +1802,9 @@ export function App({ initialDemo = new URLSearchParams(location.search).get("de
           <section className="property-section"><h3>Page actions</h3><button className="button" disabled={blocked||!canArrange} onClick={openOrganizer}>Organize pages…</button>{adapter.kind==="native"&&adapter.replacePageContent&&adapter.renderPagePlan&&<button className="button" disabled={blocked||!canReplacePage} onClick={()=>{if(activeTab&&current&&selectedPage&&!blocked){updateSearch({open:false});setPageReplacement({tabId:activeTab.id,page:selectedPage,document:current,adapter,sourceIds:workspace.tabs.flatMap(tab=>tab.sourceIds)});}}}>Replace page content…</button>}{adapter.kind==="native"&&adapter.renderPagePlan&&<button className="button" disabled={blocked||!pageAllows(selectedPage,"editContent")} onClick={()=>{if(activeTab&&current&&selectedPage&&!blocked)setCropRequest({tabId:activeTab.id,page:selectedPage,document:current,adapter});}}>Crop page…</button>}{adapter.createImageDocument&&adapter.kind==="native"&&<button className="button" disabled={blocked||!canArrange} onClick={()=>openImages(true)}>Insert image pages…</button>}{adapter.createBlankDocument&&adapter.kind==="native"&&<button className="button" disabled={blocked||!canArrange} onClick={()=>openBlank(true)}>Insert blank page…</button>}{adapter.kind==="native"&&<button className="button" disabled={blocked||!canArrange} onClick={openExtract}>Extract pages…</button>}{adapter.kind==="native"&&<button className="button" disabled={blocked||!canArrange} onClick={openSplit}>Split PDF…</button>}<button className="danger-action" disabled={blocked || !canArrange || current.pages.length <= 1} onClick={() => edit((document) => deletePage(document, selectedPage.id))}><Trash2 size={16}/>Delete page</button><p>Source files are never changed.</p></section>
         </>}
         {selectedPage?.protection&&<section className="property-section" aria-label="PDF permissions"><h3>PDF permissions</h3><p>{describeRestrictions(selectedPage)}</p>{!selectedPage.protection.owner&&<p>Use Unlock editing with the owner password to change the permitted actions.</p>}</section>}
-        <ReviewList key={activeTab?.id} nativeNotes={nativeReview.notes} nativeErrors={nativeReview.errors} nativeLoading={nativeReview.loading} onSelectNative={openNativeComment} pages={current.pages} selectedPageId={selectedPage?.id??null} selectedOverlayId={current.selectedOverlayId} disabled={blocked} onSelect={navigateToAnnotation}/>
+        <ReviewList key={activeTab?.id} nativeNotes={nativeReview.notes} nativeErrors={nativeReview.errors} nativeLoading={nativeReview.loading} onSelectNative={openNativeComment}
+          onCreateNative={adapter.createNativeComment&&selectedPage&&pageAllows(selectedPage,"annotate")?()=>chooseTool("review-comment"):undefined}
+          pages={current.pages} selectedPageId={selectedPage?.id??null} selectedOverlayId={current.selectedOverlayId} disabled={blocked} onSelect={navigateToAnnotation}/>
         </>}
       </PropertiesPanel>
     </div>

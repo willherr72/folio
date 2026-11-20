@@ -235,7 +235,7 @@ pub(super) fn preview(
     let (mut changed, old_text, replacement) = if let Some(CommentAction::Create { text, position, author }) = &edit.action {
         if edit.selection_id != create_selection(&hash,edit.page) {return Err(stale());}
         let changed=engine.create_native_comment(&info.id,CreateNativeCommentRequest {
-            page_index:index,position:crate::Point{x:position.x,y:position.y},text:text.clone(),author:author.clone(),
+            page_index:index,position:crate::Point{x:position.x,y:position.y},text:text.clone(),author:author.clone(),visible_bounds:None,
         })?;
         (changed,String::new(),String::new())
     } else {

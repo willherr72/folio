@@ -149,6 +149,8 @@ not separate applications needed for individual features.
   its note in one Undo step. Markup with dependent replies stays protected.
   Existing highlight threads retain their original markup and reply links
   when opened or saved.
+  To start a thread, choose **New PDF comment** in Review, place the note on a
+  page, and post it. You can reply immediately and undo the post separately.
   Select a note to edit plain text, move it with
   **Left / Top** fields, change a plain icon's color, or **Delete comment**.
   Position fields follow the displayed page rotation. Each applied change or

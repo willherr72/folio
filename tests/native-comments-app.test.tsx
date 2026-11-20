@@ -4,7 +4,7 @@ import {App} from "../src/App";
 import {nativeAdapter} from "../src/editor/adapter";
 import type {DocumentViewportProps} from "../src/components/DocumentViewport";
 import type {DocumentInfo,NativeComment} from "../src/editor/types";
-vi.mock("../src/components/DocumentViewport",()=>({DocumentViewport:({pages,nativeNotes,onMoveNativeComment}:DocumentViewportProps)=><><div data-testid="sources">{pages.map(p=>p.sourceId).join(",")}</div><button onClick={()=>{const page=pages[1],comment=nativeNotes?.get(page.sourceId)?.[0];if(comment)void onMoveNativeComment?.(page,comment,{x:80,y:100}).catch(()=>{});}}>Move native note</button></>}));
+vi.mock("../src/components/DocumentViewport",()=>({DocumentViewport:({pages,nativeNotes,onMoveNativeComment,onAddComment}:DocumentViewportProps)=><><div data-testid="sources">{pages.map(p=>p.sourceId).join(",")}</div><button onClick={()=>{const page=pages[1],comment=nativeNotes?.get(page.sourceId)?.[0];if(comment)void onMoveNativeComment?.(page,comment,{x:80,y:100}).catch(()=>{});}}>Move native note</button><button onClick={()=>onAddComment?.(pages[1].id,{x:80,y:100})}>Click page for comment</button></>}));
 const note:NativeComment={pageIndex:1,annotationIndex:2,text:"Original sticky note",author:"Reviewer",subject:"Check",bounds:{x:30,y:40,width:18,height:18},reason:null};
 const info:DocumentInfo={id:"source",name:"Comments.pdf",pages:[{width:300,height:400},{width:300,height:400,overlays:[{id:"overlay",type:"comment",x:80,y:90,text:"Overlay note",color:"#ffcc00"}]}]};
 beforeEach(()=>{
@@ -17,6 +17,35 @@ beforeEach(()=>{
 });
 afterEach(()=>{cleanup();vi.restoreAllMocks();});
 async function open(){const view=render(<App initialDemo={false}/>);fireEvent.click(screen.getByRole("button",{name:"Open a PDF"}));await screen.findByRole("button",{name:"Page 2: Original sticky note"});return view;}
+it("posts a native comment as one undo step and preserves the draft on failure",async()=>{
+ const created:NativeComment={...note,annotationIndex:4,text:"A new thread",author:"New reviewer",canReply:true};
+ vi.spyOn(nativeAdapter as Required<typeof nativeAdapter>,"createNativeComment")
+  .mockRejectedValueOnce(new Error("Could not post")).mockResolvedValue({...info,id:"created"});
+ vi.mocked(nativeAdapter.listNativeComments!).mockImplementation(async id=>id==="created"?[note,created]:[note]);
+ await open();
+ fireEvent.click(screen.getByRole("button",{name:"New PDF comment"}));
+ fireEvent.click(screen.getByRole("button",{name:"Click page for comment"}));
+ const dialog=screen.getByRole("dialog",{name:"New PDF comment"});
+ expect(dialog).toBeInTheDocument();
+ expect(screen.getByRole("button",{name:"Post comment"})).toBeDisabled();
+ fireEvent.change(screen.getByRole("textbox",{name:"Comment text"}),{target:{value:created.text}});
+ fireEvent.change(screen.getByRole("textbox",{name:"Author (optional)"}),{target:{value:created.author}});
+ fireEvent.click(screen.getByRole("button",{name:"Post comment"}));
+ expect(await screen.findByRole("alert")).toHaveTextContent("Could not post");
+ expect(screen.getByRole("textbox",{name:"Comment text"})).toHaveValue(created.text);
+ fireEvent.click(screen.getByRole("button",{name:"Post comment"}));
+ const saved=await screen.findByRole("button",{name:"Page 2: A new thread"});
+ expect(screen.getByTestId("sources")).toHaveTextContent("created,created");
+ expect(nativeAdapter.createNativeComment).toHaveBeenCalledWith("source",{
+  pageIndex:1,position:{x:80,y:100},text:created.text,author:created.author,
+ });
+ fireEvent.click(saved);
+ expect(screen.getByRole("button",{name:"Reply"})).toBeEnabled();
+ fireEvent.click(screen.getByRole("button",{name:"Close"}));
+ fireEvent.click(screen.getByRole("button",{name:"Undo"}));
+ await waitFor(()=>expect(screen.queryByRole("button",{name:"Page 2: A new thread"})).not.toBeInTheDocument());
+ expect(screen.getByTestId("sources")).toHaveTextContent("source,source");
+});
 it("edits a native underline note through Review without offering icon controls",async()=>{
  const underline:NativeComment={...note,annotationIndex:4,markup:"underline",text:"Double check the total",onPage:false};
  vi.mocked(nativeAdapter.listNativeComments!).mockResolvedValue([note,underline]);

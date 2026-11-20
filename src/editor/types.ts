@@ -27,7 +27,7 @@ export interface DocumentBookmark {
   id:string;title:string;level:number;destination?:PdfValue;action?:PdfValue;
   bold?:boolean;italic?:boolean;closed?:boolean;color?:[number,number,number];
 }
-export type EditorTool = "images" | "edit" | "form" | "select" | "text" | "area" | "image" | "signature" | "draw" | "highlight" | "comment";
+export type EditorTool = "images" | "edit" | "form" | "select" | "text" | "area" | "image" | "signature" | "draw" | "highlight" | "comment" | "review-comment";
 
 export interface TextOverlay {
   type: "text";
@@ -195,4 +195,5 @@ export interface NativeCommentChanges {text:string;position?:{x:number;y:number}
 export interface EditNativeCommentRequest extends NativeCommentChanges {pageIndex:number;annotationIndex:number;expectedText:string}
 export interface DeleteNativeCommentRequest {pageIndex:number;annotationIndex:number;expectedText:string}
 export interface NativeCommentReply {text:string;author?:string}
+export interface CreateNativeCommentRequest extends NativeCommentReply {pageIndex:number;position:InkPoint;visibleBounds?:AnnotationRect}
 export interface ReplyNativeCommentRequest extends NativeCommentReply, DeleteNativeCommentRequest {}
