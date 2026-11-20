@@ -507,7 +507,7 @@ it.each([1,3,undefined])('skips one match on a refused page and previews the oth
  expect(dialog.getByRole('combobox',{name:'Preview area'})).toHaveDisplayValue('Match 2 detail');
  expect(api.applyWorkspaceReplacement).not.toHaveBeenCalled();
 });
-it.each(['verified','invalid member','duplicate member'])('recovers only the exact matches in one refused text piece (%s)',async mode=>{
+it.each(['verified','verified keyboard','invalid member','duplicate member'])('recovers only the exact matches in one refused text piece (%s)',async mode=>{
  const text='Alpha Alpha Alpha';
  const bounds={x:30,y:40,width:180,height:16};
  const original={...styledEditorFixture(),text,objectIndices:[0],runs:[{text,styleId:0}],styles:[{...styledEditorFixture().styles[0],objectIndices:[0]}]};
@@ -531,21 +531,29 @@ it.each(['verified','invalid member','duplicate member'])('recovers only the exa
  fireEvent.change(dialog.getByLabelText('Replace with'),{target:{value:'Ω'}});
  fireEvent.click(dialog.getByRole('button',{name:'Check matches'}));
  await dialog.findByText('4 matches · 4 selected · 0 blocked');
- const suffix=mode==='verified'?'1, 2':mode==='invalid member'?'1, 4':'1, 1';
+ const verified=mode.startsWith('verified');
+ const suffix=verified?'1, 2':mode==='invalid member'?'1, 4':'1, 1';
  api.previewWorkspaceReplacement.mockRejectedValueOnce(`invalid request: Could not replace text on page 2. The embedded font has no verified glyph for U+03A9 (Ω). (Checked matches ${suffix}.)`);
  fireEvent.click(dialog.getByRole('button',{name:'Preview replacements'}));
  expect(await dialog.findByRole('alert')).toHaveTextContent('U+03A9');
  const handoff='Edit 2 reported matches on page 2 in paragraph…';
  const skip='Skip 2 reported matches on page 2 and preview remaining matches';
- if(mode!=='verified'){
+ if(!verified){
   expect(dialog.queryByRole('button',{name:handoff})).not.toBeInTheDocument();
   expect(dialog.queryByRole('button',{name:skip})).not.toBeInTheDocument();
   expect(dialog.queryByText('Reported by preview')).not.toBeInTheDocument();
   return;
  }
  expect(dialog.getAllByText('Reported by preview')).toHaveLength(2);
- fireEvent.click(dialog.getByRole('button',{name:handoff}));
+ if(mode==='verified keyboard'){
+  const field=dialog.getByLabelText('Replace with');
+  fireEvent.keyDown(field,{key:'Enter',ctrlKey:true,repeat:true});
+  expect(adapter.mapParagraphDraft).not.toHaveBeenCalled();
+  expect(api.previewWorkspaceReplacement).toHaveBeenCalledTimes(1);
+  fireEvent.keyDown(field,{key:'Enter',ctrlKey:true});
+ }else fireEvent.click(dialog.getByRole('button',{name:handoff}));
  expect(await screen.findByRole('textbox',{name:'Paragraph text'})).toHaveTextContent('Ω Ω Alpha');
+ expect(api.previewWorkspaceReplacement).toHaveBeenCalledTimes(1);
  expect(currentPages()).toEqual(before);
  fireEvent.click(screen.getByRole('button',{name:'Back to Replace'}));
  const reopened=within(await screen.findByRole('dialog',{name:'Replace text'}));

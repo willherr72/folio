@@ -333,6 +333,8 @@ export function WorkspaceReplacementDialog(props:Props){
  const reportedPosition=checkedOnRefusedPage.indexOf(reported[0]);
  const reportedSpans=reportedCount&&reported.every(row=>row.match.paragraphSpans)?reported.map(row=>row.match.paragraphSpans!):null;
  const reportedLabel=reportedCount===1?`reported match ${reported[0].match.matchIndex+1}`:`${reportedCount} reported matches`;
+ const reportedParagraph=props.onEditParagraph&&reportedSpans&&refusedPageId!==undefined&&!recheckReason
+  ?{pageId:refusedPageId,spans:reportedSpans}:null;
  const editedPageNumber=props.editedPageId&&plan?.pages.find(page=>page.pageId===props.editedPageId)?.matches.some(match=>!match.selected)
   ?pageNumbers.get(props.editedPageId):undefined;
  const pageFilterId=props.request.document.pages[Number(matchPageNumber)-1]?.id;
@@ -458,6 +460,9 @@ export function WorkspaceReplacementDialog(props:Props){
  };
  const previewing=busy==='Creating preview…';
  const canCheck=ready&&!busy&&validQuery&&!range.error;
+ const editReportedParagraph=()=>{
+  if(reportedParagraph)void editParagraph(reportedParagraph.pageId,reportedParagraph.spans);
+ };
  const checkOrPreviewFromField=(event:KeyboardEvent<HTMLInputElement|HTMLTextAreaElement>)=>{
   const multiline=event.currentTarget.tagName==='TEXTAREA';
   if(event.defaultPrevented||event.key!=='Enter'||event.ctrlKey!==multiline||event.altKey||event.metaKey||event.shiftKey
@@ -465,6 +470,7 @@ export function WorkspaceReplacementDialog(props:Props){
   event.preventDefault();
   if(event.repeat||!canCheck||preview)return;
   if(!plan||recheckReason)void prepare();
+  else if(multiline&&reportedParagraph)editReportedParagraph();
   else if(canPreview)void prepare(true);
   else if(multiline&&multilineParagraph)void editParagraph(checkedPage,multilineParagraph);
   else matchResults.current?.focus();
@@ -498,8 +504,7 @@ export function WorkspaceReplacementDialog(props:Props){
   {error&&<p role="alert" className="replacement-error">{error}</p>}
   {refusedPageNumber!==undefined&&previewFailure?.message!==error&&<p className="replacement-error">{previewFailure?.message}</p>}
   {refusedPageNumber!==undefined&&<div className="replacement-options">
-   {props.onEditParagraph&&reportedSpans&&refusedPageId&&<button type="button" disabled={!!busy}
-    onClick={()=>void editParagraph(refusedPageId,reportedSpans)}>
+   {reportedParagraph&&<button type="button" title="Ctrl+Enter in Replace with" disabled={!!busy} onClick={editReportedParagraph}>
     Edit {reportedLabel} on page {refusedPageNumber} in paragraph…
    </button>}
    {reportedCount>0&&checked.length>reportedCount&&refusedPageId&&<button type="button" disabled={!!busy}
@@ -561,7 +566,7 @@ export function WorkspaceReplacementDialog(props:Props){
    {canReviewRemovalBatch&&<button type="button" disabled={!!busy} onClick={()=>reviewRemoval(checked.map(({pageId,match})=>({pageId,rects:match.rects})))}>
     Review removal of {checked.length} checked matches…
    </button>}
-   {multilineParagraph&&!busy&&<p role="status">Press Ctrl+Enter in Replace with to open the paragraph preview.</p>}
+   {(reportedParagraph||multilineParagraph)&&!busy&&<p role="status">Press Ctrl+Enter in Replace with to open the paragraph preview.</p>}
    {needsRecheck&&<p role="status">{!canPreview?'Select a match to preview replacements.'
     :replacementChanged?'Replacement text changed. Preview will check the new text.'
     :recheckReason==='preview-discarded'?'Your checked matches are still selected. Preview will recheck them.'

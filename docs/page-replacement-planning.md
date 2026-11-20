@@ -43,6 +43,8 @@ several checked matches in the same PDF text piece, use
 the **Skip … and preview remaining matches** action in the warning to retry the
 rest of the selection. **Edit … in paragraph…** opens a draft for the reported
 matches when Folio has verified their source text ranges.
+Press **Ctrl+Enter** in **Replace with** to open the same paragraph preview
+after a refusal identifies those matches.
 If the refused page has multiple checked matches, use
 **Skip this match and preview** to retry without that match and keep the other
 checked matches on the page. Exact no-ops do not count toward the reported set.
