@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.74.0-dev.20 — Windows development candidate (2026-11-19)
+
+- Edit existing removal marks in page points or drag them on the page.
+- Updating a mark requires a fresh preview and review before applying removal.
+
 ## 0.74.0-dev.19 — Windows development candidate (2026-11-19)
 
 - Find skips hidden matches and navigates to visible text on reopened cropped PDFs.
