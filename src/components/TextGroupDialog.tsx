@@ -24,6 +24,7 @@ interface TextGroupDialogProps {
   onPreview?(group:TextGroupPreview,replacement:string,signal:AbortSignal):Promise<TextPagePreview>;
   previewPage?:Pick<PagePlan,"width"|"height"|"rotation"|"crop">;
   onEditParagraph?(group:TextGroupPreview,draft:ExistingTextDraft,previewOnOpen?:boolean):void;
+  onReviewRemoval?(group:TextGroupPreview):void;
   onCancelParagraphSetup?():void;
   paragraphSetupAtCapacity?:boolean;
   suspended?:boolean;
@@ -35,7 +36,7 @@ interface TextGroupDialogProps {
   fallbackFocus?: ModalFocusOrigin | null;
 }
 
-export function TextGroupDialog({anchor,runs,busy,error,paragraphSetupError,loading=false,onInspect,onApply,onPreview,previewPage,onEditParagraph,onCancelParagraphSetup,paragraphSetupAtCapacity=false,suspended=false,onDraftChange,onCancel,onBack,initialDraft,suggestNext=false,fallbackFocus}: TextGroupDialogProps) {
+export function TextGroupDialog({anchor,runs,busy,error,paragraphSetupError,loading=false,onInspect,onApply,onPreview,previewPage,onEditParagraph,onReviewRemoval,onCancelParagraphSetup,paragraphSetupAtCapacity=false,suspended=false,onDraftChange,onCancel,onBack,initialDraft,suggestNext=false,fallbackFocus}: TextGroupDialogProps) {
   const [explicitSelection,setSelected]=useState<number[]|null>(null);
   const suggestedNext=useMemo(()=>suggestNext&&!loading?followingGroupPiece(anchor,runs):undefined,[anchor,runs,suggestNext,loading]);
   const selected=explicitSelection??(suggestedNext===undefined?[anchor.objectIndex]:[anchor.objectIndex,suggestedNext]);
@@ -130,8 +131,9 @@ export function TextGroupDialog({anchor,runs,busy,error,paragraphSetupError,load
   const invalid=invalidText ?? (onEditParagraph&&!withinParagraphLimit ? PARAGRAPH_DRAFT_LENGTH_ERROR
     : exceedsLineLimit ? SINGLE_LINE_LENGTH_ERROR : null);
   const lineError=checkError ?? error;
+  const offerRemoval=!!onReviewRemoval&&!!preview?.text&&!adjusting&&!paragraphInsertion&&replacement==="";
   const message=checking ? null : adjusting ? adjustmentError
-    : pasteError ?? paragraphSetupError ?? lineError ?? (!paragraphOnly && preview && replacement!==preview.text ? invalid : null);
+    : pasteError ?? paragraphSetupError ?? lineError ?? (!offerRemoval && !paragraphOnly && preview && replacement!==preview.text ? invalid : null);
   const renderingCurrent=pendingRender===renderGeneration.current;
   const pendingEditedPreview=renderingCurrent||(!!pageUrl&&!pageReady);
   const paragraphSetupAvailable=!busy&&!checking&&!suspended&&!adjusting&&!paragraphSetupAtCapacity;
@@ -247,6 +249,12 @@ export function TextGroupDialog({anchor,runs,busy,error,paragraphSetupError,load
     automaticPreview.consume();request.current++;setChecking(false);onCancel();
   };
   const back=()=>{if(busy||applying.current)return;automaticPreview.consume();request.current++;setChecking(false);onBack?.();};
+  const reviewRemoval=()=>{
+    if(!offerRemoval||!preview||busy||checking||suspended||composing||applying.current)return;
+    desiredSelection.current=currentSelection();
+    automaticPreview.consume();clearPage();
+    onReviewRemoval?.(preview);
+  };
   const editParagraph=(font:FontInfo|null=null,prepared=paragraphInsertion?.prepared,previewOnOpen=previewParagraph)=>{
     if(!preview||!paragraphSetupAvailable||(!prepared&&!validParagraphDraft)||!onEditParagraph||applying.current){
       if(font)throw new Error("The group changed. Check the selection before choosing a font again.");
@@ -397,6 +405,7 @@ export function TextGroupDialog({anchor,runs,busy,error,paragraphSetupError,load
       </div>
       <footer className="dialog-actions">{onBack&&<button type="button" className="button" disabled={busy} onClick={back}>Back to Edit text</button>}<button type="button" className="button" disabled={busy&&!onCancelParagraphSetup} onClick={cancel}>{onCancelParagraphSetup?"Cancel paragraph setup":"Cancel"}</button>
         {preview&&!adjusting&&<>
+          {offerRemoval&&<button type="button" className="button" disabled={busy||checking||suspended||composing} onClick={reviewRemoval}>Review removal…</button>}
           {onPreview && <button ref={previewParagraph?undefined:shortcuts.previewButton} aria-keyshortcuts={previewParagraph?undefined:"Control+Enter"} title={previewParagraph?undefined:"Ctrl+Enter"} type="button" className="button" disabled={!canEdit || pendingRender!==null} onClick={()=>void renderPage(true)}>Preview on page</button>}
           {onPreview&&<label><input type="checkbox" checked={automaticPreview.automatic} disabled={busy||checking||suspended||!!preview.lineEditRefusal} onChange={event=>automaticPreview.setAutomatic(event.target.checked)}/>Preview as you edit</label>}
           {onEditParagraph && !offerSubstitute && <button ref={previewParagraph?shortcuts.previewButton:undefined} aria-keyshortcuts={previewParagraph?"Control+Enter":undefined} title={previewParagraph?"Ctrl+Enter":undefined} type="button" className="button" aria-describedby={offerWrap?errorId:undefined} disabled={!canEditParagraph} onClick={()=>editParagraph()}>{paragraphInsertion?.lineBreak?"Continue in paragraph…":paragraphInsertion?"Paste as paragraph":offerWrap?"Wrap in paragraph…":previewParagraph?"Preview as paragraph…":"Edit as paragraph…"}</button>}

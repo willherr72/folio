@@ -14,7 +14,7 @@ export interface RemovalRequest {
  readonly history:DocumentSession['history'];
  readonly document:EditorDocument;
  readonly initialMarks?:readonly TextRemovalMark[];
- readonly origin?:'replace'|'text-edit';
+ readonly origin?:'replace'|'text-edit'|'text-group';
 }
 export interface MatchRemovalArea {readonly pageId:string;readonly rects:readonly AnnotationRect[]}
 const clone=<T>(value:T):T=>structuredClone(value);

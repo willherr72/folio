@@ -373,6 +373,9 @@ resource bounds and refusal without source mutation.
 Choose **Edit text**, click a piece, then choose **Edit together…**. Select 2–8
 consecutive pieces from the nearby-text list and choose **Check selection**.
 When the check succeeds, edit the combined **Replacement text** and apply.
+To remove the checked pieces, clear **Replacement text** and choose **Review removal…**.
+Inspect the removal preview before applying, or choose **Back to Edit together**
+to return to the same checked pieces and draft. Undo restores the pieces together.
 If you change the selection, Folio keeps your draft when the removed pieces
 still match the original text. If the new selection cannot keep the draft,
 cancel the adjustment to continue editing it or explicitly discard it. Preview

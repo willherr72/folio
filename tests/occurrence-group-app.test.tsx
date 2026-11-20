@@ -34,6 +34,40 @@ async function open(){render(<App initialDemo={false}/>);fireEvent.click(screen.
 async function enterDraft(){fireEvent.click(screen.getByRole("button",{name:"Choose text"}));fireEvent.click(screen.getByRole("button",{name:"Edit together…"}));fireEvent.click(await screen.findByRole("checkbox",{name:"words"}));fireEvent.click(screen.getByRole("button",{name:"Check selection"}));fireEvent.change(await screen.findByRole("textbox",{name:"Replacement text"}),{target:{value:"New text"}});}
 async function edit(){await enterDraft();fireEvent.click(screen.getByRole("button",{name:"Apply changes"}));}
 
+it("reviews the exact checked pieces for removal and restores the empty draft on return",async()=>{
+ const adapter=nativeAdapter as Required<typeof nativeAdapter>;
+ const second={...run,objectIndex:1,text:" words",bounds:{x:150,y:145,width:60,height:20}};
+ const unchecked={...run,objectIndex:2,text:" stays",bounds:{x:215,y:145,width:50,height:20}};
+ vi.mocked(adapter.listOccurrenceTextRuns).mockResolvedValue({runs:[run,second,unchecked]});
+ vi.spyOn(HTMLCanvasElement.prototype,"getContext").mockReturnValue({clearRect:vi.fn()} as unknown as CanvasRenderingContext2D);
+ vi.spyOn(adapter,"beginTextRemovalSession").mockResolvedValue("removal-session");
+ vi.spyOn(adapter,"prepareTextRemovalSource").mockResolvedValue({document:{id:"working",name:"Working",pages:[{width:400,height:300},{width:400,height:300},size]},omittedMetadata:[]});
+ const preview=vi.spyOn(adapter,"previewSourceTextRemoval").mockRejectedValue(new Error("Preview withheld"));
+ vi.spyOn(adapter,"releaseTextRemovalSession").mockResolvedValue();
+ await open();await enterDraft();
+ const before=plans(),input=screen.getByRole("textbox",{name:"Replacement text"});
+ expect(screen.queryByRole("button",{name:"Review removal…"})).not.toBeInTheDocument();
+ fireEvent.change(input,{target:{value:""}});
+ expect(screen.getByRole("button",{name:"Apply changes"})).toBeDisabled();
+ fireEvent.click(screen.getByRole("button",{name:"Review removal…"}));
+ expect(screen.getByRole("dialog",{name:"Remove text"})).toBeVisible();
+ expect(screen.queryByRole("textbox",{name:"Replacement text"})).not.toBeInTheDocument();
+ expect(screen.getByLabelText("Removal page")).toHaveValue(2);
+ expect(preview).not.toHaveBeenCalled();
+ fireEvent.load(await screen.findByAltText("Current edited page"));
+ fireEvent.click(screen.getByRole("button",{name:"Preview removal"}));
+ await waitFor(()=>expect(preview).toHaveBeenCalledWith("removal-session","working",[
+  {pageIndex:1,rect:{x:235,y:40,width:20,height:100}},
+  {pageIndex:1,rect:{x:235,y:150,width:20,height:60}},
+ ]));
+ fireEvent.click(screen.getByRole("button",{name:"Back to Edit together"}));
+ expect(screen.getByRole("textbox",{name:"Replacement text"})).toBe(input);
+ expect(input).toHaveValue("");expect(input).toHaveFocus();
+ expect(screen.getByRole("checkbox",{name:"words"})).toBeChecked();
+ expect(screen.getByRole("checkbox",{name:"stays"})).not.toBeChecked();
+ expect(plans()).toEqual(before);
+});
+
 it.each(["cancel","apply"])("restores the originating keyboard focus after grouped %s",async action=>{
  await open();
  const target=screen.getByRole("button",{name:"Choose text"});

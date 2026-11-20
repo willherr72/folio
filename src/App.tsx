@@ -817,13 +817,22 @@ export function App({ initialDemo = new URLSearchParams(location.search).get("de
   const canReviewTextRemoval=(editingAdapter:FolioAdapter,document:EditorDocument)=>
     supportsTextRemoval(editingAdapter)&&!document.bookmarkError&&document.pages.length<=1000&&
     document.pages.every(page=>!page.protection&&pageAllows(page,'editContent')&&pageAllows(page,'copyContent'));
-  const reviewTextEditRemoval=(request:NonNullable<typeof textEdit>)=>{
+  const reviewTextEditRemoval=(request:NonNullable<typeof textEdit>,group?:TextGroupPreview)=>{
     if(operation.current||!textEditIsCurrent(request))return;
     const tab=workspaceCurrent.current.tabs.find(tab=>tab.id===request.tabId);
     if(!tab)return;
     try{
-      setTextRemoval(captureMatchRemoval(tab,[{pageId:request.page.id,rects:[request.run.bounds]}],'text-edit'));
-    }catch(error){setTextEditError(errorMessage(error));}
+      let rects=[request.run.bounds];
+      if(group){
+        const indices=new Set(group.objectIndices);
+        const runs=textGroup?.runs.filter(run=>indices.has(run.objectIndex))??[];
+        if(runs.some(run=>run.objectPath)||new Set(runs.map(run=>run.objectIndex)).size!==indices.size||runs.length!==indices.size){
+          throw new Error("The checked pieces do not have distinct removal areas.");
+        }
+        rects=runs.map(run=>run.bounds);
+      }
+      setTextRemoval(captureMatchRemoval(tab,[{pageId:request.page.id,rects}],group?'text-group':'text-edit'));
+    }catch(error){(group?setTextGroupError:setTextEditError)(errorMessage(error));}
   };
   const adoptTextEdit=(request:NonNullable<typeof textEdit>,candidate:ExistingTextCandidate)=>{
     if(!textEditIsCurrent(request))throw new Error("The document changed. Close this dialog and try again.");
@@ -1458,7 +1467,8 @@ export function App({ initialDemo = new URLSearchParams(location.search).get("de
       onInspect={indices=>(supportsOccurrenceGroup(textGroup.adapter)?textGroup.adapter.inspectOccurrenceTextGroup!:textGroup.adapter.inspectTextGroup!)(textGroup.page.sourceId,textGroup.page.pageIndex,indices)} onApply={applyTextGroup} onPreview={previewTextGroup}
       paragraphSetupError={paragraphSetupError?.owner===textGroup?paragraphSetupError.message:null}
       onDraftChange={()=>{setTextGroupError(null);clearParagraphSetupError(textGroup);}}
-      suspended={!!textParagraph} paragraphSetupAtCapacity={paragraphSetupAtCapacity} onCancelParagraphSetup={busy&&paragraphSetup.current?cancelParagraphSetup:undefined}
+      suspended={!!textParagraph||textRemoval?.origin==='text-group'} paragraphSetupAtCapacity={paragraphSetupAtCapacity} onCancelParagraphSetup={busy&&paragraphSetup.current?cancelParagraphSetup:undefined}
+      onReviewRemoval={textEdit&&canReviewTextRemoval(textGroup.adapter,textGroup.document)?group=>reviewTextEditRemoval(textEdit,group):undefined}
       onEditParagraph={paragraphEditorKind(textGroup.adapter)==="styled"&&textGroup.adapter.mapParagraphDraft ? (group,draft,previewOnOpen)=>void beginParagraphRequest(textGroup,true,draft,{group,runs:textGroup.runs},previewOnOpen) : undefined}
       onBack={()=>{if(!operation.current){groupGeneration.current++;setTextGroup(null);setTextGroupError(null);clearParagraphSetupError(textGroup);}}}
       onCancel={()=>{if(!operation.current){groupGeneration.current++;setTextGroup(null);setTextGroupError(null);setTextEdit(null);setTextEditError(null);setParagraphSetupError(null);}}}/>}
@@ -1483,7 +1493,8 @@ export function App({ initialDemo = new URLSearchParams(location.search).get("de
       const value=workspaceCurrent.current,session=value.tabs.find(tab=>tab.id===textRemoval.tabId);
       if(!mounted.current||operation.current||value.activeId!==textRemoval.tabId||!session||value.tabs.some(tab=>tab.sourceIds.includes(info.id)))return false;
       const next=commitTextRemoval(session,textRemoval,info),updated=updateSession(value,textRemoval.tabId,()=>next);
-      if(textRemoval.origin==='text-edit'){setTextEdit(null);setTextEditError(null);setParagraphSetupError(null);}
+      if(textRemoval.origin==='text-edit'||textRemoval.origin==='text-group'){setTextEdit(null);setTextEditError(null);setParagraphSetupError(null);}
+      if(textRemoval.origin==='text-group'){groupGeneration.current++;setTextGroup(null);setTextGroupError(null);}
       workspaceCurrent.current=updated;setWorkspace(updated);setTextRemoval(null);setTool('select');setNotice(`${textRemoval.mode==='content'?'Content':'Text'} removed. Use Undo to restore it, or save a copy.`);return true;
     }}/>} 
     {replacementRequest&&<WorkspaceReplacementDialog key={replacementRequest.generation} {...replacementRequest} isCurrent={()=>replacementIsCurrent(replacementRequest.request)}
