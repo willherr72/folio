@@ -7,7 +7,7 @@ import {clearSearchTextCache} from "../src/editor/search";
 const size={width:300,height:400};
 const run={objectIndex:0,text:"Old content",fontName:"Helvetica",fontSize:18,bounds:{x:40,y:145,width:100,height:20},supported:true};
 vi.mock("../src/editor/useWorkspaceRecovery",()=>({useWorkspaceRecovery:()=>({ready:true,checkpoint:vi.fn().mockResolvedValue(undefined)})}));
-vi.mock("../src/components/DocumentViewport",()=>({DocumentViewport:(props:any)=>{const raster=props.canvasParagraph?.editedRaster;return <div>{raster&&<img data-testid="edited-paragraph-raster" src={raster.url} onLoad={raster.onImageLoad} onError={raster.onImageError}/>}<output data-testid="plans">{JSON.stringify(props.pages)}</output><button onClick={()=>props.onEditText(props.selectedPageId,run)}>Choose text</button><button onClick={()=>{const page=props.pages.find((p:any)=>p.id!==props.selectedPageId);props.onSelectPage(page.id);props.onEditText(page.id,run);}}>Activate other page text</button></div>;} }));
+vi.mock("../src/components/DocumentViewport",()=>({DocumentViewport:(props:any)=>{const raster=props.canvasParagraph?.editedRaster;const selected=props.pages.find((page:any)=>page.id===props.selectedPageId);return <div>{raster&&<img data-testid="edited-paragraph-raster" src={raster.url} onLoad={raster.onImageLoad} onError={raster.onImageError}/>}<output data-testid="plans">{JSON.stringify(props.pages)}</output><div data-page-id={selected?.id} aria-label="Selected page" tabIndex={-1}><button key={selected?.sourceId} onClick={()=>props.onEditText(props.selectedPageId,run)}>Choose text</button></div><button onClick={()=>{const page=props.pages.find((p:any)=>p.id!==props.selectedPageId);props.onSelectPage(page.id);props.onEditText(page.id,run);}}>Activate other page text</button></div>;} }));
 const selection=styledEditorFixture();
 const candidate=()=>({document:{id:"edited",name:"Edited.pdf",pages:[size,size,size]},pageIndices:[0,2,1]});
 beforeEach(()=>{
@@ -217,7 +217,7 @@ it("keeps one document viewport through paragraph preview, cancel, apply and his
 it("enters paragraphs directly and keeps cancel, focus and document history faithful",async()=>{
  await open();const before=plans(),viewport=screen.getByTestId("plans").parentElement;
  const tool=screen.getByRole("button",{name:"Edit paragraphs"});fireEvent.click(tool);
- fireEvent.click(screen.getByRole("button",{name:"Choose text"}));
+ const target=screen.getByRole("button",{name:"Choose text"});act(()=>target.focus());fireEvent.click(target);
  await screen.findByRole("textbox",{name:"Paragraph text"});
  expect(screen.queryByRole("dialog",{name:"Edit existing text"})).toBeNull();
  expect(screen.getByTestId("plans").parentElement).toBe(viewport);
@@ -225,13 +225,13 @@ it("enters paragraphs directly and keeps cancel, focus and document history fait
  fireEvent.click(screen.getByRole("button",{name:"Preview paragraph"}));fireEvent.load(await screen.findByTestId("edited-paragraph-raster"));await waitFor(()=>expect(screen.getByRole("button",{name:"Apply paragraph"})).toBeEnabled());
  fireEvent.keyDown(screen.getByRole("textbox",{name:"Paragraph text"}),{key:"Escape"});
  await waitFor(()=>expect(screen.queryByRole("textbox",{name:"Paragraph text"})).toBeNull());
- expect(plans()).toEqual(before);expect(tool).toHaveFocus();
+ expect(plans()).toEqual(before);expect(target).toHaveFocus();
  fireEvent.keyDown(tool,{key:"Escape",repeat:true});
  expect(tool).toHaveAttribute("aria-pressed","true");
  await waitFor(()=>expect(nativeAdapter.closeDocument).toHaveBeenCalledWith("edited"));
  fireEvent.click(screen.getByRole("button",{name:"Choose text"}));await screen.findByRole("textbox",{name:"Paragraph text"});
  fireEvent.click(screen.getByRole("button",{name:"Preview paragraph"}));await apply();
- expect(plans().map((p:any)=>p.sourceId)).toEqual(["edited","edited","edited"]);expect(tool).toHaveFocus();
+ expect(plans().map((p:any)=>p.sourceId)).toEqual(["edited","edited","edited"]);expect(screen.getByLabelText("Selected page")).toHaveFocus();
  fireEvent.click(screen.getByRole("button",{name:"Undo"}));expect(plans()).toEqual(before);
  fireEvent.click(screen.getByRole("button",{name:"Redo"}));expect(plans().map((p:any)=>p.sourceId)).toEqual(["edited","edited","edited"]);
 });

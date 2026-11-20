@@ -33,6 +33,25 @@ describe("existing text hit targets", () => {
     expect(props.onMoveOverlay).not.toHaveBeenCalled();
   });
 
+  it("keeps the last focused outline across a paragraph session without exposing it while editing",async()=>{
+    const props=options();
+    const second={...run,objectIndex:4,text:"Second",bounds:{...run.bounds,y:60}};
+    props.adapter.listTextRuns.mockResolvedValue({runs:[run,second]});
+    const view=render(<PageView {...props}/>);
+    const target=await view.findByRole("button",{name:"Edit text: Second"});
+    act(()=>target.focus());
+    view.rerender(<PageView {...props} paragraphEditingActive/>);
+    expect(view.queryByRole("group",{name:"Existing PDF text"})).toBeNull();
+    expect(target).toBeInTheDocument();
+    expect(target).toHaveAttribute("tabindex","-1");
+    fireEvent.keyDown(target,{key:"Enter"});
+    expect(props.onEditText).not.toHaveBeenCalled();
+    view.rerender(<PageView {...props}/>);
+    expect(view.getByRole("button",{name:"Edit text: Second"})).toBe(target);
+    expect(target).toHaveAttribute("tabindex","0");
+    expect(props.adapter.listTextRuns).toHaveBeenCalledOnce();
+  });
+
   it("ignores late source responses and never leaves stale run targets clickable", async () => {
     let resolveOld!: (value: TextRuns) => void;
     const props = options();

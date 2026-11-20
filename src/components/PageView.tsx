@@ -386,7 +386,7 @@ export function PageView(props: PageViewProps) {
           {props.canvasParagraph&&<ParagraphCanvasControls view={props.canvasParagraph} page={page} zoom={zoom}/>}
           {props.canvasImage&&<ExistingImageEditingControls view={props.canvasImage} page={page} zoom={zoom}/>}
           {tool === "images" && !props.imageEditingActive && <ExistingImageLayer adapter={adapter} page={page} disabled={props.interactionDisabled} onEditImage={image=>{props.onActivate?.();props.onEditImage?.(image);}}/>}
-          {tool === "edit" && !props.paragraphEditingActive && <ExistingTextLayer adapter={adapter} page={page} disabled={props.interactionDisabled} onEditText={run => { props.onActivate?.(); props.onEditText?.(run); }} />}
+          {tool === "edit" && <ExistingTextLayer adapter={adapter} page={page} disabled={props.interactionDisabled} suspended={props.paragraphEditingActive} onEditText={run => { props.onActivate?.(); props.onEditText?.(run); }} />}
           {linksActive&&<PageLinkLayer page={page} links={pageLinks.links} destinationPageNumber={props.linkDestinationPageNumber!} onFollow={props.onFollowPageLink!}/>}
         </g>
         {tool==="form"&&<CanvasFormLayer adapter={adapter} page={page} selectedAnnotationIndex={props.formSelectedAnnotationIndex} onAnchor={props.onFormAnchor} disabled={!!props.interactionDisabled||!rendered.url} dirty={!!props.formDirty} onSelect={field=>props.onSelectPageFormField?.(field)}/>}

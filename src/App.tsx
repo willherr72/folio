@@ -90,7 +90,7 @@ import type {PdfSaveTask} from './editor/pdf-save';
 import {SaveCopyButton} from "./components/SaveCopyButton";
 import { OverlayProperties } from "./components/OverlayProperties";
 import { ExistingTextDialog } from "./components/ExistingTextDialog";
-import { captureModalFocus, type ModalFocusOrigin } from "./components/Modal";
+import { captureModalFocus, restoreFocusOrigin, type ModalFocusOrigin } from "./components/Modal";
 import type { TextPagePreview } from "./components/TextPageComparison";
 import {prepareExistingTextEdit,prepareGroupedTextEdit,renderExistingTextCandidate,type ExistingTextCandidate} from "./editor/existing-text-preview";
 import { TextGroupDialog } from "./components/TextGroupDialog";
@@ -198,14 +198,17 @@ export function App({ initialDemo = new URLSearchParams(location.search).get("de
   const [paragraphModal,setParagraphModal]=useState(false);
   const cancelParagraphAdjustment=useRef<(()=>void)|null>(null);
   const setParagraphAdjustmentEscape=useCallback((cancel:(()=>void)|null)=>{cancelParagraphAdjustment.current=cancel;},[]);
-  const paragraphToolButton=useRef<HTMLButtonElement>(null),directParagraphToolButton=useRef<HTMLButtonElement>(null),priorParagraphSession=useRef(false);
+  const paragraphToolButton=useRef<HTMLButtonElement>(null),directParagraphToolButton=useRef<HTMLButtonElement>(null),priorParagraphSession=useRef(textParagraph);
   useEffect(()=>{
-    if(priorParagraphSession.current&&!textParagraph){
+    const previous=priorParagraphSession.current;
+    if(previous&&!textParagraph){
       setParagraphModal(false);
-      if(!textEdit)(textEditMode==="paragraph"?directParagraphToolButton:paragraphToolButton).current?.focus({preventScroll:true});
+      if(!textEdit&&previous.tabId===workspace.activeId&&document.activeElement===document.body&&!restoreFocusOrigin(previous.focusOrigin)){
+        (textEditMode==="paragraph"?directParagraphToolButton:paragraphToolButton).current?.focus({preventScroll:true});
+      }
     }
-    priorParagraphSession.current=!!textParagraph;
-  },[textParagraph,textEditMode,textEdit]);
+    priorParagraphSession.current=textParagraph;
+  },[textParagraph,textEditMode,textEdit,workspace.activeId]);
   const paragraphOccurrence=useMemo<ParagraphOccurrence|undefined>(()=>textParagraph?{
     document:textParagraph.document,page:textParagraph.page,
     isSourceRetained:id=>workspaceCurrent.current.tabs.some(tab=>tab.sourceIds.includes(id)),

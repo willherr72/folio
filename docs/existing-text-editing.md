@@ -69,8 +69,10 @@ Current development builds preserve verified rectangular clipping, page transpar
 
 In current development builds, choose **Edit paragraphs**, then click outlined
 text to open the paragraph workspace directly. **Edit text** keeps the individual
-replacement workflow, including its **Edit paragraph…** action. Apply or Cancel
-returns keyboard focus to the tool that opened the workspace. Folio suggests
+replacement workflow, including its **Edit paragraph…** action. Cancel returns
+focus to the original text outline when you open a paragraph directly on the page.
+After Apply, press **Tab** once the text outlines reload to resume near the edit.
+Folio suggests
 adjacent pieces and supported wrapped lines, including mixed fonts, sizes, colors
 and verified source highlights. Review the selected text and piece count. Use
 **Adjust selection** and **Check selection** when the suggestion needs correction.

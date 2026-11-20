@@ -9,6 +9,7 @@ interface ExistingTextLayerProps {
   adapter: FolioAdapter;
   page: PagePlan;
   disabled?: boolean;
+  suspended?: boolean;
   onEditText?(run: EditableTextRun): void;
 }
 
@@ -28,13 +29,14 @@ function nearestRun(runs: EditableTextRun[], position: { x: number; y: number })
   return nearest;
 }
 
-export function ExistingTextLayer({ adapter, page, disabled, onEditText }: ExistingTextLayerProps) {
+export function ExistingTextLayer({ adapter, page, disabled, suspended, onEditText }: ExistingTextLayerProps) {
   const key = `${page.sourceId}:${page.pageIndex}`;
+  const inactive = disabled || suspended;
   const [state, setState] = useState<{ key: string; adapter: FolioAdapter; result?: TextRuns }>({ key, adapter });
   const [focused, setFocused] = useState<{ key: string; adapter: FolioAdapter; pageId: string; id: string; x: number; y: number } | null>(null);
   useEffect(() => {
+    if (suspended) return;
     let active = true;
-    setState({ key, adapter });
     const load = async () => {
       try {
         const result = await readExistingTextRuns(adapter,page.sourceId,page.pageIndex);
@@ -45,14 +47,14 @@ export function ExistingTextLayer({ adapter, page, disabled, onEditText }: Exist
     };
     void load();
     return () => { active = false; };
-  }, [adapter, key, page.sourceId, page.pageIndex]);
+  }, [adapter, key, page.sourceId, page.pageIndex, suspended]);
   const result = state.key === key && state.adapter === adapter ? state.result : undefined;
   const runs = result?.runs.filter(run => run.bounds.width > 0 && run.bounds.height > 0&&(!page.crop||rectVisibleOnPage(run.bounds,page))) ?? [];
   const remembered = focused?.pageId === page.id && focused.adapter === adapter ? focused : null;
   const focusedIndex = remembered?.key === key ? runs.findIndex(run => identity(run) === remembered.id) : -1;
   const tabStop = focusedIndex >= 0 ? focusedIndex : remembered && runs.length ? nearestRun(runs, remembered) : 0;
   const navigate = (event: KeyboardEvent<SVGRectElement>, index: number, run: EditableTextRun) => {
-    if (disabled || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey || event.nativeEvent.isComposing) return;
+    if (inactive || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey || event.nativeEvent.isComposing) return;
     if (event.key === "Enter" || event.key === " ") {
       event.preventDefault(); event.stopPropagation();
       if (!event.repeat) onEditText?.(run);
@@ -72,14 +74,14 @@ export function ExistingTextLayer({ adapter, page, disabled, onEditText }: Exist
   };
   const message = !result ? "Finding text…" : !runs.length
     ? result.reason ?? (adapter.prepareOcrPage?"No editable text on this page. Use Recognize text to make a scan searchable. The scanned lettering stays unchanged.":"No editable text on this page. Scanned pages need text recognition.") : undefined;
-  return <g className="existing-text-layer" role="group" aria-label="Existing PDF text" onPointerDown={event => event.stopPropagation()}>
+  return <g className="existing-text-layer" role="group" aria-label="Existing PDF text" display={suspended ? "none" : undefined} aria-hidden={suspended || undefined} onPointerDown={event => event.stopPropagation()}>
     {runs.map((run,index) => <rect key={identity(run)} {...run.bounds} className={`existing-text-run${run.supported ? "" : " unsupported"}`}
-      data-text-object={run.objectPath ? undefined : run.objectIndex} data-text-path={run.objectPath?.join(".")} role="button" tabIndex={!disabled && index === tabStop ? 0 : -1} aria-disabled={disabled || undefined}
+      data-text-object={run.objectPath ? undefined : run.objectIndex} data-text-path={run.objectPath?.join(".")} role="button" tabIndex={!inactive && index === tabStop ? 0 : -1} aria-disabled={inactive || undefined}
       aria-label={`${run.supported ? "Edit text" : "Inspect unsupported text"}: ${run.text}`}
       onFocus={() => {
-        if (!disabled) setFocused({ key, adapter, pageId: page.id, id: identity(run), x: run.bounds.x, y: midline(run) });
+        if (!inactive) setFocused({ key, adapter, pageId: page.id, id: identity(run), x: run.bounds.x, y: midline(run) });
       }}
-      onClick={event => { event.stopPropagation(); if (!disabled) { event.currentTarget.focus({ preventScroll: true }); onEditText?.(run); } }}
+      onClick={event => { event.stopPropagation(); if (!inactive) { event.currentTarget.focus({ preventScroll: true }); onEditText?.(run); } }}
       onKeyDown={event => navigate(event,index,run)}>
       <title>{run.supported ? "Edit this text" : run.reason ?? "This text cannot be edited safely."}</title>
     </rect>)}

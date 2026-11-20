@@ -24,6 +24,16 @@ export function captureModalFocus(): ModalFocusOrigin | null {
   return isFocusTarget(target) ? { target, page: target.closest<HTMLElement>("[data-page-id]") } : null;
 }
 
+function focusTarget(target?: FocusTarget | null): boolean {
+  if (!target || target === document.body || !target.isConnected || target.closest('[inert], [hidden]') || target.matches(':disabled, [aria-disabled="true"]')) return false;
+  target.focus({ preventScroll: true });
+  return document.activeElement === target;
+}
+
+export function restoreFocusOrigin(origin?: ModalFocusOrigin | null): boolean {
+  return focusTarget(origin?.target) || focusTarget(origin?.page);
+}
+
 export function Modal({ title, children, onClose, onEscape, onKeyDown, className = "", description, initialFocusRef, fallbackFocus, active = true }: ModalProps) {
   const dialogRef = useRef<HTMLElement>(null);
   const initialFocus = useRef(initialFocusRef);
@@ -57,13 +67,9 @@ export function Modal({ title, children, onClose, onEscape, onKeyDown, className
         if (dialog?.isConnected) return;
         const active = document.activeElement;
         if (isFocusTarget(active) && active !== document.body && active.isConnected) return;
-        const canFocus = (element: FocusTarget) => element.isConnected && !element.closest("[inert], [hidden]") && !element.matches(':disabled, [aria-disabled="true"]');
+        if (restoreFocusOrigin(previousFocus) || restoreFocusOrigin(fallbackFocus)) return;
         const fallback = background.flatMap(({ element }) => Array.from(element.querySelectorAll(focusableSelector)).filter(isFocusTarget));
-        for (const target of [previousFocus?.target, previousFocus?.page, fallbackFocus?.target, fallbackFocus?.page, ...fallback]) {
-          if (!target || target === document.body || !canFocus(target)) continue;
-          target.focus({ preventScroll: true });
-          if (document.activeElement === target) break;
-        }
+        fallback.some(focusTarget);
       });
     };
   }, [active, fallbackFocus]);
