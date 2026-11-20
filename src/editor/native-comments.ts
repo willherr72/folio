@@ -22,6 +22,38 @@ export function useNativeComments(adapter:FolioAdapter,pages:PagePlan[]){
  return {notes:current?.notes??new Map<string,NativeComment[]>(),errors:current?.errors??[],loading:!!adapter.listNativeComments&&(!current||current.loading)};
 }
 
+export function groupNativeComments(notes:readonly NativeComment[]):NativeComment[][] {
+ const byIndex=new Map(notes.map(note=>[note.annotationIndex,note]));
+ const roots=new Map<number,number|null>();
+ for(const note of notes){
+  const path=new Set<number>();
+  let current=note;
+  let root:number|null;
+  for(;;){
+   const index=current.annotationIndex;
+   const known=roots.get(index);
+   if(known!==undefined){root=known;break;}
+   if(path.has(index)){root=null;break;}
+   path.add(index);
+   const parent=current.replyTo===undefined?undefined:byIndex.get(current.replyTo);
+   if(!parent){root=index;break;}
+   current=parent;
+  }
+  for(const index of path)roots.set(index,root);
+ }
+ const groups=new Map<number,NativeComment[]>();
+ for(const note of notes){
+  const id=note.annotationIndex;
+  const root=roots.get(id);
+  if(root===null||root===id)groups.set(id,[note]);
+ }
+ for(const note of notes){
+  const root=roots.get(note.annotationIndex);
+  if(root!=null&&root!==note.annotationIndex)groups.get(root)?.push(note);
+ }
+ return [...groups.values()];
+}
+
 export function commitNativeCommentReplacement(session:DocumentSession,expected:EditorDocument,sourceId:string,result:DocumentInfo):DocumentSession {
  if(session.history.present.pages!==expected.pages)throw new Error("The document changed while editing. Reopen the comment and try again.");
  if(!result.id||session.sourceIds.includes(result.id))throw new Error("The edited comment must have a new source version.");

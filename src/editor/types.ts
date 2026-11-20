@@ -185,6 +185,7 @@ export interface StyledParagraphLayoutRequest {baselineAnchor?:ParagraphBaseline
 
 export interface NativeComment {
   pageIndex:number; annotationIndex:number; text:string;
+  replyTo?:number;
   author?:string|null; subject?:string|null; bounds:AnnotationRect; reason?:string|null;
   color?:string|null; canChangeColor?:boolean; deleteReason?:string|null; onPage?:boolean; hitBounds?:AnnotationRect; noRotate?:boolean;
 }

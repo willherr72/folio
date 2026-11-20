@@ -14,7 +14,7 @@ import {paragraphEditorKind,supportsOccurrenceParagraph,type ParagraphOccurrence
 import {prepareFormParagraph,supportsFormParagraph} from "./editor/form-paragraph";
 import {prepareParagraphDraft,prepareReplacementParagraph,type ExistingTextDraft,type GroupedParagraphSource,type PreparedParagraphDraft} from "./editor/paragraph-draft";
 import {NativeCommentDialog} from "./components/NativeCommentDialog";
-import {useNativeComments,commitNativeCommentReplacement} from "./editor/native-comments";
+import {useNativeComments,commitNativeCommentReplacement,groupNativeComments} from "./editor/native-comments";
 import type {NativeComment,NativeCommentChanges} from "./editor/types";
 import {useWorkspaceImages} from "./editor/use-image-resources";
 import {useWorkspaceSources} from "./editor/use-workspace-sources";
@@ -214,7 +214,7 @@ export function App({ initialDemo = new URLSearchParams(location.search).get("de
     isSourceRetained:id=>workspaceCurrent.current.tabs.some(tab=>tab.sourceIds.includes(id)),
   }:undefined,[textParagraph]);
   const [textEditError,setTextEditError] = useState<string|null>(null);
-  const [nativeComment,setNativeComment]=useState<{tabId:string;page:PagePlan;document:EditorDocument;adapter:FolioAdapter;comment:NativeComment}|null>(null);
+  const [nativeComment,setNativeComment]=useState<{tabId:string;page:PagePlan;document:EditorDocument;adapter:FolioAdapter;comment:NativeComment;focusOrigin?:ModalFocusOrigin|null}|null>(null);
   const [formFill,setFormFill]=useState<{tabId:string;page:PagePlan;document:EditorDocument;adapter:FolioAdapter}|null>(null);
   const [formOverview,setFormOverview]=useState(false),[formDraftDirty,setFormDraftDirty]=useState(false);
   const [formTarget,setFormTarget]=useState<{annotationIndex?:number;revision:number}>({revision:0});
@@ -314,6 +314,11 @@ export function App({ initialDemo = new URLSearchParams(location.search).get("de
   const modalOpen = !!replacementRequest || !!documentProperties || !!textRemoval || !!formFrame || !!formRemoval || !!formChoices || !!formProperties || !!formTextAppearance || !!formPosition || !!formAuthor || !!securityCopy || !!pdfSave || !!organizer || !!pdfSplit || !!textExport || !!pageReplacement || !!imageExport || !!cropRequest || !!nativeComment || !!passwords.prompt || !!ocr || (!!formFill&&formOverview) || !!fontPicker || (!!(textEdit||textGroup)&&!textParagraph) || paragraphModal || signatureOpen || settingsOpen || printOpen || !!extraction || !!blankRequest || !!imageRequest || !!bookmarkDialog || pageJump || !!confirmation || !recovery.ready;
   const imagePlacement=useImagePlacement({workspace,setWorkspace,disabled:modalOpen||!!busy,onPlaced:()=>{setTool("select");setNotice("Image placed. Save a copy when finished.");}});
   const nativeReview=useNativeComments(adapter,current?.pages??[]);
+  const nativeCommentThread=useMemo(()=>{
+    if(!nativeComment)return undefined;
+    const notes=nativeReview.notes.get(nativeComment.page.sourceId)?.filter(note=>note.pageIndex===nativeComment.page.pageIndex)??[];
+    return groupNativeComments(notes).find(thread=>thread.some(note=>note.annotationIndex===nativeComment.comment.annotationIndex));
+  },[nativeComment,nativeReview.notes]);
   const readingBlocked = modalOpen || !!busy || imagePlacement.importing;
   const blocked = readingBlocked || !!formFill || !!imageReplacement || !!textParagraph;
   const captureReadingLocation=useCallback(()=>captureViewRef.current?.()??(selectedPage?{pageId:selectedPage.id,zoom}:null),[selectedPage,zoom]);
@@ -927,7 +932,14 @@ export function App({ initialDemo = new URLSearchParams(location.search).get("de
     if(blocked||!activeTab||!current)return;
     const page=current.pages.find(page=>page.id===pageId);if(!page)return;
     navigateReading(pageId,comment.bounds);updateSearch({open:false});setTool("select");
-    setNativeComment({tabId:activeTab.id,page,document:current,adapter,comment});
+    setNativeComment({tabId:activeTab.id,page,document:current,adapter,comment,focusOrigin:captureModalFocus()});
+  };
+  const switchNativeComment=(comment:NativeComment)=>{
+    if(!nativeComment||operation.current||!nativeCommentThread?.includes(comment))return;
+    const session=workspaceCurrent.current.tabs.find(tab=>tab.id===workspaceCurrent.current.activeId);
+    if(session?.id!==nativeComment.tabId||session.history.present.pages!==nativeComment.document.pages)return;
+    navigateReading(nativeComment.page.id,comment.bounds);
+    setNativeComment({...nativeComment,comment});
   };
   const mutateNativeComment=async(changes:NativeCommentChanges|null,request=nativeComment):Promise<string|null>=>{
     if(!request||operation.current||(changes?!request.adapter.editNativeComment:!request.adapter.deleteNativeComment))throw new Error("Comment editing is unavailable.");
@@ -1618,7 +1630,7 @@ export function App({ initialDemo = new URLSearchParams(location.search).get("de
       setPageReplacement(null);setTool("select");setNotice("Page content replaced. Use Undo to restore it, or save a copy when finished.");
       return true;
     }}/>} 
-    {nativeComment&&<NativeCommentDialog comment={nativeComment.comment} page={nativeComment.page} pageNumber={nativeComment.document.pages.findIndex(page=>page.id===nativeComment.page.id)+1} reason={!pageAllows(nativeComment.page,"annotate")?"This PDF does not permit changing annotations.":!nativeComment.adapter.editNativeComment?"Comment editing is unavailable in this build.":nativeComment.comment.reason} onApply={async changes=>{await mutateNativeComment(changes);}} onDelete={nativeComment.adapter.deleteNativeComment?async()=>{await mutateNativeComment(null);}:undefined} onClose={()=>{if(!operation.current)setNativeComment(null);}}/>}
+    {nativeComment&&<NativeCommentDialog key={nativeComment.comment.annotationIndex} comment={nativeComment.comment} page={nativeComment.page} pageNumber={nativeComment.document.pages.findIndex(page=>page.id===nativeComment.page.id)+1} thread={nativeCommentThread} onSwitchComment={switchNativeComment} focusOrigin={nativeComment.focusOrigin} reason={!pageAllows(nativeComment.page,"annotate")?"This PDF does not permit changing annotations.":!nativeComment.adapter.editNativeComment?"Comment editing is unavailable in this build.":nativeComment.comment.reason} onApply={async changes=>{await mutateNativeComment(changes);}} onDelete={nativeComment.adapter.deleteNativeComment?async()=>{await mutateNativeComment(null);}:undefined} onClose={()=>{if(!operation.current)setNativeComment(null);}}/>}
     {formFill&&formOverview&&<FormFillDialog page={formFill.page} pageNumber={formFill.document.pages.findIndex(page=>page.id===formFill.page.id)+1} adapter={formFill.adapter} selectedAnnotationIndex={activeFormField?.annotationIndex??formTarget.annotationIndex} onDraftChange={updateFormDirty} onSelectionChange={updateFormSelection} onPosition={formFill.adapter.positionFormField&&pageAllows(formFill.page,"editContent")&&pageAllows(formFill.page,"annotate")?beginFormPosition:undefined} onChoices={formFill.adapter.setFormChoices&&formFill.adapter.inspectFormChoices&&pageAllows(formFill.page,'editContent')&&pageAllows(formFill.page,'annotate')?beginFormChoices:undefined} onRemove={formFill.adapter.removeFormField&&formFill.adapter.inspectFormRemoval&&pageAllows(formFill.page,'editContent')&&pageAllows(formFill.page,'annotate')?beginFormRemoval:undefined} onProperties={formFill.adapter.setFormProperties&&formFill.adapter.inspectFormProperties&&pageAllows(formFill.page,'editContent')&&pageAllows(formFill.page,'annotate')?beginFormProperties:undefined} onTextAppearance={formFill.adapter.setFormTextAppearance&&formFill.adapter.inspectFormTextAppearance&&pageAllows(formFill.page,"editContent")&&pageAllows(formFill.page,"annotate")?beginFormTextAppearance:undefined} onFrameAppearance={formFill.adapter.setFormFrame&&formFill.adapter.inspectFormFrame&&pageAllows(formFill.page,"editContent")&&pageAllows(formFill.page,"annotate")?beginFormFrame:undefined} onApply={applyFormField} onClose={()=>{if(!operation.current){setFormOverview(false);updateFormDirty(false);}}}/>}
     {printOpen&&current&&<PrintDialog adapter={adapter} pages={current.pages} currentPageId={selectedPage?.id??null} active={!busy} onClose={()=>setPrintOpen(false)} onPrint={(pages,options)=>void startPrint(pages,options)}/>}
     {signatureOpen && <SignaturePad onCancel={() => { setSignatureOpen(false); setTool("select"); }} onAccept={(paths) => { setSignatureOpen(false); setPendingSignature(paths); setNotice("Click a page to place your signature"); }}/>}

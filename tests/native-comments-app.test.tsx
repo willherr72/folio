@@ -17,6 +17,23 @@ beforeEach(()=>{
 });
 afterEach(()=>{cleanup();vi.restoreAllMocks();});
 async function open(){const view=render(<App initialDemo={false}/>);fireEvent.click(screen.getByRole("button",{name:"Open a PDF"}));await screen.findByRole("button",{name:"Page 2: Original sticky note"});return view;}
+it("reads a saved reply from the thread without overwriting a comment draft",async()=>{
+ const reply={...note,annotationIndex:3,replyTo:note.annotationIndex,text:"Follow-up",author:"Second reviewer",reason:"Comment replies and review states cannot be edited yet."};
+ vi.mocked(nativeAdapter.listNativeComments!).mockResolvedValue([note,reply]);
+ await open();const original=screen.getByRole("button",{name:"Page 2: Original sticky note"});original.focus();fireEvent.click(original);
+ expect(screen.getByRole("region",{name:"Comment thread"})).toHaveTextContent("Follow-up");
+ const link=screen.getByRole("button",{name:"View reply by Second reviewer"});
+ fireEvent.change(screen.getByRole("textbox",{name:"Comment text"}),{target:{value:"My unsaved change"}});
+ expect(link).toBeDisabled();
+ fireEvent.change(screen.getByRole("textbox",{name:"Comment text"}),{target:{value:note.text}});
+ fireEvent.click(link);
+ expect(await screen.findByRole("textbox",{name:"Comment text"})).toHaveValue("Follow-up");
+ expect(screen.getByRole("textbox",{name:"Comment text"})).toHaveAttribute("readonly");
+ expect(screen.getByRole("textbox",{name:"Comment text"})).toHaveFocus();
+ fireEvent.click(screen.getByRole("button",{name:"Close"}));
+ await waitFor(()=>expect(original).toHaveFocus());
+ expect(nativeAdapter.editNativeComment).not.toHaveBeenCalled();
+});
 it("lists native notes alongside overlays and edits shared source pages in one undo step",async()=>{
  await open();expect(screen.getByRole("button",{name:"Page 2: Overlay note"})).toBeInTheDocument();
  fireEvent.click(screen.getByRole("button",{name:"Page 2: Original sticky note"}));expect(await screen.findByRole("dialog",{name:"PDF comment"})).toHaveTextContent("Reviewer");

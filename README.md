@@ -139,7 +139,8 @@ not separate applications needed for individual features.
 
 - **Existing sticky notes:** Review
   includes saved PDF sticky notes while preserving their original icons, authors,
-  subjects, dates and popups. Select a note to edit plain text, move it with
+  subjects, dates and popups. Open a comment with saved replies to read its thread.
+  Select a note to edit plain text, move it with
   **Left / Top** fields, change a plain icon's color, or **Delete comment**.
   Position fields follow the displayed page rotation. Each applied change or
   deletion is undoable and survives save/reopen and recovery. Custom appearance

@@ -59,6 +59,36 @@ fn request(text: &str) -> EditNativeCommentRequest {
 }
 
 #[test]
+fn review_links_same_page_text_replies_but_ignores_groups_states_and_ambiguous_parents() {
+    let mut pdf=Document::load_mem(&fixture(4,false,false,0)).unwrap();
+    let page=pdf.get_pages()[&1];
+    let annots=pdf.get_dictionary(page).unwrap().get(b"Annots").unwrap().as_reference().unwrap();
+    let parent=pdf.get_object(annots).unwrap().as_array().unwrap()[1].as_reference().unwrap();
+    let reply=pdf.add_object(dictionary!{"Type"=>"Annot","Subtype"=>"Text","Rect"=>vec![80.into(),230.into(),98.into(),248.into()],"Contents"=>Object::string_literal("Reply"),"IRT"=>parent});
+    let rt=pdf.add_object(Object::Name(b"R".to_vec()));
+    let nested=pdf.add_object(dictionary!{"Type"=>"Annot","Subtype"=>"Text","Rect"=>vec![80.into(),230.into(),98.into(),248.into()],"Contents"=>Object::string_literal("Nested"),"IRT"=>reply,"RT"=>rt});
+    let group=pdf.add_object(dictionary!{"Type"=>"Annot","Subtype"=>"Text","Rect"=>vec![80.into(),230.into(),98.into(),248.into()],"Contents"=>Object::string_literal("Group"),"IRT"=>parent,"RT"=>"Group"});
+    let state=pdf.add_object(dictionary!{"Type"=>"Annot","Subtype"=>"Text","Rect"=>vec![80.into(),230.into(),98.into(),248.into()],"Contents"=>Object::string_literal("State"),"IRT"=>parent,"State"=>Object::string_literal("Accepted"),"StateModel"=>Object::string_literal("Review")});
+    pdf.get_object_mut(annots).unwrap().as_array_mut().unwrap().extend([reply,nested,group,state].map(Object::Reference));
+    let e=engine();let dir=tempfile::tempdir().unwrap();
+    for ambiguous in [false,true] {
+        if ambiguous{pdf.get_object_mut(annots).unwrap().as_array_mut().unwrap().push(Object::Reference(parent));}
+        let path=dir.path().join(format!("comments-{ambiguous}.pdf"));
+        pdf.save(&path).unwrap();
+        let source=e.open_document(path).unwrap();
+        let notes=serde_json::to_value(e.list_native_comments(&source.id).unwrap()).unwrap();
+        let by_text=|text:&str|notes.as_array().unwrap().iter().find(|note|note["text"]==text).unwrap();
+        if ambiguous{assert!(by_text("Reply").get("replyTo").is_none());}
+        else{assert_eq!(by_text("Reply")["replyTo"],1);}
+        assert_eq!(by_text("Nested")["replyTo"],3);
+        assert!(by_text("Group").get("replyTo").is_none());
+        assert!(by_text("State").get("replyTo").is_none());
+        assert!(by_text("Reply")["reason"].is_string());
+        e.close_document(&source.id).unwrap();
+    }
+}
+
+#[test]
 fn native_notes_exclude_imported_overlays_and_use_displayed_crop_rotation_bounds() {
     let e = engine();
     let dir = tempfile::tempdir().unwrap();

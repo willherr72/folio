@@ -1,16 +1,17 @@
 import {useEffect,useRef,useState} from "react";
 import "./release-dialogs.css";
-import {Modal} from "./Modal";
+import {Modal,type ModalFocusOrigin} from "./Modal";
 import type {NativeComment,NativeCommentChanges,PagePlan} from "../editor/types";
 import {displayDimensions} from "../editor/geometry";
 import {displayNativeCommentBounds,nativeCommentPosition} from "../editor/native-comments";
 
-export function NativeCommentDialog({comment,page,pageNumber,reason,onApply,onDelete,onClose}:{comment:NativeComment;page:PagePlan;pageNumber:number;reason?:string|null;onApply(changes:NativeCommentChanges):Promise<void>;onDelete?():Promise<void>;onClose():void}){
+export function NativeCommentDialog({comment,page,pageNumber,reason,thread,onSwitchComment,focusOrigin,onApply,onDelete,onClose}:{comment:NativeComment;page:PagePlan;pageNumber:number;reason?:string|null;thread?:readonly NativeComment[];onSwitchComment?(note:NativeComment):void;focusOrigin?:ModalFocusOrigin|null;onApply(changes:NativeCommentChanges):Promise<void>;onDelete?():Promise<void>;onClose():void}){
  const bounds=displayNativeCommentBounds(comment.bounds,page),size=displayDimensions(page.width,page.height,page.rotation);
  const [text,setText]=useState(comment.text),[left,setLeft]=useState(String(bounds.x)),[top,setTop]=useState(String(bounds.y)),[color,setColor]=useState(comment.color??"#ffcc00");
  const [colorEdited,setColorEdited]=useState(false);
  const [busy,setBusy]=useState(false),[error,setError]=useState<string|null>(null);
  const pending=useRef(false),alive=useRef(true);
+ const textInput=useRef<HTMLTextAreaElement>(null);
  useEffect(()=>{alive.current=true;return()=>{alive.current=false;};},[]);
  const positionChanged=left!==String(bounds.x)||top!==String(bounds.y),colorChanged=!!comment.canChangeColor&&colorEdited&&color!==comment.color;
  const changed=text!==comment.text||positionChanged||colorChanged;
@@ -31,10 +32,24 @@ export function NativeCommentDialog({comment,page,pageNumber,reason,onApply,onDe
   void run(()=>onApply(changes));
  };
  const remove=()=>{if(onDelete&&!comment.deleteReason)void run(onDelete);};
- return <Modal className="release-dialog" title="PDF comment" description={`Page ${pageNumber}. The original comment icon and popup are preserved.`} onClose={close}>
+ return <Modal className="release-dialog" title="PDF comment" description={`Page ${pageNumber}. The original comment icon and popup are preserved.`} onClose={close} initialFocusRef={textInput} fallbackFocus={focusOrigin}>
   <div className="release-form">
   {comment.author&&<p>Author: {comment.author}</p>}{comment.subject&&<p>Subject: {comment.subject}</p>}
-  <label className="native-comment-text">Comment text<textarea rows={8} value={text} readOnly={!!reason} disabled={busy} onChange={event=>{setText(event.target.value);setError(null);}}/></label>
+  <label className="native-comment-text">Comment text<textarea ref={textInput} rows={8} value={text} readOnly={!!reason} disabled={busy} onChange={event=>{setText(event.target.value);setError(null);}}/></label>
+  {thread&&thread.length>1&&<section className="native-comment-thread" aria-label="Comment thread">
+   <h3>Comment thread</h3>
+   <ol>{thread.map((note,index)=>{
+    const current=note.annotationIndex===comment.annotationIndex;
+    const label=index===0?"Original comment":note.author?`Reply by ${note.author}`:"Reply";
+    const detail=note.text.trim();
+    const excerpt=detail.length>160?detail.slice(0,160).replace(/[\uD800-\uDBFF]$/,"")+"…":detail||"Empty comment";
+    return <li key={note.annotationIndex} aria-current={current?"true":undefined}>
+     {current?<span>{label} · Open</span>:<button type="button" className="button" disabled={busy||changed} aria-label={`View ${label[0].toLowerCase()+label.slice(1)}`} onClick={()=>{if(!pending.current&&!changed)onSwitchComment?.(note);}}>{label}</button>}
+     {!current&&<p>{excerpt}</p>}
+    </li>;
+   })}</ol>
+   {changed&&<p>Apply or discard your draft to switch comments.</p>}
+  </section>}
   <div className="native-comment-position">
    <label>Left (pt)<input type="number" step="any" min={0} max={Math.max(0,size.width-bounds.width)} value={left} disabled={busy||!!reason} onChange={event=>setLeft(event.target.value)}/></label>
    <label>Top (pt)<input type="number" step="any" min={0} max={Math.max(0,size.height-bounds.height)} value={top} disabled={busy||!!reason} onChange={event=>setTop(event.target.value)}/></label>

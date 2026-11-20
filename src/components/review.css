@@ -9,3 +9,9 @@
 
 .native-comment-text { display: grid; gap: 8px; }
 .native-comment-text textarea { width: 100%; box-sizing: border-box; resize: vertical; min-height: 160px; padding: 10px; border: 1px solid var(--line); border-radius: 7px; background: var(--control); color: var(--ink); font: inherit; line-height: 1.5; }
+.native-comment-thread h3 { margin: 0 0 6px; }
+.native-comment-thread ol { max-height: 12rem; overflow: auto; margin: 0; padding: 0; list-style: none; border: 1px solid var(--line); border-radius: 7px; }
+.native-comment-thread li { padding: 6px 10px; overflow-wrap: anywhere; }
+.native-comment-thread li + li { border-top: 1px solid var(--line); }
+.native-comment-thread li[aria-current] { background: var(--control); }
+.native-comment-thread li p { margin: 4px 0 0; white-space: pre-wrap; }

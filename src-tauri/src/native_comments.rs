@@ -8,6 +8,8 @@ use serde::{Deserialize, Serialize};
 pub struct NativeComment {
     pub page_index: usize,
     pub annotation_index: usize,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reply_to: Option<usize>,
     pub text: String,
     pub author: Option<String>,
     pub subject: Option<String>,
@@ -151,6 +153,19 @@ fn reply_targets(doc: &Document) -> EngineResult<HashSet<ObjectId>> {
     }
     Ok(targets)
 }
+
+fn text_reply_parent(doc: &Document, data: &Dictionary) -> Option<ObjectId> {
+    if data.has(b"State") || data.has(b"StateModel") {
+        return None;
+    }
+    if let Ok(kind) = data.get(b"RT") {
+        let kind = resolve(doc, kind).ok()?;
+        if !matches!(kind, Object::Null) && kind.as_name().ok()? != b"R" {
+            return None;
+        }
+    }
+    terminal_reference(doc, data.get(b"IRT").ok()?).ok().flatten()
+}
 fn signature_reason(doc: &Document) -> EngineResult<Option<String>> {
     // References are scanned once as entries in doc.objects; do not recursively
     // expand shared resources or cycles. Direct nested dictionaries still count.
@@ -208,6 +223,9 @@ fn read(
         if count > 100_000 {
             return Err(bad("document exceeds 100000 annotations"));
         }
+        let first_note = result.len();
+        let mut positions = HashMap::<ObjectId, Option<usize>>::new();
+        let mut parents = Vec::new();
         for (annotation_index, value) in annots.iter().enumerate() {
             if excluded
                 .get(&page_index)
@@ -277,10 +295,13 @@ fn read(
             {
                 return Err(bad("invalid comment coordinates"));
             }
+            let object = terminal_reference(doc, value).ok().flatten();
+            if let Some(object) = object {
+                positions.entry(object).and_modify(|index| *index = None).or_insert(Some(annotation_index));
+            }
+            parents.push(text_reply_parent(doc, data));
             let delete_reason = reason.clone().or_else(|| {
-                terminal_reference(doc, value)
-                    .ok()
-                    .flatten()
+                object
                     .filter(|id| reply_targets.contains(id))
                     .map(|_| {
                         "This comment has replies. Removing comment threads is not supported yet."
@@ -296,6 +317,7 @@ fn read(
             result.push(NativeComment {
                 page_index,
                 annotation_index,
+                reply_to: None,
                 text: contents,
                 author,
                 subject,
@@ -319,6 +341,11 @@ fn read(
                     height: (values[3] - values[1]).abs(),
                 },
             });
+        }
+        // A reply can only identify a unique, listed comment on its own page.
+        for (note, parent) in result[first_note..].iter_mut().zip(parents) {
+            note.reply_to = parent.and_then(|id| positions.get(&id).copied().flatten())
+                .filter(|index| *index != note.annotation_index);
         }
     }
     Ok(result)
