@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.74.0-dev.33 — Windows development candidate (2026-11-20)
+
+- Wrap text in a paragraph when a substitute font makes the same words too wide for the original line.
+- Recover checked group pieces and split Find and Replace matches when the automatic paragraph suggestion omits a piece.
+- Fit and preview a paragraph frame that extends past the visible crop.
+
 ## 0.74.0-dev.32 — Windows development candidate (2026-11-20)
 
 - Stop an existing-text preview before rendering starts and keep the draft for retry.
