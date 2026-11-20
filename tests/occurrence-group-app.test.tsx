@@ -143,6 +143,20 @@ it("renders the exact grouped replacement without changing history, then adopts 
  fireEvent.click(screen.getByRole("button",{name:"Undo"}));expect(plans()).toEqual(before);
 });
 
+it("releases a stopped grouped candidate without rendering its page",async()=>{
+ let finish!:(value:ReturnType<typeof candidate>)=>void;
+ vi.mocked(nativeAdapter.replaceTextGroupOccurrence!).mockReturnValueOnce(new Promise(resolve=>{finish=resolve;}));
+ const renderPlan=vi.spyOn(nativeAdapter as Required<typeof nativeAdapter>,"renderPagePlan").mockResolvedValue("data:image/png;base64,AA");
+ await open();const before=plans();await enterDraft();
+ fireEvent.click(screen.getByRole("button",{name:"Preview on page"}));
+ fireEvent.click(screen.getByRole("button",{name:"Stop preview"}));
+ await act(async()=>finish(candidate()));
+ await waitFor(()=>expect(nativeAdapter.closeDocument).toHaveBeenCalledWith("edited"));
+ expect(renderPlan).not.toHaveBeenCalledWith(expect.objectContaining({sourceId:"edited"}),1200);
+ expect(screen.getByRole("textbox",{name:"Replacement text"})).toHaveValue("New text");
+ expect(plans()).toEqual(before);
+});
+
 it("releases a stale grouped candidate after its render settles",async()=>{
  let finish!:(value:string)=>void;
  const renderPlan=vi.spyOn(nativeAdapter as Required<typeof nativeAdapter>,"renderPagePlan").mockReturnValue(new Promise(resolve=>{finish=resolve;}));

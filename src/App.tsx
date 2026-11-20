@@ -828,27 +828,34 @@ export function App({ initialDemo = new URLSearchParams(location.search).get("de
     catch(error){if(mounted.current)setTextEditError(errorMessage(error));}
     finally{await candidate?.release();operation.current=false;if(mounted.current)setBusy(null);}
   };
-  const previewTextCandidate=async(editingAdapter:FolioAdapter,page:PagePlan,isCurrent:()=>boolean,prepare:()=>Promise<ExistingTextCandidate>,adopt:(candidate:ExistingTextCandidate)=>void):Promise<TextPagePreview>=>{
-    if(operation.current||!isCurrent())throw new Error("This text edit is no longer available.");
+  const previewTextCandidate=async(editingAdapter:FolioAdapter,page:PagePlan,signal:AbortSignal,isCurrent:()=>boolean,prepare:()=>Promise<ExistingTextCandidate>,adopt:(candidate:ExistingTextCandidate)=>void):Promise<TextPagePreview>=>{
+    const assertCurrent=()=>{
+      signal.throwIfAborted();
+      if(!isCurrent())throw new Error("This text edit is no longer available.");
+    };
+    if(operation.current)throw new Error("This text edit is no longer available.");
+    assertCurrent();
     let candidate:ExistingTextCandidate|undefined,url:string|undefined;
     try{
       candidate=await prepare();
-      if(!isCurrent())throw new Error("This text edit is no longer available.");
+      assertCurrent();
       const pixelWidth=1200;
       url=await renderExistingTextCandidate(editingAdapter,candidate,pixelWidth);
-      if(!isCurrent())throw new Error("This text edit is no longer available.");
+      assertCurrent();
       const checked=candidate,rendered=url;let released=false,pendingEdited:Promise<string>|undefined;
       const render=editingAdapter.renderPagePlan;
       const renderOriginal=render?()=>{
-        if(!isCurrent()||released)throw new Error("This text edit is no longer available.");
+        assertCurrent();
+        if(released)throw new Error("This text edit is no longer available.");
         return render.call(editingAdapter,page,pixelWidth);
       }:undefined;
       const renderEdited=async()=>{
-        if(!isCurrent()||released||pendingEdited)throw new Error("This text edit is no longer available.");
+        assertCurrent();
+        if(released||pendingEdited)throw new Error("This text edit is no longer available.");
         const work=renderExistingTextCandidate(editingAdapter,checked,pixelWidth);pendingEdited=work;
         try{
           const edited=await work;
-          if(released||!isCurrent()){
+          if(released||signal.aborted||!isCurrent()){
             if(edited.startsWith('blob:'))URL.revokeObjectURL(edited);
             throw new Error("This text edit is no longer available.");
           }
@@ -861,6 +868,8 @@ export function App({ initialDemo = new URLSearchParams(location.search).get("de
         await pendingEdited?.catch(()=>{});
         await checked.release();
       },apply:async()=>{
+        assertCurrent();
+        if(released)throw new Error("This text edit is no longer available.");
         if(operation.current)throw new Error("Another operation is still running.");
         operation.current=true;setBusy("Updating PDF text…");setTextEditError(null);
         try{adopt(checked);}
@@ -868,10 +877,10 @@ export function App({ initialDemo = new URLSearchParams(location.search).get("de
       }};
     }catch(error){if(url?.startsWith('blob:'))URL.revokeObjectURL(url);await candidate?.release();throw error;}
   };
-  const previewTextEdit=async(replacement:string,fontId?:string)=>{
+  const previewTextEdit=async(replacement:string,fontId:string|undefined,signal:AbortSignal)=>{
     const request=textEdit;
     if(!request)throw new Error("This text edit is no longer available.");
-    return previewTextCandidate(request.adapter,request.page,()=>textEditIsCurrent(request),
+    return previewTextCandidate(request.adapter,request.page,signal,()=>textEditIsCurrent(request),
       ()=>prepareTextEdit(request,replacement,fontId),candidate=>adoptTextEdit(request,candidate));
   };
   const beginOcr=()=>{
@@ -1139,10 +1148,10 @@ export function App({ initialDemo = new URLSearchParams(location.search).get("de
     adoptTextEdit(textEdit,candidate);
     groupGeneration.current++;setTextGroup(null);setTextGroupError(null);
   };
-  const previewTextGroup=async(group:TextGroupPreview,replacement:string)=>{
+  const previewTextGroup=async(group:TextGroupPreview,replacement:string,signal:AbortSignal)=>{
     const request=textGroup,generation=groupGeneration.current;
     if(!request||!textEdit)throw new Error("This text edit is no longer available.");
-    return previewTextCandidate(request.adapter,request.page,()=>generation===groupGeneration.current&&textEditIsCurrent(textEdit),
+    return previewTextCandidate(request.adapter,request.page,signal,()=>generation===groupGeneration.current&&textEditIsCurrent(textEdit),
       ()=>prepareTextGroup(request,group,replacement),candidate=>adoptTextGroup(generation,candidate));
   };
   const applyTextGroup = async (preview:TextGroupPreview,replacement:string) => {

@@ -21,7 +21,7 @@ interface TextGroupDialogProps {
   loading?: boolean;
   onInspect(indices: number[]): Promise<TextGroupPreview>;
   onApply(preview: TextGroupPreview, replacement: string): void | Promise<void>;
-  onPreview?(group:TextGroupPreview,replacement:string):Promise<TextPagePreview>;
+  onPreview?(group:TextGroupPreview,replacement:string,signal:AbortSignal):Promise<TextPagePreview>;
   previewPage?:Pick<PagePlan,"width"|"height"|"rotation"|"crop">;
   onEditParagraph?(group:TextGroupPreview,draft:ExistingTextDraft,previewOnOpen?:boolean):void;
   onCancelParagraphSetup?():void;
@@ -48,6 +48,7 @@ export function TextGroupDialog({anchor,runs,busy,error,paragraphSetupError,load
   const [pickerOpen,setPickerOpen]=useState(false);
   const request=useRef(0);
   const renderGeneration=useRef(0);
+  const previewController=useRef<AbortController|null>(null);
   const rendering=useRef(false);
   const checkedPage=useRef<TextPagePreview|null>(null);
   const previewPosition=useRef<TextPreviewPosition>({zoomed:false});
@@ -81,6 +82,7 @@ export function TextGroupDialog({anchor,runs,busy,error,paragraphSetupError,load
   const pasteHintId=useId();
   const releasePage=()=>{
     renderGeneration.current++;
+    previewController.current?.abort();previewController.current=null;
     const previous=checkedPage.current;
     checkedPage.current=null;
     void previous?.release().catch(()=>{});
@@ -259,11 +261,12 @@ export function TextGroupDialog({anchor,runs,busy,error,paragraphSetupError,load
       if(document.activeElement===shortcuts.previewButton.current)input.current?.focus({preventScroll:true});
     }
     automaticPreview.consume();clearPage();setPasteError(null);setCheckError(null);onDraftChange?.();
-    const token=renderGeneration.current;
+    const token=renderGeneration.current,controller=new AbortController();
+    previewController.current=controller;
     rendering.current=true;setPendingRender(token);
     let candidate:TextPagePreview|undefined;
     try {
-      candidate=await onPreview(preview,replacement);
+      candidate=await onPreview(preview,replacement,controller.signal);
       if(!alive.current || token!==renderGeneration.current)return;
       if(typeof candidate.url!=='string'||!candidate.url)throw new Error('The edited page could not be rendered.');
       checkedPage.current=candidate;setPageUrl(candidate.url);candidate=undefined;

@@ -20,7 +20,7 @@ interface ExistingTextDialogProps {
   error: string | null;
   paragraphSetupError?: string | null;
   onApply(replacement: string, fontId?: string): void | Promise<void>;
-  onPreview?(replacement:string,fontId?:string):Promise<TextPagePreview>;
+  onPreview?(replacement:string,fontId:string|undefined,signal:AbortSignal):Promise<TextPagePreview>;
   previewPage?: Pick<PagePlan,"width"|"height"|"rotation"|"crop">;
   onDraftChange?(): void;
   onEditTogether?(draft:ExistingTextDraft,suggestNext?:boolean): void;
@@ -44,6 +44,7 @@ export function ExistingTextDialog({ run, busy, error, paragraphSetupError, onAp
   const applying = useRef<Promise<void> | null>(null);
   const alive = useRef(false);
   const previewGeneration=useRef(0);
+  const previewController=useRef<AbortController|null>(null);
   const checkedPreview=useRef<{text:string;fontId?:string;candidate:TextPagePreview}|null>(null);
   const previewPosition=useRef<TextPreviewPosition>({zoomed:false});
   const [previewUrl,setPreviewUrl]=useState<string|null>(null),[previewing,setPreviewing]=useState(false),[previewError,setPreviewError]=useState<string|null>(null);
@@ -53,6 +54,7 @@ export function ExistingTextDialog({ run, busy, error, paragraphSetupError, onAp
   const [composing,setComposing]=useState(false);
   const invalidatePreview=(update=true)=>{
     previewGeneration.current++;const previous=checkedPreview.current;checkedPreview.current=null;
+    previewController.current?.abort();previewController.current=null;
     if(previous)void previous.candidate.release().catch(()=>{});
     if(update){setPreviewUrl(null);setPreviewReady(false);setPreviewing(false);}
   };
@@ -157,10 +159,12 @@ export function ExistingTextDialog({ run, busy, error, paragraphSetupError, onAp
       if(document.activeElement===shortcuts.previewButton.current)inputRef.current?.focus({preventScroll:true});
     }
     automaticPreview.consume();setPasteError(null);
-    resetPreview();const token=previewGeneration.current;setPreviewing(true);setPendingPreviews(count=>count+1);onDraftChange?.();
+    resetPreview();const token=previewGeneration.current,controller=new AbortController();
+    previewController.current=controller;
+    setPreviewing(true);setPendingPreviews(count=>count+1);onDraftChange?.();
     const releaseFont=font?holdCustomFont(font.id):null;let received:TextPagePreview|undefined;
     try{
-      received=await(font?onPreview(replacement,font.id):onPreview(replacement));
+      received=await onPreview(replacement,font?.id,controller.signal);
       if(!alive.current||token!==previewGeneration.current)return;
       if(typeof received.url!=='string'||!received.url)throw new Error('The edited page could not be rendered.');
       checkedPreview.current={text:replacement,fontId:font?.id,candidate:received};setPreviewUrl(received.url);received=undefined;

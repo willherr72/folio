@@ -25,7 +25,7 @@ it("previews the checked group by shortcut and applies only after the image load
  expect(props.onApply).not.toHaveBeenCalled();
  expect(fireEvent.keyDown(field,{key:"Enter",ctrlKey:true})).toBe(false);
  const image=await screen.findByRole("img",{name:"Rendered PDF page with replacement text"});
- expect(onPreview).toHaveBeenCalledWith(preview,"Updated group");
+ expect(onPreview).toHaveBeenCalledWith(preview,"Updated group",expect.any(AbortSignal));
  expect(apply()).toBe(false);
  expect(candidate.apply).not.toHaveBeenCalled();
  fireEvent.load(image);
@@ -267,7 +267,7 @@ it("coalesces grouped edits and cancels a queued preview when the group changes"
  fireEvent.change(input,{target:{value:"Intermediate"}});
  fireEvent.change(input,{target:{value:"Final group"}});
  await screen.findByRole("img",{name:"Rendered PDF page with replacement text"});
- expect(onPreview.mock.calls).toEqual([[preview,"Final group"]]);
+ expect(onPreview.mock.calls).toEqual([[preview,"Final group",expect.any(AbortSignal)]]);
  expect(candidate.apply).not.toHaveBeenCalled();
  fireEvent.change(input,{target:{value:"Do not render"}});
  fireEvent.click(screen.getByRole("checkbox",{name:"world"}));

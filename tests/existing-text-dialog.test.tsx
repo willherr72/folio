@@ -49,7 +49,7 @@ describe("existing text dialog", () => {
     fireEvent.compositionEnd(input);
     fireEvent.change(input,{target:{value:"Committed final draft"}});
     await screen.findByRole("img",{name:"Rendered PDF page with replacement text"});
-    expect(onPreview.mock.calls).toEqual([["Committed final draft"]]);
+    expect(onPreview.mock.calls).toEqual([["Committed final draft",undefined,expect.any(AbortSignal)]]);
     expect(candidate.apply).not.toHaveBeenCalled();
     fireEvent.load(screen.getByAltText("Rendered PDF page with replacement text"));
     fireEvent.click(screen.getByRole("button",{name:"Apply changes"}));
@@ -289,7 +289,7 @@ describe("existing text dialog", () => {
     expect(props.onApply).not.toHaveBeenCalled();
     expect(fireEvent.keyDown(field,{key:"Enter",ctrlKey:true})).toBe(false);
     const image=await screen.findByRole("img",{name:"Rendered PDF page with replacement text"});
-    expect(onPreview).toHaveBeenCalledWith("Updated text");
+    expect(onPreview).toHaveBeenCalledWith("Updated text",undefined,expect.any(AbortSignal));
     expect(apply()).toBe(false);
     expect(candidate.apply).not.toHaveBeenCalled();
     fireEvent.load(image);
@@ -425,7 +425,7 @@ describe("existing text dialog", () => {
     fireEvent.click(preview);
     fireEvent.change(input,{target:{value:"Second draft"}});
     fireEvent.click(preview);
-    expect(onPreview).toHaveBeenNthCalledWith(2,"Second draft");
+    expect(onPreview).toHaveBeenNthCalledWith(2,"Second draft",undefined,expect.any(AbortSignal));
     await act(async()=>finishFirst(first));
     expect(first.release).toHaveBeenCalledOnce();
     expect(apply).toBeDisabled();

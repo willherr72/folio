@@ -23,6 +23,22 @@ beforeEach(()=>{
 afterEach(()=>{cleanup();clearSearchTextCache(["text-old","text-new"]);vi.restoreAllMocks();nativeAdapter.suggestStyledParagraph=suggestStyledParagraph;nativeAdapter.replaceTextOccurrence=replaceTextOccurrence;nativeAdapter.listOccurrenceTextRuns=listOccurrenceTextRuns;});
 async function open(){render(<App initialDemo={false}/>);fireEvent.click(screen.getByRole("button",{name:"Open a PDF"}));await screen.findByRole("tab",{name:"Editable.pdf"});fireEvent.click(screen.getByRole("button",{name:"Edit text"}));}
 async function edit(){fireEvent.click(screen.getByRole("button",{name:"Choose existing run"}));const input=await screen.findByRole("textbox",{name:"Replacement text"});fireEvent.change(input,{target:{value:"New"}});fireEvent.click(screen.getByRole("button",{name:"Apply changes"}));}
+it("releases a stopped single-line candidate without rendering its page",async()=>{
+ const edited={id:"text-new",name:"Page.pdf",pages:[{width:300,height:400}]};
+ let finish!:(value:typeof edited)=>void;
+ vi.mocked(nativeAdapter.replaceText!).mockReturnValueOnce(new Promise(resolve=>{finish=resolve;}));
+ const renderPlan=vi.spyOn(nativeAdapter as Required<typeof nativeAdapter>,"renderPagePlan").mockResolvedValue("data:image/png;base64,AA");
+ await open();fireEvent.click(screen.getByRole("button",{name:"Choose existing run"}));
+ const field=await screen.findByRole("textbox",{name:"Replacement text"});
+ fireEvent.change(field,{target:{value:"New"}});
+ fireEvent.click(screen.getByRole("button",{name:"Preview on page"}));
+ fireEvent.keyDown(field,{key:"Escape"});
+ await act(async()=>finish(edited));
+ await waitFor(()=>expect(nativeAdapter.closeDocument).toHaveBeenCalledWith("text-new"));
+ expect(renderPlan).not.toHaveBeenCalledWith(expect.objectContaining({sourceId:"text-new"}),1200);
+ expect(field).toHaveValue("New");
+ expect(screen.getByTestId("sources")).toHaveTextContent("text-old");
+});
 it("carries an uncommitted replacement into the checked group",async()=>{
  vi.spyOn(nativeAdapter as Required<typeof nativeAdapter>,"listTextRuns").mockResolvedValue({runs:[run,{...run,objectIndex:3,text:" suffix"}]});
  vi.spyOn(nativeAdapter as Required<typeof nativeAdapter>,"inspectTextGroup").mockResolvedValue({objectIndices:[2,3],text:"Original suffix",fontName:"Helvetica",fontSize:12});
