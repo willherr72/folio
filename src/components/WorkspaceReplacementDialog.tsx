@@ -93,6 +93,17 @@ export function WorkspaceReplacementDialog(props:Props){
   setBusy('Stopping paragraph setup…');
   input.current?.focus();
  };
+ const escape=()=>{
+  switch(busy){
+   case 'Checking matches…': stopCheck();return;
+   case 'Creating preview…': stopPreview();return;
+   case 'Preparing paragraph…': stopParagraphSetup();return;
+   case 'Stopping check…':
+   case 'Stopping preview…':
+   case 'Stopping paragraph setup…': return;
+   default: cancel();
+  }
+ };
  const edit=(change:Partial<WorkspaceReplacementIntent>,resetSelection=true)=>{
   version.current++;flow.current?.invalidate();setPreview(null);setError(null);setProgress(null);setPreviewFailure(null);
   if(!resetSelection&&plan){
@@ -354,7 +365,7 @@ export function WorkspaceReplacementDialog(props:Props){
   event.preventDefault();
   if(!event.repeat)applyButton.current?.click();
  };
- return <Modal title="Replace text" onClose={cancel} onKeyDown={applyFromKeyboard} initialFocusRef={input} className="workspace-replacement-dialog" description="Use Enter in Find text or Ctrl+Enter in Replace with to check or preview. Use Ctrl+Shift+Enter to apply a ready preview as one Undo action.">
+ return <Modal title="Replace text" onClose={cancel} onEscape={escape} onKeyDown={applyFromKeyboard} initialFocusRef={input} className="workspace-replacement-dialog" description="Use Enter in Find text or Ctrl+Enter in Replace with to check or preview. Use Ctrl+Shift+Enter to apply a ready preview as one Undo action.">
   <div className="replacement-fields">
    <label>Find text<input ref={input} value={intent.query} aria-keyshortcuts="Enter" onKeyDown={checkOrPreviewFromField} onChange={event=>edit({query:event.target.value})}/></label>
    <label>Replace with<textarea rows={2} value={intent.replacement} aria-keyshortcuts="Control+Enter" onKeyDown={checkOrPreviewFromField} onChange={event=>edit({replacement:event.target.value},false)}/></label>
@@ -371,7 +382,7 @@ export function WorkspaceReplacementDialog(props:Props){
    </select></label>}
    {pageRange!==undefined&&<label>Page range<input value={pageRange} placeholder={PAGE_RANGE_EXAMPLE} aria-invalid={!!range.error} aria-keyshortcuts="Enter" onKeyDown={checkOrPreviewFromField} onChange={event=>{setPageRange(event.target.value);edit({});}}/></label>}
    <button ref={checkButton} onClick={()=>void prepare()} disabled={!canCheck}>Check matches</button>
-   {busy==='Checking matches…'&&progress&&<button type="button" onClick={stopCheck}>Stop checking</button>}
+   {busy==='Checking matches…'&&<button type="button" aria-keyshortcuts="Escape" onClick={stopCheck}>Stop checking</button>}
   </div>
   {busy&&<p role="status">{progress?(previewing?`Prepared ${progress.completed} of ${progress.total} PDF text edit${progress.total===1?'':'s'}`:`Checked ${progress.completed} of ${progress.total} pages`):busy}</p>}
   {busy&&progress&&<progress aria-label={previewing?'PDF text edits prepared':'Pages checked'} max={progress.total} value={progress.completed}/>}
@@ -518,8 +529,8 @@ export function WorkspaceReplacementDialog(props:Props){
   </section>}
   <div className="dialog-actions">
    <button onClick={cancel}>Cancel</button>
-   {previewing&&<button type="button" onClick={stopPreview}>Stop preview</button>}
-   {busy==='Preparing paragraph…'&&<button type="button" onClick={stopParagraphSetup}>Stop paragraph setup</button>}
+   {previewing&&<button type="button" aria-keyshortcuts="Escape" onClick={stopPreview}>Stop preview</button>}
+   {busy==='Preparing paragraph…'&&<button type="button" aria-keyshortcuts="Escape" onClick={stopParagraphSetup}>Stop paragraph setup</button>}
    <button onClick={()=>void prepare(true)} disabled={!ready||!!busy||!canPreview}>Preview replacements</button>
    {preview&&<button type="button" onClick={()=>void apply(true)} disabled={!ready||!!busy||!imagesReady}>Apply and check remaining matches</button>}
    <button ref={applyButton} aria-keyshortcuts="Control+Shift+Enter" className="primary" onClick={()=>void apply()} disabled={!ready||!!busy||!imagesReady}>Apply replacements</button>

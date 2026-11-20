@@ -326,7 +326,41 @@ it('rechecks a changed selection and opens its comparison in one action',async()
  expect(dialog.getByRole('combobox',{name:'Preview page'})).toHaveValue(pages[1].id);
  expect(apply).toBeEnabled();
 });
-it('stops a pending preview, ignores its late result, and rechecks the same selection',async()=>{
+it('stops a check with Escape before progress arrives and keeps the draft ready to retry',async()=>{
+ await open();
+ const modal=await enter(),dialog=within(modal);
+ const find=dialog.getByLabelText('Find text'),replace=dialog.getByLabelText('Replace with');
+ fireEvent.change(replace,{target:{value:'New'}});
+ const check=dialog.getByRole('button',{name:'Check matches'});
+ const plan=api.planWorkspaceReplacement.getMockImplementation()!;
+ let finish!:()=>void;
+ api.planWorkspaceReplacement.mockImplementationOnce(async(...args:any[])=>{
+  await new Promise<void>(resolve=>{finish=resolve;});
+  return plan(...args);
+ });
+ fireEvent.click(check);
+ await waitFor(()=>expect(finish).toBeDefined());
+ expect(dialog.getByRole('button',{name:'Stop checking'})).toBeEnabled();
+ expect(dialog.queryByRole('progressbar')).not.toBeInTheDocument();
+ const cancellations=api.cancelWorkspaceReplacement.mock.calls.length;
+ fireEvent.keyDown(replace,{key:'Escape'});
+ expect(modal).toBeVisible();expect(find).toHaveFocus();expect(find).toHaveValue('Alpha');
+ expect(replace).toHaveValue('New');expect(check).toBeDisabled();
+ expect(dialog.getByText('Stopping check…')).toBeVisible();
+ fireEvent.keyDown(find,{key:'Escape'});
+ expect(modal).toBeVisible();
+ await waitFor(()=>expect(api.cancelWorkspaceReplacement).toHaveBeenCalledTimes(cancellations+1));
+ finish();
+ await waitFor(()=>expect(check).toBeEnabled());
+ expect(dialog.queryByRole('region',{name:'Replacement matches'})).not.toBeInTheDocument();
+ expect(dialog.queryByRole('alert')).not.toBeInTheDocument();
+ expect(api.releaseWorkspaceReplacement).not.toHaveBeenCalled();
+ fireEvent.click(check);
+ await waitFor(()=>expect(dialog.getByRole('button',{name:'Preview replacements'})).toBeEnabled());
+ fireEvent.keyDown(find,{key:'Escape'});
+ expect(modal).not.toBeInTheDocument();
+});
+it.each(['button','Escape'])('stops a pending preview with %s, ignores its late result, and rechecks the same selection',async method=>{
  await open();
  const dialog=within(await enter());
  fireEvent.change(dialog.getByLabelText('Replace with'),{target:{value:'New'}});
@@ -374,7 +408,8 @@ it('stops a pending preview, ignores its late result, and rechecks the same sele
  expect(dialog.getByRole('progressbar',{name:'PDF text edits prepared'})).toHaveValue(1);
  expect(dialog.queryByRole('button',{name:'Stop checking'})).not.toBeInTheDocument();
  const cancellations=api.cancelWorkspaceReplacement.mock.calls.length;
- fireEvent.click(dialog.getByRole('button',{name:'Stop preview'}));
+ if(method==='Escape')fireEvent.keyDown(dialog.getByLabelText('Replace with'),{key:'Escape'});
+ else fireEvent.click(dialog.getByRole('button',{name:'Stop preview'}));
  report({completed:1,total:1});
  expect(dialog.getByLabelText('Find text')).toHaveFocus();
  expect(dialog.getByLabelText('Replace with')).toHaveValue('New');
@@ -797,7 +832,7 @@ it('locates a blocked match without editing and restores the Replace draft when 
  expect(within(reopened).getByLabelText('Replace with')).toHaveValue('New words');
  expect(within(reopened).getByRole('button',{name:'Preview replacements'})).toBeDisabled();
 });
-it.each(['single','mixed formatting','bad mapping','selected matches','selected matches then duplicate','different paragraphs','preview refused','batch preview refused','back to replace','within checked paragraph','edit during setup','stop setup','resume after apply','apply and continue'])('opens only verified occurrences in one paragraph (%s)',async mode=>{
+it.each(['single','mixed formatting','bad mapping','selected matches','selected matches then duplicate','different paragraphs','preview refused','batch preview refused','back to replace','within checked paragraph','edit during setup','stop setup','escape setup','resume after apply','apply and continue'])('opens only verified occurrences in one paragraph (%s)',async mode=>{
  const duplicate=mode==='selected matches then duplicate';
  const back=mode==='back to replace';
  const continueAfterApply=mode==='apply and continue';
@@ -873,7 +908,7 @@ it.each(['single','mixed formatting','bad mapping','selected matches','selected 
   expect(await within(dialog).findByRole('alert')).toHaveTextContent('could not preserve');
   expect(within(dialog).getByRole('button',{name:'Apply replacements'})).toBeDisabled();
  }
- if(mode==='edit during setup'||mode==='stop setup'){
+ if(mode==='edit during setup'||mode==='stop setup'||mode==='escape setup'){
   const controls=within(dialog);
   const check=controls.getByRole('button',{name:'Check matches'});
   let finish!:()=>void;
@@ -883,7 +918,8 @@ it.each(['single','mixed formatting','bad mapping','selected matches','selected 
   if(mode==='edit during setup'){
    fireEvent.change(controls.getByLabelText('Replace with'),{target:{value:'Revised text'}});
   }else{
-   fireEvent.click(controls.getByRole('button',{name:'Stop paragraph setup'}));
+   if(mode==='escape setup')fireEvent.keyDown(controls.getByLabelText('Replace with'),{key:'Escape'});
+   else fireEvent.click(controls.getByRole('button',{name:'Stop paragraph setup'}));
    expect(controls.getByLabelText('Find text')).toHaveFocus();
   }
   expect(check).toBeDisabled();
