@@ -314,6 +314,7 @@ export function WorkspaceReplacementDialog(props:Props){
  const refusedPageId=previewFailure?.pageId;
  const refusedPageNumber=refusedPageId===undefined?undefined:pageNumbers.get(refusedPageId);
  const remainingAfterRefusal=refusedPageId===undefined?[]:checked.filter(row=>row.pageId!==refusedPageId);
+ const checkedOnRefusedPage=refusedPageId===undefined?[]:checked.filter(row=>row.pageId===refusedPageId);
  const pageFilterId=props.request.document.pages[Number(matchPageNumber)-1]?.id;
  function draft():WorkspaceReplacementDraft {
   const pageRefusal=previewFailure?.pageId?{pageId:previewFailure.pageId,message:previewFailure.message}:undefined;
@@ -382,13 +383,20 @@ export function WorkspaceReplacementDialog(props:Props){
   setMatchFilter('checked');setMatchPageNumber('');setMatchPage(0);
   previewSelection(remainingAfterRefusal.map(({pageId,match})=>({pageId,matchIndex:match.matchIndex})));
  }
+ function withoutMatch(pageId:string,index:number){
+  return checked.filter(row=>row.pageId!==pageId||row.match.matchIndex!==index)
+   .map(({pageId,match})=>({pageId,matchIndex:match.matchIndex}));
+ }
+ function skipRefusedMatch(pageId:string,index:number){
+  const next=checkedOnRefusedPage.find(row=>row.match.matchIndex>index)??checkedOnRefusedPage.find(row=>row.match.matchIndex<index);
+  if(busy||!next)return;
+  previewSelection(withoutMatch(pageId,index),{pageId,index:next.match.matchIndex});
+ }
  function uncheckReviewedMatch(){
   const current=reviewTargets[activeReview];
   if(!current||busy)return;
-  const selected=checked.filter(({pageId,match})=>pageId!==current.pageId||match.matchIndex!==current.index)
-   .map(({pageId,match})=>({pageId,matchIndex:match.matchIndex}));
   const review=reviewTargets[activeReview+1]??reviewTargets[activeReview-1];
-  previewSelection(selected,review);
+  previewSelection(withoutMatch(current.pageId,current.index),review);
  }
  const locate=(pageId:string,rect:SearchRect)=>{
   if(busy||!props.isCurrent())return;
@@ -524,6 +532,9 @@ export function WorkspaceReplacementDialog(props:Props){
       previewPicker.current?.focus();
      }}>Review change</button>}
      {props.onLocate&&rect&&<button type="button" disabled={!!busy} aria-label={`Go to match ${match.matchIndex+1} on page ${number}`} onClick={()=>locate(pageId,rect)}>Go to match</button>}
+     {pageId===refusedPageId&&match.selected&&checkedOnRefusedPage.length>1&&<button type="button" disabled={!!busy}
+      aria-label={`Skip match ${match.matchIndex+1} on page ${number} and preview remaining matches`}
+      onClick={()=>skipRefusedMatch(pageId,match.matchIndex)}>Skip this match and preview</button>}
      {canEditParagraph&&spans&&<button type="button" disabled={!!busy} aria-label={`Edit match ${match.matchIndex+1} on page ${number} in paragraph`} onClick={()=>void editParagraph(pageId,[spans])}>Edit in paragraph…</button>}
      {canEditParagraph&&match.selected&&spans&&checkedSpans&&checkedSpans.length>1&&
       <button type="button" disabled={!!busy} aria-label={`Edit checked matches in paragraph of match ${match.matchIndex+1} on page ${number}`}

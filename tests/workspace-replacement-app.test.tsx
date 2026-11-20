@@ -387,6 +387,41 @@ it.each(['direct','failed paragraph setup','back from paragraph'])('skips the re
  expect(apply).toBeEnabled();
  expect(api.previewWorkspaceReplacement).toHaveBeenLastCalledWith('replacement-session','retained-page-only',expect.any(Function));
 });
+it('skips one match on a refused page and previews the other checked matches on that page',async()=>{
+ await open();
+ const dialog=within(await enter());
+ const basePlan=api.planWorkspaceReplacement.getMockImplementation()!;
+ api.planWorkspaceReplacement.mockImplementation(async(session:string,intent:WorkspaceReplacementIntent)=>{
+  const plan:WorkspaceReplacementPlan=await basePlan(session,intent);
+  const secondPage=plan.pages[1];
+  secondPage.matches.push({...secondPage.matches[0],matchIndex:1,rects:[{x:40,y:180,width:30,height:12}]});
+  for(const page of plan.pages)for(const match of page.matches){
+   match.selected=intent.selected==null||intent.selected.some(row=>row.pageId===page.pageId&&row.matchIndex===match.matchIndex);
+  }
+  return {...plan,planId:intent.selected?'without-one-match':'replacement-plan',selectedCount:intent.selected?.length??3};
+ });
+ fireEvent.change(dialog.getByLabelText('Replace with'),{target:{value:'Longer text'}});
+ fireEvent.click(dialog.getByRole('button',{name:'Check matches'}));
+ await dialog.findByText('3 matches · 3 selected · 0 blocked');
+ expect(dialog.queryByRole('button',{name:/Skip match/})).not.toBeInTheDocument();
+ api.previewWorkspaceReplacement.mockRejectedValueOnce('invalid request: Could not replace text on page 2. The replacement would extend outside the visible page.');
+ fireEvent.click(dialog.getByRole('button',{name:'Preview replacements'}));
+ expect(await dialog.findByRole('alert')).toHaveTextContent('Could not replace text on page 2.');
+ expect(dialog.queryByRole('button',{name:/Skip match 1 on page 1/})).not.toBeInTheDocument();
+ fireEvent.click(dialog.getByRole('button',{name:'Skip match 1 on page 2 and preview remaining matches'}));
+ await waitFor(()=>expect(api.planWorkspaceReplacement).toHaveBeenLastCalledWith('replacement-session',expect.objectContaining({selected:[{pageId:pages[0].id,matchIndex:0},{pageId:pages[1].id,matchIndex:1}]}),expect.any(Function)));
+ expect(dialog.getByRole('checkbox',{name:/Page 2, match 1/})).not.toBeChecked();
+ expect(dialog.getByRole('checkbox',{name:/Page 2, match 2/})).toBeChecked();
+ expect(dialog.getByRole('checkbox',{name:/Page 1, match 1/})).toBeChecked();
+ const apply=dialog.getByRole('button',{name:'Apply replacements'});
+ fireEvent.load(await dialog.findByAltText('Page before replacement'));
+ expect(apply).toBeDisabled();
+ fireEvent.load(await dialog.findByAltText('Page after replacement'));
+ expect(apply).toBeEnabled();
+ expect(dialog.getByRole('combobox',{name:'Preview page'})).toHaveValue(pages[1].id);
+ expect(dialog.getByRole('combobox',{name:'Preview area'})).toHaveDisplayValue('Match 2 detail');
+ expect(api.applyWorkspaceReplacement).not.toHaveBeenCalled();
+});
 it('rechecks a changed selection and opens its comparison in one action',async()=>{
  await open();
  const dialog=within(await enter());

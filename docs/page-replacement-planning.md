@@ -24,7 +24,9 @@ for the next replacement.
 **Back to Replace** rechecks the previous selection and discards the unapplied
 paragraph draft. If a preview had identified a refused page, the page warning
 and **Skip page and preview remaining matches** return after the same selection
-is checked again.
+is checked again. If the refused page has multiple checked matches, use
+**Skip this match and preview** to retry without that match and keep the other
+checked matches on the page.
 
 ## Document automation
 
