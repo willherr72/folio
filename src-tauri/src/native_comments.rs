@@ -1,6 +1,6 @@
 //! Review native Text annotations without rebuilding their icons or popups.
 use super::*;
-use lopdf::{Dictionary, Document, Object, ObjectId, StringFormat};
+use lopdf::{dictionary, Dictionary, Document, Object, ObjectId, StringFormat};
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -10,6 +10,10 @@ pub struct NativeComment {
     pub annotation_index: usize,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub reply_to: Option<usize>,
+    #[serde(default)]
+    pub can_reply: bool,
+    #[serde(skip)]
+    thread_root: bool,
     pub text: String,
     pub author: Option<String>,
     pub subject: Option<String>,
@@ -42,6 +46,15 @@ pub struct DeleteNativeCommentRequest {
     pub page_index: usize,
     pub annotation_index: usize,
     pub expected_text: String,
+}
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ReplyNativeCommentRequest {
+    pub page_index: usize,
+    pub annotation_index: usize,
+    pub expected_text: String,
+    pub text: String,
+    pub author: Option<String>,
 }
 fn bad(message: impl std::fmt::Display) -> EngineError {
     EngineError::InvalidRequest(format!("PDF comments: {message}"))
@@ -299,7 +312,13 @@ fn read(
             if let Some(object) = object {
                 positions.entry(object).and_modify(|index| *index = None).or_insert(Some(annotation_index));
             }
-            parents.push(text_reply_parent(doc, data));
+            parents.push((object, text_reply_parent(doc, data)));
+            let thread_root = !data.has(b"IRT") && !data.has(b"RT")
+                && !data.has(b"State") && !data.has(b"StateModel");
+            // Adding a reply keeps the existing contents and appearance. A
+            // direct annotation can be promoted when it has no linked popup.
+            let can_reply = global_reason.is_none() && flags & (1 | 2 | 32 | 64 | 128 | 256 | 512) == 0
+                && (object.is_some() || !data.has(b"Popup"));
             let delete_reason = reason.clone().or_else(|| {
                 object
                     .filter(|id| reply_targets.contains(id))
@@ -318,6 +337,8 @@ fn read(
                 page_index,
                 annotation_index,
                 reply_to: None,
+                can_reply,
+                thread_root,
                 text: contents,
                 author,
                 subject,
@@ -343,12 +364,31 @@ fn read(
             });
         }
         // A reply can only identify a unique, listed comment on its own page.
-        for (note, parent) in result[first_note..].iter_mut().zip(parents) {
+        for (note, (object, parent)) in result[first_note..].iter_mut().zip(parents) {
             note.reply_to = parent.and_then(|id| positions.get(&id).copied().flatten())
                 .filter(|index| *index != note.annotation_index);
+            note.can_reply &= (note.thread_root || note.reply_to.is_some())
+                && object.is_none_or(|id| positions.get(&id)==Some(&Some(note.annotation_index)));
         }
+        // Only threads reachable from an original comment can accept new replies.
+        let notes=&mut result[first_note..];
+        let mut children=HashMap::<usize, Vec<usize>>::new();
+        let mut pending=Vec::new();
+        for note in notes.iter() {
+            if note.thread_root { pending.push(note.annotation_index); }
+            if let Some(parent)=note.reply_to { children.entry(parent).or_default().push(note.annotation_index); }
+        }
+        let mut rooted=HashSet::new();
+        while let Some(index)=pending.pop() {
+            if rooted.insert(index) { pending.extend(children.remove(&index).unwrap_or_default()); }
+        }
+        for note in notes { note.can_reply &= rooted.contains(&note.annotation_index); }
     }
     Ok(result)
+}
+
+fn pdf_comment_text(text: &str) -> Object {
+    Object::String([0xfe, 0xff].into_iter().chain(text.encode_utf16().flat_map(u16::to_be_bytes)).collect(), StringFormat::Hexadecimal)
 }
 // Mutate the terminal object while retaining every indirect reference and alias.
 fn terminal_reference<'a>(
@@ -620,14 +660,7 @@ fn edit(
     let mut entries = Dictionary::new();
     // Movement/color changes must retain the original string object (or its absence).
     if request.text != note.text {
-        let encoded: Vec<u8> = [0xfe, 0xff]
-            .into_iter()
-            .chain(request.text.encode_utf16().flat_map(u16::to_be_bytes))
-            .collect();
-        entries.set(
-            "Contents",
-            Object::String(encoded, StringFormat::Hexadecimal),
-        );
+        entries.set("Contents", pdf_comment_text(&request.text));
     }
     if let Some(position) = &request.position {
         let a = geometry.pdf_to_displayed(note.bounds.x, note.bounds.y);
@@ -842,6 +875,52 @@ fn delete(
     Ok(DeletedComment { bytes: output, removed })
 }
 
+fn add_reply(bytes: &[u8], excluded: &HashMap<usize, HashSet<usize>>, request: &ReplyNativeCommentRequest) -> EngineResult<Vec<u8>> {
+    validate_annotation_text(&request.text)?;
+    if request.text.trim().is_empty() { return Err(bad("Enter reply text.")); }
+    let author = request.author.as_deref().map(str::trim).filter(|author| !author.is_empty());
+    if let Some(author) = author { validate_annotation_text(author)?; }
+    let mut doc = load(bytes)?;
+    let notes = read(&doc, excluded)?;
+    let target = notes.iter().find(|note| note.page_index==request.page_index && note.annotation_index==request.annotation_index)
+        .ok_or_else(|| bad("comment is no longer available"))?;
+    if target.text!=request.expected_text { return Err(bad("comment changed; reopen it before replying")); }
+    if !target.can_reply { return Err(bad("This comment cannot receive a reply.")); }
+    crate::acroforms::filling_document(bytes)?;
+    let page=*doc.get_pages().values().nth(request.page_index).ok_or_else(|| bad("page is no longer available"))?;
+    let mut annots=annotations(&doc,page)?.clone();
+    let existing=&mut annots[request.annotation_index];
+    let parent=match terminal_reference(&doc,existing)? {
+        Some(id)=>id,
+        None=>{
+            let id=doc.add_object(existing.clone());
+            *existing=Object::Reference(id);
+            id
+        }
+    };
+    let rect=doc.get_dictionary(parent).map_err(bad)?.get(b"Rect").map_err(bad)?.clone();
+    // Replies belong in Review. An empty appearance avoids painting an extra
+    // sticky-note icon in readers that draw every Text annotation on the page.
+    let appearance=doc.add_object(lopdf::Stream::new(dictionary!{
+        "Type"=>"XObject", "Subtype"=>"Form", "BBox"=>vec![0.into(),0.into(),1.into(),1.into()], "Resources"=>Dictionary::new(),
+    }, b"q Q".to_vec()));
+    let mut reply=dictionary!{
+        "Type"=>"Annot", "Subtype"=>"Text", "Rect"=>rect, "P"=>page, "IRT"=>parent, "RT"=>"R",
+        "Contents"=>pdf_comment_text(&request.text), "AP"=>dictionary!{"N"=>appearance},
+    };
+    if let Some(author)=author { reply.set("T",pdf_comment_text(author)); }
+    let index=annots.len();
+    annots.push(Object::Reference(doc.add_object(reply)));
+    doc.get_dictionary_mut(page).map_err(bad)?.set("Annots",annots);
+    let output=crate::pdf_output::save(&mut doc)?;
+    if !read(&load(&output)?,excluded)?.iter().any(|note| note.page_index==request.page_index
+        && note.annotation_index==index && note.reply_to==Some(request.annotation_index)
+        && note.text==request.text && note.author.as_deref()==author) {
+        return Err(bad("serialized reply differs from the requested comment"));
+    }
+    Ok(output)
+}
+
 impl WorkerRuntime {
     pub(super) fn list_native_comments(&self, source_id: &str) -> EngineResult<Vec<NativeComment>> {
         let source = self.document(source_id)?;
@@ -908,6 +987,7 @@ impl WorkerRuntime {
             {
                 note.reason = Some("This PDF does not permit changing annotations.".into());
                 note.delete_reason = note.reason.clone();
+                note.can_reply = false;
             }
         }
         Ok(notes)
@@ -956,6 +1036,14 @@ impl WorkerRuntime {
         }
         let deleted = delete(source.bytes()?.as_ref(), &source.imported_annotations, request)?;
         self.register_comment_replacement(source_id, deleted.bytes, Some(&deleted.removed))
+    }
+    pub(super) fn reply_native_comment(&mut self, source_id:&str, request:&ReplyNativeCommentRequest) -> EngineResult<DocumentInfo> {
+        let source=self.document(source_id)?;
+        if source.for_printing || source.policy.as_ref().is_some_and(|p| !p.protection.permissions().annotate) {
+            return Err(EngineError::PermissionDenied("replying to annotations"));
+        }
+        let bytes=add_reply(source.bytes()?.as_ref(),&source.imported_annotations,request)?;
+        self.register_comment_replacement(source_id,bytes,None)
     }
     fn register_comment_replacement(
         &mut self,

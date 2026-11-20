@@ -5,6 +5,23 @@ import type {NativeComment,PagePlan} from "../src/editor/types";
 const comment:NativeComment={pageIndex:0,annotationIndex:0,text:"Original",bounds:{x:30,y:40,width:18,height:18},color:"#ffcc00",canChangeColor:true};
 const page:PagePlan={id:"page",sourceId:"source",pageIndex:0,width:300,height:400,rotation:90,overlays:[]};
 afterEach(cleanup);
+it("keeps a failed reply draft and posts it independently of editing the selected comment",async()=>{
+ const post=vi.fn().mockRejectedValueOnce(new Error("Could not save reply")).mockResolvedValueOnce(undefined);
+ const apply=vi.fn();
+ const reply={...comment,annotationIndex:3,replyTo:0,text:"Existing reply"};
+ render(<NativeCommentDialog {...{comment:reply,page,pageNumber:1,reason:"Saved replies are read-only.",onApply:apply,onPostReply:post,onClose:vi.fn()}}/>);
+ fireEvent.click(screen.getByRole("button",{name:"Reply"}));
+ expect(screen.getByRole("button",{name:"Post reply"})).toBeDisabled();
+ const text=screen.getByRole("textbox",{name:"Reply text"});
+ fireEvent.change(text,{target:{value:"Confirmed café\nOn Friday"}});
+ fireEvent.change(screen.getByRole("textbox",{name:"Reply author (optional)"}),{target:{value:"  Reviewer  "}});
+ fireEvent.click(screen.getByRole("button",{name:"Post reply"}));
+ expect(await screen.findByRole("alert")).toHaveTextContent("Could not save reply");
+ expect(text).toHaveValue("Confirmed café\nOn Friday");
+ fireEvent.click(screen.getByRole("button",{name:"Post reply"}));
+ await waitFor(()=>expect(post).toHaveBeenLastCalledWith({text:"Confirmed café\nOn Friday",author:"Reviewer"}));
+ expect(apply).not.toHaveBeenCalled();
+});
 it("edits position in displayed rotated-page coordinates and sends one combined change",async()=>{
  const apply=vi.fn().mockResolvedValue(undefined);
  render(<NativeCommentDialog comment={comment} page={page} pageNumber={1} onApply={apply} onDelete={vi.fn()} onClose={vi.fn()}/>);

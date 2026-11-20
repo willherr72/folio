@@ -34,6 +34,24 @@ it("reads a saved reply from the thread without overwriting a comment draft",asy
  await waitFor(()=>expect(original).toHaveFocus());
  expect(nativeAdapter.editNativeComment).not.toHaveBeenCalled();
 });
+it("keeps the thread open after posting and removes the reply in one Undo step",async()=>{
+ const parent={...note,canReply:true};
+ const posted={...note,annotationIndex:3,replyTo:2,text:"Approved café",author:"Reviewer",reason:"Saved reply"};
+ vi.mocked(nativeAdapter.listNativeComments!).mockImplementation(async id=>id==="replied"?[parent,posted]:[parent]);
+ const reply=vi.spyOn(nativeAdapter as Required<typeof nativeAdapter>,"replyNativeComment").mockResolvedValue({...info,id:"replied"});
+ await open();fireEvent.click(screen.getByRole("button",{name:"Page 2: Original sticky note"}));
+ fireEvent.click(screen.getByRole("button",{name:"Reply"}));
+ fireEvent.change(screen.getByRole("textbox",{name:"Reply text"}),{target:{value:"Approved café"}});
+ fireEvent.change(screen.getByRole("textbox",{name:"Reply author (optional)"}),{target:{value:"Reviewer"}});
+ fireEvent.click(screen.getByRole("button",{name:"Post reply"}));
+ expect(await screen.findByRole("region",{name:"Comment thread"})).toHaveTextContent("Approved café");
+ expect(reply).toHaveBeenCalledWith("source",{pageIndex:1,annotationIndex:2,expectedText:note.text,text:"Approved café",author:"Reviewer"});
+ expect(screen.getByTestId("sources")).toHaveTextContent("replied,replied");
+ fireEvent.click(screen.getByRole("button",{name:"Close"}));
+ fireEvent.click(screen.getByRole("button",{name:"Undo"}));
+ expect(screen.getByTestId("sources")).toHaveTextContent("source,source");
+ await waitFor(()=>expect(screen.getByRole("button",{name:"Page 2: Original sticky note"})).not.toHaveTextContent("1 reply"));
+});
 it("lists native notes alongside overlays and edits shared source pages in one undo step",async()=>{
  await open();expect(screen.getByRole("button",{name:"Page 2: Overlay note"})).toBeInTheDocument();
  fireEvent.click(screen.getByRole("button",{name:"Page 2: Original sticky note"}));expect(await screen.findByRole("dialog",{name:"PDF comment"})).toHaveTextContent("Reviewer");

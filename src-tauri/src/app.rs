@@ -46,6 +46,10 @@ async fn delete_native_comment(engine:State<'_,PdfEngine>,source_id:String,reque
     let engine=engine.inner().clone();on_worker(move||engine.delete_native_comment(&source_id,request)).await
 }
 #[tauri::command]
+async fn reply_native_comment(engine:State<'_,PdfEngine>,source_id:String,request:crate::ReplyNativeCommentRequest)->Result<DocumentInfo,String> {
+    let engine=engine.inner().clone();on_worker(move||engine.reply_native_comment(&source_id,request)).await
+}
+#[tauri::command]
 async fn edit_native_comment(engine:State<'_,PdfEngine>,source_id:String,request:crate::EditNativeCommentRequest)->Result<DocumentInfo,String> {
     let engine=engine.inner().clone();on_worker(move||engine.edit_native_comment(&source_id,request)).await
 }
@@ -792,6 +796,7 @@ pub fn run(context: tauri::Context<tauri::Wry>) {
             list_page_links,
             edit_native_comment,
             delete_native_comment,
+            reply_native_comment,
             list_form_fields,
             fill_form_field,
             create_form_field_occurrence,

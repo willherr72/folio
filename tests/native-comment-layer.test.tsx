@@ -9,6 +9,13 @@ function options(value=page){return {page:value,notes:[note],zoom:200,enabled:tr
 function setup(value=page){const props=options(value);const view=render(<svg><NativeCommentLayer {...props}/></svg>);const svg=view.container.querySelector("svg")!;const size=displayDimensions(value.width,value.height,value.rotation);vi.spyOn(svg,"getBoundingClientRect").mockReturnValue({left:10,top:20,width:size.width*2,height:size.height*2} as DOMRect);const at=(x:number,y:number,pointerId=1)=>{const p=toDisplayPoint({x,y},value.width,value.height,value.rotation);return {clientX:10+p.x*2,clientY:20+p.y*2,pointerId,button:0};};return {props,view,at,target:()=>view.getByRole("button",{name:"PDF comment: Saved note"})};}
 beforeEach(()=>{vi.stubGlobal("PointerEvent",class extends MouseEvent{pointerId:number;constructor(type:string,init:PointerEventInit={}){super(type,init);this.pointerId=init.pointerId??1;}});Object.defineProperty(SVGElement.prototype,"setPointerCapture",{configurable:true,value:vi.fn()});Object.defineProperty(SVGElement.prototype,"releasePointerCapture",{configurable:true,value:vi.fn()});});
 afterEach(()=>{cleanup();vi.restoreAllMocks();vi.unstubAllGlobals();});
+it("keeps page interaction on the parent when a saved reply shares its icon bounds",()=>{
+ const props=options();
+ const reply={...note,annotationIndex:3,replyTo:note.annotationIndex,text:"Saved reply"};
+ const view=render(<svg><NativeCommentLayer {...props} notes={[note,reply]}/></svg>);
+ expect(view.getByRole("button",{name:"PDF comment: Saved note"})).toBeInTheDocument();
+ expect(view.queryByRole("button",{name:"PDF comment: Saved reply"})).not.toBeInTheDocument();
+});
 it.each([0,90,180,270] as Rotation[])("moves the outline in native page coordinates at workspace rotation %s",async rotation=>{
  const {props,view,at,target}=setup({...page,rotation});fireEvent.pointerDown(target(),at(45,55));fireEvent.pointerMove(target(),at(75,95));expect(props.onMove).not.toHaveBeenCalled();expect(view.container.querySelector(".native-comment-draft")).toHaveAttribute("x","70");
  await act(async()=>fireEvent.pointerUp(target(),at(75,95)));expect(props.onMove).toHaveBeenCalledOnce();expect(props.onMove).toHaveBeenCalledWith(note,{x:70,y:90});

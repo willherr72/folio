@@ -1,4 +1,4 @@
-use folio_engine::{EditNativeCommentRequest, ExportRequest, PdfEngine};
+use folio_engine::{EditNativeCommentRequest, ExportRequest, PdfEngine, ReplyNativeCommentRequest};
 use lopdf::{dictionary, Document, Object, Stream};
 use std::{fs, path::PathBuf};
 #[path = "support/protected_fixture.rs"]
@@ -59,6 +59,40 @@ fn request(text: &str) -> EditNativeCommentRequest {
 }
 
 #[test]
+fn authored_replies_append_to_direct_and_indirect_comments_and_preserve_page_pixels() {
+    let e=engine();
+    let dir=tempfile::tempdir().unwrap();
+    for direct in [false,true] {
+        let path=dir.path().join(format!("reply-{direct}.pdf"));
+        let original=fixture(4,false,direct,90);
+        fs::write(&path,&original).unwrap();
+        let source=e.open_document(&path).unwrap();
+        let root=e.list_native_comments(&source.id).unwrap().remove(0);
+        assert!(root.can_reply);
+        let before=e.render_page(&source.id,0,400).unwrap();
+        let mut reply=ReplyNativeCommentRequest{page_index:0,annotation_index:root.annotation_index,
+            expected_text:"Stale text".into(),text:"Confirmed café 日本語\nSecond line".into(),author:Some("Reviewer 二".into())};
+        assert!(e.reply_native_comment(&source.id,reply.clone()).is_err());
+        reply.expected_text=root.text.clone();
+        assert!(e.reply_native_comment(&source.id,ReplyNativeCommentRequest{text:"  \n".into(),..reply.clone()}).is_err());
+        let updated=e.reply_native_comment(&source.id,reply.clone()).unwrap();
+        let notes=e.list_native_comments(&updated.id).unwrap();
+        let child=notes.iter().find(|note|note.reply_to==Some(root.annotation_index)).unwrap();
+        assert_eq!(child.text,reply.text);assert_eq!(child.author,reply.author);
+        assert!(child.can_reply);assert!(child.reason.is_some());
+        assert_eq!(notes[0].text,root.text);
+        let next=e.reply_native_comment(&updated.id,ReplyNativeCommentRequest{annotation_index:child.annotation_index,
+            expected_text:child.text.clone(),text:"Nested reply".into(),author:None,..reply}).unwrap();
+        let notes=e.list_native_comments(&next.id).unwrap();
+        assert!(notes.iter().any(|note|note.reply_to==Some(child.annotation_index)&&note.text=="Nested reply"));
+        assert_eq!(e.render_page(&next.id,0,400).unwrap(),before);
+        assert_eq!(e.list_native_comments(&source.id).unwrap().len(),1);
+        assert_eq!(fs::read(&path).unwrap(),original);
+        e.close_document(&source.id).unwrap();e.close_document(&updated.id).unwrap();e.close_document(&next.id).unwrap();
+    }
+}
+
+#[test]
 fn review_links_same_page_text_replies_but_ignores_groups_states_and_ambiguous_parents() {
     let mut pdf=Document::load_mem(&fixture(4,false,false,0)).unwrap();
     let page=pdf.get_pages()[&1];
@@ -83,6 +117,9 @@ fn review_links_same_page_text_replies_but_ignores_groups_states_and_ambiguous_p
         assert_eq!(by_text("Nested")["replyTo"],3);
         assert!(by_text("Group").get("replyTo").is_none());
         assert!(by_text("State").get("replyTo").is_none());
+        assert_eq!(by_text("Reply")["canReply"],!ambiguous);
+        assert_eq!(by_text("Nested")["canReply"],!ambiguous);
+        assert_eq!(by_text("Group")["canReply"],false);
         assert!(by_text("Reply")["reason"].is_string());
         e.close_document(&source.id).unwrap();
     }
@@ -339,6 +376,14 @@ fn annotation_permission_is_authoritative_and_saved_copies_keep_passwords() {
         assert_eq!(edited.is_ok(), can_edit);
         let deleted=e.delete_native_comment(&source.id,folio_engine::DeleteNativeCommentRequest {page_index:0,annotation_index:1,expected_text:"Original note".into()});
         assert_eq!(deleted.is_ok(),can_edit,"deletion obeys annotation permission independently of copying");
+        let replied=e.reply_native_comment(&source.id,ReplyNativeCommentRequest{page_index:0,annotation_index:1,
+            expected_text:"Original note".into(),text:"Protected reply".into(),author:None});
+        assert_eq!(replied.is_ok(),can_edit,"replying requires annotation permission");
+        if let Ok(replied)=replied {
+            assert_eq!(replied.protection,source.protection);
+            assert!(e.list_native_comments(&replied.id).unwrap().iter().any(|note|note.reply_to==Some(1)));
+            e.close_document(&replied.id).unwrap();
+        }
         if let Ok(deleted)=deleted {
             assert_eq!(deleted.protection,source.protection);
             assert!(e.list_native_comments(&deleted.id).unwrap().is_empty());

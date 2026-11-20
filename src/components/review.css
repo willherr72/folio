@@ -15,3 +15,6 @@
 .native-comment-thread li + li { border-top: 1px solid var(--line); }
 .native-comment-thread li[aria-current] { background: var(--control); }
 .native-comment-thread li p { margin: 4px 0 0; white-space: pre-wrap; }
+.native-comment-reply { display: grid; gap: 8px; min-width: 0; border: 1px solid var(--line); border-radius: 7px; }
+.native-comment-reply label { display: grid; gap: 4px; }
+.native-comment-reply textarea { min-height: 80px; }

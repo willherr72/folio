@@ -62,7 +62,7 @@ export function NativeCommentLayer(props:NativeCommentLayerProps){
   const distance=Math.hypot(event.clientX-value.clientStart!.x,event.clientY-value.clientStart!.y);
   return {...value,moved:value.moved||distance>=3,position:clamp(value.note,{x:value.note.bounds.x+p.x-start.x,y:value.note.bounds.y+p.y-start.y})};
  };
- const visible=notes.filter(note=>{const hit=hitBounds(note,page,nativeRotation);return note.pageIndex===page.pageIndex&&note.onPage!==false&&[...Object.values(note.bounds),...Object.values(hit)].every(Number.isFinite)&&hit.width>0&&hit.height>0&&rectVisibleOnPage(hit,page);});
+ const visible=notes.filter(note=>{const hit=hitBounds(note,page,nativeRotation);return note.pageIndex===page.pageIndex&&note.replyTo===undefined&&note.onPage!==false&&[...Object.values(note.bounds),...Object.values(hit)].every(Number.isFinite)&&hit.width>0&&hit.height>0&&rectVisibleOnPage(hit,page);});
  if(!enabled)return null;
  return <g className="native-comment-layer">{visible.map(note=><g key={note.annotationIndex} ref={node=>{if(node)targets.current.set(note.annotationIndex,node);else targets.current.delete(note.annotationIndex);}}
   className={`native-comment-target${selected===note.annotationIndex?" selected":""}`} data-native-comment={note.annotationIndex} role="button" aria-label={`PDF comment: ${note.text.trim()||"Empty comment"}`} aria-disabled={disabled||pending} tabIndex={disabled||pending?-1:0}

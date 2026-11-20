@@ -9,7 +9,7 @@ import {openProtectedPdf,type OpenPdfOptions} from "./password-native";
 import type {SourceReplacement,PageSearchResult,PageSearchOptions,PageContentReplacement} from "./types";
 import type {StyledParagraphSelection,StyledParagraphLayoutRequest,FormParagraphRuns} from "./types";
 import type {FormField,FillFormFieldRequest} from "./types";
-import type {NativeComment,EditNativeCommentRequest,DeleteNativeCommentRequest} from "./types";
+import type {NativeComment,EditNativeCommentRequest,DeleteNativeCommentRequest,ReplyNativeCommentRequest} from "./types";
 import type {OcrPreparedPage,OcrUpdate} from "./ocr/types";
 import type { DocumentInfo, PagePlan, PageText, TextRuns, TextGroupPreview, TextParagraphSelection, AnnotationRect, FormTextRuns, ImagePageOptions, DocumentBookmark } from "./types";
 
@@ -29,6 +29,7 @@ export interface FolioAdapter extends Partial<TextRemovalAdapter>,Partial<Conten
   kind: "native" | "demo";
   listNativeComments?(sourceId:string):Promise<NativeComment[]>;
   deleteNativeComment?(sourceId:string,request:DeleteNativeCommentRequest):Promise<DocumentInfo>;
+  replyNativeComment?(sourceId:string,request:ReplyNativeCommentRequest):Promise<DocumentInfo>;
   editNativeComment?(sourceId:string,request:EditNativeCommentRequest):Promise<DocumentInfo>;
   openPdf(options?:OpenPdfOptions): Promise<DocumentInfo | null>;
   unlockSources?(sourceIds:string[],password:string):Promise<SourceReplacement[]|null>;
@@ -119,6 +120,7 @@ export const nativeAdapter: FolioAdapter = {
   kind: "native",
   listNativeComments:sourceId=>invoke<NativeComment[]>("list_native_comments",{sourceId}),
   deleteNativeComment:(sourceId,request)=>invoke<DocumentInfo>("delete_native_comment",{sourceId,request}),
+  replyNativeComment:(sourceId,request)=>invoke<DocumentInfo>("reply_native_comment",{sourceId,request}),
   editNativeComment:(sourceId,request)=>invoke<DocumentInfo>("edit_native_comment",{sourceId,request}),
   openPdf: options => options?openProtectedPdf(options):invoke<DocumentInfo | null>("open_pdf"),
   unlockSources:(sourceIds,password)=>invoke<SourceReplacement[]|null>("unlock_sources",{sourceIds,password}),

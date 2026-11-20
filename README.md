@@ -139,7 +139,8 @@ not separate applications needed for individual features.
 
 - **Existing sticky notes:** Review
   includes saved PDF sticky notes while preserving their original icons, authors,
-  subjects, dates and popups. Open a comment with saved replies to read its thread.
+  subjects, dates and popups. Open a comment to read its thread or add a plain-text
+  reply. A posted reply is one Undo step and travels with the saved PDF.
   Select a note to edit plain text, move it with
   **Left / Top** fields, change a plain icon's color, or **Delete comment**.
   Position fields follow the displayed page rotation. Each applied change or
@@ -148,7 +149,7 @@ not separate applications needed for individual features.
   comments remain read-only. Parent notes with replies cannot be deleted yet.
   PDF annotation permissions still apply. Older recovery drafts retain their
   original overlay ownership so edited or deleted notes do not return.
-  Rich-text/thread authoring remains a gap.
+  Rich-text reply authoring remains a gap.
 
 - **Reading history:** use **Back to
   previous view** and **Forward to next view** beside the page controls, or

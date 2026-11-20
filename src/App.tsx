@@ -15,7 +15,7 @@ import {prepareFormParagraph,supportsFormParagraph} from "./editor/form-paragrap
 import {prepareParagraphDraft,prepareReplacementParagraph,type ExistingTextDraft,type GroupedParagraphSource,type PreparedParagraphDraft} from "./editor/paragraph-draft";
 import {NativeCommentDialog} from "./components/NativeCommentDialog";
 import {useNativeComments,commitNativeCommentReplacement,groupNativeComments} from "./editor/native-comments";
-import type {NativeComment,NativeCommentChanges} from "./editor/types";
+import type {NativeComment,NativeCommentChanges,NativeCommentReply} from "./editor/types";
 import {useWorkspaceImages} from "./editor/use-image-resources";
 import {useWorkspaceSources} from "./editor/use-workspace-sources";
 import {useActiveTabVisibility} from "./editor/use-active-tab-visibility";
@@ -941,18 +941,32 @@ export function App({ initialDemo = new URLSearchParams(location.search).get("de
     navigateReading(nativeComment.page.id,comment.bounds);
     setNativeComment({...nativeComment,comment});
   };
-  const mutateNativeComment=async(changes:NativeCommentChanges|null,request=nativeComment):Promise<string|null>=>{
-    if(!request||operation.current||(changes?!request.adapter.editNativeComment:!request.adapter.deleteNativeComment))throw new Error("Comment editing is unavailable.");
+  const mutateNativeComment=async(action:{kind:"edit";changes:NativeCommentChanges}|{kind:"delete"}|{kind:"reply";reply:NativeCommentReply},request=nativeComment):Promise<string|null>=>{
+    if(!request||operation.current||!pageAllows(request.page,"annotate"))throw new Error("Comment editing is unavailable.");
+    const target={pageIndex:request.comment.pageIndex,annotationIndex:request.comment.annotationIndex,expectedText:request.comment.text};
+    const {adapter:owner,page:{sourceId}}=request;
+    const send=()=>{
+      switch(action.kind){
+        case "edit": return owner.editNativeComment?.(sourceId,{...target,...action.changes});
+        case "delete": return owner.deleteNativeComment?.(sourceId,target);
+        case "reply": return owner.replyNativeComment?.(sourceId,{...target,...action.reply});
+      }
+    };
     operation.current=true;setBusy("Updating comment…");let orphan:string|null=null;
     try {
-      const target={pageIndex:request.comment.pageIndex,annotationIndex:request.comment.annotationIndex,expectedText:request.comment.text};
-      const result=changes?await request.adapter.editNativeComment!(request.page.sourceId,{...target,...changes}):await request.adapter.deleteNativeComment!(request.page.sourceId,target);
+      const result=await send();
+      if(!result)throw new Error("Comment editing is unavailable.");
       if(result.id&&!workspaceCurrent.current.tabs.some(tab=>tab.sourceIds.includes(result.id)))orphan=result.id;
       const session=workspaceCurrent.current.tabs.find(tab=>tab.id===request.tabId);
       if(!mounted.current||!session||session.adapter!==request.adapter)return null;
       const next=commitNativeCommentReplacement(session,request.document,request.page.sourceId,result);
       setWorkspace(previous=>updateSession(previous,request.tabId,()=>next));orphan=null;
-      setNativeComment(null);setNotice(changes?"Comment updated. Save a copy when finished.":"Comment deleted. Use Undo to restore it.");
+      const document=next.history.present;
+      const page=document.pages.find(page=>page.id===request.page.id);
+      const keepOpen=action.kind==="reply"&&page&&workspaceCurrent.current.activeId===request.tabId;
+      setNativeComment(keepOpen?{...request,page,document}:null);
+      setNotice(action.kind==="reply"?"Reply added. Save a copy when finished."
+        :action.kind==="edit"?"Comment updated. Save a copy when finished.":"Comment deleted. Use Undo to restore it.");
       return result.id;
     } finally {
       if(orphan)await request.adapter.closeDocument(orphan).catch(()=>{});
@@ -962,7 +976,7 @@ export function App({ initialDemo = new URLSearchParams(location.search).get("de
   const moveNativeComment=async(page:PagePlan,comment:NativeComment,position:InkPoint):Promise<string|null>=>{
     if(blocked||!activeTab||!current||operation.current||!pageAllows(page,"annotate")||comment.reason||!adapter.editNativeComment)throw new Error("This comment cannot be moved.");
     if(current.pages.find(value=>value.id===page.id)!==page||!nativeReview.notes.get(page.sourceId)?.includes(comment))throw new Error("The comment changed. Select it again and retry.");
-    return mutateNativeComment({text:comment.text,position},{tabId:activeTab.id,page,document:current,adapter,comment});
+    return mutateNativeComment({kind:"edit",changes:{text:comment.text,position}},{tabId:activeTab.id,page,document:current,adapter,comment});
   };
   const beginFormFill=()=>{
     if(blocked||!activeTab||!selectedPage||!pageAllows(selectedPage,"fillForms")||!current||!adapter.listFormFields||!adapter.fillFormField)return;
@@ -1630,7 +1644,7 @@ export function App({ initialDemo = new URLSearchParams(location.search).get("de
       setPageReplacement(null);setTool("select");setNotice("Page content replaced. Use Undo to restore it, or save a copy when finished.");
       return true;
     }}/>} 
-    {nativeComment&&<NativeCommentDialog key={nativeComment.comment.annotationIndex} comment={nativeComment.comment} page={nativeComment.page} pageNumber={nativeComment.document.pages.findIndex(page=>page.id===nativeComment.page.id)+1} thread={nativeCommentThread} onSwitchComment={switchNativeComment} focusOrigin={nativeComment.focusOrigin} reason={!pageAllows(nativeComment.page,"annotate")?"This PDF does not permit changing annotations.":!nativeComment.adapter.editNativeComment?"Comment editing is unavailable in this build.":nativeComment.comment.reason} onApply={async changes=>{await mutateNativeComment(changes);}} onDelete={nativeComment.adapter.deleteNativeComment?async()=>{await mutateNativeComment(null);}:undefined} onClose={()=>{if(!operation.current)setNativeComment(null);}}/>}
+    {nativeComment&&<NativeCommentDialog key={`${nativeComment.page.sourceId}:${nativeComment.comment.annotationIndex}`} comment={nativeComment.comment} page={nativeComment.page} pageNumber={nativeComment.document.pages.findIndex(page=>page.id===nativeComment.page.id)+1} thread={nativeCommentThread} onSwitchComment={switchNativeComment} focusOrigin={nativeComment.focusOrigin} reason={!pageAllows(nativeComment.page,"annotate")?"This PDF does not permit changing annotations.":!nativeComment.adapter.editNativeComment?"Comment editing is unavailable in this build.":nativeComment.comment.reason} onApply={async changes=>{await mutateNativeComment({kind:"edit",changes});}} onDelete={nativeComment.adapter.deleteNativeComment?async()=>{await mutateNativeComment({kind:"delete"});}:undefined} onPostReply={nativeComment.comment.canReply&&pageAllows(nativeComment.page,"annotate")&&nativeComment.adapter.replyNativeComment?async reply=>{if(!await mutateNativeComment({kind:"reply",reply}))throw new Error("The comment changed. Reopen it and try again.");}:undefined} onClose={()=>{if(!operation.current)setNativeComment(null);}}/>}
     {formFill&&formOverview&&<FormFillDialog page={formFill.page} pageNumber={formFill.document.pages.findIndex(page=>page.id===formFill.page.id)+1} adapter={formFill.adapter} selectedAnnotationIndex={activeFormField?.annotationIndex??formTarget.annotationIndex} onDraftChange={updateFormDirty} onSelectionChange={updateFormSelection} onPosition={formFill.adapter.positionFormField&&pageAllows(formFill.page,"editContent")&&pageAllows(formFill.page,"annotate")?beginFormPosition:undefined} onChoices={formFill.adapter.setFormChoices&&formFill.adapter.inspectFormChoices&&pageAllows(formFill.page,'editContent')&&pageAllows(formFill.page,'annotate')?beginFormChoices:undefined} onRemove={formFill.adapter.removeFormField&&formFill.adapter.inspectFormRemoval&&pageAllows(formFill.page,'editContent')&&pageAllows(formFill.page,'annotate')?beginFormRemoval:undefined} onProperties={formFill.adapter.setFormProperties&&formFill.adapter.inspectFormProperties&&pageAllows(formFill.page,'editContent')&&pageAllows(formFill.page,'annotate')?beginFormProperties:undefined} onTextAppearance={formFill.adapter.setFormTextAppearance&&formFill.adapter.inspectFormTextAppearance&&pageAllows(formFill.page,"editContent")&&pageAllows(formFill.page,"annotate")?beginFormTextAppearance:undefined} onFrameAppearance={formFill.adapter.setFormFrame&&formFill.adapter.inspectFormFrame&&pageAllows(formFill.page,"editContent")&&pageAllows(formFill.page,"annotate")?beginFormFrame:undefined} onApply={applyFormField} onClose={()=>{if(!operation.current){setFormOverview(false);updateFormDirty(false);}}}/>}
     {printOpen&&current&&<PrintDialog adapter={adapter} pages={current.pages} currentPageId={selectedPage?.id??null} active={!busy} onClose={()=>setPrintOpen(false)} onPrint={(pages,options)=>void startPrint(pages,options)}/>}
     {signatureOpen && <SignaturePad onCancel={() => { setSignatureOpen(false); setTool("select"); }} onAccept={(paths) => { setSignatureOpen(false); setPendingSignature(paths); setNotice("Click a page to place your signature"); }}/>}
