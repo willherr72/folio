@@ -323,7 +323,8 @@ export function WorkspaceReplacementDialog(props:Props){
  const pageFilterId=props.request.document.pages[Number(matchPageNumber)-1]?.id;
  function draft():WorkspaceReplacementDraft {
   const pageRefusal=previewFailure?.pageId?{...previewFailure,pageId:previewFailure.pageId}:undefined;
-  return {...intent,pageRange,resultView:{filter:matchFilter,pageId:pageFilterId},pageRefusal};
+  const selected=pageRefusal?checked.map(({pageId,match})=>({pageId,matchIndex:match.matchIndex})):intent.selected;
+  return {...intent,selected,pageRange,resultView:{filter:matchFilter,pageId:pageFilterId},pageRefusal};
  }
  const pageMatches=matchPageNumber===''?listed:listed.filter(row=>row.pageId===pageFilterId);
  const filtered=matchFilter==='all'?pageMatches:pageMatches.filter(({match})=>match.selected&&(matchFilter==='checked'||match.blocker!==null));

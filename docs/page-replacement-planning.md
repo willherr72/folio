@@ -31,6 +31,10 @@ the rest of the selection. If the refused page has multiple checked matches, use
 checked matches on the page. When several matches share a single native text
 edit, Folio reports the page.
 
+Use **Go to match** to inspect the text on the PDF. Press **Ctrl+H** to return to
+Replace. If the document and search scope are still the same, Folio rechecks the
+same selection before showing the previous warning and retry actions.
+
 ## Document automation
 
 Start with a literal intent file:

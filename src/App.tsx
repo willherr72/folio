@@ -425,9 +425,9 @@ export function App({ initialDemo = new URLSearchParams(location.search).get("de
       const sameScope=resume?.scopePageId===initialScopePageId&&resume?.pageRange===initialPageRange;
       const initialSelection=samePages&&sameScope?resume?.selected:undefined;
       const initialResultView=samePages&&sameScope?resume?.resultView:undefined;
-      const initialPageRefusal=recheckOnOpen&&samePages&&sameScope?resume?.pageRefusal:undefined;
+      const initialPageRefusal=samePages&&sameScope?resume?.pageRefusal:undefined;
       replacementDrafts.current.delete(tab.id);
-      setReplacementRequest({generation:++replacementGeneration.current,request,query,initialReplacement:resume?.replacement,initialSelection,options,currentPageId,initialScopePageId,initialPageRange,initialResultView,initialPageRefusal,recheckOnOpen:recheckOnOpen&&sameScope});setTool('select');setPendingSignature(null);
+      setReplacementRequest({generation:++replacementGeneration.current,request,query,initialReplacement:resume?.replacement,initialSelection,options,currentPageId,initialScopePageId,initialPageRange,initialResultView,initialPageRefusal,recheckOnOpen:!!initialPageRefusal||(recheckOnOpen&&sameScope)});setTool('select');setPendingSignature(null);
     }catch(error){setNotice(error instanceof Error?error.message:String(error));}
   },[]);
   const openWorkspaceReplacement=useCallback(()=>{

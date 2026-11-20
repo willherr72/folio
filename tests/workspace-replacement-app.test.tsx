@@ -1045,6 +1045,33 @@ it('locates a blocked match without editing and restores the Replace draft when 
  expect(within(reopened).getByLabelText('Replace with')).toHaveValue('New words');
  expect(within(reopened).getByRole('button',{name:'Preview replacements'})).toBeDisabled();
 });
+it.each([true,false])('rechecks a refused replacement after navigating to its PDF match (match identified: %s)',async identified=>{
+ await open();
+ const before=currentPages(), dialog=within(await enter());
+ fireEvent.change(dialog.getByLabelText('Replace with'),{target:{value:'Longer text'}});
+ const check=dialog.getByRole('button',{name:'Check matches'});
+ await waitFor(()=>expect(check).toBeEnabled());
+ fireEvent.click(check);
+ const preview=dialog.getByRole('button',{name:'Preview replacements'});
+ await waitFor(()=>expect(preview).toBeEnabled());
+ const refusal='Could not replace text on page 2. The replacement does not fit.';
+ api.previewWorkspaceReplacement.mockRejectedValueOnce(`invalid request: ${refusal}${identified?' (Checked match 1.)':''}`);
+ fireEvent.click(preview);
+ expect(await dialog.findByRole('alert')).toHaveTextContent(refusal);
+ fireEvent.click(dialog.getByRole('button',{name:'Go to match 1 on page 2'}));
+ expect(screen.queryByRole('dialog',{name:'Replace text'})).not.toBeInTheDocument();
+ expect(currentPages()).toEqual(before);
+ expect(JSON.parse(screen.getByTestId('navigation').textContent!)).toMatchObject({pageId:before[1].id});
+
+ fireEvent.keyDown(window,{key:'h',ctrlKey:true});
+ const reopened=within(await screen.findByRole('dialog',{name:'Replace text'}));
+ expect(await reopened.findByText(/Could not replace text on page 2/)).toHaveTextContent(refusal);
+ expect(api.planWorkspaceReplacement.mock.lastCall?.[1]).toMatchObject({replacement:'Longer text',selected:before.map((page:PagePlan)=>({pageId:page.id,matchIndex:0}))});
+ expect(reopened.getByRole('button',{name:'Review checked matches on page 2'})).toBeEnabled();
+ expect(!!reopened.queryByRole('button',{name:/Skip reported match 1 on page 2/})).toBe(identified);
+ expect(api.previewWorkspaceReplacement).toHaveBeenCalledOnce();
+ expect(api.applyWorkspaceReplacement).not.toHaveBeenCalled();
+});
 it.each(['single','partial suggestion','wrong inspected pieces','exact inspection refused','mixed formatting','bad mapping','selected matches','later match omitted from suggestion','selected matches then duplicate','different paragraphs','preview refused','batch preview refused','back to replace','within checked paragraph','edit during setup','stop setup','escape setup','resume after apply','apply and continue'])('opens only verified occurrences in one paragraph (%s)',async mode=>{
  const duplicate=mode==='selected matches then duplicate';
  const laterOmitted=mode==='later match omitted from suggestion';
