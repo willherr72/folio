@@ -349,8 +349,7 @@ fn read(
                 && (object.is_some() || !data.has(b"Popup"));
             let delete_reason = object
                 .filter(|id| reply_targets.contains(id))
-                .map(|_| "This comment has dependent replies or annotations.".into())
-                .or_else(|| markup.map(|_| "Removing native text markup is unavailable in Review.".into()));
+                .map(|_| "This comment has dependent replies or annotations.".into());
             let has_appearance = data
                 .get(b"AP")
                 .ok()
@@ -415,7 +414,6 @@ fn read(
                 });
             }
             note.can_change_color &= note.reply_to.is_none();
-            note.can_reply &= note.markup.is_none();
             note.delete_reason = note.reason.clone().or(note.delete_reason.take());
         }
     }
@@ -828,15 +826,19 @@ fn delete(
         if !matches!(resolve(&doc, popup)?, Object::Null) {
             let id = terminal_reference(&doc, popup)?
                 .ok_or_else(|| bad("direct popup relationships cannot be deleted safely"))?;
-            if resolve(&doc, popup)?
-                .as_dict()
-                .map_err(bad)?
+            let popup_data = resolve(&doc, popup)?.as_dict().map_err(bad)?;
+            if !popup_data
                 .get(b"Subtype")
-                .and_then(Object::as_name)
-                .map_err(bad)?
-                != b"Popup"
+                .is_ok_and(|value| resolve(&doc, value).is_ok_and(|v| v.as_name().ok() == Some(b"Popup")))
             {
                 return Err(bad("invalid linked popup"));
+            }
+            if let Ok(parent) = popup_data.get(b"Parent") {
+                if !matches!(resolve(&doc, parent)?, Object::Null)
+                    && (target_id.is_none() || terminal_reference(&doc, parent)? != target_id)
+                {
+                    return Err(bad("This popup belongs to another annotation."));
+                }
             }
             popup_ids.insert(id);
         }
@@ -851,8 +853,7 @@ fn delete(
             if target_id.is_some()
                 && data
                     .get(b"Subtype")
-                    .and_then(Object::as_name)
-                    .is_ok_and(|s| s == b"Popup")
+                    .is_ok_and(|value| resolve(&doc, value).is_ok_and(|v| v.as_name().ok() == Some(b"Popup")))
             {
                 if let Ok(parent) = data.get(b"Parent") {
                     if terminal_reference(&doc, parent)? == target_id {
@@ -884,6 +885,11 @@ fn delete(
                         return Err(bad(
                             "This comment shares its popup with another annotation.",
                         ));
+                    }
+                }
+                if let Ok(parent) = data.get(b"IRT") {
+                    if terminal_reference(&doc, parent)?.is_some_and(|id| popup_ids.contains(&id)) {
+                        return Err(bad("An annotation depends on this popup."));
                     }
                 }
             }

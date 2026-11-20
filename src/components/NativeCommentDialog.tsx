@@ -16,6 +16,7 @@ export function NativeCommentDialog({comment,page,pageNumber,reason,thread,onSwi
  const replyInput=useRef<HTMLTextAreaElement>(null);
  useEffect(()=>{alive.current=true;return()=>{alive.current=false;};},[]);
  const isReply=comment.replyTo!==undefined;
+ const markupLabel=comment.markup?nativeMarkupLabel[comment.markup]:undefined;
  const hasIconControls=!isReply&&!comment.markup;
  const positionChanged=hasIconControls&&(left!==String(bounds.x)||top!==String(bounds.y)),colorChanged=hasIconControls&&!!comment.canChangeColor&&colorEdited&&color!==comment.color;
  const changed=text!==comment.text||positionChanged||colorChanged;
@@ -44,7 +45,7 @@ export function NativeCommentDialog({comment,page,pageNumber,reason,thread,onSwi
   const author=reply.author?.trim();
   void run(()=>onPostReply({text:reply.text,...(author?{author}:{})}),()=>setReply(null));
  };
- return <Modal className="release-dialog" title={comment.markup?`${nativeMarkupLabel[comment.markup]} note`:"PDF comment"} description={hasIconControls?`Page ${pageNumber}. The original comment icon and popup are preserved.`:`Page ${pageNumber}.`} onClose={close} initialFocusRef={textInput} fallbackFocus={focusOrigin}>
+ return <Modal className="release-dialog" title={markupLabel?`${markupLabel} note`:"PDF comment"} description={hasIconControls?`Page ${pageNumber}. The original comment icon and popup are preserved.`:`Page ${pageNumber}.`} onClose={close} initialFocusRef={textInput} fallbackFocus={focusOrigin}>
   <div className="release-form">
   {comment.author&&<p>Author: {comment.author}</p>}{comment.subject&&<p>Subject: {comment.subject}</p>}
   <label className="native-comment-text">Comment text<textarea ref={textInput} rows={8} value={text} readOnly={!!reason||composing} disabled={busy} onChange={event=>{setText(event.target.value);setError(null);}}/></label>
@@ -83,7 +84,7 @@ export function NativeCommentDialog({comment,page,pageNumber,reason,thread,onSwi
   {error&&<p role="alert" className="error-note">{error}</p>}{busy&&<p role="status">Updating comment…</p>}
   </div>
   <div className="dialog-actions">
-   {onDelete&&!comment.markup&&<button className="button danger" disabled={busy||!!reason||!!comment.deleteReason||composing} onClick={remove}>{isReply?"Delete reply":"Delete comment"}</button>}
+   {onDelete&&<button className="button danger" disabled={busy||!!reason||!!comment.deleteReason||composing} onClick={remove}>{markupLabel?`Delete ${markupLabel.toLowerCase()}`:isReply?"Delete reply":"Delete comment"}</button>}
    {onPostReply&&!composing&&<button type="button" className="button" disabled={busy||changed} onClick={()=>{setReply({text:""});setError(null);}}>Reply</button>}
    <button className="button" disabled={busy} onClick={close}>{changed||reply?.text||reply?.author?"Discard draft":"Close"}</button>
    <button className="button primary" disabled={busy||!!reason||!changed||!validText||!validPosition||composing} onClick={apply}>Apply comment</button>

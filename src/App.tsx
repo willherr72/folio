@@ -965,11 +965,13 @@ export function App({ initialDemo = new URLSearchParams(location.search).get("de
       const page=document.pages.find(page=>page.id===request.page.id);
       const isReply=request.comment.replyTo!==undefined;
       const keepOpen=(action.kind==="reply"||(action.kind==="edit"&&isReply))&&page&&workspaceCurrent.current.activeId===request.tabId;
-      const comment=action.kind==="edit"?{...request.comment,text:action.changes.text}:request.comment;
+      let comment=request.comment;
+      if(action.kind==="edit")comment={...comment,text:action.changes.text};
+      if(action.kind==="reply")comment={...comment,deleteReason:comment.deleteReason??"This comment has dependent replies or annotations."};
       setNativeComment(keepOpen?{...request,page,document,comment}:null);
       setNotice(action.kind==="reply"?"Reply added. Save a copy when finished."
         :action.kind==="edit"?`${isReply?"Reply":"Comment"} updated. Save a copy when finished.`
-          :`${isReply?"Reply":"Comment"} deleted. Use Undo to restore it.`);
+          :`${request.comment.markup?"Markup":isReply?"Reply":"Comment"} deleted. Use Undo to restore it.`);
       return result.id;
     } finally {
       if(orphan)await request.adapter.closeDocument(orphan).catch(()=>{});

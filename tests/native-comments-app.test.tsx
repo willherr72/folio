@@ -27,7 +27,7 @@ it("edits a native underline note through Review without offering icon controls"
  expect(screen.getByRole("dialog",{name:"Underline note"})).toBeInTheDocument();
  expect(screen.queryByRole("spinbutton",{name:"Left (pt)"})).not.toBeInTheDocument();
  expect(screen.queryByLabelText("Comment color")).not.toBeInTheDocument();
- expect(screen.queryByRole("button",{name:"Delete comment"})).not.toBeInTheDocument();
+ expect(screen.getByRole("button",{name:"Delete underline"})).toBeEnabled();
  fireEvent.change(screen.getByRole("textbox",{name:"Comment text"}),{target:{value:"Checked total"}});
  fireEvent.click(screen.getByRole("button",{name:"Apply comment"}));
  await waitFor(()=>expect(nativeAdapter.editNativeComment).toHaveBeenCalledWith("source",{pageIndex:1,annotationIndex:4,expectedText:underline.text,text:"Checked total"}));
@@ -74,6 +74,7 @@ it("keeps the thread open after posting and removes the reply in one Undo step",
  fireEvent.change(screen.getByRole("textbox",{name:"Reply author (optional)"}),{target:{value:"Reviewer"}});
  fireEvent.click(screen.getByRole("button",{name:"Post reply"}));
  expect(await screen.findByRole("region",{name:"Comment thread"})).toHaveTextContent("Approved café");
+ expect(screen.getByRole("button",{name:"Delete comment"})).toBeDisabled();
  expect(reply).toHaveBeenCalledWith("source",{pageIndex:1,annotationIndex:2,expectedText:note.text,text:"Approved café",author:"Reviewer"});
  expect(screen.getByTestId("sources")).toHaveTextContent("replied,replied");
  fireEvent.click(screen.getByRole("button",{name:"Close"}));

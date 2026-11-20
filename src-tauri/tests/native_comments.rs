@@ -1,4 +1,4 @@
-use folio_engine::{EditNativeCommentRequest, ExportRequest, PdfEngine, ReplyNativeCommentRequest};
+use folio_engine::{DeleteNativeCommentRequest, EditNativeCommentRequest, ExportRequest, PdfEngine, ReplyNativeCommentRequest};
 use lopdf::{dictionary, Document, Object, Stream};
 use std::{fs, path::PathBuf};
 #[path = "support/protected_fixture.rs"]
@@ -88,7 +88,9 @@ fn native_text_markup_notes_edit_and_reopen_without_changing_the_mark() {
         assert!(e.edit_native_comment(&source.id, EditNativeCommentRequest{color:Some("#ff0000".into()),..edit.clone()}).is_err());
         let updated = e.edit_native_comment(&source.id, edit.clone()).unwrap();
         assert_eq!(e.render_page(&updated.id, 0, 400).unwrap(), before, "{subtype}");
-        let size = &updated.pages[0];
+        // Source replacement returns the new PDF identity. The workspace keeps
+        // its existing overlays and supplies them to the save request.
+        let size = &source.pages[0];
         let plan = serde_json::from_value(serde_json::json!({"id":"p","sourceId":updated.id,"pageIndex":0,"width":size.width,"height":size.height,"rotation":0,"overlays":size.overlays})).unwrap();
         let saved = dir.path().join(format!("{label}-saved.pdf"));
         e.export_pdf(ExportRequest{pages:vec![plan],flatten:false},&saved).unwrap();
@@ -101,13 +103,80 @@ fn native_text_markup_notes_edit_and_reopen_without_changing_the_mark() {
         let popup = output.get_dictionary(mark.get(b"Popup").unwrap().as_reference().unwrap()).unwrap();
         assert_eq!(output.get_dictionary(popup.get(b"Parent").unwrap().as_reference().unwrap()).unwrap(), *mark);
         let reopened = e.open_document(&saved).unwrap();
-        assert_eq!(e.list_native_comments(&reopened.id).unwrap()[0].text, edit.text);
+        assert_eq!(reopened.pages[0].overlays.len(), 1);
+        let root = e.list_native_comments(&reopened.id).unwrap().remove(0);
+        assert_eq!(root.text, edit.text);
         assert_eq!(e.render_page(&reopened.id, 0, 400).unwrap(), before, "{subtype}");
+        let removal = DeleteNativeCommentRequest {
+            page_index: 0,
+            annotation_index: root.annotation_index,
+            expected_text: root.text.clone(),
+        };
+        assert!(root.delete_reason.is_none());
+        assert!(root.can_reply);
+        let replied = e.reply_native_comment(&reopened.id, ReplyNativeCommentRequest {
+            page_index: 0,
+            annotation_index: root.annotation_index,
+            expected_text: root.text.clone(),
+            text: "Reply to the mark".into(),
+            author: Some("Second reviewer".into()),
+        }).unwrap();
+        let reply = e.list_native_comments(&replied.id).unwrap().into_iter()
+            .find(|note| note.reply_to == Some(root.annotation_index)).unwrap();
+        assert_eq!(reply.text, "Reply to the mark");
+        assert_eq!(e.render_page(&replied.id, 0, 400).unwrap(), before, "{subtype}");
+        assert!(e.delete_native_comment(&replied.id, removal.clone()).is_err());
+        let size = &reopened.pages[0];
+        let copies = (0..2).map(|index| serde_json::from_value(serde_json::json!({
+            "id":format!("p-{index}"),"sourceId":replied.id,"pageIndex":0,
+            "width":size.width,"height":size.height,"rotation":0,"overlays":size.overlays
+        })).unwrap()).collect();
+        let saved_thread = dir.path().join(format!("{label}-thread.pdf"));
+        e.export_pdf(ExportRequest{pages:copies,flatten:false},&saved_thread).unwrap();
+        let opened_thread = e.open_document(&saved_thread).unwrap();
+        let notes = e.list_native_comments(&opened_thread.id).unwrap();
+        for page_index in 0..2 {
+            let root = notes.iter().find(|note| note.page_index == page_index && note.markup.is_some()).unwrap();
+            assert!(notes.iter().any(|note| note.page_index == page_index &&
+                note.reply_to == Some(root.annotation_index) && note.text == reply.text), "{subtype} page {page_index}");
+        }
+        let removed = e.delete_native_comment(&reopened.id, removal).unwrap();
+        assert!(e.list_native_comments(&removed.id).unwrap().is_empty());
+        let stripped = Document::load_mem(&e.source_bytes(&removed.id).unwrap()).unwrap();
+        let remaining = stripped.get_page_annotations(stripped.get_pages()[&1]).unwrap();
+        assert_eq!(remaining.len(), 1, "only the unrelated highlight should remain");
+        assert_eq!(lopdf::decode_text_string(remaining[0].get(b"Contents").unwrap()).unwrap(), "Imported overlay");
+        assert_ne!(e.render_page(&removed.id, 0, 400).unwrap(), before, "{subtype}");
         assert_eq!(fs::read(&path).unwrap(), original);
-        for id in [&source.id, &updated.id, &reopened.id] {
+        for id in [&source.id, &updated.id, &reopened.id, &replied.id, &opened_thread.id, &removed.id] {
             e.close_document(id).unwrap();
         }
     }
+}
+
+#[test]
+fn deleting_a_note_refuses_a_popup_whose_parent_is_another_annotation() {
+    let e = engine();
+    let dir = tempfile::tempdir().unwrap();
+    let mut document = Document::load_mem(&fixture(4, false, false, 0)).unwrap();
+    let page = document.get_pages()[&1];
+    let annots = document.get_dictionary(page).unwrap().get(b"Annots").unwrap().as_reference().unwrap();
+    let ids = document.get_object(annots).unwrap().as_array().unwrap();
+    let unrelated = ids[0].as_reference().unwrap();
+    let popup = ids[2].as_reference().unwrap();
+    document.get_dictionary_mut(popup).unwrap().set("Parent", unrelated);
+    let path = dir.path().join("conflicting-owner.pdf");
+    document.save(&path).unwrap();
+    let source = e.open_document(&path).unwrap();
+    let original = e.source_bytes(&source.id).unwrap();
+    let error = e.delete_native_comment(&source.id, DeleteNativeCommentRequest {
+        page_index: 0,
+        annotation_index: 1,
+        expected_text: "Original note".into(),
+    }).unwrap_err();
+    assert!(error.to_string().contains("popup belongs to another annotation"));
+    assert_eq!(e.source_bytes(&source.id).unwrap(), original);
+    e.close_document(&source.id).unwrap();
 }
 
 #[test]
