@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.74.0-dev.36 — Windows development candidate (2026-11-20)
+
+- Keep typed grouped edits when changing the selected pieces, and preserve verified source text when the PDF reader adds a separator.
+- Preview refused line edits, long drafts, and multiline pastes in the paragraph editor with Ctrl+Enter.
+- Fit just the verified selection when the suggested paragraph is obstructed, including checked Find and Replace matches.
+- Open paragraph editing directly after Check matches. Use Ctrl+Enter to preview a mapped multiline replacement on one page.
+
 ## 0.74.0-dev.35 — Windows development candidate (2026-11-20)
 
 - Fit and preview a paragraph from the keyboard, including split matches and batches that need a smaller paragraph selection.
