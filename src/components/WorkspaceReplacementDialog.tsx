@@ -12,7 +12,7 @@ import {pageVisibleRect} from '../editor/geometry';
 import type {PagePlan} from '../editor/types';
 import './workspace-replacement.css';
 
-interface Props {request:WorkspaceReplacementRequest;query:string;initialReplacement?:string;initialSelection?:WorkspaceReplacementIntent['selected'];currentPageId?:string;initialScopePageId?:string;initialPageRange?:string;initialResultView?:ReplacementResultView;initialPageRefusal?:ReplacementPageRefusal;initialRetainedMatches?:RetainedReplacementMatches;editedPageId?:string;recheckOnOpen?:boolean;options:WorkspaceReplacementIntent['options'];isCurrent():boolean;borrowedIds():Iterable<string>;onApply(result:WorkspaceReplacementResult,draft:WorkspaceReplacementDraft,checkRemaining:boolean):boolean;onCancel(draft?:WorkspaceReplacementDraft):void;onLocate?(pageId:string,rect:SearchRect,draft:WorkspaceReplacementDraft):boolean;onReviewRemoval?(areas:readonly MatchRemovalArea[],draft:WorkspaceReplacementDraft):boolean;onEditParagraph?(pageId:string,matches:readonly (readonly ReplacementParagraphSpan[])[],draft:WorkspaceReplacementDraft,isCurrent:()=>boolean,scope:'anchor-paragraph'|undefined,identities:readonly ReplacementMatchIdentity[]):Promise<boolean>}
+interface Props {request:WorkspaceReplacementRequest;query:string;initialReplacement?:string;initialSelection?:WorkspaceReplacementIntent['selected'];currentPageId?:string;initialScopePageId?:string;initialPageRange?:string;initialResultView?:ReplacementResultView;initialPageRefusal?:ReplacementPageRefusal;initialRetainedMatches?:RetainedReplacementMatches;editedPageId?:string;recheckOnOpen?:boolean;paragraphSetupAtCapacity?:boolean;options:WorkspaceReplacementIntent['options'];isCurrent():boolean;borrowedIds():Iterable<string>;onApply(result:WorkspaceReplacementResult,draft:WorkspaceReplacementDraft,checkRemaining:boolean):boolean;onCancel(draft?:WorkspaceReplacementDraft):void;onLocate?(pageId:string,rect:SearchRect,draft:WorkspaceReplacementDraft):boolean;onReviewRemoval?(areas:readonly MatchRemovalArea[],draft:WorkspaceReplacementDraft):boolean;onEditParagraph?(pageId:string,matches:readonly (readonly ReplacementParagraphSpan[])[],draft:WorkspaceReplacementDraft,isCurrent:()=>boolean,scope:'anchor-paragraph'|undefined,identities:readonly ReplacementMatchIdentity[]):Promise<boolean>}
 const message=(error:unknown)=>error instanceof Error?error.message:String(error);
 const wholePieceRemoval='This replacement would remove an entire PDF text piece.';
 function fontRecoveryKey(pageId:string,match:WorkspaceReplacementMatch):string|undefined {
@@ -501,9 +501,10 @@ export function WorkspaceReplacementDialog(props:Props){
    if(props.onReviewRemoval?.(areas,{...saved,selected}))flow.current?.dispose();
   }catch(cause){setError(message(cause));}
  };
+ const paragraphActionDisabled=!!busy||!!props.paragraphSetupAtCapacity;
  const editParagraph=async(pageId:string,matches:readonly (readonly ReplacementParagraphSpan[])[],scope?:'anchor-paragraph')=>{
   const value=flow.current,edit=props.onEditParagraph;
-  if(!value||busy||paragraphSetup.current!==null||!edit||!props.isCurrent())return;
+  if(!value||paragraphActionDisabled||paragraphSetup.current!==null||!edit||!props.isCurrent())return;
   const token=++version.current;
   paragraphSetup.current=token;
   const current=()=>flow.current===value&&version.current===token&&latest.current.isCurrent();
@@ -569,7 +570,7 @@ export function WorkspaceReplacementDialog(props:Props){
   {error&&<p role="alert" className="replacement-error">{error}</p>}
   {refusedPageNumber!==undefined&&previewFailure?.message!==error&&<p className="replacement-error">{previewFailure?.message}</p>}
   {refusedPageNumber!==undefined&&<div className="replacement-options">
-   {reportedParagraph&&<button type="button" title="Ctrl+Enter in Replace with" disabled={!!busy} onClick={editReportedParagraph}>
+   {reportedParagraph&&<button type="button" title="Ctrl+Enter in Replace with" disabled={paragraphActionDisabled} onClick={editReportedParagraph}>
     Edit {reportedLabel} on page {refusedPageNumber} in paragraph…
    </button>}
    {reportedCount>0&&checked.length>reportedCount&&refusedPageId&&<button type="button" disabled={!!busy}
@@ -624,19 +625,20 @@ export function WorkspaceReplacementDialog(props:Props){
     <button type="button" disabled={!!busy||pageMatches.every(({match})=>match.selected)} onClick={()=>selectPageMatches(true)}>Check all on page {pageNumbers.get(pageFilterId)}</button>
     <button type="button" disabled={!!busy||pageMatches.every(({match})=>!match.selected)} onClick={()=>selectPageMatches(false)}>Uncheck all on page {pageNumbers.get(pageFilterId)}</button>
    </div>}
-   {canEditChecked&&checkedPageSpans&&<button type="button" disabled={!!busy} onClick={()=>void editParagraph(checkedPage,checkedPageSpans)}>Edit selected in paragraph…</button>}
-   {multilinePage!==undefined&&multilinePageSpans&&<button type="button" disabled={!!busy} title="Ctrl+Enter in Replace with"
+   {canEditChecked&&checkedPageSpans&&<button type="button" disabled={paragraphActionDisabled} onClick={()=>void editParagraph(checkedPage,checkedPageSpans)}>Edit selected in paragraph…</button>}
+   {multilinePage!==undefined&&multilinePageSpans&&<button type="button" disabled={paragraphActionDisabled} title="Ctrl+Enter in Replace with"
     onClick={()=>void editParagraph(multilinePage,multilinePageSpans,'anchor-paragraph')}>
     Edit first checked paragraph on page {pageNumbers.get(multilinePage)}…
    </button>}
-   {fontParagraph&&<button type="button" title="Ctrl+Enter in Replace with" disabled={!!busy}
+   {fontParagraph&&<button type="button" title="Ctrl+Enter in Replace with" disabled={paragraphActionDisabled}
     onClick={()=>void editParagraph(fontParagraph.pageId,fontParagraph.spans)}>
     Edit {fontParagraph.spans.length===1?'one match':`${fontParagraph.spans.length} matches`} blocked by the font on page {pageNumbers.get(fontParagraph.pageId)} in paragraph…
    </button>}
    {canReviewRemovalBatch&&<button type="button" disabled={!!busy} onClick={()=>reviewRemoval(checked.map(({pageId,match})=>({pageId,rects:match.rects})))}>
     Review removal of {checked.length} checked matches…
    </button>}
-   {(reportedParagraph||fontParagraph||multilineParagraph||multilinePageSpans)&&!busy&&<p role="status">Press Ctrl+Enter in Replace with to open the paragraph preview.</p>}
+   {props.onEditParagraph&&props.paragraphSetupAtCapacity&&!busy&&<p role="status">Waiting for earlier paragraph checks to finish.</p>}
+   {(reportedParagraph||fontParagraph||multilineParagraph||multilinePageSpans)&&!paragraphActionDisabled&&<p role="status">Press Ctrl+Enter in Replace with to open the paragraph preview.</p>}
    {needsRecheck&&<p role="status">{!canPreview?'Select a match to preview replacements.'
     :replacementChanged?'Replacement text changed. Preview will check the new text.'
     :recheckReason==='preview-discarded'?'Your checked matches are still selected. Preview will recheck them.'
@@ -673,12 +675,12 @@ export function WorkspaceReplacementDialog(props:Props){
      {pageId===refusedPageId&&match.selected&&checkedOnRefusedPage.length>1&&<button type="button" disabled={!!busy}
       aria-label={`Skip match ${match.matchIndex+1} on page ${number} and preview remaining matches`}
       onClick={()=>skipRefusedMatches(pageId,new Set([match.matchIndex]))}>Skip this match and preview</button>}
-     {canEditParagraph&&spans&&<button type="button" disabled={!!busy} aria-label={`Edit match ${match.matchIndex+1} on page ${number} in paragraph`} onClick={()=>void editParagraph(pageId,[spans])}>Edit in paragraph…</button>}
-     {fontGroup&&fontGroup.spans.length>1&&<button type="button" disabled={!!busy}
+     {canEditParagraph&&spans&&<button type="button" disabled={paragraphActionDisabled} aria-label={`Edit match ${match.matchIndex+1} on page ${number} in paragraph`} onClick={()=>void editParagraph(pageId,[spans])}>Edit in paragraph…</button>}
+     {fontGroup&&fontGroup.spans.length>1&&<button type="button" disabled={paragraphActionDisabled}
       aria-label={`Edit ${fontGroup.spans.length} blocked matches including match ${match.matchIndex+1} on page ${number} in paragraph`}
       onClick={()=>void editParagraph(pageId,fontGroup.spans)}>Edit blocked matches together…</button>}
      {canEditParagraph&&match.selected&&spans&&checkedSpans&&checkedSpans.length>1&&
-      <button type="button" disabled={!!busy} aria-label={`Edit checked matches in paragraph of match ${match.matchIndex+1} on page ${number}`}
+      <button type="button" disabled={paragraphActionDisabled} aria-label={`Edit checked matches in paragraph of match ${match.matchIndex+1} on page ${number}`}
        onClick={()=>void editParagraph(pageId,[spans,...checkedSpans.filter(item=>item!==spans)],'anchor-paragraph')}>Edit checked in this paragraph…</button>}
     </div>
    </div>;

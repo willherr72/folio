@@ -192,8 +192,16 @@ export function App({ initialDemo = new URLSearchParams(location.search).get("de
   const clearParagraphSetupError=(owner:NonNullable<typeof textEdit>)=>{
     setParagraphSetupError(current=>current?.owner===owner?null:current);
   };
-  const [pendingParagraphSetups,setPendingParagraphSetups]=useState(0);
-  const paragraphSetupAtCapacity=pendingParagraphSetups>=2;
+  const pendingParagraphSetups=useRef(0);
+  const [paragraphSetupAtCapacity,setParagraphSetupAtCapacity]=useState(false);
+  const acquireParagraphSetup=()=>{
+    if(pendingParagraphSetups.current>=2)return null;
+    setParagraphSetupAtCapacity(++pendingParagraphSetups.current>=2);
+    return ()=>{
+      pendingParagraphSetups.current--;
+      if(mounted.current)setParagraphSetupAtCapacity(pendingParagraphSetups.current>=2);
+    };
+  };
   const paragraphDraftLease=useRef<(()=>Promise<void>)|null>(null);
   useEffect(()=>{if(!textParagraph){const done=paragraphDraftLease.current;paragraphDraftLease.current=null;void done?.();}},[textParagraph]);
   useEffect(()=>()=>{const done=paragraphDraftLease.current;paragraphDraftLease.current=null;void done?.();},[]);
@@ -1155,12 +1163,13 @@ export function App({ initialDemo = new URLSearchParams(location.search).get("de
     setFailure(null);clearParagraphSetupError(request);
     const changed=!!draft&&(draft.replacement!==draft.originalText||!!draft.font);
     if(!request.run.objectPath&&!changed&&!grouped){setTextParagraph(request);return;}
-    if(paragraphSetupAtCapacity){reportFailure("Earlier paragraph checks are still finishing. Try again in a moment.");return;}
-    let lease=changed&&draft?.font?holdCustomFont(draft.font.id):null;
+    const releaseSetup=acquireParagraphSetup();
+    if(!releaseSetup){reportFailure("Earlier paragraph checks are still finishing. Try again in a moment.");return;}
+    let lease:(()=>Promise<void>)|null=null;
     paragraphSetup.current=setup;
-    setPendingParagraphSetups(count=>count+1);
     operation.current=true;setBusy("Preparing PDF paragraph…");
     try{
+      lease=changed&&draft?.font?holdCustomFont(draft.font.id):null;
       const prepared=request.run.objectPath?await prepareFormParagraph(request.adapter,request.page.sourceId,request.page.pageIndex,request.run):{adapter:request.adapter,anchor:request.run};
       if(!ownsRequest())return;
       const initialDraft=draft&&(changed||grouped)?await prepareParagraphDraft(prepared.adapter,request.page.sourceId,request.page.pageIndex,prepared.anchor,draft,{width:request.page.width,height:request.page.height,crop:request.page.crop,isCurrent:ownsRequest},grouped):undefined;
@@ -1170,7 +1179,7 @@ export function App({ initialDemo = new URLSearchParams(location.search).get("de
     }catch(error){if(ownsRequest())reportFailure(errorMessage(error));}
     finally{
       void lease?.();
-      if(mounted.current)setPendingParagraphSetups(count=>count-1);
+      releaseSetup();
       if(paragraphSetup.current===setup){
         paragraphSetup.current=null;
         operation.current=false;
@@ -1572,7 +1581,7 @@ export function App({ initialDemo = new URLSearchParams(location.search).get("de
       if(textRemoval.origin==='text-paragraph')setTextParagraph(null);
       workspaceCurrent.current=updated;setWorkspace(updated);setTextRemoval(null);setTool('select');setNotice(`${textRemoval.mode==='content'?'Content':'Text'} removed. Use Undo to restore it, or save a copy.`);return true;
     }}/>} 
-    {replacementRequest&&<WorkspaceReplacementDialog key={replacementRequest.generation} {...replacementRequest} isCurrent={()=>replacementIsCurrent(replacementRequest.request)}
+    {replacementRequest&&<WorkspaceReplacementDialog key={replacementRequest.generation} {...replacementRequest} paragraphSetupAtCapacity={paragraphSetupAtCapacity} isCurrent={()=>replacementIsCurrent(replacementRequest.request)}
     borrowedIds={()=>workspaceCurrent.current.tabs.flatMap(tab=>tab.sourceIds)} onCancel={draft=>{
       const {request}=replacementRequest;
       if(draft&&replacementIsCurrent(request))rememberReplacement(request.tabId,request.history.present.pages,draft,false);
@@ -1598,13 +1607,17 @@ export function App({ initialDemo = new URLSearchParams(location.search).get("de
       const {request}=replacementRequest,document=request.history.present;
       const page=document.pages.find(value=>value.id===pageId);
       if(!page||!pageAllows(page,"editContent")||operation.current||!isCurrent())return false;
-      const {anchor,draft:initialDraft}=await prepareReplacementParagraph(request.adapter,page,matches,draft,isCurrent,scope);
-      if(!isCurrent()||operation.current)return false;
-      rememberReplacement(request.tabId,document.pages,draft,true);
-      navigateReading(pageId,anchor.bounds);
-      setTextParagraph({tabId:request.tabId,document,page,run:anchor,adapter:request.adapter,initialDraft,previewOnOpen:true,fromReplacement:true,replacementMatches:identities});
-      setReplacementRequest(null);
-      return true;
+      const releaseSetup=acquireParagraphSetup();
+      if(!releaseSetup)throw new Error("Earlier paragraph checks are still finishing. Try again in a moment.");
+      try{
+        const {anchor,draft:initialDraft}=await prepareReplacementParagraph(request.adapter,page,matches,draft,isCurrent,scope);
+        if(!isCurrent()||operation.current)return false;
+        rememberReplacement(request.tabId,document.pages,draft,true);
+        navigateReading(pageId,anchor.bounds);
+        setTextParagraph({tabId:request.tabId,document,page,run:anchor,adapter:request.adapter,initialDraft,previewOnOpen:true,fromReplacement:true,replacementMatches:identities});
+        setReplacementRequest(null);
+        return true;
+      }finally{releaseSetup();}
     }:undefined} onApply={(result,draft,checkRemaining)=>{
       const value=workspaceCurrent.current,request=replacementRequest.request,session=value.tabs.find(tab=>tab.id===request.tabId);
       if(!mounted.current||operation.current||value.activeId!==request.tabId||!session)return false;

@@ -1230,7 +1230,7 @@ it.each([true,false])('rechecks a refused replacement after navigating to its PD
  expect(api.previewWorkspaceReplacement).toHaveBeenCalledOnce();
  expect(api.applyWorkspaceReplacement).not.toHaveBeenCalled();
 });
-it.each(['single','direct checked matches','keyboard multiline','keyboard multiline with Unicode line separator','keyboard multiline with Unicode paragraph separator','keyboard multiline across pages','keyboard multiline across paragraphs','keyboard multiline across paragraphs after refusal','font recovery button','font recovery shortcut','font recovery with multiple groups','partial suggestion','highlight suggestion refusal','wrong inspected pieces','exact inspection refused','mixed formatting','bad mapping','selected matches','later match omitted from suggestion','selected matches then duplicate','different paragraphs','preview refused','batch preview refused','reported preview refused','back to replace','within checked paragraph','edit during setup','stop setup','escape setup','resume after apply','apply and continue','retain same-page matches'])('opens only verified occurrences in one paragraph (%s)',async mode=>{
+it.each(['single','direct checked matches','keyboard multiline','keyboard multiline with Unicode line separator','keyboard multiline with Unicode paragraph separator','keyboard multiline across pages','keyboard multiline across paragraphs','keyboard multiline across paragraphs after refusal','font recovery button','font recovery shortcut','font recovery with multiple groups','partial suggestion','highlight suggestion refusal','wrong inspected pieces','exact inspection refused','mixed formatting','bad mapping','selected matches','later match omitted from suggestion','selected matches then duplicate','different paragraphs','preview refused','batch preview refused','reported preview refused','back to replace','within checked paragraph','edit during setup','stop setup','escape setup','repeat stop setup','resume after apply','apply and continue','retain same-page matches'])('opens only verified occurrences in one paragraph (%s)',async mode=>{
  const duplicate=mode==='selected matches then duplicate';
  const laterOmitted=mode==='later match omitted from suggestion';
  const back=mode==='back to replace';
@@ -1404,6 +1404,31 @@ it.each(['single','direct checked matches','keyboard multiline','keyboard multil
   fireEvent.click(previewButton);
   expect(await within(dialog).findByRole('alert')).toHaveTextContent('could not preserve');
   expect(within(dialog).getByRole('button',{name:'Apply replacements'})).toBeDisabled();
+ }
+ if(mode==='repeat stop setup'){
+  const controls=within(dialog);
+  const finish:Array<()=>void>=[];
+  const pending=()=>new Promise<{runs:typeof runs}>(resolve=>finish.push(()=>resolve({runs})));
+  listRuns.mockImplementationOnce(pending).mockImplementationOnce(pending).mockImplementationOnce(pending);
+  const action=await controls.findByRole('button',{name:handoff});
+  for(let index=0;index<2;index++){
+   fireEvent.click(action);
+   expect(finish).toHaveLength(index+1);
+   fireEvent.click(controls.getByRole('button',{name:'Stop paragraph setup'}));
+  }
+  expect(action).toBeDisabled();
+  expect(controls.getByText('Waiting for earlier paragraph checks to finish.')).toBeVisible();
+  expect(controls.getByRole('button',{name:'Check matches'})).toBeEnabled();
+  expect(controls.getByLabelText('Replace with')).not.toHaveAttribute('readonly');
+  await act(async()=>{finish[0]();});
+  expect(action).toBeEnabled();
+  fireEvent.click(action);
+  expect(finish).toHaveLength(3);
+  await act(async()=>{finish[1]();});
+  expect(controls.getByText('Preparing paragraph…')).toBeVisible();
+  finish[2]();
+  expect(await screen.findByRole('textbox',{name:'Paragraph text'})).toHaveTextContent('New text Alpha Beta Alpha Beta');
+  return;
  }
  if(mode==='edit during setup'||mode==='stop setup'||mode==='escape setup'){
   const controls=within(dialog);
