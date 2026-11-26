@@ -52,6 +52,8 @@ With several checked matches, **Edit first checked paragraph** starts on the
 page shown in **Match page**, or on the first eligible page if the filter is
 blank. Other matches, including matches in other paragraphs on the same page,
 stay checked when you return to Replace.
+If that paragraph cannot be opened, use **Edit checked in this paragraph…**
+next to a match in another paragraph.
 **Back to Replace** restores the checked selection. After a paragraph edit,
 **Apply and check remaining matches** keeps untouched matches checked when Folio
 can identify them again. You can review the results before requesting the next

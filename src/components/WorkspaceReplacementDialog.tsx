@@ -405,12 +405,12 @@ export function WorkspaceReplacementDialog(props:Props){
  }
  const checkedPage=checked[0]?.pageId;
  const checkedPageSpans=checkedSpansByPage.get(checkedPage);
- const offerParagraphForChecked=!recheckReason&&(previewFailure!==null||props.recheckOnOpen||(!preview&&plan?.canApply));
+ const needsMultilineParagraph=!canPreview&&intent.replacement.includes('\n');
+ const offerParagraphForChecked=!recheckReason&&(needsMultilineParagraph||previewFailure!==null||props.recheckOnOpen||(!preview&&plan?.canApply));
  const allCheckedMapped=checkedPageSpans?.length===checked.length;
  const fontParagraph=fontGroups.size===1?[...fontGroups.values()][0]:undefined;
  const canEditChecked=allCheckedMapped&&checked.length>1&&fontParagraph?.spans.length!==checked.length
   &&(offerParagraphForChecked||checked.some(row=>row.match.blocker));
- const needsMultilineParagraph=!canPreview&&intent.replacement.includes('\n');
  const multilineParagraph=needsMultilineParagraph&&allCheckedMapped?checkedPageSpans:undefined;
  const multilinePage=needsMultilineParagraph&&checked.length>1
   ?(matchPageNumber===''?checkedSpansByPage.keys().next().value:pageFilterId):undefined;
