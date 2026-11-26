@@ -8,6 +8,37 @@ const options = () => ({ run, busy: false, error: null, onApply: vi.fn(), onCanc
 afterEach(cleanup);
 
 describe("existing text dialog", () => {
+  it("uses Ctrl+Enter to recover a rejected character when paragraph editing is unavailable", async () => {
+    const onPreview = vi.fn().mockRejectedValue(new Error("The standard font cannot encode this character. Choose an explicit substitute font for U+03A9."));
+    render(<ExistingTextDialog {...options()} run={{...run,canSubstitute:true}} onPreview={onPreview}/>);
+    const field = screen.getByRole<HTMLInputElement>("textbox",{name:"Replacement text"});
+    fireEvent.change(field,{target:{value:"Total Ω"}});
+    fireEvent.keyDown(field,{key:"Enter",ctrlKey:true});
+    expect(await screen.findByRole("alert")).toHaveTextContent("U+03A9");
+    fireEvent.click(screen.getByRole("button",{name:"Select unsupported character"}));
+    expect(field).toHaveFocus();
+    expect([field.selectionStart,field.selectionEnd]).toEqual([6,7]);
+    fireEvent.keyDown(field,{key:"Enter",ctrlKey:true});
+    const picker = await screen.findByRole("dialog",{name:"Choose a substitute font"});
+    expect(onPreview).toHaveBeenCalledOnce();
+    fireEvent.click(within(picker).getByRole("button",{name:"Cancel"}));
+    expect(field).toHaveValue("Total Ω");
+    expect(field).toHaveFocus();
+    expect([field.selectionStart,field.selectionEnd]).toEqual([6,7]);
+  });
+  it("lets users correct the rejected character without guessing among duplicates", async () => {
+    const onPreview = vi.fn().mockRejectedValue(new Error("The embedded font has no verified glyph for U+03A9 (Ω). Choose an explicit substitute font to use this character."));
+    render(<ExistingTextDialog {...options()} onPreview={onPreview}/>);
+    const field = screen.getByRole<HTMLInputElement>("textbox",{name:"Replacement text"});
+    fireEvent.change(field,{target:{value:"Ω Ω"}});
+    fireEvent.keyDown(field,{key:"Enter",ctrlKey:true});
+    expect(await screen.findByRole("alert")).toHaveTextContent("U+03A9");
+    expect(screen.queryByRole("button",{name:"Select unsupported character"})).not.toBeInTheDocument();
+    fireEvent.change(field,{target:{value:"Ω\u0301"}});
+    fireEvent.keyDown(field,{key:"Enter",ctrlKey:true});
+    fireEvent.click(await screen.findByRole("button",{name:"Select unsupported character"}));
+    expect([field.selectionStart,field.selectionEnd]).toEqual([0,2]);
+  });
   it("keeps the zoom and scroll position across refreshed drafts",async()=>{
     const first={url:"data:image/png;base64,AA",apply:vi.fn(),release:vi.fn().mockResolvedValue(undefined)};
     const second={...first,url:"data:image/png;base64,BB",release:vi.fn().mockResolvedValue(undefined)};

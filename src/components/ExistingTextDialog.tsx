@@ -5,7 +5,7 @@ import type { EditableTextRun, PagePlan } from "../editor/types";
 import {TextPageComparison,type TextPagePreview,type TextPreviewPosition} from "./TextPageComparison";
 import {usePreviewQueue} from "./usePreviewQueue";
 import {usePreviewCommitShortcuts} from "./usePreviewCommitShortcuts";
-import {isBoundedParagraphText,isTextEditFontRefusal,isTextEditLayoutRefusal,isTextEditNeighborRefusal,PARAGRAPH_DRAFT_LENGTH_ERROR,PARAGRAPH_ONLY_DRAFT_HINT,type ExistingTextDraft} from "../editor/paragraph-draft";
+import {isBoundedParagraphText,isTextEditFontRefusal,isTextEditLayoutRefusal,isTextEditNeighborRefusal,textEditRefusedCharacter,PARAGRAPH_DRAFT_LENGTH_ERROR,PARAGRAPH_ONLY_DRAFT_HINT,type ExistingTextDraft} from "../editor/paragraph-draft";
 import {MAX_PARAGRAPH_TEXT_BYTES} from "../editor/styled-paragraph";
 import {MAX_SINGLE_LINE_LENGTH,SINGLE_LINE_LENGTH_ERROR,isParagraphBreakShortcut,prepareParagraphPaste,singleLinePasteExceedsLimit,type ParagraphPaste} from "../editor/paragraph-paste";
 import { Modal } from "./Modal";
@@ -13,6 +13,7 @@ import "./existing-text.css";
 
 const pastedFontError="The selected font cannot display all of the pasted text. Choose another font.";
 const maxPendingPreviews = 2;
+const graphemes = new Intl.Segmenter(undefined, {granularity:"grapheme"});
 
 interface ExistingTextDialogProps {
   run: EditableTextRun;
@@ -140,7 +141,13 @@ export function ExistingTextDialog({ run, busy, error, paragraphSetupError, onAp
     && isTextEditFontRefusal(lineError);
   const offerSubstitute = !!canSubstitute && originalFontRefused;
   const offerCharacterFont = !!onEditParagraph && !invalid && originalFontRefused;
-  const paragraphPreviewShortcut=offerCharacterFont||offerWrap||previewTransferredParagraph;
+  const substituteShortcut = offerSubstitute && !offerCharacterFont && !invalid;
+  const alternatePreviewShortcut = substituteShortcut || offerCharacterFont || offerWrap || previewTransferredParagraph;
+  const refusedCharacter = originalFontRefused ? textEditRefusedCharacter(lineError) : null;
+  const refusedOffset = refusedCharacter ? replacement.indexOf(refusedCharacter) : -1;
+  const refusedGrapheme = refusedCharacter && refusedOffset >= 0 && refusedOffset === replacement.lastIndexOf(refusedCharacter)
+    ? graphemes.segment(replacement).containing(refusedOffset)
+    : undefined;
   const recoveryReason=message!==lineError&&(offerWrap||offerSubstitute||offerCharacterFont)?lineError:null;
   const cancel = () => {
     if(suspended||applying.current)return;
@@ -316,7 +323,13 @@ export function ExistingTextDialog({ run, busy, error, paragraphSetupError, onAp
           </>}
         </div>}
         {message && <p id={errorId} className="existing-text-error" role="alert">{message}{recoveryReason&&<><br/>{recoveryReason}</>}</p>}
-        {offerSubstitute && <div><button type="button" className="button" aria-describedby={errorId} disabled={busy||suspended} onClick={openFontPicker}>Choose substitute font…</button></div>}
+        {offerSubstitute && <div><button type="button" className="button" aria-describedby={errorId} disabled={busy||suspended}
+          ref={substituteShortcut?shortcuts.previewButton:undefined} aria-keyshortcuts={substituteShortcut?"Control+Enter":undefined} title={substituteShortcut?"Ctrl+Enter":undefined}
+          onClick={openFontPicker}>Choose substitute font…</button></div>}
+        {refusedGrapheme && <button type="button" className="button" aria-describedby={errorId} disabled={busy||suspended||composing} onClick={()=>{
+          inputRef.current?.focus({preventScroll:true});
+          inputRef.current?.setSelectionRange(refusedGrapheme.index,refusedGrapheme.index+refusedGrapheme.segment.length);
+        }}>Select unsupported character</button>}
         {offerCharacterFont && <div><button ref={shortcuts.previewButton} aria-keyshortcuts="Control+Enter" title="Ctrl+Enter" type="button" className="button" aria-describedby={errorId} disabled={busy||suspended||paragraphSetupAtCapacity} onClick={()=>editParagraph(undefined,true)}>Change font for individual characters…</button></div>}
         {offerWrap && <div><button ref={shortcuts.previewButton} aria-keyshortcuts="Control+Enter" title="Ctrl+Enter" type="button" className="button" aria-describedby={errorId} disabled={busy||paragraphSetupAtCapacity} onClick={()=>editParagraph(undefined,true)}>Wrap in paragraph…</button></div>}
         {font&&onEditTogether&&!run.objectPath&&<p>Edit together keeps the original font. Use original font, or Edit paragraph to keep your chosen substitute.</p>}
@@ -336,7 +349,7 @@ export function ExistingTextDialog({ run, busy, error, paragraphSetupError, onAp
       </div>
       <footer className="dialog-actions">
         {editable&&onPreview&&<label><input type="checkbox" checked={automaticPreview.automatic} disabled={busy||suspended} onChange={event=>automaticPreview.setAutomatic(event.target.checked)}/>Preview as you edit</label>}
-        {onPreview&&<button ref={paragraphPreviewShortcut?undefined:shortcuts.previewButton} aria-keyshortcuts={paragraphPreviewShortcut?undefined:"Control+Enter"} title={paragraphPreviewShortcut?undefined:"Ctrl+Enter"} type="button" className="button" disabled={!canPreview} onClick={()=>void requestPreview(true)}>Preview on page</button>}
+        {onPreview&&<button ref={alternatePreviewShortcut?undefined:shortcuts.previewButton} aria-keyshortcuts={alternatePreviewShortcut?undefined:"Control+Enter"} title={alternatePreviewShortcut?undefined:"Ctrl+Enter"} type="button" className="button" disabled={!canPreview} onClick={()=>void requestPreview(true)}>Preview on page</button>}
         {onEditParagraph && !offerWrap && !offerCharacterFont && <button ref={previewTransferredParagraph?shortcuts.previewButton:undefined} aria-keyshortcuts={previewTransferredParagraph?"Control+Enter":undefined} title={previewTransferredParagraph?"Ctrl+Enter":undefined} type="button" className="button" disabled={busy||paragraphSetupAtCapacity||paragraphDraftTooLong} onClick={()=>editParagraph(paragraphInsertion?.prepared,previewTransferredParagraph)}>{paragraphInsertion?.lineBreak?"Continue in paragraph…":paragraphInsertion?"Paste as paragraph":previewTransferredParagraph?"Preview as paragraph…":"Edit paragraph…"}</button>}
         {onEditTogether && !run.objectPath && <button type="button" className="button" disabled={busy||!!paragraphInsertion||!!font} onClick={editTogether}>Edit together…</button>}
         {offerRemoval&&<button type="button" className="button" disabled={busy||suspended||composing} onClick={reviewRemoval}>Review removal…</button>}
