@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.74.0-dev.42 — Windows development candidate (2026-11-25)
+
+- Recover existing-text edits after a missing-glyph or layout refusal. Select an identified unsupported character, choose a substitute font, or continue with the same draft in the paragraph editor.
+- Expand paragraph suggestions across verified PDF highlights and preserve the highlights during reflow. Find and Replace can check the matching text pieces when an automatic suggestion covers only part of a highlight.
+
 ## 0.74.0-dev.41 — Windows development candidate (2026-11-25)
 
 - Start a native PDF comment thread from Review or create one through CLI and MCP. Reply before saving and undo posts separately.
