@@ -98,6 +98,46 @@ fn preview_comment_posts_and_removes_replies_with_dependency_checks() {
 }
 
 #[test]
+fn preview_comment_subject_applies_and_keeps_the_original_live() {
+    let dir = tempfile::tempdir().unwrap();
+    let input = dir.path().join("thread.pdf");
+    let bytes = review_inspection::fixture(0, "Original reply");
+    std::fs::write(&input, &bytes).unwrap();
+    let output = dir.path().join("out");
+    std::fs::create_dir(&output).unwrap();
+    let mut session = Session::start(&input, &output);
+    let inspect = json!({"documentId":"document-1","page":1});
+    let original = success(call(&mut session, 1, "folio_inspect_comments", inspect.clone()));
+    let root = &original["items"][0]["selectionId"];
+    let reply = &original["items"][1]["selectionId"];
+    for (index, (selection, subject)) in [
+        (reply, "Reply subject".to_owned()),
+        (root, "New\nline".to_owned()),
+        (root, "é".repeat(2049)),
+        (root, "   ".to_owned()),
+    ].into_iter().enumerate() {
+        let refused = call(&mut session, 2 + index as u32, "folio_preview_comment", json!({
+            "documentId":"document-1","page":1,"selectionId":selection,
+            "action":{"kind":"setSubject","subject":subject}
+        }));
+        assert_eq!(refused["result"]["isError"], true, "{refused}");
+    }
+    let preview = success(call(&mut session, 6, "folio_preview_comment", json!({
+        "documentId":"document-1","page":1,"selectionId":root,
+        "action":{"kind":"setSubject","subject":"Engineering review"}
+    })));
+    let applied = success(call(&mut session, 7, "folio_apply_preview", json!({"previewId":preview["previewId"]})));
+    let revised = success(call(&mut session, 8, "folio_inspect_comments", json!({"documentId":applied["documentId"],"page":1})));
+    assert_eq!(revised["items"][0]["subject"], "Engineering review");
+    assert_eq!(revised["items"][0]["text"], original["items"][0]["text"]);
+    assert_eq!(revised["items"][1]["replyTo"], revised["items"][0]["annotationIndex"]);
+    assert_eq!(success(call(&mut session, 9, "folio_inspect_comments", inspect)), original);
+    session.stop();
+    assert_eq!(std::fs::read(input).unwrap(), bytes);
+    assert_eq!(std::fs::read_dir(output).unwrap().count(), 0);
+}
+
+#[test]
 fn preview_comment_applies_a_reply_edit_and_keeps_the_original_live() {
     let dir = tempfile::tempdir().unwrap();
     let input = dir.path().join("thread.pdf");

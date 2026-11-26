@@ -3,6 +3,48 @@ use serde_json::Value;
 mod review_inspection;
 
 #[test]
+fn preview_comment_subject_saves_and_clears_without_changing_the_thread() {
+    let dir = tempfile::tempdir().unwrap();
+    let input = dir.path().join("notes.pdf");
+    let bytes = review_inspection::fixture(0, "Original reply");
+    std::fs::write(&input, &bytes).unwrap();
+    let page = &[OsStr::new("--page"), OsStr::new("1")];
+    let original = success(invoke("inspect-comments", &input, page, None));
+    let request = dir.path().join("subject.json");
+    let mut source = input.clone();
+    let mut notes = original.clone();
+    for (name, subject) in [("set.pdf", "  Révision 日本語  "), ("clear.pdf", "")] {
+        let action = serde_json::json!({"kind":"setSubject","subject":subject});
+        std::fs::write(&request, serde_json::to_vec(&serde_json::json!({
+            "page":1,"selectionId":notes["items"][0]["selectionId"],"action":action
+        })).unwrap()).unwrap();
+        let preview = success(invoke("preview-comment", &source, &[
+            OsStr::new("--request"),request.as_os_str(),OsStr::new("--out-dir"),dir.path().as_os_str()
+        ], None));
+        assert_eq!(preview["commentAction"]["subject"], subject.trim());
+        assert_eq!(
+            std::fs::read(preview["before"].as_str().unwrap()).unwrap(),
+            std::fs::read(preview["after"].as_str().unwrap()).unwrap(),
+        );
+        source = dir.path().join(name);
+        success(invoke("save-text-preview", std::path::Path::new(preview["folder"].as_str().unwrap()), &[
+            OsStr::new("--manifest-sha256"),OsStr::new(preview["manifestSha256"].as_str().unwrap()),
+            OsStr::new("--out"),source.as_os_str()
+        ], None));
+        notes = success(invoke("inspect-comments", &source, page, None));
+        let expected = if subject.is_empty() { Value::Null } else { serde_json::json!(subject.trim()) };
+        assert_eq!(notes["items"][0]["subject"], expected);
+        for field in ["text", "author", "bounds", "markup"] {
+            assert_eq!(notes["items"][0][field], original["items"][0][field]);
+        }
+        assert_eq!(notes["items"][1]["text"], "Original reply");
+        assert_eq!(notes["items"][1]["replyTo"], notes["items"][0]["annotationIndex"]);
+        assert_eq!(notes["items"][2], original["items"][2]);
+    }
+    assert_eq!(std::fs::read(input).unwrap(), bytes);
+}
+
+#[test]
 fn preview_comment_creates_at_displayed_points_on_a_rotated_cropped_page() {
     let dir=tempfile::tempdir().unwrap();
     let source=dir.path().join("rotated.pdf");

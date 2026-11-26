@@ -536,7 +536,7 @@ over its standard streams; do not put passwords or conversational text on stdin.
 
 | `folio_inspect_forms` | `{ "documentId":"document-1", "page":1 }` | Existing fields, current answers, options and stable field IDs; follow nextOffset |
 | `folio_inspect_comments` | `{ "documentId":"document-1", "page":1 }` | Existing review notes, replies and highlight geometry. Follow `nextOffset`. |
-| `folio_preview_comment` | `{ "documentId":"document-1", "page":1, "selectionId":"comment-v1-…", "text":"Reviewed" }` | Preview creating a note, editing text, posting a reply, or removing an annotation. |
+| `folio_preview_comment` | `{ "documentId":"document-1", "page":1, "selectionId":"comment-v1-…", "text":"Reviewed" }` | Preview creating a note, editing text or a subject, posting a reply, or removing an annotation. |
 
 | `folio_preview_form` | `{ "documentId":"document-1", "page":1, "fieldId":"field-v1-…", "value":{"kind":"text","text":"Answer"} }` | Native fill preview and preview ID for Apply/Save |
 
@@ -676,8 +676,9 @@ annotations from removal.
 {"page":1,"selectionId":"comment-v1-<hash from inspect-comments>","text":"Reviewed"}
 ```
 
-Use an `action` in place of `text` to add a reply or remove the selected note
-or markup. An action preview returns the recorded change in `commentAction`.
+Use an `action` in place of `text` to create a note, change a subject, add a
+reply, or remove the selected note or markup. An action preview returns the
+recorded change in `commentAction`.
 
 To start a thread, use the page's `createSelectionId` as the request
 `selectionId`. The position is the sticky note's upper-left corner in
@@ -693,6 +694,14 @@ displayed-page points. The full icon must fit inside the page.
 
 ```json
 {"page":1,"selectionId":"comment-v1-<hash from inspect-comments>","action":{"kind":"remove"}}
+```
+
+Use `setSubject` on an editable original note or markup. The subject must fit
+on a single line and use at most 4,096 UTF-8 bytes. Pass an empty string to
+clear it. Reply subjects are read-only.
+
+```json
+{"page":1,"selectionId":"comment-v1-<hash from inspect-comments>","action":{"kind":"setSubject","subject":"Engineering review"}}
 ```
 
 ```powershell

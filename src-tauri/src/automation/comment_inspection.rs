@@ -1,7 +1,7 @@
 //! Inspection and preview of changes to native Review notes.
 use super::{inspection::bounded_json, invalid, text_preview};
 use crate::{AnnotationRect, DeleteNativeCommentRequest, DocumentInfo, EditNativeCommentRequest, EngineError, EngineResult, NativeComment, Overlay, PageContentReplacement, PdfEngine, ReplyNativeCommentRequest};
-use crate::engine::native_comments::CreateNativeCommentRequest;
+use crate::engine::native_comments::{normalize_comment_subject, CreateNativeCommentRequest};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
@@ -35,6 +35,7 @@ pub(crate) enum CommentAction {
         author: Option<String>,
     },
     Remove {},
+    SetSubject { subject: String },
 }
 
 impl CommentAction {
@@ -50,6 +51,9 @@ impl CommentAction {
             if !position.x.is_finite() || !position.y.is_finite() || position.x<0.0 || position.y<0.0 {
                 return Err(invalid("Choose a finite comment position inside the page."));
             }
+        }
+        if let Self::SetSubject { subject } = self {
+            normalize_comment_subject(subject)?;
         }
         Ok(())
     }
@@ -231,6 +235,9 @@ pub(super) fn preview(
     if let Some(CommentAction::Reply { author, .. } | CommentAction::Create { author, .. }) = &mut edit.action {
         *author = author.as_deref().map(str::trim).filter(|value| !value.is_empty()).map(str::to_owned);
     }
+    if let Some(CommentAction::SetSubject { subject }) = &mut edit.action {
+        *subject = normalize_comment_subject(subject)?.to_owned();
+    }
     let stale = || invalid("The review selection is stale or unavailable. Inspect this PDF again.");
     let (mut changed, old_text, replacement) = if let Some(CommentAction::Create { text, position, author }) = &edit.action {
         if edit.selection_id != create_selection(&hash,edit.page) {return Err(stale());}
@@ -291,6 +298,25 @@ fn change_note(engine:&PdfEngine, source:&str, note:NativeComment, text:Option<S
         (None, Some(CommentAction::Remove {})) => {
             let changed = engine.delete_native_comment(source, DeleteNativeCommentRequest {
                 page_index: note.page_index, annotation_index: note.annotation_index, expected_text: note.text,
+            })?;
+            Ok((changed, String::new(), String::new()))
+        }
+        (None, Some(CommentAction::SetSubject { subject })) => {
+            if !editable(&note) || note.reply_to.is_some() {
+                return Err(invalid("Choose an editable original review note or markup to change its subject."));
+            }
+            let new_subject = (!subject.is_empty()).then_some(subject.as_str());
+            if new_subject == note.subject.as_deref() {
+                return Err(invalid("Enter a change to the review subject."));
+            }
+            let changed = engine.edit_native_comment(source, EditNativeCommentRequest {
+                page_index: note.page_index,
+                annotation_index: note.annotation_index,
+                expected_text: note.text.clone(),
+                text: note.text,
+                position: None,
+                color: None,
+                subject: Some(subject.clone()),
             })?;
             Ok((changed, String::new(), String::new()))
         }

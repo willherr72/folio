@@ -102,6 +102,14 @@ pub(crate) struct CreateNativeCommentRequest {
 fn bad(message: impl std::fmt::Display) -> EngineError {
     EngineError::InvalidRequest(format!("PDF comments: {message}"))
 }
+
+pub(crate) fn normalize_comment_subject(value: &str) -> EngineResult<&str> {
+    if value.len() > MAX_SUBJECT_BYTES || value.chars().any(char::is_control) {
+        return Err(bad("Use a single-line subject within 4,096 UTF-8 bytes."));
+    }
+    Ok(value.trim())
+}
+
 fn load(bytes: &[u8]) -> EngineResult<Document> {
     Document::load_mem_with_options(
         bytes,
@@ -708,10 +716,7 @@ fn edit(
     }
     let subject = match request.subject.as_deref() {
         Some(value) => {
-            if value.len() > MAX_SUBJECT_BYTES || value.chars().any(char::is_control) {
-                return Err(bad("Use a single-line subject within 4,096 UTF-8 bytes."));
-            }
-            let value = value.trim();
+            let value = normalize_comment_subject(value)?;
             (!value.is_empty()).then_some(value)
         }
         None => note.subject.as_deref(),
