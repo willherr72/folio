@@ -260,6 +260,8 @@ export function TextGroupDialog({anchor,runs,busy,error,paragraphSetupError,load
     automaticPreview.consume();request.current++;setChecking(false);onCancel();
   };
   const back=()=>{if(busy||applying.current)return;automaticPreview.consume();request.current++;setChecking(false);onBack?.();};
+  // Until a group accepts the draft, the single-line editor still owns it.
+  const dismiss=suggestNext&&!preview&&onBack?back:cancel;
   const reviewRemoval=()=>{
     if(!offerRemoval||!preview||busy||checking||suspended||composing||applying.current)return;
     desiredSelection.current=currentSelection();
@@ -341,7 +343,7 @@ export function TextGroupDialog({anchor,runs,busy,error,paragraphSetupError,load
     catch(error) {if(alive.current)setCheckError(error instanceof Error ? error.message : String(error));}
     finally {applying.current=false;}
   };
-  return <><Modal active={!suspended&&!pickerOpen} fallbackFocus={fallbackFocus} title="Edit text together" className={`existing-text-dialog${pageUrl&&!adjusting?" has-page-preview":""}`} onClose={cancel} onEscape={adjusting?cancelAdjustment:checking?stopCheck:paragraphInsertion&&!busy?discardInsertion:pendingEditedPreview&&!busy?stopPreview:cancel} onKeyDown={shortcuts.onKeyDown}>
+  return <><Modal active={!suspended&&!pickerOpen} fallbackFocus={fallbackFocus} title="Edit text together" className={`existing-text-dialog${pageUrl&&!adjusting?" has-page-preview":""}`} onClose={dismiss} onEscape={adjusting?cancelAdjustment:checking?stopCheck:paragraphInsertion&&!busy?discardInsertion:pendingEditedPreview&&!busy?stopPreview:dismiss} onKeyDown={shortcuts.onKeyDown}>
     <form aria-busy={busy || checking || loading || renderingCurrent} onSubmit={event=>{event.preventDefault();void submit();}}>
       <div className="existing-text-preview-body">
       <div className="existing-text-fields">
@@ -355,6 +357,7 @@ export function TextGroupDialog({anchor,runs,busy,error,paragraphSetupError,load
           </label>)}
         </fieldset>}
         {!explicitSelection&&suggestedNext!==undefined&&!preview&&<p>Folio suggested the next piece. Check the selection or change it.</p>}
+        {suggestNext&&!loading&&!error&&!explicitSelection&&!preview&&suggestedNext===undefined&&<p role="status">No following piece was suggested.{nearby.length>1&&" Choose nearby text to check."}{onBack&&" Back to Edit text keeps your draft."}</p>}
         {!consecutive && <p>Select consecutive pieces, including the text between them.</p>}
         <button ref={checkingSelection?shortcuts.previewButton:undefined} aria-keyshortcuts={checkingSelection?"Control+Enter":undefined} title={checkingSelection?"Ctrl+Enter":undefined}
           type="button" className="button text-group-check" disabled={!canCheck} onClick={()=>void check()}>{checking ? "Checking selection…" : "Check selection"}</button>

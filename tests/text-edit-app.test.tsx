@@ -1,4 +1,4 @@
-import {act,cleanup,fireEvent,render,screen,waitFor} from "@testing-library/react";
+import {act,cleanup,fireEvent,render,screen,waitFor,within} from "@testing-library/react";
 import {afterEach,beforeEach,expect,it,vi} from "vitest";
 import {App} from "../src/App";
 import {nativeAdapter} from "../src/editor/adapter";
@@ -72,6 +72,13 @@ it.each([true,false])("suggests the following piece after a collision only on th
   expect([draft.selectionStart,draft.selectionEnd,draft.selectionDirection]).toEqual([9,13,"backward"]);
  }else{
   expect(piece).not.toBeChecked();expect(check).toBeDisabled();
+  const dialog=screen.getByRole("dialog",{name:"Edit text together"});
+  expect.soft(within(dialog).queryByText(/No following piece was suggested/)).toHaveAttribute("role","status");
+  fireEvent.keyDown(within(dialog).getByRole("button",{name:"Back to Edit text"}),{key:"Escape"});
+  const restored=screen.getByRole<HTMLInputElement>("textbox",{name:"Replacement text"});
+  expect(restored).toBe(field);expect(restored).toHaveValue("Original this");expect(restored).toHaveFocus();
+  expect([restored.selectionStart,restored.selectionEnd,restored.selectionDirection]).toEqual([9,13,"backward"]);
+  expect(screen.getByRole("alert")).toHaveTextContent("overlap neighboring text");
  }
  expect(screen.getByTestId("sources")).toHaveTextContent("text-old");
 });
