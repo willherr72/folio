@@ -241,7 +241,7 @@ fn apply(engine: &PdfEngine, source: &DocumentInfo, case: &str, temp: &Path) -> 
             let note=engine.list_native_comments(&source.id).unwrap().remove(0);
             engine.edit_native_comment(&source.id,crate::EditNativeCommentRequest{page_index:note.page_index,
                 annotation_index:note.annotation_index,expected_text:note.text,text:"Changed native note".into(),
-                position:None,color:None}).unwrap()
+                position:None,color:None,subject:None}).unwrap()
         },
         "comment-delete"|"comment-direct-delete"=>{
             let note=engine.list_native_comments(&source.id).unwrap().remove(0);

@@ -17,6 +17,24 @@ beforeEach(()=>{
 });
 afterEach(()=>{cleanup();vi.restoreAllMocks();});
 async function open(){const view=render(<App initialDemo={false}/>);fireEvent.click(screen.getByRole("button",{name:"Open a PDF"}));await screen.findByRole("button",{name:"Page 2: Original sticky note"});return view;}
+it("finds a subject-only edit in Review and restores the old subject with Undo",async()=>{
+ const subject="Engineering review";
+ vi.mocked(nativeAdapter.listNativeComments!).mockImplementation(async id=>[{...note,subject:id==="edited"?subject:note.subject}]);
+ await open();
+ const name="Page 2: Original sticky note";
+ fireEvent.click(screen.getByRole("button",{name}));
+ fireEvent.change(screen.getByRole("textbox",{name:"Subject (optional)"}),{target:{value:subject}});
+ fireEvent.click(screen.getByRole("button",{name:"Apply comment"}));
+ await waitFor(()=>expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+ expect(nativeAdapter.editNativeComment).toHaveBeenCalledWith("source",{pageIndex:1,annotationIndex:2,expectedText:note.text,text:note.text,subject});
+ const filter=screen.getByRole("textbox",{name:"Filter review"});
+ fireEvent.change(filter,{target:{value:"engineering"}});
+ expect(await screen.findByRole("button",{name})).toBeInTheDocument();
+ fireEvent.click(screen.getByRole("button",{name:"Undo"}));
+ expect(await screen.findByText("No matching review items.")).toBeInTheDocument();
+ fireEvent.change(filter,{target:{value:note.subject}});
+ expect(await screen.findByRole("button",{name})).toBeInTheDocument();
+});
 it("posts a native comment as one undo step and preserves the draft on failure",async()=>{
  const created:NativeComment={...note,annotationIndex:4,text:"A new thread",author:"New reviewer",canReply:true};
  vi.spyOn(nativeAdapter as Required<typeof nativeAdapter>,"createNativeComment")

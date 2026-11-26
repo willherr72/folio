@@ -5,6 +5,21 @@ import type {NativeComment,PagePlan} from "../src/editor/types";
 const comment:NativeComment={pageIndex:0,annotationIndex:0,text:"Original",bounds:{x:30,y:40,width:18,height:18},color:"#ffcc00",canChangeColor:true};
 const page:PagePlan={id:"page",sourceId:"source",pageIndex:0,width:300,height:400,rotation:90,overlays:[]};
 afterEach(cleanup);
+it("edits and clears the subject without changing the comment text",async()=>{
+ const apply=vi.fn().mockResolvedValue(undefined);
+ render(<NativeCommentDialog comment={{...comment,subject:"Old issue"}} page={page} pageNumber={1} onApply={apply} onClose={vi.fn()}/>);
+ const subject=screen.getByRole("textbox",{name:"Subject (optional)"});
+ expect(subject).toHaveValue("Old issue");
+ fireEvent.change(subject,{target:{value:"é".repeat(2100)}});
+ expect(screen.getByRole("alert")).toHaveTextContent("4,096 UTF-8 bytes");
+ expect(screen.getByRole("button",{name:"Apply comment"})).toBeDisabled();
+ fireEvent.change(subject,{target:{value:"  Follow-up café  "}});
+ fireEvent.click(screen.getByRole("button",{name:"Apply comment"}));
+ await waitFor(()=>expect(apply).toHaveBeenCalledWith({text:"Original",subject:"Follow-up café"}));
+ fireEvent.change(subject,{target:{value:" "}});
+ fireEvent.click(screen.getByRole("button",{name:"Apply comment"}));
+ await waitFor(()=>expect(apply).toHaveBeenLastCalledWith({text:"Original",subject:""}));
+});
 it("edits reply text while leaving page properties and dependent deletion unavailable",async()=>{
  const apply=vi.fn().mockResolvedValue(undefined),remove=vi.fn();
  const reply={...comment,replyTo:1,deleteReason:"Delete its replies first."};

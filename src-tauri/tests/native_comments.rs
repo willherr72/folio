@@ -54,8 +54,48 @@ fn request(text: &str) -> EditNativeCommentRequest {
         annotation_index: 1,
         expected_text: "Original note".into(),
         text: text.into(),
-        position:None,color:None,
+        position:None,color:None,subject:None,
     }
+}
+
+#[test]
+fn subject_edits_preserve_note_text_appearance_and_save_reopen() {
+    let e=engine();
+    let dir=tempfile::tempdir().unwrap();
+    let input=dir.path().join("subject.pdf");
+    let original=fixture(4,false,false,0);
+    fs::write(&input,&original).unwrap();
+    let source=e.open_document(&input).unwrap();
+    let before=e.render_page(&source.id,0,400).unwrap();
+    let request:EditNativeCommentRequest=serde_json::from_value(serde_json::json!({
+        "pageIndex":0,"annotationIndex":1,"expectedText":"Original note","text":"Original note","subject":"  Follow-up café 日本語  "
+    })).unwrap();
+    for subject in ["é".repeat(2100), "first\nsecond".into()] {
+        assert!(e.edit_native_comment(&source.id,EditNativeCommentRequest {
+            subject:Some(subject),..request.clone()
+        }).is_err());
+    }
+    let changed=e.edit_native_comment(&source.id,request).unwrap();
+    let note=e.list_native_comments(&changed.id).unwrap().remove(0);
+    assert_eq!(note.subject.as_deref(),Some("Follow-up café 日本語"));
+    assert_eq!(note.text,"Original note");
+    assert_eq!(note.author.as_deref(),Some("Reviewer"));
+    assert_eq!(e.render_page(&changed.id,0,400).unwrap(),before);
+    let clear_request:EditNativeCommentRequest=serde_json::from_value(serde_json::json!({
+        "pageIndex":0,"annotationIndex":1,"expectedText":"Original note","text":"Original note","subject":""
+    })).unwrap();
+    let clear=e.edit_native_comment(&changed.id,clear_request).unwrap();
+    assert_eq!(e.list_native_comments(&clear.id).unwrap()[0].subject,None);
+    assert_eq!(e.render_page(&clear.id,0,400).unwrap(),before);
+    let path=dir.path().join("edited-subject.pdf");
+    let size=&changed.pages[0];
+    let pages=vec![serde_json::from_value(serde_json::json!({
+        "id":"p","sourceId":changed.id,"pageIndex":0,"width":size.width,"height":size.height,"rotation":0,"overlays":size.overlays
+    })).unwrap()];
+    e.export_pdf(ExportRequest{pages,flatten:false},&path).unwrap();
+    let reopened=e.open_document(&path).unwrap();
+    assert_eq!(e.list_native_comments(&reopened.id).unwrap()[0].subject.as_deref(),Some("Follow-up café 日本語"));
+    assert_eq!(fs::read(&input).unwrap(),original);
 }
 
 #[test]
@@ -299,9 +339,10 @@ fn authored_replies_append_to_direct_and_indirect_comments_and_preserve_page_pix
         let notes=e.list_native_comments(&next.id).unwrap();
         let leaf=notes.iter().find(|note|note.reply_to==Some(child.annotation_index)&&note.text=="Nested reply").unwrap();
         let mut edit=EditNativeCommentRequest{page_index:0,annotation_index:child.annotation_index,
-            expected_text:child.text.clone(),text:"Corrected café 日本語".into(),position:None,color:Some("#000000".into())};
+            expected_text:child.text.clone(),text:"Corrected café 日本語".into(),position:None,color:Some("#000000".into()),subject:None};
         assert!(e.edit_native_comment(&next.id,edit.clone()).is_err());
         edit.color=None;
+        assert!(e.edit_native_comment(&next.id,EditNativeCommentRequest{subject:Some("Reply subject".into()),..edit.clone()}).is_err());
         assert!(e.edit_native_comment(&next.id,EditNativeCommentRequest{text:"  ".into(),..edit.clone()}).is_err());
         let corrected=e.edit_native_comment(&next.id,edit.clone()).unwrap();
         let changed=e.list_native_comments(&corrected.id).unwrap();

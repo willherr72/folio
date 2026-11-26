@@ -4,6 +4,7 @@ use lopdf::{dictionary, Dictionary, Document, Object, ObjectId, StringFormat};
 use serde::{Deserialize, Serialize};
 
 pub(super) const REVIEW_OWNERSHIP: &[u8] = b"FolioNativeReview";
+const MAX_SUBJECT_BYTES: usize = 4096;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -68,6 +69,8 @@ pub struct EditNativeCommentRequest {
     pub position: Option<Point>,
     #[serde(default)]
     pub color: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub subject: Option<String>,
 }
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -693,16 +696,26 @@ fn edit(
         return Err(bad("comment changed; reopen it before editing"));
     }
     if note.markup.is_some() && (request.position.is_some() || request.color.is_some()) {
-        return Err(bad("Only the note text can change on native text markup."));
+        return Err(bad("Only the note text and subject can change on native text markup."));
     }
     if note.reply_to.is_some() {
-        if request.position.is_some() || request.color.is_some() {
+        if request.position.is_some() || request.color.is_some() || request.subject.is_some() {
             return Err(bad("Replies can only change their text."));
         }
         if request.text.trim().is_empty() {
             return Err(bad("Enter reply text."));
         }
     }
+    let subject = match request.subject.as_deref() {
+        Some(value) => {
+            if value.len() > MAX_SUBJECT_BYTES || value.chars().any(char::is_control) {
+                return Err(bad("Use a single-line subject within 4,096 UTF-8 bytes."));
+            }
+            let value = value.trim();
+            (!value.is_empty()).then_some(value)
+        }
+        None => note.subject.as_deref(),
+    };
     // Reuse the full-source form preflight to reject malformed/signed field trees
     // or XFA before any rewrite. No form value or appearance is regenerated.
     crate::acroforms::filling_document(bytes)?;
@@ -722,6 +735,9 @@ fn edit(
     // Movement/color changes must retain the original string object (or its absence).
     if request.text != note.text {
         entries.set("Contents", pdf_comment_text(&request.text));
+    }
+    if subject != note.subject.as_deref() {
+        entries.set("Subj", subject.map(pdf_comment_text).unwrap_or(Object::Null));
     }
     if let Some(position) = &request.position {
         let a = geometry.pdf_to_displayed(note.bounds.x, note.bounds.y);
@@ -790,6 +806,7 @@ fn edit(
         n.page_index == request.page_index
             && n.annotation_index == request.annotation_index
             && n.text == request.text
+            && n.subject.as_deref() == subject
             && n.markup == note.markup
             && n.reply_to == note.reply_to
             && request

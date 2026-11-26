@@ -191,7 +191,7 @@ export interface NativeComment {
   author?:string|null; subject?:string|null; bounds:AnnotationRect; reason?:string|null;
   color?:string|null; canChangeColor?:boolean; deleteReason?:string|null; onPage?:boolean; hitBounds?:AnnotationRect; noRotate?:boolean;
 }
-export interface NativeCommentChanges {text:string;position?:{x:number;y:number};color?:string}
+export interface NativeCommentChanges {text:string;position?:{x:number;y:number};color?:string;subject?:string}
 export interface EditNativeCommentRequest extends NativeCommentChanges {pageIndex:number;annotationIndex:number;expectedText:string}
 export interface DeleteNativeCommentRequest {pageIndex:number;annotationIndex:number;expectedText:string}
 export interface NativeCommentReply {text:string;author?:string}

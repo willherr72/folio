@@ -277,7 +277,7 @@ fn change_note(engine:&PdfEngine, source:&str, note:NativeComment, text:Option<S
             }
             let changed = engine.edit_native_comment(source, EditNativeCommentRequest {
                 page_index: note.page_index, annotation_index: note.annotation_index, expected_text: note.text.clone(),
-                text: text.clone(), position: None, color: None,
+                text: text.clone(), position: None, color: None, subject: None,
             })?;
             Ok((changed, note.text, text))
         }

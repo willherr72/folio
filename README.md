@@ -155,6 +155,8 @@ not separate applications needed for individual features.
   page, and post it. You can reply immediately and undo the post separately.
   Select a note to edit plain text, move it with
   **Left / Top** fields, change a plain icon's color, or **Delete comment**.
+  Edit **Subject (optional)** on the original comment or markup note to make
+  the thread easier to find in Review.
   Position fields follow the displayed page rotation. Each applied change or
   deletion is undoable and survives save/reopen and recovery. Custom appearance
   colors stay unchanged. Verified plain-text replies support text edits and

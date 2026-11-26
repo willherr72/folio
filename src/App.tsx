@@ -993,12 +993,13 @@ export function App({ initialDemo = new URLSearchParams(location.search).get("de
       && (action.kind === "reply" || (action.kind === "edit" && (isReply || isThreaded)));
     let comment=request.comment;
     if (action.kind === "edit") {
-      const {text, position, color} = action.changes;
+      const {text, position, color, subject} = action.changes;
       comment = {
         ...comment,
         text,
         bounds: position ? {...comment.bounds, ...position} : comment.bounds,
         color: color ?? comment.color,
+        subject: subject === undefined ? comment.subject : subject || null,
       };
     }
     if(action.kind==="reply")comment={...comment,deleteReason:comment.deleteReason??"This comment has dependent replies or annotations."};
