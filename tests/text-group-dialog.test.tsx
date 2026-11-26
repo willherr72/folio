@@ -7,6 +7,32 @@ const runs: EditableTextRun[] = ["Hello ", "world", "!"].map((text, objectIndex)
 const preview: TextGroupPreview = {objectIndices:[0,1],text:"Hello world",fontName:"Helvetica",fontSize:12};
 const options=()=>({anchor:runs[0],runs,busy:false,error:null,onInspect:vi.fn().mockResolvedValue(preview),onApply:vi.fn(),onCancel:vi.fn()});
 afterEach(cleanup);
+it("selects a uniquely rejected grapheme by shortcut when the group cannot open as a paragraph", async () => {
+ const props=options();
+ const candidate={url:"data:image/png;base64,AA",apply:vi.fn(),release:vi.fn().mockResolvedValue(undefined)};
+ const onPreview=vi.fn().mockRejectedValueOnce(new Error("The embedded font has no verified glyph for U+03A9 (Ω). Choose an explicit substitute font."))
+  .mockResolvedValueOnce(candidate);
+ render(<TextGroupDialog {...props} onPreview={onPreview}/>);
+ fireEvent.click(screen.getByRole("checkbox",{name:"world"}));
+ fireEvent.click(screen.getByRole("button",{name:"Check selection"}));
+ const field=await screen.findByRole<HTMLInputElement>("textbox",{name:"Replacement text"});
+ fireEvent.change(field,{target:{value:"Hello Ω\u0301 world"}});
+ fireEvent.keyDown(field,{key:"Enter",ctrlKey:true});
+ expect(await screen.findByRole("alert")).toHaveTextContent("U+03A9");
+ expect(screen.getByRole("button",{name:"Select unsupported character"})).toHaveAttribute("aria-keyshortcuts","Control+Enter");
+ field.setSelectionRange(0,0);
+ fireEvent.keyDown(field,{key:"Enter",ctrlKey:true});
+ expect(field).toHaveFocus();
+ expect([field.selectionStart,field.selectionEnd]).toEqual([6,8]);
+ expect(onPreview).toHaveBeenCalledOnce();
+ fireEvent.change(field,{target:{value:"Hello O world"}});
+ expect(screen.queryByRole("button",{name:"Select unsupported character"})).not.toBeInTheDocument();
+ fireEvent.keyDown(field,{key:"Enter",ctrlKey:true});
+ fireEvent.load(await screen.findByRole("img",{name:"Rendered PDF page with replacement text"}));
+ fireEvent.keyDown(field,{key:"Enter",ctrlKey:true,shiftKey:true});
+ expect(candidate.apply).toHaveBeenCalledOnce();
+ expect(props.onInspect).toHaveBeenCalledOnce();
+});
 it("previews the checked group by shortcut and applies only after the image loads",async()=>{
  const props=options(),candidate={url:"data:image/png;base64,AA",apply:vi.fn(),release:vi.fn().mockResolvedValue(undefined)};
  const onPreview=vi.fn().mockResolvedValue(candidate);

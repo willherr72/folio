@@ -163,6 +163,9 @@ If paragraph editing is unavailable, **Ctrl+Enter** opens the substitute font
 chooser when the PDF supports substitution. When the rejected character appears
 only once, **Select unsupported character** selects it for correction in the
 single-line draft.
+In **Edit together**, **Select unsupported character** also works on a checked
+group. If that group cannot open in the paragraph editor, **Ctrl+Enter** selects
+the uniquely identified character so you can correct it and preview again.
 An imported font travels inside the saved PDF. Preview failures retain the
 draft. Editing is bounded to 4096 UTF-8 bytes and 64 styles; changed manual
 selections support at most 64 pieces. Larger saved selections require verified

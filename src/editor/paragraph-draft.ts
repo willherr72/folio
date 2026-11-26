@@ -52,6 +52,12 @@ function hasExactParagraphMembership(selection:StyledParagraphSelection,indices:
  return Array.isArray(actual)&&actual.length===indices.length&&indices.every((index,i)=>actual[i]===index);
 }
 const utf8=new TextEncoder(),segmenter=new Intl.Segmenter(undefined,{granularity:"grapheme"});
+export function uniqueRefusedGrapheme(text: string, message: string | null | undefined) {
+ const character = textEditRefusedCharacter(message);
+ if(!character)return undefined;
+ const offset = text.indexOf(character);
+ return offset >= 0 && offset === text.lastIndexOf(character) ? segmenter.segment(text).containing(offset) : undefined;
+}
 const edges=(s:string)=>new Set([0,s.length,...Array.from(segmenter.segment(s),p=>p.index)]);
 class ParagraphDraftCapacityError extends Error {
  constructor(excess:number){

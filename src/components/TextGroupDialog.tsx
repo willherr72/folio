@@ -4,7 +4,7 @@ import {Modal,type ModalFocusOrigin} from "./Modal";
 import {FontPicker} from "./FontPicker";
 import type {FontInfo} from "../editor/custom-fonts";
 import {followingGroupPiece,ownGroupPreview,resizeGroupDraft,transferGroupDraft,type GroupDraft} from "../editor/group-draft";
-import {isBoundedParagraphText,isTextEditFontRefusal,isTextEditLayoutRefusal,PARAGRAPH_DRAFT_LENGTH_ERROR,PARAGRAPH_ONLY_DRAFT_HINT,type ExistingTextDraft} from "../editor/paragraph-draft";
+import {isBoundedParagraphText,isTextEditFontRefusal,isTextEditLayoutRefusal,uniqueRefusedGrapheme,PARAGRAPH_DRAFT_LENGTH_ERROR,PARAGRAPH_ONLY_DRAFT_HINT,type ExistingTextDraft} from "../editor/paragraph-draft";
 import {MAX_PARAGRAPH_TEXT_BYTES} from "../editor/styled-paragraph";
 import {MAX_SINGLE_LINE_LENGTH,SINGLE_LINE_LENGTH_ERROR,isParagraphBreakShortcut,prepareParagraphPaste,singleLinePasteExceedsLimit,type ParagraphPaste} from "../editor/paragraph-paste";
 import {TextPageComparison,type TextPagePreview,type TextPreviewPosition} from "./TextPageComparison";
@@ -143,11 +143,14 @@ export function TextGroupDialog({anchor,runs,busy,error,paragraphSetupError,load
   const canApply=canEdit&&(pageReady||(!needsAdjustedPreview&&!checkedPage.current));
   const canEditParagraph=!!preview&&paragraphSetupAvailable&&(!!paragraphInsertion||validParagraphDraft);
   const offerWrap=!!preview&&!adjusting&&!!onEditParagraph&&!paragraphInsertion&&!invalid&&replacement!==preview.text&&isTextEditLayoutRefusal(lineError);
-  const offerSubstitute=!!preview&&!adjusting&&!!onEditParagraph&&!paragraphInsertion&&!invalid&&replacement!==preview.text&&isTextEditFontRefusal(lineError);
+  const fontRefused=!!preview&&!adjusting&&!paragraphInsertion&&!invalid&&replacement!==preview.text&&isTextEditFontRefusal(lineError);
+  const offerSubstitute=!!onEditParagraph&&fontRefused;
+  const refusedGrapheme=fontRefused&&!checking ? uniqueRefusedGrapheme(replacement,lineError) : undefined;
   const previewParagraph=offerWrap||!!onEditParagraph&&!offerSubstitute&&!!preview&&(!!paragraphInsertion
     ||(paragraphOnly||!!preview.lineEditRefusal)&&!invalidText&&withinParagraphLimit&&replacement!==preview.text);
-  const paragraphPreviewShortcut=offerSubstitute||previewParagraph;
-  const recoveryReason=message!==lineError&&(offerWrap||offerSubstitute)?lineError:null;
+  const selectCharacterShortcut=!!refusedGrapheme&&!offerSubstitute&&!previewParagraph;
+  const alternatePreviewShortcut=offerSubstitute||previewParagraph||selectCharacterShortcut;
+  const recoveryReason=message!==lineError&&(offerWrap||offerSubstitute||refusedGrapheme)?lineError:null;
   const invalidateSelectionCheck=()=>{
     request.current++;
     setChecking(false);setAdjustmentError(null);
@@ -394,6 +397,11 @@ export function TextGroupDialog({anchor,runs,busy,error,paragraphSetupError,load
         {message && <p id={errorId} className="existing-text-error" role="alert">{message}{recoveryReason&&<><br/>{recoveryReason}</>}</p>}
         {offerSubstitute&&<div><button type="button" className="button" aria-describedby={errorId} disabled={!canEditParagraph} onClick={openFontPicker}>Choose substitute font…</button></div>}
         {offerSubstitute&&<div><button ref={shortcuts.previewButton} aria-keyshortcuts="Control+Enter" title="Ctrl+Enter" type="button" className="button" aria-describedby={errorId} disabled={!canEditParagraph} onClick={()=>editParagraph()}>Change font for individual characters…</button></div>}
+        {refusedGrapheme&&<button ref={selectCharacterShortcut?shortcuts.previewButton:undefined} aria-keyshortcuts={selectCharacterShortcut?"Control+Enter":undefined} title={selectCharacterShortcut?"Ctrl+Enter":undefined}
+          type="button" className="button" aria-describedby={errorId} disabled={!canEdit} onClick={()=>{
+            input.current?.focus({preventScroll:true});
+            input.current?.setSelectionRange(refusedGrapheme.index,refusedGrapheme.index+refusedGrapheme.segment.length);
+          }}>Select unsupported character</button>}
         {renderingCurrent&&!pageUrl&&<><p role="status">Rendering page preview… You can keep editing.</p>
           <button type="button" className="button" disabled={busy||checking} onClick={stopPreview}>Stop preview</button></>}
         {canEdit&&needsAdjustedPreview&&!pageUrl&&<p role="status">Preview the adjusted group before applying.</p>}
@@ -407,7 +415,7 @@ export function TextGroupDialog({anchor,runs,busy,error,paragraphSetupError,load
       <footer className="dialog-actions">{onBack&&<button type="button" className="button" disabled={busy} onClick={back}>Back to Edit text</button>}<button type="button" className="button" disabled={busy&&!onCancelParagraphSetup} onClick={cancel}>{onCancelParagraphSetup?"Cancel paragraph setup":"Cancel"}</button>
         {preview&&!adjusting&&<>
           {offerRemoval&&<button type="button" className="button" disabled={busy||checking||suspended||composing} onClick={reviewRemoval}>Review removal…</button>}
-          {onPreview && <button ref={paragraphPreviewShortcut?undefined:shortcuts.previewButton} aria-keyshortcuts={paragraphPreviewShortcut?undefined:"Control+Enter"} title={paragraphPreviewShortcut?undefined:"Ctrl+Enter"} type="button" className="button" disabled={!canEdit || pendingRender!==null} onClick={()=>void renderPage(true)}>Preview on page</button>}
+          {onPreview && <button ref={alternatePreviewShortcut?undefined:shortcuts.previewButton} aria-keyshortcuts={alternatePreviewShortcut?undefined:"Control+Enter"} title={alternatePreviewShortcut?undefined:"Ctrl+Enter"} type="button" className="button" disabled={!canEdit || pendingRender!==null} onClick={()=>void renderPage(true)}>Preview on page</button>}
           {onPreview&&<label><input type="checkbox" checked={automaticPreview.automatic} disabled={busy||checking||suspended||!!preview.lineEditRefusal} onChange={event=>automaticPreview.setAutomatic(event.target.checked)}/>Preview as you edit</label>}
           {onEditParagraph && !offerSubstitute && <button ref={previewParagraph?shortcuts.previewButton:undefined} aria-keyshortcuts={previewParagraph?"Control+Enter":undefined} title={previewParagraph?"Ctrl+Enter":undefined} type="button" className="button" aria-describedby={offerWrap?errorId:undefined} disabled={!canEditParagraph} onClick={()=>editParagraph()}>{paragraphInsertion?.lineBreak?"Continue in paragraph…":paragraphInsertion?"Paste as paragraph":offerWrap?"Wrap in paragraph…":previewParagraph?"Preview as paragraph…":"Edit as paragraph…"}</button>}
           <button ref={shortcuts.applyButton} aria-keyshortcuts={onPreview?"Control+Shift+Enter":undefined} title={onPreview?"Ctrl+Shift+Enter after preview":undefined} type="submit" className="button primary" disabled={!canApply}>{busy ? "Applying…" : "Apply changes"}</button>

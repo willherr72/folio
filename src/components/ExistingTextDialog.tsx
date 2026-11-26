@@ -5,7 +5,7 @@ import type { EditableTextRun, PagePlan } from "../editor/types";
 import {TextPageComparison,type TextPagePreview,type TextPreviewPosition} from "./TextPageComparison";
 import {usePreviewQueue} from "./usePreviewQueue";
 import {usePreviewCommitShortcuts} from "./usePreviewCommitShortcuts";
-import {isBoundedParagraphText,isTextEditFontRefusal,isTextEditLayoutRefusal,isTextEditNeighborRefusal,textEditRefusedCharacter,PARAGRAPH_DRAFT_LENGTH_ERROR,PARAGRAPH_ONLY_DRAFT_HINT,type ExistingTextDraft} from "../editor/paragraph-draft";
+import {isBoundedParagraphText,isTextEditFontRefusal,isTextEditLayoutRefusal,isTextEditNeighborRefusal,uniqueRefusedGrapheme,PARAGRAPH_DRAFT_LENGTH_ERROR,PARAGRAPH_ONLY_DRAFT_HINT,type ExistingTextDraft} from "../editor/paragraph-draft";
 import {MAX_PARAGRAPH_TEXT_BYTES} from "../editor/styled-paragraph";
 import {MAX_SINGLE_LINE_LENGTH,SINGLE_LINE_LENGTH_ERROR,isParagraphBreakShortcut,prepareParagraphPaste,singleLinePasteExceedsLimit,type ParagraphPaste} from "../editor/paragraph-paste";
 import { Modal } from "./Modal";
@@ -13,7 +13,6 @@ import "./existing-text.css";
 
 const pastedFontError="The selected font cannot display all of the pasted text. Choose another font.";
 const maxPendingPreviews = 2;
-const graphemes = new Intl.Segmenter(undefined, {granularity:"grapheme"});
 
 interface ExistingTextDialogProps {
   run: EditableTextRun;
@@ -143,11 +142,7 @@ export function ExistingTextDialog({ run, busy, error, paragraphSetupError, onAp
   const offerCharacterFont = !!onEditParagraph && !invalid && originalFontRefused;
   const substituteShortcut = offerSubstitute && !offerCharacterFont && !invalid;
   const alternatePreviewShortcut = substituteShortcut || offerCharacterFont || offerWrap || previewTransferredParagraph;
-  const refusedCharacter = originalFontRefused ? textEditRefusedCharacter(lineError) : null;
-  const refusedOffset = refusedCharacter ? replacement.indexOf(refusedCharacter) : -1;
-  const refusedGrapheme = refusedCharacter && refusedOffset >= 0 && refusedOffset === replacement.lastIndexOf(refusedCharacter)
-    ? graphemes.segment(replacement).containing(refusedOffset)
-    : undefined;
+  const refusedGrapheme = originalFontRefused ? uniqueRefusedGrapheme(replacement, lineError) : undefined;
   const recoveryReason=message!==lineError&&(offerWrap||offerSubstitute||offerCharacterFont)?lineError:null;
   const cancel = () => {
     if(suspended||applying.current)return;
