@@ -210,6 +210,40 @@ it("copies the first provider's selection before awaiting native mapping",async(
  resolve(mapping());const prepared=await pending;expect(prepared.kind).toBe("styled");
  if(prepared.kind!=="styled")throw new Error("Wrong editor");expect(styledEditorRequest(prepared.editor).runs[0]).toEqual({text:"one ",styleId:0});expect(prepared.editor.original.styles[0].color).toBe("#000000");
 });
+it.each(["verified group","stale selection","canceled","wrong membership","exact refusal"])(
+ "checks a highlighted group's exact membership when its suggestion fails (%s)", async mode=>{
+ const exact=selected();
+ const anchor={objectIndex:0,text:"one ",fontName:"Helvetica",fontSize:20,bounds:exact.bounds,supported:true};
+ const group={objectIndices:[0,1],text:exact.text,fontName:"Helvetica",fontSize:20};
+ const grouped={group,runs:[anchor,{...anchor,objectIndex:1,text:"one"}]};
+ const refusal="invalid request: Select all text covered by the highlight.";
+ const reason=mode==="stale selection"?"The selected text changed. Select it again.":refusal;
+ let active=true;
+ const inspect=vi.fn().mockResolvedValue(mode==="wrong membership"?{...exact,objectIndices:[0,2]}:exact);
+ if(mode==="exact refusal")inspect.mockRejectedValue(new Error("Select all text covered by the highlight."));
+ const map=vi.fn(async(sourceId:string,pageIndex:number,objectIndices:number[],paragraphText:string,anchorIndex:number,sourceText:string)=>({
+  sourceId,pageIndex,objectIndices,paragraphText,anchorIndex,sourceText,sourceStart:0,
+  sourceEnd:sourceText.trimEnd().length,paragraphStart:anchorIndex*4,paragraphEnd:anchorIndex*4+sourceText.trimEnd().length,
+ }));
+ const adapter={...createDemoAdapter(),listTextRuns:async()=>({runs:[]}),inspectStyledParagraph:inspect,
+  suggestStyledParagraph:async()=>{if(mode==="canceled")active=false;throw new Error(reason);},
+  previewStyledParagraph:vi.fn(),mapParagraphDraft:map};
+ const result=prepareParagraphDraft(adapter,"source",0,anchor,draft("expanded words",group.text),
+  {width:1000,height:1000,isCurrent:()=>active},grouped);
+ if(mode==="verified group"){
+  const prepared=await result;
+  expect(prepared.selectionOnly).toBe("checked-group");
+  expect(styledEditorRequest(prepared.editor)).toMatchObject({objectIndices:[0,1],expectedText:group.text});
+  expect(styledEditorRequest(prepared.editor).runs.map(run=>run.text).join("")).toBe("expanded words");
+  expect(map).toHaveBeenCalledTimes(2);
+ }else{
+  await expect(result).rejects.toThrow(reason);
+  expect(map).not.toHaveBeenCalled();
+ }
+ if(mode==="stale selection"||mode==="canceled")expect(inspect).not.toHaveBeenCalled();
+ else expect(inspect.mock.calls).toEqual([["source",0,[0,1]]]);
+ expect(adapter.previewStyledParagraph).not.toHaveBeenCalled();
+});
 it("keeps changed leading and trailing whitespace without claiming generated separators",()=>{
  const map=mapping({sourceText:" one ",sourceStart:1,sourceEnd:4});
  expect(styledEditorRequest(transferStyledDraft(selected(),map,draft("  one  "," one "))).runs.map(r=>r.text).join("")).toBe("one  one ");

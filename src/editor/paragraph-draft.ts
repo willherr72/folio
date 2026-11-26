@@ -162,12 +162,6 @@ export async function prepareParagraphDraft(adapter:FolioAdapter,sourceId:string
  if(kind!=="styled")throw new Error("Keeping a replacement requires the styled paragraph editor. Your replacement is still available.");
  const suggest=adapter.suggestOccurrenceStyledParagraph??adapter.suggestStyledParagraph;
  if(!suggest)fail();
- const result=await suggest(sourceId,pageIndex,anchor.objectIndex,anchor.text);
- // Take ownership before awaiting the second provider; adapter-owned objects
- // may be reused or mutated after their own promise settles.
- const selection=JSON.parse(JSON.stringify(result)) as StyledParagraphSelection;
- createStyledEditor(selection);
- if(!selection.objectIndices.includes(anchor.objectIndex))fail();
  const transfer=async(checked:StyledParagraphSelection)=>{
   const owner={sourceId,pageIndex,objectIndices:checked.objectIndices,anchorIndex:anchor.objectIndex,paragraphText:checked.text,sourceText:draft.originalText};
   let map:ParagraphDraftMapping;
@@ -190,17 +184,36 @@ export async function prepareParagraphDraft(adapter:FolioAdapter,sourceId:string
   createStyledEditor(checked);
   return transfer(checked);
  };
+ // The suggested selection may split a highlight across the anchor and its
+ // neighbors. A previously checked group can supply the missing membership.
+ let suggestion:{selection:StyledParagraphSelection}|{exact:StyledEditorState};
+ try{
+  suggestion={selection:structuredClone(await suggest(sourceId,pageIndex,anchor.objectIndex,anchor.text))};
+ }catch(error){
+  const reason=error instanceof Error?error.message:String(error);
+  if(!grouped||!/^(?:invalid request: )?Select all text covered by the highlight\.$/.test(reason)||
+   ownedFitContext?.isCurrent?.()===false)throw error;
+  try{suggestion={exact:await transferExact()};}
+  catch{throw error;}
+ }
  let editor:StyledEditorState,selectionOnly:PreparedParagraphDraft["selectionOnly"];
- if(grouped&&indices.some(index=>!selection.objectIndices.includes(index))){
-  // The checked group can be valid even if the geometry-based suggestion omits a piece.
-  editor=await transferExact();
+ if("exact" in suggestion){
+  editor=suggestion.exact;
   selectionOnly="checked-group";
  }else{
-  try{editor=await transfer(selection);}
-  catch(error){
-   if(!(error instanceof ParagraphDraftCapacityError)||selection.objectIndices.length<=indices.length)throw error;
-   try{editor=await transferExact();selectionOnly="capacity";}
-   catch{throw error;}
+  const {selection}=suggestion;
+  createStyledEditor(selection);
+  if(!selection.objectIndices.includes(anchor.objectIndex))fail();
+  if(grouped&&indices.some(index=>!selection.objectIndices.includes(index))){
+   editor=await transferExact();
+   selectionOnly="checked-group";
+  }else{
+   try{editor=await transfer(selection);}
+   catch(error){
+    if(!(error instanceof ParagraphDraftCapacityError)||selection.objectIndices.length<=indices.length)throw error;
+    try{editor=await transferExact();selectionOnly="capacity";}
+    catch{throw error;}
+   }
   }
  }
  if(!ownedFitContext)return Object.freeze({kind,editor,selectionOnly,font:draft.font});

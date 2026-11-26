@@ -88,10 +88,14 @@ it.each(["cancel","apply"])("restores the originating keyboard focus after group
  expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
 });
 
-it.each(["verified","different membership","native refusal"])("opens only a verified checked group when the paragraph suggestion omits a piece (%s)",async mode=>{
+it.each(["verified","highlighted group","different membership","native refusal"])("opens only a verified checked group when the paragraph suggestion is incomplete (%s)",async mode=>{
+ const highlighted=mode==="highlighted group";
  const base=styledEditorFixture(),style=base.styles[0];
- const selection=(objectIndices:number[],text:string)=>({...base,objectIndices,text,runs:[{text,styleId:0}],styles:[{...style,objectIndices}]});
- vi.spyOn(nativeAdapter as Required<typeof nativeAdapter>,"suggestOccurrenceStyledParagraph").mockResolvedValue(selection([0],"Old"));
+ const selection=(objectIndices:number[],text:string)=>({...base,objectIndices,text,runs:[{text,styleId:0}],styles:[{...style,objectIndices,
+  ...(highlighted?{backgroundColor:"#FFFF00"}:{}),
+ }]});
+ const suggest=vi.spyOn(nativeAdapter as Required<typeof nativeAdapter>,"suggestOccurrenceStyledParagraph").mockResolvedValue(selection([0],"Old"));
+ if(highlighted)suggest.mockRejectedValueOnce("invalid request: Select all text covered by the highlight.");
  const inspect=vi.spyOn(nativeAdapter as Required<typeof nativeAdapter>,"inspectOccurrenceStyledParagraph")
   .mockResolvedValue(selection(mode==="different membership"?[0,2]:[0,1],"Old words"));
  if(mode==="native refusal")inspect.mockRejectedValue(new Error("The checked pieces cannot be reflowed together."));
@@ -104,7 +108,7 @@ it.each(["verified","different membership","native refusal"])("opens only a veri
  const field=screen.getByRole<HTMLInputElement>("textbox",{name:"Replacement text"});
  field.setSelectionRange(1,4,"backward");
  fireEvent.click(screen.getByRole("button",{name:"Edit as paragraph…"}));
- if(mode!=="verified"){
+ if(mode!=="verified"&&!highlighted){
   const detail=mode==="native refusal"?"The checked pieces cannot be reflowed together.":/could not be matched/;
   expect(await screen.findByText(detail)).toHaveAttribute("role","alert");
   expect(inspect.mock.calls).toEqual([["source",0,[0,1]]]);
