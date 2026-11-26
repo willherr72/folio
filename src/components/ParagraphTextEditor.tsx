@@ -9,7 +9,7 @@ interface Props {value:StyledEditorState;onChange(value:StyledEditorState):void;
 export function ParagraphTextEditor({value,onChange,onError,onPendingInput,onKeyDown,disabled=false,busy=false}:Props){
  const [open,setOpen]=useState(false),[query,setQuery]=useState(""),[replacement,setReplacement]=useState("");
  const [matchCase,setMatchCase]=useState(false),[wholeWords,setWholeWords]=useState(false),[error,setError]=useState<string|null>(null);
- const host=useRef<HTMLDivElement>(null),input=useRef<HTMLDivElement>(null),find=useRef<HTMLTextAreaElement>(null),findFocus=useRef(false);
+ const host=useRef<HTMLDivElement>(null),input=useRef<HTMLDivElement>(null),find=useRef<HTMLTextAreaElement>(null),replaceField=useRef<HTMLTextAreaElement>(null),findFocus=useRef(false);
  const latest=useRef(value);latest.current=value;
  const text=styledText(value.present.draft),selection=value.present.selection;
  const result=useMemo(()=>{try{return {matches:findParagraphMatches(text,query,{matchCase,wholeWords}),error:null};}catch(error){return {matches:[] as readonly ParagraphMatch[],error:error instanceof Error?error.message:String(error)};}},[text,query,matchCase,wholeWords]);
@@ -35,7 +35,7 @@ export function ParagraphTextEditor({value,onChange,onError,onPendingInput,onKey
   const following=direction===1&&index<0&&selectedMatch?findParagraphMatches(text,query,options,selectedMatch.end)[0]:undefined;
   const match=following??nextParagraphMatch(matches,selection,direction);if(match){onChange(editStyledEditor(value,{type:"select",...match}));focusDraft();}
  };
- const replace=(all:boolean)=>{
+ const replace=(all:boolean,keepFieldFocus=false)=>{
   const ranges=all?matches:selectedMatch?[selectedMatch]:[];
   if(disabled||busy||result.error||!ranges.length)return;
   try{
@@ -47,7 +47,7 @@ export function ParagraphTextEditor({value,onChange,onError,onPendingInput,onKey
     const match=findParagraphMatches(styledText(next.present.draft),query,options,end)[0];
     next=editStyledEditor(next,{type:"select",...(match??{start:end,end})});
    }
-   onChange(next);setError(null);focusDraft();
+   onChange(next);setError(null);if(!keepFieldFocus)focusDraft();
   }catch(error){setError(error instanceof Error?error.message:String(error));}
  };
  const keydown=(event:KeyboardEvent)=>{
@@ -55,6 +55,9 @@ export function ParagraphTextEditor({value,onChange,onError,onPendingInput,onKey
   const key=event.key.toLowerCase();
   if((event.ctrlKey||event.metaKey)&&!event.altKey&&(key==="f"||key==="h")){event.preventDefault();event.stopPropagation();show();}
   else if(open&&event.key==="Escape"){event.preventDefault();event.stopPropagation();if(!event.repeat)close();}
+  else if(open&&event.target===replaceField.current&&event.key==="Enter"&&event.ctrlKey&&!event.altKey&&!event.metaKey&&!event.shiftKey){
+   event.preventDefault();event.stopPropagation();if(!event.repeat)replace(false,true);
+  }
   else if(open&&((event.key==="F3"&&!event.ctrlKey&&!event.metaKey&&!event.altKey)||(event.key==="Enter"&&event.target===find.current))){event.preventDefault();event.stopPropagation();navigate(event.shiftKey?-1:1);}
  };
  useLayoutEffect(()=>{
@@ -71,8 +74,8 @@ export function ParagraphTextEditor({value,onChange,onError,onPendingInput,onKey
    <label>Find in paragraph<textarea ref={find} rows={1} value={query} disabled={disabled} onChange={event=>setQuery(event.target.value)}/></label>
    <div className="paragraph-find-options"><label><input type="checkbox" disabled={disabled} checked={matchCase} onChange={event=>setMatchCase(event.target.checked)}/>Match case</label><label><input type="checkbox" disabled={disabled} checked={wholeWords} onChange={event=>setWholeWords(event.target.checked)}/>Whole words</label></div>
    <div className="paragraph-selection-actions"><button className="button" disabled={disabled||!matches.length||!!result.error} onClick={()=>navigate(-1)}>Previous match</button><button className="button" disabled={disabled||!matches.length||!!result.error} onClick={()=>navigate(1)}>Next match</button></div>
-   <label>Replace with in paragraph<textarea rows={2} value={replacement} disabled={disabled} onChange={event=>setReplacement(event.target.value)}/></label>
-   <div className="paragraph-selection-actions"><button className="button" disabled={disabled||busy||!selectedMatch||!!result.error} onClick={()=>replace(false)}>Replace</button><button className="button" disabled={disabled||busy||!matches.length||!!result.error} onClick={()=>replace(true)}>Replace all</button><button className="button" onClick={close}>Close find</button></div>
+   <label>Replace with in paragraph<textarea ref={replaceField} rows={2} value={replacement} disabled={disabled} aria-keyshortcuts="Control+Enter" onChange={event=>setReplacement(event.target.value)}/></label>
+   <div className="paragraph-selection-actions"><button className="button" title="Ctrl+Enter in the replacement field" disabled={disabled||busy||!selectedMatch||!!result.error} onClick={()=>replace(false)}>Replace</button><button className="button" disabled={disabled||busy||!matches.length||!!result.error} onClick={()=>replace(true)}>Replace all</button><button className="button" onClick={close}>Close find</button></div>
    <p role="status">{status}</p>{(result.error||error)&&<p role="alert" className="existing-text-error">{result.error||error}</p>}
   </section>}
   <div ref={input} onKeyDown={onKeyDown}><StyledParagraphInput value={value} onChange={onChange} onError={onError} onPendingInput={onPendingInput} disabled={disabled}/></div>

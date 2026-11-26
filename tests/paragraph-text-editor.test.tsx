@@ -73,6 +73,22 @@ it("uses case and Unicode whole-word options",()=>{
 it("replaces only an exact selected match and moves to the next one",()=>{
  const h=setup();open();query("one");replacement("new");expect(screen.getByRole("button",{name:"Replace"})).toBeDisabled();click("Next match");click("Replace");expect(styledText(h.state().present.draft)).toBe("new two one");expect(h.state().present.selection).toMatchObject({start:8,end:11});expect(h.state().past).toHaveLength(1);
 });
+it("replaces selected matches from the replacement field without moving focus",async()=>{
+ const h=setup();open();query("one");replacement("new");click("Next match");
+ await waitFor(()=>expect(h.root).toHaveFocus());
+ const field=screen.getByRole("textbox",{name:"Replace with in paragraph"});
+ field.focus();
+ expect(fireEvent.keyDown(field,{key:"Enter",ctrlKey:true,repeat:true})).toBe(false);
+ expect(styledText(h.state().present.draft)).toBe("one two one");
+ expect(fireEvent.keyDown(field,{key:"Enter",ctrlKey:true})).toBe(false);
+ expect(styledText(h.state().present.draft)).toBe("new two one");
+ expect(h.state().present.selection).toMatchObject({start:8,end:11});
+ expect(field).toHaveFocus();
+ fireEvent.keyDown(field,{key:"Enter",ctrlKey:true});
+ expect(styledText(h.state().present.draft)).toBe("new two new");
+ expect(h.state().past).toHaveLength(2);
+ expect(h.outer).not.toHaveBeenCalled();
+});
 it("advances after an identical Replace without adding history",()=>{
  const h=setup();open();query("one");replacement("one");click("Next match");click("Replace");expect(h.state().present.selection).toMatchObject({start:8,end:11});expect(h.state().past).toHaveLength(0);
  click("Replace");expect(h.state().present.selection).toMatchObject({start:11,end:11});expect(h.state().past).toHaveLength(0);expect(screen.getByRole("button",{name:"Replace"})).toBeDisabled();
