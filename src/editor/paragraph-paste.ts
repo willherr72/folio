@@ -1,9 +1,12 @@
 /** Stage clipboard text without changing the single-line input or PDF. */
 import type {StyledEditorRange} from "./styled-paragraph-editor";
-import {MAX_PARAGRAPH_TEXT_BYTES} from "./styled-paragraph";
+import {MAX_PARAGRAPH_TEXT_BYTES,normalizeParagraphLineBreaks} from "./styled-paragraph";
 
 export const MAX_SINGLE_LINE_LENGTH = 1000;
 export const SINGLE_LINE_LENGTH_ERROR = "Use at most 1,000 characters.";
+export function hasParagraphLineBreak(text:string):boolean {
+ return /[\r\n\u2028\u2029]/.test(text);
+}
 
 export function isParagraphBreakShortcut(event:KeyboardEvent):boolean {
  return event.key==="Enter"&&event.shiftKey&&!event.altKey&&!event.ctrlKey&&!event.metaKey
@@ -32,7 +35,7 @@ export function prepareParagraphPaste(text:string,selection:Readonly<{start:numb
  if(!selection||!Number.isSafeInteger(selection.start)||!Number.isSafeInteger(selection.end)||selection.start<0||selection.end<selection.start||selection.end>text.length)fail("Select the text to replace before pasting.");
  const boundaries=new Set([0,text.length,...Array.from(graphemes.segment(text),part=>part.index)]);
  if(!boundaries.has(selection.start)||!boundaries.has(selection.end))fail("Select whole characters before pasting.");
- const inserted=clipboard.replace(/\r\n?/g,"\n");
+ const inserted=normalizeParagraphLineBreaks(clipboard);
  const replacement=text.slice(0,selection.start)+inserted+text.slice(selection.end);
  if(replacement.length>MAX_PARAGRAPH_TEXT_BYTES||utf8.encode(replacement).length>MAX_PARAGRAPH_TEXT_BYTES)fail("The pasted paragraph is too long. Use less text.");
  if(controls.test(replacement))fail("Use plain text without tabs or control characters.");

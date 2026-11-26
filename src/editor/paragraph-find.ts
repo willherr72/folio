@@ -1,4 +1,5 @@
 import {canonicalSearchSpelling} from "./search-matching";
+import {normalizeParagraphLineBreaks} from "./styled-paragraph";
 
 export interface ParagraphMatch {readonly start:number;readonly end:number}
 export interface ParagraphFindOptions {readonly matchCase:boolean;readonly wholeWords:boolean}
@@ -8,7 +9,7 @@ const encoder=new TextEncoder();
 /** Literal draft text only; no regex/replacement expansion or HTML. */
 export function paragraphFindText(text:string):string {
  if(typeof text!=="string"||text.length>8192)throw new Error("Use at most 4096 UTF-8 bytes of text.");
- text=text.replace(/\r\n?/g,"\n");
+ text=normalizeParagraphLineBreaks(text);
  if(encoder.encode(text).length>4096)throw new Error("Use at most 4096 UTF-8 bytes of text.");
  if(/[\u0000-\u0009\u000b-\u001f\u007f-\u009f]/.test(text))throw new Error("Use plain text and line breaks.");
  for(const c of text){const cp=c.codePointAt(0)!;if(cp>=0xd800&&cp<=0xdfff)throw new Error("Use well-formed Unicode text.");}

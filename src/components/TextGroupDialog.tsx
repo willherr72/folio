@@ -6,7 +6,7 @@ import type {FontInfo} from "../editor/custom-fonts";
 import {followingGroupPiece,ownGroupPreview,resizeGroupDraft,transferGroupDraft,type GroupDraft} from "../editor/group-draft";
 import {isBoundedParagraphText,isTextEditFontRefusal,isTextEditLayoutRefusal,isTextEditPreservationRefusal,uniqueRefusedGrapheme,PARAGRAPH_DRAFT_LENGTH_ERROR,PARAGRAPH_ONLY_DRAFT_HINT,type ExistingTextDraft} from "../editor/paragraph-draft";
 import {MAX_PARAGRAPH_TEXT_BYTES} from "../editor/styled-paragraph";
-import {MAX_SINGLE_LINE_LENGTH,SINGLE_LINE_LENGTH_ERROR,isParagraphBreakShortcut,prepareParagraphPaste,singleLinePasteExceedsLimit,type ParagraphPaste} from "../editor/paragraph-paste";
+import {MAX_SINGLE_LINE_LENGTH,SINGLE_LINE_LENGTH_ERROR,hasParagraphLineBreak,isParagraphBreakShortcut,prepareParagraphPaste,singleLinePasteExceedsLimit,type ParagraphPaste} from "../editor/paragraph-paste";
 import {TextPageComparison,type TextPagePreview,type TextPreviewPosition} from "./TextPageComparison";
 import {usePreviewQueue} from "./usePreviewQueue";
 import {usePreviewCommitShortcuts} from "./usePreviewCommitShortcuts";
@@ -124,7 +124,7 @@ export function TextGroupDialog({anchor,runs,busy,error,paragraphSetupError,load
   const consecutive=selected.every((index,position)=>position===0 || index===selected[position-1]+1);
   const canCheck=!busy && !suspended && !loading && !checking && selected.length>=2 && consecutive;
   const invalidText=!replacement.trim() ? "Enter replacement text."
-    : /[\u0000-\u001f\u007f-\u009f]/.test(replacement) ? "Use a single line without control characters." : null;
+    : /[\u0000-\u001f\u007f-\u009f\u2028\u2029]/.test(replacement) ? "Use a single line without control characters." : null;
   const exceedsLineLimit=replacement.length>MAX_SINGLE_LINE_LENGTH;
   const withinParagraphLimit=isBoundedParagraphText(replacement);
   const paragraphOnly=!!onEditParagraph&&!invalidText&&exceedsLineLimit&&withinParagraphLimit;
@@ -376,13 +376,13 @@ export function TextGroupDialog({anchor,runs,busy,error,paragraphSetupError,load
             onPaste={event=>{
               if(busy||checking||suspended||adjusting){event.preventDefault();return;}
               const text=event.clipboardData.getData("text/plain");
-              const tooLong=singleLinePasteExceedsLimit(event.currentTarget,text);
-              if(onEditParagraph&&(/[\r\n]/.test(text)||tooLong)){
+              const tooLong=singleLinePasteExceedsLimit(event.currentTarget,text),lineBreak=hasParagraphLineBreak(text);
+              if(onEditParagraph&&(lineBreak||tooLong)){
                 event.preventDefault();
                 stageParagraphInsertion(text);
                 return;
               }
-              const problem=/[\u0000-\u001f\u007f-\u009f]/.test(text) ? "Use a single line without control characters."
+              const problem=lineBreak||/[\u0000-\u001f\u007f-\u009f]/.test(text) ? "Use a single line without control characters."
                 : tooLong ? SINGLE_LINE_LENGTH_ERROR : null;
               if(problem)event.preventDefault();
               else if(text)setParagraphInsertion(null);

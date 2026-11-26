@@ -396,7 +396,7 @@ it("zooms to the checked group and compares it without rebuilding the candidate"
  fireEvent.click(screen.getByRole("button",{name:"Apply changes"}));
  expect(candidate.apply).toHaveBeenCalledOnce();expect(props.onApply).not.toHaveBeenCalled();
 });
-it.each([["first\r\nsecond","Keep first\nsecond"],["x".repeat(1000),"Keep "+"x".repeat(1000)]])("stages a paragraph paste without changing the checked line",async(clipboard,replacement)=>{
+it.each([["first\r\nsecond","Keep first\nsecond"],["first\u2028second","Keep first\nsecond"],["x".repeat(1000),"Keep "+"x".repeat(1000)]])("stages a paragraph paste without changing the checked line",async(clipboard,replacement)=>{
  const props=options(),onEditParagraph=vi.fn();
  const view=render(<TextGroupDialog {...props} onEditParagraph={onEditParagraph}/>);
  fireEvent.click(screen.getByRole("checkbox",{name:"world"}));

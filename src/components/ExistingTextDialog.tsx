@@ -7,7 +7,7 @@ import {usePreviewQueue} from "./usePreviewQueue";
 import {usePreviewCommitShortcuts} from "./usePreviewCommitShortcuts";
 import {isBoundedParagraphText,isTextEditFontRefusal,isTextEditLayoutRefusal,isTextEditNeighborRefusal,isTextEditPreservationRefusal,uniqueRefusedGrapheme,PARAGRAPH_DRAFT_LENGTH_ERROR,PARAGRAPH_ONLY_DRAFT_HINT,type ExistingTextDraft} from "../editor/paragraph-draft";
 import {MAX_PARAGRAPH_TEXT_BYTES} from "../editor/styled-paragraph";
-import {MAX_SINGLE_LINE_LENGTH,SINGLE_LINE_LENGTH_ERROR,isParagraphBreakShortcut,prepareParagraphPaste,singleLinePasteExceedsLimit,type ParagraphPaste} from "../editor/paragraph-paste";
+import {MAX_SINGLE_LINE_LENGTH,SINGLE_LINE_LENGTH_ERROR,hasParagraphLineBreak,isParagraphBreakShortcut,prepareParagraphPaste,singleLinePasteExceedsLimit,type ParagraphPaste} from "../editor/paragraph-paste";
 import { Modal } from "./Modal";
 import "./existing-text.css";
 
@@ -121,7 +121,7 @@ export function ExistingTextDialog({ run, busy, error, paragraphSetupError, onAp
   const canTransferDraft=!!onEditParagraph&&supportsParagraphDraft;
   const paragraphDraftTooLong=canTransferDraft&&!isBoundedParagraphText(activeText);
   const invalid = paragraphInsertion ? (font&&customTextError(font,activeText)?pastedFontError:null) : !replacement.trim() ? "Enter replacement text."
-    : /[\u0000-\u001f\u007f-\u009f]/.test(replacement) ? "Use a single line without control characters."
+    : /[\u0000-\u001f\u007f-\u009f\u2028\u2029]/.test(replacement) ? "Use a single line without control characters."
     : paragraphDraftTooLong ? PARAGRAPH_DRAFT_LENGTH_ERROR
     : replacement.length > MAX_SINGLE_LINE_LENGTH ? SINGLE_LINE_LENGTH_ERROR : font ? customTextError(font, replacement) : null;
   const paragraphOnly=canTransferDraft&&invalid===SINGLE_LINE_LENGTH_ERROR;
@@ -287,11 +287,11 @@ export function ExistingTextDialog({ run, busy, error, paragraphSetupError, onAp
             onPaste={event => {
               if(busy||suspended){event.preventDefault();return;}
               const text=event.clipboardData.getData("text/plain");
-              const input=event.currentTarget,tooLong=singleLinePasteExceedsLimit(input,text);
-              if(canTransferDraft&&(/[\r\n]/.test(text)||tooLong)){
+              const input=event.currentTarget,tooLong=singleLinePasteExceedsLimit(input,text),lineBreak=hasParagraphLineBreak(text);
+              if(canTransferDraft&&(lineBreak||tooLong)){
                 event.preventDefault();
                 stageParagraphInsertion(input,text);
-              }else if(/[\u0000-\u001f\u007f-\u009f]/.test(text)){event.preventDefault();setPasteError("Use a single line without control characters.");}
+              }else if(lineBreak||/[\u0000-\u001f\u007f-\u009f]/.test(text)){event.preventDefault();setPasteError("Use a single line without control characters.");}
               else if(tooLong){event.preventDefault();setPasteError(SINGLE_LINE_LENGTH_ERROR);}
               else if(text){resetPreview();setPendingInsertion(null);setPasteError(null);}
             }} />

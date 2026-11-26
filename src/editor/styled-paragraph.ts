@@ -3,6 +3,9 @@
 export interface StyledRun { readonly text:string; readonly styleId:number }
 export interface StyledParagraph { readonly runs:readonly StyledRun[]; readonly styleIds:readonly number[] }
 export const MAX_PARAGRAPH_TEXT_BYTES=4096;
+export function normalizeParagraphLineBreaks(text:string):string {
+  return text.replace(/\r\n?|[\u2028\u2029]/g,"\n");
+}
 const MAX_STYLES=64;
 const encoder=new TextEncoder();
 const segmenter=new Intl.Segmenter(undefined,{granularity:"grapheme"});
@@ -87,7 +90,7 @@ export function replaceStyledRange(doc:StyledParagraph,start:number,end:number,t
   // A CRLF pair contracts to one LF. Bound raw work without rejecting a paste
   // whose normalized form fits; checkText and the constructor enforce byte limits.
   if(text.length>MAX_PARAGRAPH_TEXT_BYTES*2)fail("Use at most 4096 UTF-8 bytes for a paragraph.");
-  text=text.replace(/\r\n?/g,"\n");checkText(text);
+  text=normalizeParagraphLineBreaks(text);checkText(text);
   return createStyledParagraph([...sliceRuns(doc,0,start),{text,styleId:chosen},...sliceRuns(doc,end,styledText(doc).length)],doc.styleIds,chosen);
 }
 interface Change {start:number;end:number;text:string}
@@ -130,7 +133,7 @@ export function replaceStyledRanges(doc:StyledParagraph,ranges:readonly {start:n
  let previous=0;const original=styledText(doc),edges=boundaries(original);
  for(const item of ranges){checkEndpoints(original,edges,item.start,item.end);if(item.start===item.end||item.start<previous)fail("Use ordered nonoverlapping paragraph matches.");previous=item.end;}
  if(text.length>MAX_PARAGRAPH_TEXT_BYTES*2)fail("Use at most 4096 UTF-8 bytes for a paragraph.");
- text=text.replace(/\r\n?/g,"\n");checkText(text);
+ text=normalizeParagraphLineBreaks(text);checkText(text);
  if(/[\u0000-\u0009\u000b-\u001f\u007f-\u009f]/.test(text))fail("Use plain text and line breaks.");
  const changes=ranges.filter(item=>original.slice(item.start,item.end)!==text);
  if(!changes.length)return doc;

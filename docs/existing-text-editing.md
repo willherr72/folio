@@ -411,6 +411,8 @@ If a group check or line preview reports a layout problem, **Ctrl+Enter** can
 open the draft in the paragraph editor and start a preview. This also works
 from the single-line editor when it offers **Wrap in paragraph…**, and for
 staged multiline pastes and valid drafts beyond the single-line limit.
+Pasted Unicode line and paragraph separators become visible line breaks in the
+paragraph draft.
 If Folio cannot verify that a line edit preserved the requested text or the
 surrounding page, choose **Try in paragraph…** or press **Ctrl+Enter** to check
 the same draft in the paragraph editor. Review the preview before applying.

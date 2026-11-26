@@ -740,11 +740,11 @@ it("snapshots typed text and caret for grouped editing instead of forwarding a c
  expect(begin).toHaveBeenCalledWith({originalText:run.text,replacement:"Original this",selection:{start:4,end:8,direction:"backward"},font:null});
  expect(Object.isFrozen(begin.mock.calls[0][0])).toBe(true);
 });
-it("stages a multiline paste without changing or applying the single-line draft",()=>{
+it.each(["\r\n","\u2028","\u2029"])("stages a multiline paste (%j) without changing or applying the single-line draft",separator=>{
  const props=options(),onEditParagraph=vi.fn();render(<ExistingTextDialog {...props} onEditParagraph={onEditParagraph}/>);
  const input=screen.getByRole("textbox",{name:"Replacement text"}) as HTMLInputElement;
  fireEvent.change(input,{target:{value:"keep THIS tail"}});input.setSelectionRange(5,9,"backward");
- expect(pasteLines(input)).toBe(false);expect(input).toHaveValue("keep THIS tail");expect(onEditParagraph).not.toHaveBeenCalled();
+ expect(pasteLines(input,`first${separator}second`)).toBe(false);expect(input).toHaveValue("keep THIS tail");expect(onEditParagraph).not.toHaveBeenCalled();
  expect(screen.getByRole("button",{name:"Apply changes"})).toBeDisabled();fireEvent.submit(input.closest("form")!);expect(props.onApply).not.toHaveBeenCalled();
  fireEvent.keyDown(input,{key:"Enter",ctrlKey:true});
  expect(onEditParagraph).toHaveBeenCalledWith({originalText:run.text,replacement:"keep first\nsecond tail",selection:{start:17,end:17,direction:"forward"},font:null},true);

@@ -47,8 +47,8 @@ it("uses actual target ranges and keeps unaffected styled text when typing and d
  const h=setup();select(h.root,0);expect(input(h.root,"insertText","this",[4,7]).defaultPrevented).toBe(true);expect(styledText(h.state().present.draft)).toBe("one this");
  expect(styledEditorRequest(h.state()).runs.map(r=>r.text)).toEqual(["one ","this"]);input(h.root,"deleteContentBackward");expect(h.root.textContent).toBe("one thi");input(h.root,"insertParagraph");expect(h.root.textContent).toBe("one thi\n");expect(h.error).not.toHaveBeenCalled();
 });
-it("pastes plain text across spans and cuts a selection without accepting HTML",()=>{
- const h=setup();select(h.root,2,6);const getData=vi.fn((type:string)=>type==="text/plain"?"<b>x</b>\r\ny":"<b>wrong</b>");fireEvent.paste(h.root,{clipboardData:{getData}});
+it.each(["\r\n","\u2028","\u2029"])("pastes plain text (%j) across spans and cuts a selection without accepting HTML",separator=>{
+ const h=setup();select(h.root,2,6);const getData=vi.fn((type:string)=>type==="text/plain"?`<b>x</b>${separator}y`:"<b>wrong</b>");fireEvent.paste(h.root,{clipboardData:{getData}});
  expect(h.root.textContent).toBe("on<b>x</b>\nyo");expect(h.root.querySelector("b")).toBeNull();expect(getData).toHaveBeenCalledWith("text/plain");select(h.root,0,2);const setData=vi.fn();fireEvent.cut(h.root,{clipboardData:{setData}});expect(setData).toHaveBeenCalledWith("text/plain","on");expect(h.root.textContent).toBe("<b>x</b>\nyo");
 });
 it("keeps selected text when clipboard text or an insertion payload is unavailable",()=>{

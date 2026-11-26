@@ -1,6 +1,6 @@
 /** Immutable editing transactions. Native inspection/publication remains the
  * authority for fonts, geometry, source identity and PDF admission. */
-import {createStyledParagraph,matchingStyledGraphemes,replaceStyledRange,replaceStyledRanges,snapStyledCaret,styledRangeStyle,styledText,type StyledParagraph,type StyledRun} from "./styled-paragraph";
+import {createStyledParagraph,matchingStyledGraphemes,normalizeParagraphLineBreaks,replaceStyledRange,replaceStyledRanges,snapStyledCaret,styledRangeStyle,styledText,type StyledParagraph,type StyledRun} from "./styled-paragraph";
 import type {AnnotationRect,ParagraphBaselineAnchor,ParagraphAlignment,StyledParagraphLayoutRequest,StyledParagraphSelection,StyledParagraphStyleChange} from "./types";
 
 export interface StyledEditorRange {readonly start:number;readonly end:number;readonly direction:"forward"|"backward"}
@@ -106,13 +106,13 @@ export function editStyledEditor(state:StyledEditorState,transaction:StyledEdito
   const start=transaction.start??current.selection.start,end=transaction.end??current.selection.end;
   const typing=start===end&&start===current.selection.start&&end===current.selection.end?current.typingStyleId:null;
   const draft=replaceStyledRange(current.draft,start,end,transaction.text,transaction.styleId??typing??undefined);
-  const offset=snapStyledCaret(draft,start+transaction.text.replace(/\r\n?/g,"\n").length);
+  const offset=snapStyledCaret(draft,start+normalizeParagraphLineBreaks(transaction.text).length);
   return commit(state,snapshot({...current,selection:{start:offset,end:offset,direction:"forward"},typingStyleId:typing},draft.runs,current.styles),state.nextStyleId,transaction.historyGroup??null);
  }
  if(transaction.type==="replace-many"){
   if(transaction.expectedText!==styledText(current.draft))fail("The paragraph changed. Find the text again.");
   const draft=replaceStyledRanges(current.draft,transaction.ranges,transaction.text);if(draft===current.draft)return state;
-  const text=transaction.text.replace(/\r\n?/g,"\n");const last=transaction.ranges.at(-1)!;
+  const text=normalizeParagraphLineBreaks(transaction.text);const last=transaction.ranges.at(-1)!;
   const offset=snapStyledCaret(draft,last.end+transaction.ranges.reduce((sum,item)=>sum+text.length-(item.end-item.start),0));
   return commit(state,snapshot({...current,selection:{start:offset,end:offset,direction:"forward"},typingStyleId:null},draft.runs,current.styles));
  }
