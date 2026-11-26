@@ -149,6 +149,49 @@ it.each(["verified","wrong membership","native refusal","canceled"])("verifies c
  expect(inspect.mock.calls).toEqual([["source",0,[0,1,2,3]]]);
  expect(adapter.previewStyledParagraphOccurrence).not.toHaveBeenCalled();
 });
+it.each(["single","scoped","batch","wrong membership","without highlight","unsafe","stale","unrelated refusal"])(
+ "checks the matching pieces after a highlight suggestion refusal (%s)",async mode=>{
+ const pieces=["Old ","code","Old ","code"];
+ const bounds=selected().bounds;
+ const runs=pieces.map((text,objectIndex)=>({objectIndex,text,fontName:"Helvetica",fontSize:12,bounds,supported:true}));
+ const refusal="invalid request: Select all text covered by the highlight.";
+ const error=mode==="unrelated refusal"?"The selected text changed. Select it again.":refusal;
+ let active=true;
+ const inspect=vi.fn(async(_source:string,_page:number,indices:number[])=>{
+  if(mode==="stale")active=false;
+  if(mode==="unsafe")throw new Error("Not all highlighted pieces are included.");
+  const joined=indices.map(index=>pieces[index]).join("").replace("codeOld","code Old");
+  const ids=mode==="wrong membership"?[0,2]:indices;
+  return {...selected(),text:joined,objectIndices:ids,runs:[{text:joined,styleId:0}],
+   styles:[{...selected().styles[0],objectIndices:ids,backgroundColor:mode==="without highlight"?undefined:"#FFFF00"}]};
+ });
+ const positions=[0,4,9,13];
+ const map=vi.fn(async(sourceId:string,pageIndex:number,objectIndices:number[],paragraphText:string,anchorIndex:number,sourceText:string)=>({
+  sourceId,pageIndex,objectIndices,paragraphText,anchorIndex,sourceText,sourceStart:0,
+  sourceEnd:sourceText.trimEnd().length,paragraphStart:positions[anchorIndex],paragraphEnd:positions[anchorIndex]+sourceText.trimEnd().length,
+ }));
+ const adapter={...createDemoAdapter(),listOccurrenceTextRuns:async()=>({runs}),suggestOccurrenceStyledParagraph:async()=>{throw error;},
+  inspectOccurrenceStyledParagraph:inspect,previewStyledParagraphOccurrence:vi.fn(),mapParagraphDraft:map};
+ const page={id:"p",sourceId:"source",pageIndex:0,width:400,height:500,rotation:0 as const,overlays:[]};
+ const spans=(start:number)=>[{objectIndex:start,start:0,end:4},{objectIndex:start+1,start:0,end:4}];
+ const matches=mode==="scoped"||mode==="batch"?[spans(0),spans(2)]:[spans(0)];
+ const prepared=prepareReplacementParagraph(adapter,page,matches,{query:"Old code",replacement:"New entry",options:{matchCase:true,wholeWords:false}},
+  ()=>active,mode==="scoped"?"anchor-paragraph":undefined);
+ if(mode==="single"||mode==="scoped"||mode==="batch"){
+  const result=await prepared;
+  const request=styledEditorRequest(result.draft.editor);
+  const batch=mode==="batch";
+  expect(request.objectIndices).toEqual(batch?[0,1,2,3]:[0,1]);
+  expect(request.runs.map(run=>run.text).join("")).toBe(batch?"New entry New entry":"New entry");
+  expect(result.draft.selectionOnly).toBe(batch?"matched-batch":"matched-pieces");
+  expect(result.draft.editor.original.styles[0].backgroundColor).toBe("#FFFF00");
+ }else{
+  await expect(prepared).rejects.toThrow(error);
+  expect(map).not.toHaveBeenCalled();
+ }
+ expect(inspect.mock.calls).toEqual(mode==="unrelated refusal"?[]:[["source",0,mode==="batch"?[0,1,2,3]:[0,1]]]);
+ expect(adapter.previewStyledParagraphOccurrence).not.toHaveBeenCalled();
+});
 it("changes only the selected repeated piece, preserving its neighbor and one Undo item",()=>{
  const selection=selected(),editor=transferStyledDraft(selection,mapping(),draft("one this"));
  expect(styledEditorRequest(editor)).toMatchObject({expectedText:"one one",runs:[{text:"one ",styleId:0},{text:"one this",styleId:1}]});
@@ -210,9 +253,10 @@ it("copies the first provider's selection before awaiting native mapping",async(
  resolve(mapping());const prepared=await pending;expect(prepared.kind).toBe("styled");
  if(prepared.kind!=="styled")throw new Error("Wrong editor");expect(styledEditorRequest(prepared.editor).runs[0]).toEqual({text:"one ",styleId:0});expect(prepared.editor.original.styles[0].color).toBe("#000000");
 });
-it.each(["verified group","stale selection","canceled","wrong membership","exact refusal"])(
+it.each(["verified group","stale selection","canceled","wrong membership","without highlight","exact refusal"])(
  "checks a highlighted group's exact membership when its suggestion fails (%s)", async mode=>{
- const exact=selected();
+ const base=selected();
+ const exact={...base,styles:base.styles.map(style=>({...style,backgroundColor:mode==="without highlight"?undefined:"#FFFF00"}))};
  const anchor={objectIndex:0,text:"one ",fontName:"Helvetica",fontSize:20,bounds:exact.bounds,supported:true};
  const group={objectIndices:[0,1],text:exact.text,fontName:"Helvetica",fontSize:20};
  const grouped={group,runs:[anchor,{...anchor,objectIndex:1,text:"one"}]};

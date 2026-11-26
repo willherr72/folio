@@ -6,6 +6,7 @@ use super::*;
 const MAX_RECTANGLES:usize=64;
 const MAX_GLYPHS:usize=16_384;
 const MAX_COVERED_GLYPHS:usize=4096;
+pub(super) const PARTIAL_HIGHLIGHT_SELECTION: &str = "Select all text covered by the highlight.";
 
 #[derive(Clone,Debug,PartialEq)]
 pub(super) struct Rectangle {
@@ -170,7 +171,7 @@ pub(super) fn logical_ranges(covered:&[Coverage],glyphs:&HashMap<usize,Vec<Glyph
  let mut spans=Vec::new();
  for coverage in covered {
   let id=coverage.object_index;
-  if !selected.contains(&id){return Err(invalid("Select all text covered by the highlight."));}
+  if !selected.contains(&id){return Err(invalid(PARTIAL_HIGHLIGHT_SELECTION));}
   let characters=glyphs.get(&id).ok_or_else(||invalid("Missing highlight glyph owner."))?;
   let logical=source.get(&id).ok_or_else(||invalid("Missing decoded highlighted text."))?;
   if logical.len()>4096||characters.iter().map(|g|g.text.as_str()).collect::<String>()!=*logical{return Err(invalid("Highlighted glyphs do not map exactly to the source text."));}

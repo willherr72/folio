@@ -179,9 +179,9 @@ and cross-page paragraph flow are not supported.
 Supported source highlights now follow paragraph edits. Folio must verify an
 opaque rectangular mark painted behind one line and include all of its covered
 text in the selection. If an automatic suggestion includes only part of the
-highlight, Folio can carry a checked **Edit together** group into the paragraph
-editor after verifying that the group covers the highlight. The text input
-shows the verified color; the PDF preview
+highlight, Folio can open a checked **Edit together** group or matching pieces
+from **Find and Replace** after verifying that the selection covers the
+highlight. The text input shows the verified color; the PDF preview
 shows the actual measured highlight geometry. Wrapped lines get separate marks,
 blank lines get none, and deleting the last highlighted word removes its mark.
 Font, size and color changes retain the original highlight association. Saved

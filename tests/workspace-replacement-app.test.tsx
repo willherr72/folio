@@ -1204,7 +1204,7 @@ it.each([true,false])('rechecks a refused replacement after navigating to its PD
  expect(api.previewWorkspaceReplacement).toHaveBeenCalledOnce();
  expect(api.applyWorkspaceReplacement).not.toHaveBeenCalled();
 });
-it.each(['single','direct checked matches','keyboard multiline','font recovery button','font recovery shortcut','font recovery with multiple groups','partial suggestion','wrong inspected pieces','exact inspection refused','mixed formatting','bad mapping','selected matches','later match omitted from suggestion','selected matches then duplicate','different paragraphs','preview refused','batch preview refused','reported preview refused','back to replace','within checked paragraph','edit during setup','stop setup','escape setup','resume after apply','apply and continue','retain same-page matches'])('opens only verified occurrences in one paragraph (%s)',async mode=>{
+it.each(['single','direct checked matches','keyboard multiline','font recovery button','font recovery shortcut','font recovery with multiple groups','partial suggestion','highlight suggestion refusal','wrong inspected pieces','exact inspection refused','mixed formatting','bad mapping','selected matches','later match omitted from suggestion','selected matches then duplicate','different paragraphs','preview refused','batch preview refused','reported preview refused','back to replace','within checked paragraph','edit during setup','stop setup','escape setup','resume after apply','apply and continue','retain same-page matches'])('opens only verified occurrences in one paragraph (%s)',async mode=>{
  const duplicate=mode==='selected matches then duplicate';
  const laterOmitted=mode==='later match omitted from suggestion';
  const back=mode==='back to replace';
@@ -1223,14 +1223,15 @@ it.each(['single','direct checked matches','keyboard multiline','font recovery b
  const badMapping=mode==='bad mapping';
  const inspectRefused=mode==='exact inspection refused';
  const wrongInspected=mode==='wrong inspected pieces';
- const partial=mode==='partial suggestion'||inspectRefused||wrongInspected;
+ const highlighted=mode==='highlight suggestion refusal';
+ const partial=mode==='partial suggestion'||highlighted||inspectRefused||wrongInspected;
  const mixed=mode==='mixed formatting';
  const replacement=multiline?'New\ntext':mixed?'Alpha new Beta':'New text';
  const text='Alpha Beta Alpha Beta Alpha Beta';
  const fixture=styledEditorFixture();
  const selection={...fixture,text,objectIndices:[0,1],
   runs:mixed?[{text:'Alpha ',styleId:0},{text:text.slice(6),styleId:1}]:[{text,styleId:0}],
-  styles:mixed?fixture.styles:[{...fixture.styles[0],objectIndices:[0,1]}],
+  styles:mixed?fixture.styles:[{...fixture.styles[0],objectIndices:[0,1],...(highlighted?{backgroundColor:'#FFFF00'}:{})}],
  };
  const split=fontRecovery?22:laterOmitted?17:6;
  const runs=[{objectIndex:0,text:text.slice(0,split),fontName:'Helvetica',fontSize:12,bounds:{x:30,y:40,width:30,height:12},supported:true},
@@ -1238,8 +1239,9 @@ it.each(['single','direct checked matches','keyboard multiline','font recovery b
   {objectIndex:2,text:'Alpha Beta',fontName:'Helvetica',fontSize:12,bounds:{x:30,y:140,width:70,height:12},supported:true}];
  const listRuns=vi.spyOn(nativeAdapter as Required<typeof nativeAdapter>,'listOccurrenceTextRuns').mockResolvedValue({runs});
  const suggestedText=laterOmitted?text.slice(0,split).trimEnd():'Alpha';
- vi.spyOn(nativeAdapter as Required<typeof nativeAdapter>,'suggestOccurrenceStyledParagraph').mockResolvedValue(partial||laterOmitted?
+ const suggest=vi.spyOn(nativeAdapter as Required<typeof nativeAdapter>,'suggestOccurrenceStyledParagraph').mockResolvedValue(partial||laterOmitted?
   {...selection,text:suggestedText,objectIndices:[0],runs:[{text:suggestedText,styleId:0}],styles:[{...fixture.styles[0],objectIndices:[0]}]}:selection);
+ if(highlighted)suggest.mockRejectedValueOnce('invalid request: Select all text covered by the highlight.');
  const inspect=vi.spyOn(nativeAdapter as Required<typeof nativeAdapter>,'inspectOccurrenceStyledParagraph').mockResolvedValue(wrongInspected?
   {...selection,objectIndices:[0,2]}:selection);
  if(inspectRefused)inspect.mockRejectedValue(new Error('The matching pieces could not be reflowed together.'));

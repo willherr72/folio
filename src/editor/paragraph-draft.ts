@@ -51,6 +51,10 @@ function hasExactParagraphMembership(selection:StyledParagraphSelection,indices:
  const actual=selection?.objectIndices;
  return Array.isArray(actual)&&actual.length===indices.length&&indices.every((index,i)=>actual[i]===index);
 }
+function isPartialHighlightRefusal(error:unknown):boolean {
+ const message=error instanceof Error?error.message:String(error);
+ return /^(?:invalid request: )?Select all text covered by the highlight\.$/.test(message);
+}
 const utf8=new TextEncoder(),segmenter=new Intl.Segmenter(undefined,{granularity:"grapheme"});
 export function uniqueRefusedGrapheme(text: string, message: string | null | undefined) {
  const character = textEditRefusedCharacter(message);
@@ -177,11 +181,12 @@ export async function prepareParagraphDraft(adapter:FolioAdapter,sourceId:string
  };
  const inspect=adapter.inspectOccurrenceStyledParagraph??adapter.inspectStyledParagraph;
  const indices=grouped?.group.objectIndices??[anchor.objectIndex];
- const transferExact=async()=>{
+ const transferExact=async(requireHighlight=false)=>{
   if(!inspect||ownedFitContext?.isCurrent?.()===false)fail();
   const checked=structuredClone(await inspect(sourceId,pageIndex,[...indices]));
   if(ownedFitContext?.isCurrent?.()===false||!hasExactParagraphMembership(checked,indices))fail();
   createStyledEditor(checked);
+  if(requireHighlight&&!checked.styles.some(style=>style.backgroundColor))fail();
   return transfer(checked);
  };
  // The suggested selection may split a highlight across the anchor and its
@@ -190,10 +195,9 @@ export async function prepareParagraphDraft(adapter:FolioAdapter,sourceId:string
  try{
   suggestion={selection:structuredClone(await suggest(sourceId,pageIndex,anchor.objectIndex,anchor.text))};
  }catch(error){
-  const reason=error instanceof Error?error.message:String(error);
-  if(!grouped||!/^(?:invalid request: )?Select all text covered by the highlight\.$/.test(reason)||
+  if(!grouped||!isPartialHighlightRefusal(error)||
    ownedFitContext?.isCurrent?.()===false)throw error;
-  try{suggestion={exact:await transferExact()};}
+  try{suggestion={exact:await transferExact(true)};}
   catch{throw error;}
  }
  let editor:StyledEditorState,selectionOnly:PreparedParagraphDraft["selectionOnly"];
@@ -278,26 +282,41 @@ export async function prepareReplacementParagraph(adapter:FolioAdapter,page:Page
  }
  const anchor=sourceRuns.get(firstSpan.objectIndex);
  if(!anchor)return reject();
- let selection=structuredClone(await adapter.suggestOccurrenceStyledParagraph!(sourceId,pageIndex,anchor.objectIndex,anchor.text));
- if(!isCurrent()||!Array.isArray(selection?.objectIndices)||!selection.objectIndices.includes(anchor.objectIndex))return reject();
  const scoped=scope==="anchor-paragraph";
  const allChecked=matches.length>1&&!scoped;
  const firstIndices=firstMatch.map(span=>span.objectIndex);
- const suggestedObjects=new Set(selection.objectIndices);
- const matchIndices=scoped?connectedMatchPieces(matches,[...suggestedObjects,...firstIndices]):allChecked?[...requestedObjects]:firstIndices;
- const missingPieces=matchIndices.filter(index=>!suggestedObjects.has(index));
- const useExact=missingPieces.length>0;
  const inspect=async(indices:number[])=>{
   const checked=structuredClone(await adapter.inspectOccurrenceStyledParagraph!(sourceId,pageIndex,[...indices]));
   if(!isCurrent()||!hasExactParagraphMembership(checked,indices))return reject();
   return checked;
  };
- if(useExact){
+ let selection:StyledParagraphSelection;
+ let useExact=false;
+ try{
+  selection=structuredClone(await adapter.suggestOccurrenceStyledParagraph!(sourceId,pageIndex,anchor.objectIndex,anchor.text));
+ }catch(error){
+  if(!isPartialHighlightRefusal(error)||!isCurrent())throw error;
+  const pieces=scoped?connectedMatchPieces(matches,firstIndices):allChecked?[...requestedObjects]:firstIndices;
+  const indices=[...new Set(pieces)].sort((a,b)=>a-b);
+  if(indices.length<2||indices.some(index=>!sourceRuns.get(index)))throw error;
+  try{
+   selection=await inspect(indices);
+   if(!selection.styles.some(style=>style.backgroundColor))throw error;
+   useExact=true;
+  }
+  catch{throw error;}
+ }
+ if(!isCurrent()||!Array.isArray(selection?.objectIndices)||!selection.objectIndices.includes(anchor.objectIndex))return reject();
+ const suggestedObjects=new Set(selection.objectIndices);
+ const matchIndices=scoped?connectedMatchPieces(matches,[...suggestedObjects,...firstIndices]):allChecked?[...requestedObjects]:firstIndices;
+ const missingPieces=matchIndices.filter(index=>!suggestedObjects.has(index));
+ if(missingPieces.length){
   if(matchIndices.some(index=>requestedObjects.has(index)&&!sourceRuns.get(index)))return reject();
   // For a checked batch, keep the suggested paragraph context and let native
   // inspection verify that the extra pieces belong to the same selection.
   const indices=allChecked||scoped?[...suggestedObjects,...missingPieces].sort((a,b)=>a-b):matchIndices;
   selection=await inspect(indices);
+  useExact=true;
  }
  const selectedObjects=new Set(selection.objectIndices);
  const inParagraph=(spans:readonly ReplacementParagraphSpan[])=>spans.every(span=>selectedObjects.has(span.objectIndex));

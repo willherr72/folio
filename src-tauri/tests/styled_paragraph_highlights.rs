@@ -58,7 +58,14 @@ fn incomplete_ownership_is_atomic_and_unrelated_plain_paragraphs_stay_editable()
  let mut pdf=Document::load(&path).unwrap();let page=*pdf.get_pages().get(&1).unwrap();
  let stream=pdf.add_object(Stream::new(dictionary!{},b"q 1 1 0 rg 45 496 55 16 re f Q BT /F1 12 Tf 50 500 Td (AA) Tj ET BT /F1 12 Tf 80 500 Td (BB) Tj ET BT /F1 12 Tf 50 100 Td (Neighbor) Tj ET".to_vec()));pdf.get_dictionary_mut(page).unwrap().set("Contents",stream);pdf.save(&path).unwrap();
  let source=e.open_document(&path).unwrap();let original=e.source_bytes(&source.id).unwrap();
- let complete=e.inspect_styled_paragraph(&source.id,0,&[1,2]).unwrap();assert_eq!(complete.styles.len(),1);assert_eq!(complete.text,"AA BB");
+ let complete=e.inspect_occurrence_styled_paragraph(&source.id,0,&[1,2]).unwrap();
+ assert_eq!(complete.styles.len(),1);
+ assert_eq!(complete.styles[0].background_color.as_deref(),Some("#FFFF00"));
+ assert_eq!(complete.text,"AA BB");
+ let runs=e.list_occurrence_text_runs(&source.id,0).unwrap().runs;
+ let anchor=runs.iter().find(|run|run.object_index==1).unwrap();
+ let suggestion=e.suggest_occurrence_styled_paragraph(&source.id,0,1,&anchor.text).unwrap_err();
+ assert_eq!(suggestion.to_string(),"invalid request: Select all text covered by the highlight.");
  let partial=e.inspect_styled_paragraph(&source.id,0,&[1]).unwrap();assert_eq!(partial.styles.len(),1);assert_eq!(partial.text,"AA");
  let mut edit=request(0,AnnotationRect{x:40.,y:60.,width:25.,height:100.});edit.expected_text=partial.text;edit.runs=partial.runs;
  assert!(e.preview_styled_paragraph(&source.id,0,&edit).unwrap_err().to_string().contains("highlight"));

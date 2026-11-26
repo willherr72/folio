@@ -180,6 +180,7 @@ struct Prepared {
     runs:Vec<StyledParagraphRun>,
     backgrounds:Vec<paragraph_highlight_geometry::Background>,
     highlight_sources:Vec<paragraph_highlights::BoundHighlight>,
+    partial_source_highlight: bool,
 }
 
 fn number(value: &Object) -> EngineResult<f32> {
@@ -721,7 +722,7 @@ fn prepare_page(
         deferred_whitespace,
         reproducible_text_state,
         styles,runs,
-        backgrounds:vec![],highlight_sources:vec![],
+        backgrounds:vec![],highlight_sources:vec![],partial_source_highlight:false,
     })
 }
 
@@ -974,7 +975,11 @@ impl WorkerRuntime {
         // optional atomic step must not prevent font substitution or inspection
         // on a page whose other artwork is outside the highlight policy.
         if mixed&&!prepared.remembered&&page.objects().iter().any(|o|o.as_path_object().is_some()) {
-            let _=paragraph_highlights::install_source_backgrounds(&mut prepared,&page);
+            if let Err(EngineError::InvalidRequest(reason)) =
+                paragraph_highlights::install_source_backgrounds(&mut prepared,&page)
+            {
+                prepared.partial_source_highlight = reason == paragraph_highlights::PARTIAL_HIGHLIGHT_SELECTION;
+            }
         }
         let image = raster(&page)?;
         if image
@@ -1002,7 +1007,14 @@ impl WorkerRuntime {
     }
 
     pub(in crate::engine) fn inspect_styled_paragraph(&self,source_id:&str,page_index:usize,indices:&[usize])->EngineResult<StyledParagraphSelection>{
+        self.inspect_styled_selection(source_id,page_index,indices,false)
+    }
+
+    fn inspect_styled_selection(&self,source_id:&str,page_index:usize,indices:&[usize],suggestion:bool)->EngineResult<StyledParagraphSelection>{
         let (mut prepared,_)=self.paragraph_baseline_mode(source_id,page_index,indices,true)?;
+        if suggestion && prepared.partial_source_highlight {
+            return Err(invalid(paragraph_highlights::PARTIAL_HIGHLIGHT_SELECTION));
+        }
         // A best-effort suggestion must not prevent inspection/font substitution
         // when existing source glyphs cannot yet be measured for reflow.
         if !prepared.remembered {
@@ -1036,10 +1048,10 @@ impl WorkerRuntime {
         // Geometry proposes membership only. Complete native inspection must
         // validate its reading order, resources, source ownership and appearance.
         if let Some(indices)=fresh.filter(|ids|ids.len()>1){
-            if let Ok(selection)=self.inspect_styled_paragraph(source_id,page_index,&indices){return Ok(selection);}
+            if let Ok(selection)=self.inspect_styled_selection(source_id,page_index,&indices,true){return Ok(selection);}
         }
         // Ambiguous/unsupported groups retain the manual clicked-piece path.
-        self.inspect_styled_paragraph(source_id,page_index,&[anchor])
+        self.inspect_styled_selection(source_id,page_index,&[anchor],true)
     }
 
     fn styled_selection(prepared:Prepared)->StyledParagraphSelection{
