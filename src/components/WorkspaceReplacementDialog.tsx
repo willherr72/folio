@@ -412,7 +412,7 @@ export function WorkspaceReplacementDialog(props:Props){
   &&(offerParagraphForChecked||checked.some(row=>row.match.blocker));
  const needsMultilineParagraph=!canPreview&&intent.replacement.includes('\n');
  const multilineParagraph=needsMultilineParagraph&&allCheckedMapped?checkedPageSpans:undefined;
- const multilinePage=needsMultilineParagraph&&checked.some(row=>row.pageId!==checkedPage)
+ const multilinePage=needsMultilineParagraph&&checked.length>1
   ?(matchPageNumber===''?checkedSpansByPage.keys().next().value:pageFilterId):undefined;
  const multilinePageSpans=multilinePage===undefined?undefined:checkedSpansByPage.get(multilinePage);
  function chooseMatches(selected:WorkspaceReplacementIntent['selected']){
@@ -525,8 +525,8 @@ export function WorkspaceReplacementDialog(props:Props){
   else if(multiline&&reportedParagraph)editReportedParagraph();
   else if(multiline&&fontParagraph)void editParagraph(fontParagraph.pageId,fontParagraph.spans);
   else if(canPreview)void prepare(true);
-  else if(multiline&&multilineParagraph)void editParagraph(checkedPage,multilineParagraph);
   else if(multiline&&multilinePage!==undefined&&multilinePageSpans)void editParagraph(multilinePage,multilinePageSpans,'anchor-paragraph');
+  else if(multiline&&multilineParagraph)void editParagraph(checkedPage,multilineParagraph);
   else matchResults.current?.focus();
  };
  const applyFromKeyboard=(event:KeyboardEvent<HTMLElement>)=>{
