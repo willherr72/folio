@@ -15,6 +15,8 @@ describe("existing text dialog", () => {
     fireEvent.change(field,{target:{value:"Total Ω"}});
     fireEvent.keyDown(field,{key:"Enter",ctrlKey:true});
     expect(await screen.findByRole("alert")).toHaveTextContent("U+03A9");
+    expect(screen.getByRole("button",{name:"Apply changes"})).toBeDisabled();
+    expect(screen.getByRole("button",{name:"Preview on page"})).toBeDisabled();
     fireEvent.click(screen.getByRole("button",{name:"Select unsupported character"}));
     expect(field).toHaveFocus();
     expect([field.selectionStart,field.selectionEnd]).toEqual([6,7]);
@@ -25,6 +27,9 @@ describe("existing text dialog", () => {
     expect(field).toHaveValue("Total Ω");
     expect(field).toHaveFocus();
     expect([field.selectionStart,field.selectionEnd]).toEqual([6,7]);
+    fireEvent.change(field,{target:{value:"Total O"}});
+    expect(screen.getByRole("button",{name:"Apply changes"})).toBeEnabled();
+    expect(screen.getByRole("button",{name:"Preview on page"})).toBeEnabled();
   });
   it("lets users correct the rejected character without guessing among duplicates", async () => {
     const onPreview = vi.fn().mockRejectedValue(new Error("The embedded font has no verified glyph for U+03A9 (Ω). Choose an explicit substitute font to use this character."));

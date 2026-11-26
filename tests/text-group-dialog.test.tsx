@@ -19,6 +19,8 @@ it("selects a uniquely rejected grapheme by shortcut when the group cannot open 
  fireEvent.change(field,{target:{value:"Hello Ω\u0301 world"}});
  fireEvent.keyDown(field,{key:"Enter",ctrlKey:true});
  expect(await screen.findByRole("alert")).toHaveTextContent("U+03A9");
+ expect(screen.getByRole("button",{name:"Apply changes"})).toBeDisabled();
+ expect(screen.getByRole("button",{name:"Preview on page"})).toBeDisabled();
  expect(screen.getByRole("button",{name:"Select unsupported character"})).toHaveAttribute("aria-keyshortcuts","Control+Enter");
  field.setSelectionRange(0,0);
  fireEvent.keyDown(field,{key:"Enter",ctrlKey:true});
@@ -32,6 +34,24 @@ it("selects a uniquely rejected grapheme by shortcut when the group cannot open 
  fireEvent.keyDown(field,{key:"Enter",ctrlKey:true,shiftKey:true});
  expect(candidate.apply).toHaveBeenCalledOnce();
  expect(props.onInspect).toHaveBeenCalledOnce();
+});
+it("keeps a refused grouped Apply draft available for layout recovery but blocks retries",async()=>{
+ const props=options(),onEditParagraph=vi.fn(),onPreview=vi.fn();
+ props.onApply.mockRejectedValueOnce(new Error("The replacement would overlap neighboring text."));
+ render(<TextGroupDialog {...props} onEditParagraph={onEditParagraph} onPreview={onPreview}/>);
+ fireEvent.click(screen.getByRole("checkbox",{name:"world"}));
+ fireEvent.click(screen.getByRole("button",{name:"Check selection"}));
+ const field=await screen.findByRole("textbox",{name:"Replacement text"});
+ fireEvent.change(field,{target:{value:"Long replacement text"}});
+ fireEvent.click(screen.getByRole("button",{name:"Apply changes"}));
+ expect(await screen.findByRole("alert")).toHaveTextContent("overlap neighboring text");
+ expect(screen.getByRole("button",{name:"Apply changes"})).toBeDisabled();
+ expect(screen.getByRole("button",{name:"Preview on page"})).toBeDisabled();
+ fireEvent.submit(field.closest("form")!);
+ expect(props.onApply).toHaveBeenCalledOnce();
+ fireEvent.keyDown(field,{key:"Enter",ctrlKey:true});
+ expect(onEditParagraph).toHaveBeenCalledWith(preview,expect.objectContaining({replacement:"Long replacement text"}),true);
+ expect(onPreview).not.toHaveBeenCalled();
 });
 it("previews the checked group by shortcut and applies only after the image loads",async()=>{
  const props=options(),candidate={url:"data:image/png;base64,AA",apply:vi.fn(),release:vi.fn().mockResolvedValue(undefined)};

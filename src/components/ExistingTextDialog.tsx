@@ -126,24 +126,27 @@ export function ExistingTextDialog({ run, busy, error, paragraphSetupError, onAp
     : replacement.length > MAX_SINGLE_LINE_LENGTH ? SINGLE_LINE_LENGTH_ERROR : font ? customTextError(font, replacement) : null;
   const paragraphOnly=canTransferDraft&&invalid===SINGLE_LINE_LENGTH_ERROR;
   const changed = replacement !== originalText || !!font;
-  const canEdit = (run.supported || (!!canSubstitute && !!font)) && !busy && !previewing && !suspended && !pickerOpen && !composing && !paragraphInsertion && !invalid && changed;
-  const canApply = canEdit && (previewReady || (!needsFontPreview && !checkedPreview.current));
-  const canPreview = canEdit && pendingPreviews < maxPendingPreviews;
-  const pendingEditedPreview=previewing||(!!previewUrl&&!previewReady);
   const lineError=previewError ?? error;
+  const fontRefused=isTextEditFontRefusal(lineError);
+  const layoutRefused=isTextEditLayoutRefusal(lineError);
+  const canEdit = (run.supported || (!!canSubstitute && !!font)) && !busy && !previewing && !suspended && !pickerOpen && !composing && !paragraphInsertion && !invalid && changed;
+  const canSubmitDraft = canEdit && !fontRefused && !layoutRefused;
+  const canApply = canSubmitDraft && (previewReady || (!needsFontPreview && !checkedPreview.current));
+  const canPreview = canSubmitDraft && pendingPreviews < maxPendingPreviews;
+  const pendingEditedPreview=previewing||(!!previewUrl&&!previewReady);
   const offerRemoval=!!onReviewRemoval&&run.supported&&!paragraphInsertion&&replacement==="";
   const message = pasteError ?? paragraphSetupError ?? lineError ?? (!offerRemoval && !paragraphOnly && (paragraphInsertion || replacement !== originalText) ? invalid : null);
   const offerWrap = !!onEditParagraph && !paragraphInsertion && !invalid && changed
-    && isTextEditLayoutRefusal(lineError);
+    && layoutRefused;
   const previewTransferredParagraph=canTransferDraft&&(paragraphOnly&&changed||!!paragraphInsertion&&!invalid);
   const originalFontRefused = !font && !paragraphInsertion && replacement !== originalText
-    && isTextEditFontRefusal(lineError);
+    && fontRefused;
   const offerSubstitute = !!canSubstitute && originalFontRefused;
   const offerCharacterFont = !!onEditParagraph && !invalid && originalFontRefused;
   const substituteShortcut = offerSubstitute && !offerCharacterFont && !invalid;
   const alternatePreviewShortcut = substituteShortcut || offerCharacterFont || offerWrap || previewTransferredParagraph;
   const refusedGrapheme = originalFontRefused ? uniqueRefusedGrapheme(replacement, lineError) : undefined;
-  const recoveryReason=message!==lineError&&(offerWrap||offerSubstitute||offerCharacterFont)?lineError:null;
+  const recoveryReason=message!==lineError&&(offerWrap||offerSubstitute||offerCharacterFont||refusedGrapheme)?lineError:null;
   const cancel = () => {
     if(suspended||applying.current)return;
     if(onCancelParagraphSetup){
