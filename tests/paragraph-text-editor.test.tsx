@@ -47,6 +47,18 @@ it("opens Ctrl+H on selected text with focus ready to type its replacement",()=>
  fireEvent.change(field,{target:{value:"three"}});fireEvent.keyDown(field,{key:"Enter",ctrlKey:true});
  expect(styledText(h.state().present.draft)).toBe("one three one");expect(h.state().past).toHaveLength(1);
 });
+it("captures the live paragraph selection before selectionchange reaches the editor",()=>{
+ const h=setup();h.update(editStyledEditor(h.state(),{type:"select",start:8,end:9}));
+ const node=h.root.querySelector("span")!.firstChild!;
+ h.root.ownerDocument.getSelection()!.setBaseAndExtent(node,11,node,8);
+ expect(h.state().present.selection).toMatchObject({start:8,end:9});
+ fireEvent.keyDown(h.root,{key:"h",ctrlKey:true});
+ expect(screen.getByRole("textbox",{name:"Find in paragraph"})).toHaveValue("one");
+ expect(h.state().present.selection).toEqual({start:8,end:11,direction:"backward"});
+ const field=screen.getByRole("textbox",{name:"Replace with in paragraph"});expect(field).toHaveFocus();
+ fireEvent.change(field,{target:{value:"new"}});fireEvent.keyDown(field,{key:"Enter",ctrlKey:true});
+ expect(styledText(h.state().present.draft)).toBe("one two new");expect(h.state().past).toHaveLength(1);
+});
 it("navigates once from sibling controls with render-current query and selection",()=>{
  const h=setup();open();query("one");const sibling=screen.getByRole("button",{name:"Sibling paragraph control"});sibling.focus();
  expect(fireEvent.keyDown(sibling,{key:"F3"})).toBe(false);expect(h.state().present.selection).toMatchObject({start:0,end:3});

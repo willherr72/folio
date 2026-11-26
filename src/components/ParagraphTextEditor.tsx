@@ -2,7 +2,7 @@ import {StyledParagraphInput} from "./StyledParagraphInput";
 import {useEffect,useLayoutEffect,useMemo,useRef,useState,type KeyboardEventHandler} from "react";
 import {editStyledEditor,type StyledEditorState} from "../editor/styled-paragraph-editor";
 import {styledText} from "../editor/styled-paragraph";
-import {restoreStyledDomSelection} from "../editor/styled-paragraph-dom";
+import {restoreStyledDomSelection,styledDomSelection} from "../editor/styled-paragraph-dom";
 import {findParagraphMatches,nextParagraphMatch,paragraphFindText,type ParagraphMatch} from "../editor/paragraph-find";
 interface Props {value:StyledEditorState;onChange(value:StyledEditorState):void;onError(message:string):void;onPendingInput?(pending:boolean):void;onKeyDown?:KeyboardEventHandler<HTMLDivElement>;disabled?:boolean;busy?:boolean}
 /** Search owns only the current immutable draft; PDF admission remains native. */
@@ -28,7 +28,20 @@ export function ParagraphTextEditor({value,onChange,onError,onPendingInput,onKey
  };
  const show=(forReplacement=false)=>{
   if(disabled)return;
-  const selectedText=!open?text.slice(selection.start,selection.end):"";
+  let current=value;
+  if(!open){
+   const root=input.current?.querySelector<HTMLElement>('[role="textbox"]');
+   if(root&&root.ownerDocument.activeElement===root&&root.textContent===text){
+    // The browser may have moved the selection before its queued event arrives.
+    try{
+     const range=styledDomSelection(root);
+     if(range)current=editStyledEditor(value,{type:"select",...range});
+    }catch{/* Keep the last valid range if the browser splits a grapheme. */}
+   }
+   if(current!==value)onChange(current);
+  }
+  const range=current.present.selection;
+  const selectedText=!open?text.slice(range.start,range.end):"";
   if(selectedText)setQuery(selectedText);
   const field=forReplacement&&(selectedText||query)?"replace":"find";
   if(open)focusFindField(field);
