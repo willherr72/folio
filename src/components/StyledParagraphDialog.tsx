@@ -303,6 +303,7 @@ export function StyledParagraphDialog({adapter:baseAdapter,occurrence,canvas,sou
   if(picker||(canvas&&flight.current)||pending.current||dragging||!(retryFit?fitSeed:canPreview)||!editor)return;
     canvasPreview.consume();
     if(manual&&canvas)canvasPreview.setComparison("edited");
+  const previousFitRefusal=!retryFit&&isParagraphFitUnavailable(fitNotice)?fitNotice:null;
   let proposedFit=automaticFitEnabled.current&&!retryFit?transferredFit.current:null;
   let request=styledEditorRequest(editor);invalidate(!!proposedFit);const token=generation.current;pending.current=true;setWorking(true);if(canvas){flight.current=true;setNativeBusy(true);}
   const requestIds=new Set(request.styleChanges?.flatMap(style=>style.fontId?[style.fontId]:[])??[]);
@@ -340,6 +341,7 @@ export function StyledParagraphDialog({adapter:baseAdapter,occurrence,canvas,sou
    candidate.current=value;setPreview(value);owned=null;url=null;
   }catch(error){if(alive.current&&token===generation.current){
    const detail=message(error);setError(detail);
+   if(checkingFrame&&previousFitRefusal&&isParagraphFrameRefusal(detail))setFitNotice(previousFitRefusal);
    setFitRecovery(checkingFrame&&!fittedAlready&&isParagraphFrameRefusal(detail)?detail:null);
   }}
   finally{if(canvas){flight.current=false;if(alive.current)setNativeBusy(false);}for(const done of held)void done();if(url)revoke(url);if(owned)void owned.release();if(alive.current&&token===generation.current){pending.current=false;setWorking(false);}}

@@ -50,6 +50,18 @@ it("keeps a transferred frame provisional through a failed raster and adopts it 
  expect(field("Area width (pt)")).toHaveValue(200);
  expect(input()).toHaveTextContent("one two");
 });
+it("keeps position recovery visible after a transferred draft fails its first preview",async()=>{
+ const before=createStyledEditor(original);
+ const editor=editStyledEditor(before,{type:"replace",start:4,end:7,text:"longer"});
+ const failedFit="invalid request: No clear area on this page can fit the paragraph at its current font sizes.";
+ setup({previewStyledParagraph:vi.fn().mockRejectedValue(new Error("invalid request: The text does not fit in the paragraph area."))},undefined,undefined,{
+  kind:"styled",editor,font:null,fitFeedback:{kind:"unavailable",message:`${failedFit} Your transferred text is preserved.`},
+ });
+ await ready();
+ expect(await screen.findByRole("alert")).toHaveTextContent("does not fit in the paragraph area");
+ expect(screen.getByRole("button",{name:"Adjust paragraph position"})).toBeEnabled();
+ expect(input()).toHaveTextContent("one longer");
+});
 it("offers position recovery and checks the manually moved draft in one action",async()=>{
  const moved={...fitted,x:8};
  const fit=vi.fn().mockRejectedValueOnce(new Error("invalid request: No clear area on this page can fit the paragraph at its current font sizes.")).mockResolvedValue(moved);
