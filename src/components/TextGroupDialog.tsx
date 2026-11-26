@@ -137,6 +137,7 @@ export function TextGroupDialog({anchor,runs,busy,error,paragraphSetupError,load
   const renderingCurrent=pendingRender===renderGeneration.current;
   const pendingEditedPreview=renderingCurrent||(!!pageUrl&&!pageReady);
   const paragraphSetupAvailable=!busy&&!checking&&!suspended&&!adjusting&&!paragraphSetupAtCapacity;
+  const draftReadOnly=checking||suspended||adjusting||(busy&&!onCancelParagraphSetup);
   const validLine=!!preview&&!preview.lineEditRefusal&&!renderingCurrent&&!composing&&!invalid;
   const validParagraphDraft=!!preview&&!renderingCurrent&&!composing&&!invalidText&&withinParagraphLimit;
   const canEdit=validLine&&!busy&&!checking&&!suspended&&!adjusting&&!paragraphInsertion&&replacement!==preview.text;
@@ -295,6 +296,7 @@ export function TextGroupDialog({anchor,runs,busy,error,paragraphSetupError,load
     const before=currentSelection();
     try{
       const prepared=prepareParagraphPaste(replacement,before,text);
+      onCancelParagraphSetup?.();
       setParagraphInsertion({prepared,before,lineBreak});onDraftChange?.();
       if(lineBreak)editParagraph(null,prepared,false);
       else{automaticPreview.consume();if(!checkedPage.current)clearPage();setPasteError(null);}
@@ -363,7 +365,7 @@ export function TextGroupDialog({anchor,runs,busy,error,paragraphSetupError,load
           {preview.lineEditRefusal&&<p role="status">{preview.lineEditRefusal}{onEditParagraph&&" You can edit these pieces as a paragraph."}</p>}
           <p className="existing-text-font">{preview.fontDisplayName??preview.fontName} · {Number((preview.displayFontSize??preview.fontSize).toFixed(2))} pt</p>
           <p className="existing-text-original" aria-label="Original text">{preview.text}</p>
-          <label>Replacement text<input ref={input} value={replacement} maxLength={onEditParagraph?MAX_PARAGRAPH_TEXT_BYTES:MAX_SINGLE_LINE_LENGTH} readOnly={busy||checking||suspended||adjusting} aria-describedby={`${hintId}${paragraphInsertion ? ` ${pasteHintId}` : ""}${message ? ` ${errorId}` : ""}`} aria-invalid={!!message}
+          <label>Replacement text<input ref={input} value={replacement} maxLength={onEditParagraph?MAX_PARAGRAPH_TEXT_BYTES:MAX_SINGLE_LINE_LENGTH} readOnly={draftReadOnly} aria-describedby={`${hintId}${paragraphInsertion ? ` ${pasteHintId}` : ""}${message ? ` ${errorId}` : ""}`} aria-invalid={!!message}
             onCompositionStart={()=>setComposing(true)} onCompositionEnd={()=>setComposing(false)}
             onKeyDown={event=>{
               if(composing||!isParagraphBreakShortcut(event.nativeEvent))return;
@@ -372,9 +374,13 @@ export function TextGroupDialog({anchor,runs,busy,error,paragraphSetupError,load
                 stageParagraphInsertion("\n",true);
               }
             }}
-            onChange={event=>{if(!busy&&!checking&&!suspended&&!adjusting){clearPage();setReplacement(event.target.value);setParagraphInsertion(null);setPasteError(null);setCheckError(null);automaticPreview.queueDraft();onDraftChange?.();}}}
+            onChange={event=>{
+              if(draftReadOnly)return;
+              onCancelParagraphSetup?.();
+              clearPage();setReplacement(event.target.value);setParagraphInsertion(null);setPasteError(null);setCheckError(null);automaticPreview.queueDraft();onDraftChange?.();
+            }}
             onPaste={event=>{
-              if(busy||checking||suspended||adjusting){event.preventDefault();return;}
+              if(draftReadOnly){event.preventDefault();return;}
               const text=event.clipboardData.getData("text/plain");
               const tooLong=singleLinePasteExceedsLimit(event.currentTarget,text),lineBreak=hasParagraphLineBreak(text);
               if(onEditParagraph&&(lineBreak||tooLong)){

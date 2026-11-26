@@ -119,6 +119,7 @@ export function ExistingTextDialog({ run, busy, error, paragraphSetupError, onAp
   }, [suspended, pickerOpen]);
   const activeText=paragraphInsertion?.prepared.replacement??replacement;
   const canTransferDraft=!!onEditParagraph&&supportsParagraphDraft;
+  const draftReadOnly=suspended||(busy&&!onCancelParagraphSetup);
   const paragraphDraftTooLong=canTransferDraft&&!isBoundedParagraphText(activeText);
   const invalid = paragraphInsertion ? (font&&customTextError(font,activeText)?pastedFontError:null) : !replacement.trim() ? "Enter replacement text."
     : /[\u0000-\u001f\u007f-\u009f\u2028\u2029]/.test(replacement) ? "Use a single line without control characters."
@@ -256,6 +257,7 @@ export function ExistingTextDialog({ run, busy, error, paragraphSetupError, onAp
     const before={start:input.selectionStart??0,end:input.selectionEnd??0,direction:input.selectionDirection??"none"};
     try{
       const prepared=prepareParagraphPaste(replacement,before,text);
+      onCancelParagraphSetup?.();
       setPendingInsertion({owner:run,text:replacement,before,prepared,lineBreak});onDraftChange?.();
       if(lineBreak)editParagraph(prepared);
       else{
@@ -273,7 +275,7 @@ export function ExistingTextDialog({ run, busy, error, paragraphSetupError, onAp
         <p className="existing-text-font">{run.fontDisplayName??run.fontName} · {Number(displayFontSize.toFixed(2))} pt</p>
         {run.objectPath && <p>Only this occurrence will change. Other copies of this text stay as they are.</p>}
         {editable ? <>
-          <label>Replacement text<input ref={inputRef} type="text" value={replacement} maxLength={canTransferDraft?MAX_PARAGRAPH_TEXT_BYTES:MAX_SINGLE_LINE_LENGTH} readOnly={busy}
+          <label>Replacement text<input ref={inputRef} type="text" value={replacement} maxLength={canTransferDraft?MAX_PARAGRAPH_TEXT_BYTES:MAX_SINGLE_LINE_LENGTH} readOnly={draftReadOnly}
             aria-describedby={`${hintId}${paragraphInsertion?` ${pasteHintId}`:""}${message ? ` ${errorId}` : ""}`} aria-invalid={!!message}
             onCompositionStart={()=>setComposing(true)} onCompositionEnd={()=>setComposing(false)}
             onKeyDown={event=>{
@@ -283,9 +285,13 @@ export function ExistingTextDialog({ run, busy, error, paragraphSetupError, onAp
                 stageParagraphInsertion(event.currentTarget,"\n",true);
               }
             }}
-            onChange={event => { if (!busy&&!suspended) { resetPreview();setReplacement(event.target.value); setPasteError(null); setPendingInsertion(null); automaticPreview.queueDraft();onDraftChange?.(); } }}
+            onChange={event => {
+              if(draftReadOnly)return;
+              onCancelParagraphSetup?.();
+              resetPreview();setReplacement(event.target.value);setPasteError(null);setPendingInsertion(null);automaticPreview.queueDraft();onDraftChange?.();
+            }}
             onPaste={event => {
-              if(busy||suspended){event.preventDefault();return;}
+              if(draftReadOnly){event.preventDefault();return;}
               const text=event.clipboardData.getData("text/plain");
               const input=event.currentTarget,tooLong=singleLinePasteExceedsLimit(input,text),lineBreak=hasParagraphLineBreak(text);
               if(canTransferDraft&&(lineBreak||tooLong)){

@@ -137,7 +137,7 @@ it("keeps the chosen font alive through a delayed automatic fit and ignores its 
  }finally{nativeAdapter.mapParagraphDraft=previous;}
 });
 
-it("cancels a pending paragraph fit without discarding the run draft or reopening the editor",async()=>{
+it.each(["cancel","revise"])("abandons a pending paragraph fit (%s) without restoring its old draft",async mode=>{
  let finish!:(value:typeof selection.bounds)=>void;
  const previous=nativeAdapter.mapParagraphDraft;
  nativeAdapter.mapParagraphDraft=vi.fn().mockResolvedValue(mapping);
@@ -148,10 +148,13 @@ it("cancels a pending paragraph fit without discarding the run draft or reopenin
   fireEvent.change(input,{target:{value:"one first"}});
   fireEvent.click(screen.getByRole("button",{name:"Edit paragraph…"}));
   await waitFor(()=>expect(finish).toBeTypeOf("function"));
-  fireEvent.click(screen.getByRole("button",{name:"Cancel paragraph setup"}));
-  expect(input).toHaveValue("one first");
-  expect(input).toHaveFocus();
+  if(mode==="cancel"){
+   fireEvent.click(screen.getByRole("button",{name:"Cancel paragraph setup"}));
+   expect(input).toHaveValue("one first");
+   expect(input).toHaveFocus();
+  }else expect(input).not.toHaveAttribute("readonly");
   fireEvent.change(input,{target:{value:"one second"}});
+  expect(input).toHaveValue("one second");
   fireEvent.click(screen.getByRole("button",{name:"Edit paragraph…"}));
   expect(await screen.findByRole("textbox",{name:"Paragraph text"})).toHaveTextContent("one second two");
   await act(async()=>finish({...selection.bounds,width:180}));
