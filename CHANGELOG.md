@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.74.0-dev.43 — Windows development candidate (2026-11-25)
+
+- Add an optional subject when posting a PDF comment. See subjects in Review, and edit or clear subjects on existing comments and markup notes.
+- Set subjects when creating comments or update existing subjects through CLI and MCP comment previews.
+
 ## 0.74.0-dev.42 — Windows development candidate (2026-11-25)
 
 - Recover existing-text edits after a missing-glyph or layout refusal. Select an identified unsupported character, choose a substitute font, or continue with the same draft in the paragraph editor.
