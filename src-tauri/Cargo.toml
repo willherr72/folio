@@ -1,6 +1,6 @@
 [package]
 name = "folio"
-version = "0.74.0-dev.40"
+version = "0.74.0-dev.41"
 description = "Native backend for the Folio desktop PDF editor"
 edition = "2021"
 default-run = "folio"

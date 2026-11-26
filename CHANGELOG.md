@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.74.0-dev.41 — Windows development candidate (2026-11-25)
+
+- Start a native PDF comment thread from Review or create one through CLI and MCP. Reply before saving and undo posts separately.
+- Filter Review by current page and annotation type. Apply or discard edits within a thread and continue reading replies.
+
 ## 0.74.0-dev.40 — Windows development candidate (2026-11-20)
 
 - Read, post, and edit PDF comment replies in Review. Delete replies with no dependents and undo each change.
