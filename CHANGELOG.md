@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.74.0-dev.48 — Windows development candidate (2026-11-26)
+
+- Reuse a compatible substitute already in a paragraph when the next unsupported character is flagged.
+- Jump to paragraph position controls when no area fits, then fit and check the moved draft in one preview.
+
 ## 0.74.0-dev.47 — Windows development candidate (2026-11-26)
 
 - If the suggested text group fails its first check, try the original draft in a paragraph preview.
