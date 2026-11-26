@@ -75,3 +75,13 @@ before its reply, narrow previews, protected saves and independent saved-output
 checks. Physical system Ctrl+V/installed IME, broader producer/font/reader/DPI and
 maximum-size performance remain separate acceptance work. No Adobe/Foxit parity
 or public-release certification is implied.
+
+## Find and replace inside a paragraph
+
+In an open paragraph editor, **Ctrl+F** focuses **Find in paragraph**.
+**Ctrl+H** focuses **Replace with in paragraph** when there is a query or
+you open it with paragraph text selected. With an empty query, start in
+**Find in paragraph**. Use **Next match** or **Previous match** to choose a
+match. Press **Ctrl+Enter** in the replacement field to replace the selected
+match and advance to the next one. Preview and apply the paragraph separately
+after reviewing your draft.

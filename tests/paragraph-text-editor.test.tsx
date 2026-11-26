@@ -29,6 +29,24 @@ it("opens Replace from a sibling alignment control without changing text or hist
  const h=setup();const before=h.state();const field=screen.getByRole("combobox",{name:"Sibling alignment"});field.focus();
  expect(fireEvent.keyDown(field,{key:"h",ctrlKey:true})).toBe(false);expect(screen.getByRole("textbox",{name:"Replace with in paragraph"})).toBeInTheDocument();expect(h.state()).toBe(before);expect(field).toHaveValue("Left");expect(h.outer).not.toHaveBeenCalled();
 });
+it("moves Ctrl+H to the replacement when a query is available and Ctrl+F back to Find",()=>{
+ const h=setup();fireEvent.keyDown(h.root,{key:"h",ctrlKey:true});
+ const findField=screen.getByRole("textbox",{name:"Find in paragraph"});
+ const replaceField=screen.getByRole<HTMLTextAreaElement>("textbox",{name:"Replace with in paragraph"});
+ expect(findField).toHaveFocus();query("one");replacement("new");
+ fireEvent.keyDown(findField,{key:"h",ctrlKey:true});
+ expect(replaceField).toHaveFocus();expect(replaceField.selectionStart).toBe(0);expect(replaceField.selectionEnd).toBe(3);
+ fireEvent.keyDown(replaceField,{key:"f",ctrlKey:true});expect(findField).toHaveFocus();
+ expect(h.state().past).toHaveLength(0);expect(h.outer).not.toHaveBeenCalled();
+});
+it("opens Ctrl+H on selected text with focus ready to type its replacement",()=>{
+ const h=setup();h.update(editStyledEditor(h.state(),{type:"select",start:4,end:7}));
+ fireEvent.keyDown(h.root,{key:"h",ctrlKey:true});
+ expect(screen.getByRole("textbox",{name:"Find in paragraph"})).toHaveValue("two");
+ const field=screen.getByRole("textbox",{name:"Replace with in paragraph"});expect(field).toHaveFocus();
+ fireEvent.change(field,{target:{value:"three"}});fireEvent.keyDown(field,{key:"Enter",ctrlKey:true});
+ expect(styledText(h.state().present.draft)).toBe("one three one");expect(h.state().past).toHaveLength(1);
+});
 it("navigates once from sibling controls with render-current query and selection",()=>{
  const h=setup();open();query("one");const sibling=screen.getByRole("button",{name:"Sibling paragraph control"});sibling.focus();
  expect(fireEvent.keyDown(sibling,{key:"F3"})).toBe(false);expect(h.state().present.selection).toMatchObject({start:0,end:3});

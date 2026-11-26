@@ -9,7 +9,8 @@ interface Props {value:StyledEditorState;onChange(value:StyledEditorState):void;
 export function ParagraphTextEditor({value,onChange,onError,onPendingInput,onKeyDown,disabled=false,busy=false}:Props){
  const [open,setOpen]=useState(false),[query,setQuery]=useState(""),[replacement,setReplacement]=useState("");
  const [matchCase,setMatchCase]=useState(false),[wholeWords,setWholeWords]=useState(false),[error,setError]=useState<string|null>(null);
- const host=useRef<HTMLDivElement>(null),input=useRef<HTMLDivElement>(null),find=useRef<HTMLTextAreaElement>(null),replaceField=useRef<HTMLTextAreaElement>(null),findFocus=useRef(false);
+ const host=useRef<HTMLDivElement>(null),input=useRef<HTMLDivElement>(null),find=useRef<HTMLTextAreaElement>(null),replaceField=useRef<HTMLTextAreaElement>(null);
+ const pendingFindFocus=useRef<"find"|"replace"|null>(null);
  const latest=useRef(value);latest.current=value;
  const text=styledText(value.present.draft),selection=value.present.selection;
  const result=useMemo(()=>{try{return {matches:findParagraphMatches(text,query,{matchCase,wholeWords}),error:null};}catch(error){return {matches:[] as readonly ParagraphMatch[],error:error instanceof Error?error.message:String(error)};}},[text,query,matchCase,wholeWords]);
@@ -21,13 +22,22 @@ export function ParagraphTextEditor({value,onChange,onError,onPendingInput,onKey
   ?findParagraphMatches(text,query,options,selection.start)[0]:undefined;
  const selectedMatch=matches[index]??(atSelection?.start===selection.start&&atSelection.end===selection.end?atSelection:undefined);
  const focusDraft=()=>requestAnimationFrame(()=>{const root=input.current?.querySelector<HTMLElement>('[role="textbox"]');if(root){const range=latest.current.present.selection;root.focus();restoreStyledDomSelection(root,range);}});
- const show=()=>{
+ const focusFindField=(field:"find"|"replace")=>{
+  const target=field==="replace"?replaceField.current:find.current;
+  target?.focus();target?.select();
+ };
+ const show=(forReplacement=false)=>{
   if(disabled)return;
-  if(!open&&selection.start!==selection.end)setQuery(text.slice(selection.start,selection.end));
-  setOpen(true);findFocus.current=true;if(find.current){find.current.focus();find.current.select();findFocus.current=false;}
+  const selectedText=!open?text.slice(selection.start,selection.end):"";
+  if(selectedText)setQuery(selectedText);
+  const field=forReplacement&&(selectedText||query)?"replace":"find";
+  if(open)focusFindField(field);
+  else{pendingFindFocus.current=field;setOpen(true);}
  };
  const close=()=>{setOpen(false);focusDraft();};
- useLayoutEffect(()=>{if(open&&findFocus.current&&find.current){findFocus.current=false;find.current.focus();find.current.select();}},[open]);
+ useLayoutEffect(()=>{
+  if(open&&pendingFindFocus.current){focusFindField(pendingFindFocus.current);pendingFindFocus.current=null;}
+ },[open]);
  useLayoutEffect(()=>{setOpen(false);setQuery("");setReplacement("");setError(null);setMatchCase(false);setWholeWords(false);},[value.original]);
  useEffect(()=>setError(null),[query,replacement,matchCase,wholeWords,value.present.draft]);
  const navigate=(direction:1|-1)=>{
@@ -53,7 +63,7 @@ export function ParagraphTextEditor({value,onChange,onError,onPendingInput,onKey
  const keydown=(event:KeyboardEvent)=>{
   if(event.defaultPrevented||event.isComposing||event.keyCode===229||disabled)return;
   const key=event.key.toLowerCase();
-  if((event.ctrlKey||event.metaKey)&&!event.altKey&&(key==="f"||key==="h")){event.preventDefault();event.stopPropagation();show();}
+  if((event.ctrlKey||event.metaKey)&&!event.altKey&&(key==="f"||key==="h")){event.preventDefault();event.stopPropagation();show(key==="h");}
   else if(open&&event.key==="Escape"){event.preventDefault();event.stopPropagation();if(!event.repeat)close();}
   else if(open&&event.target===replaceField.current&&event.key==="Enter"&&event.ctrlKey&&!event.altKey&&!event.metaKey&&!event.shiftKey){
    event.preventDefault();event.stopPropagation();if(!event.repeat)replace(false,true);
@@ -68,7 +78,7 @@ export function ParagraphTextEditor({value,onChange,onError,onPendingInput,onKey
  });
  const status=!query?"Enter text to find in this paragraph.":index>=0?`${index+1} of ${matches.length} matches`:selectedMatch?"Match selected":matches.length?`${matches.length} ${matches.length===1?"match":"matches"}`:"No matches";
  return <div ref={host} className="paragraph-text-editor">
-  <button className="button" disabled={disabled} aria-expanded={open} onClick={show}>Find and replace…</button>
+  <button className="button" disabled={disabled} aria-expanded={open} onClick={()=>show()}>Find and replace…</button>
   {open&&<section className="paragraph-find" aria-label="Find and replace in paragraph">
    <strong>Current paragraph</strong>
    <label>Find in paragraph<textarea ref={find} rows={1} value={query} disabled={disabled} onChange={event=>setQuery(event.target.value)}/></label>
