@@ -361,6 +361,29 @@ describe("existing text dialog", () => {
     expect(input).toHaveFocus();
     expect([input.selectionStart,input.selectionEnd,input.selectionDirection]).toEqual([9,13,"backward"]);
   });
+  it.each([false,true])("checks neighboring text with the intact draft when paragraph setup has failed=%s",async paragraphFailed=>{
+    const onEditTogether=vi.fn(),onEditParagraph=paragraphFailed?vi.fn():undefined;
+    const onPreview=vi.fn().mockRejectedValue(new Error("The replacement would overlap neighboring text."));
+    const props={...options(),onEditTogether,onEditParagraph,onPreview};
+    const view=render(<ExistingTextDialog {...props}/>);
+    const field=screen.getByRole<HTMLInputElement>("textbox",{name:"Replacement text"});
+    fireEvent.change(field,{target:{value:"Original this text"}});field.setSelectionRange(9,13,"backward");
+    fireEvent.keyDown(field,{key:"Enter",ctrlKey:true});
+    await screen.findByRole("alert");
+    if(paragraphFailed){
+      fireEvent.keyDown(field,{key:"Enter",ctrlKey:true});expect(onEditParagraph).toHaveBeenCalledOnce();
+      view.rerender(<ExistingTextDialog {...props} paragraphSetupError="This selection could not be opened as a paragraph."/>);
+      expect(screen.getByRole("button",{name:"Wrap in paragraph…"})).toBeEnabled();
+    }
+    const recovery=screen.getByRole("button",{name:"Check with next text piece…"});
+    expect(recovery).toHaveAttribute("aria-keyshortcuts","Control+Enter");
+    expect(recovery).toHaveAccessibleDescription(/overlap neighboring text/);
+    fireEvent.keyDown(field,{key:"Enter",ctrlKey:true});
+    expect(onEditTogether).toHaveBeenCalledOnce();
+    expect(onEditTogether).toHaveBeenCalledWith({originalText:run.text,replacement:"Original this text",selection:{start:9,end:13,direction:"backward"},font:null},true);
+    expect(onPreview).toHaveBeenCalledOnce();expect(props.onApply).not.toHaveBeenCalled();
+    expect(field).toHaveValue("Original this text");
+  });
   it("keeps the normal paragraph action after a font error",async()=>{
     render(<ExistingTextDialog {...options()} onEditParagraph={vi.fn()} onPreview={vi.fn().mockRejectedValue(new Error("The embedded font has no verified glyph. Choose an explicit substitute font."))}/>);
     fireEvent.change(screen.getByRole("textbox",{name:"Replacement text"}),{target:{value:"Changed"}});

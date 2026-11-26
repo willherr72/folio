@@ -400,6 +400,11 @@ resource bounds and refusal without source mutation.
 Choose **Edit text**, click a piece, then choose **Edit together…**. Select 2–8
 consecutive pieces from the nearby-text list and choose **Check selection**.
 When the check succeeds, edit the combined **Replacement text** and apply.
+If a single-line replacement overlaps neighboring text, **Check with next text
+piece…** carries the draft into this workflow. Folio suggests a following piece
+only when it finds an eligible one on the same line. Review the selection and
+choose **Check selection**. **Ctrl+Enter** opens this recovery when paragraph
+wrapping is unavailable or paragraph setup has failed.
 To remove the checked pieces, clear **Replacement text** and choose **Review removal…**.
 Inspect the removal preview before applying, or choose **Back to Edit together**
 to return to the same checked pieces and draft. Undo restores the pieces together.

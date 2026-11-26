@@ -142,15 +142,17 @@ export function ExistingTextDialog({ run, busy, error, paragraphSetupError, onAp
     ? layoutRefused && onEditParagraph ? "Wrap in paragraph…"
       : preservationRefused && canTransferDraft ? "Try in paragraph…" : null
     : null;
+  const neighborRecovery=!!onEditTogether&&!run.objectPath&&!font&&!paragraphInsertion&&!invalid&&changed&&isTextEditNeighborRefusal(lineError);
+  const neighborRecoveryShortcut=neighborRecovery&&(!paragraphRecovery||!!paragraphSetupError||paragraphSetupAtCapacity);
   const previewTransferredParagraph=canTransferDraft&&(paragraphOnly&&changed||!!paragraphInsertion&&!invalid);
   const originalFontRefused = !font && !paragraphInsertion && replacement !== originalText
     && fontRefused;
   const offerSubstitute = !!canSubstitute && originalFontRefused;
   const offerCharacterFont = !!onEditParagraph && !invalid && originalFontRefused;
   const substituteShortcut = offerSubstitute && !offerCharacterFont && !invalid;
-  const alternatePreviewShortcut = substituteShortcut || offerCharacterFont || paragraphRecovery || previewTransferredParagraph;
+  const alternatePreviewShortcut = substituteShortcut || offerCharacterFont || paragraphRecovery || previewTransferredParagraph || neighborRecoveryShortcut;
   const refusedGrapheme = originalFontRefused ? uniqueRefusedGrapheme(replacement, lineError) : undefined;
-  const recoveryReason=message!==lineError&&(paragraphRecovery||offerSubstitute||offerCharacterFont||refusedGrapheme)?lineError:null;
+  const recoveryReason=message!==lineError&&(paragraphRecovery||neighborRecovery||offerSubstitute||offerCharacterFont||refusedGrapheme)?lineError:null;
   const cancel = () => {
     if(suspended||applying.current)return;
     if(onCancelParagraphSetup){
@@ -232,7 +234,7 @@ export function ExistingTextDialog({ run, busy, error, paragraphSetupError, onAp
     else onEditParagraph?.(draft);
   };
   const editTogether=()=>{
-    if(busy||suspended||font||paragraphInsertion)return;
+    if(busy||suspended||composing||font||paragraphInsertion)return;
     automaticPreview.consume();
     const draft=snapshotDraft();
     if(!previewReady)invalidatePreview();
@@ -338,7 +340,7 @@ export function ExistingTextDialog({ run, busy, error, paragraphSetupError, onAp
           inputRef.current?.setSelectionRange(refusedGrapheme.index,refusedGrapheme.index+refusedGrapheme.segment.length);
         }}>Select unsupported character</button>}
         {offerCharacterFont && <div><button ref={shortcuts.previewButton} aria-keyshortcuts="Control+Enter" title="Ctrl+Enter" type="button" className="button" aria-describedby={errorId} disabled={busy||suspended||paragraphSetupAtCapacity} onClick={()=>editParagraph(undefined,true)}>Change font for individual characters…</button></div>}
-        {paragraphRecovery && <div><button ref={shortcuts.previewButton} aria-keyshortcuts="Control+Enter" title="Ctrl+Enter" type="button" className="button" aria-describedby={errorId} disabled={busy||suspended||composing||paragraphSetupAtCapacity} onClick={()=>editParagraph(undefined,true)}>{paragraphRecovery}</button></div>}
+        {paragraphRecovery && <div><button ref={neighborRecoveryShortcut?undefined:shortcuts.previewButton} aria-keyshortcuts={neighborRecoveryShortcut?undefined:"Control+Enter"} title={neighborRecoveryShortcut?undefined:"Ctrl+Enter"} type="button" className="button" aria-describedby={errorId} disabled={busy||suspended||composing||paragraphSetupAtCapacity} onClick={()=>editParagraph(undefined,true)}>{paragraphRecovery}</button></div>}
         {font&&onEditTogether&&!run.objectPath&&<p>Edit together keeps the original font. Use original font, or Edit paragraph to keep your chosen substitute.</p>}
         {previewing&&!previewUrl&&<><p role="status">Rendering page preview… You can keep editing.</p>
           <button type="button" className="button" disabled={busy} onClick={stopPreview}>Stop preview</button></>}
@@ -358,7 +360,7 @@ export function ExistingTextDialog({ run, busy, error, paragraphSetupError, onAp
         {editable&&onPreview&&<label><input type="checkbox" checked={automaticPreview.automatic} disabled={busy||suspended} onChange={event=>automaticPreview.setAutomatic(event.target.checked)}/>Preview as you edit</label>}
         {onPreview&&<button ref={alternatePreviewShortcut?undefined:shortcuts.previewButton} aria-keyshortcuts={alternatePreviewShortcut?undefined:"Control+Enter"} title={alternatePreviewShortcut?undefined:"Ctrl+Enter"} type="button" className="button" disabled={!canPreview} onClick={()=>void requestPreview(true)}>Preview on page</button>}
         {onEditParagraph && !paragraphRecovery && !offerCharacterFont && <button ref={previewTransferredParagraph?shortcuts.previewButton:undefined} aria-keyshortcuts={previewTransferredParagraph?"Control+Enter":undefined} title={previewTransferredParagraph?"Ctrl+Enter":undefined} type="button" className="button" disabled={busy||paragraphSetupAtCapacity||paragraphDraftTooLong} onClick={()=>editParagraph(paragraphInsertion?.prepared,previewTransferredParagraph)}>{paragraphInsertion?.lineBreak?"Continue in paragraph…":paragraphInsertion?"Paste as paragraph":previewTransferredParagraph?"Preview as paragraph…":"Edit paragraph…"}</button>}
-        {onEditTogether && !run.objectPath && <button type="button" className="button" disabled={busy||!!paragraphInsertion||!!font} onClick={editTogether}>Edit together…</button>}
+        {onEditTogether && !run.objectPath && <button ref={neighborRecoveryShortcut?shortcuts.previewButton:undefined} aria-keyshortcuts={neighborRecoveryShortcut?"Control+Enter":undefined} title={neighborRecoveryShortcut?"Ctrl+Enter":undefined} aria-describedby={neighborRecovery?errorId:undefined} type="button" className="button" disabled={busy||suspended||composing||!!paragraphInsertion||!!font} onClick={editTogether}>{neighborRecovery?"Check with next text piece…":"Edit together…"}</button>}
         {offerRemoval&&<button type="button" className="button" disabled={busy||suspended||composing} onClick={reviewRemoval}>Review removal…</button>}
         <button type="button" className="button" disabled={busy&&!onCancelParagraphSetup} onClick={cancel}>{onCancelParagraphSetup?"Cancel paragraph setup":"Cancel"}</button>
         {editable && <button ref={shortcuts.applyButton} aria-keyshortcuts={onPreview?"Control+Shift+Enter":undefined} title={onPreview?"Ctrl+Shift+Enter after preview":undefined} type="submit" className="button primary" disabled={!canApply}>{busy ? "Applying…" : "Apply changes"}</button>}

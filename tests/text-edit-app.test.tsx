@@ -59,7 +59,7 @@ it.each([true,false])("suggests the following piece after a collision only on th
  fireEvent.change(field,{target:{value:"Original this"}});field.setSelectionRange(9,13,"backward");
  fireEvent.click(screen.getByRole("button",{name:"Apply changes"}));
  expect(await screen.findByRole("alert")).toHaveTextContent("overlap neighboring text");
- fireEvent.click(screen.getByRole("button",{name:"Edit together…"}));
+ fireEvent.click(screen.getByRole("button",{name:"Check with next text piece…"}));
  const piece=await screen.findByRole("checkbox",{name:"suffix"});
  const check=screen.getByRole("button",{name:"Check selection"});
  expect(inspect).not.toHaveBeenCalled();
