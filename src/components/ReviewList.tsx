@@ -1,5 +1,5 @@
 import { Highlighter, MessageSquare } from "lucide-react";
-import { useMemo, useState } from "react";
+import { useId, useMemo, useState } from "react";
 import type { Overlay, PagePlan, NativeComment } from "../editor/types";
 import { groupNativeComments, nativeMarkupLabel } from "../editor/native-comments";
 import "./review.css";
@@ -15,6 +15,7 @@ export function ReviewList({pages,selectedPageId,selectedOverlayId,disabled,onSe
  onCreateNative?():void;
  pages:PagePlan[];selectedPageId:string|null;selectedOverlayId:string|null;disabled:boolean;onSelect(pageId:string,overlay:Overlay):void;
 }){
+ const descriptionPrefix=useId();
  const [filter,setFilter]=useState("");
  const [pageScope, setPageScope] = useState("all");
  const [annotationType, setAnnotationType] = useState("all");
@@ -76,9 +77,23 @@ export function ReviewList({pages,selectedPageId,selectedOverlayId,disabled,onSe
      if(entry.kind==="native"){
        const {note,replies,isReply}=entry;
        const replyCount=replies===1?"1 reply":replies?`${replies} replies`:undefined;
-       const title=note.text.trim()||"Empty comment";
+       const body=note.text.trim();
+       const subject=note.subject?.trim();
+       const title=body||subject||"Empty comment";
+       const showSubject=!!body&&!!subject;
        const label=isReply?"PDF reply":note.markup?nativeMarkupLabel[note.markup]:"PDF comment";
-       return <button key={`native:${page.id}:${note.annotationIndex}`} className="review-entry" disabled={disabled} aria-label={`Page ${index+1}: ${title}`} aria-description={isReply?"PDF reply":replyCount} onClick={()=>onSelectNative?.(page.id,note)}>{note.markup==="highlight"?<Highlighter size={15}/>:<MessageSquare size={15}/>}<span><small>Page {index+1} · {label}{note.author?` · ${note.author}`:""}{query&&note.subject?` · ${note.subject}`:""}{!isReply&&replyCount?` · ${replyCount}`:""}</small><span>{title}</span></span></button>;
+       const description=[isReply?"PDF reply":replyCount,showSubject?`Subject: ${subject}`:undefined].filter(Boolean).join(". ");
+       const descriptionId=description?`${descriptionPrefix}-${index}-${note.annotationIndex}`:undefined;
+       return <button key={`native:${page.id}:${note.annotationIndex}`} className="review-entry" disabled={disabled}
+        aria-label={`Page ${index+1}: ${title}`} aria-describedby={descriptionId} onClick={()=>onSelectNative?.(page.id,note)}>
+        {note.markup==="highlight"?<Highlighter size={15}/>:<MessageSquare size={15}/>}
+        <span>
+         <small>Page {index+1} · {label}{note.author?` · ${note.author}`:""}{!isReply&&replyCount?` · ${replyCount}`:""}</small>
+         {descriptionId&&<small id={descriptionId} hidden>{description}</small>}
+         {showSubject&&<strong className="review-entry-subject">{subject}</strong>}
+         <span>{title}</span>
+        </span>
+       </button>;
      }
      const {overlay}=entry;
      const title=overlay.type==="comment" ? overlay.text.trim()||"Empty comment" : overlay.type==="highlight" ? overlay.text?.trim()||"Highlight" : "";

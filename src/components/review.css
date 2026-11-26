@@ -8,6 +8,7 @@
 .review-entry > svg {flex-shrink:0;margin-top:3px}
 .review-entry > span {min-width:0;display:grid;gap:4px}
 .review-entry small {color:var(--muted);font-size:10px;overflow-wrap:anywhere}
+.review-entry-subject {min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:12px}
 .review-entry > span > span {overflow-wrap:anywhere;display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden;font-size:12px;line-height:1.4}
 
 .native-comment-text { display: grid; gap: 8px; }

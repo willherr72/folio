@@ -3,6 +3,23 @@ import {afterEach,expect,it,vi} from 'vitest';
 import {ReviewList} from '../src/components/ReviewList';
 import type {NativeComment,PagePlan} from '../src/editor/types';
 afterEach(cleanup);
+it('shows comment subjects before filtering and distinguishes comments with the same body',()=>{
+ const page:PagePlan={id:'a',sourceId:'source',pageIndex:0,width:300,height:400,rotation:0,overlays:[]};
+ const note:NativeComment={pageIndex:0,annotationIndex:1,text:'Please review',subject:'Budget',bounds:{x:10,y:10,width:18,height:18}};
+ const other={...note,annotationIndex:2,subject:'Schedule'};
+ const subjectOnly={...note,annotationIndex:3,text:'',subject:'Release checklist'};
+ const open=vi.fn();
+ render(<ReviewList pages={[page]} selectedPageId='a' selectedOverlayId={null} disabled={false} onSelect={vi.fn()} onSelectNative={open}
+  nativeNotes={new Map([['source',[note,other,subjectOnly]]])}/>);
+ const budget=screen.getByRole('button',{name:'Page 1: Please review',description:'Subject: Budget'});
+ const schedule=screen.getByRole('button',{name:'Page 1: Please review',description:'Subject: Schedule'});
+ expect(within(budget).getByText('Budget')).toBeVisible();
+ expect(within(schedule).getByText('Schedule')).toBeVisible();
+ fireEvent.click(schedule);
+ expect(open).toHaveBeenCalledWith('a',other);
+ expect(screen.getByRole('button',{name:'Page 1: Release checklist'})).toBeVisible();
+});
+
 it('filters Review by reply content and metadata and opens the matched reply on its page occurrence',()=>{
  const page:PagePlan={id:'a',sourceId:'source',pageIndex:0,width:300,height:400,rotation:0,overlays:[
   {id:'highlight',type:'highlight',rects:[{x:20,y:20,width:10,height:8}],text:'Budget total',color:'#ffff00'},
