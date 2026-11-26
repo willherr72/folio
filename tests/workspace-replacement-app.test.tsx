@@ -1,4 +1,4 @@
-import {cleanup,fireEvent,render,screen,waitFor,within} from '@testing-library/react';
+import {act,cleanup,fireEvent,render,screen,waitFor,within} from '@testing-library/react';
 import {afterEach,beforeEach,expect,it,vi} from 'vitest';
 import {App} from '../src/App';
 import {nativeAdapter} from '../src/editor/adapter';
@@ -1419,16 +1419,23 @@ it.each(['single','direct checked matches','keyboard multiline','keyboard multil
    else fireEvent.click(controls.getByRole('button',{name:'Stop paragraph setup'}));
    expect(controls.getByLabelText('Find text')).toHaveFocus();
   }
-  expect(check).toBeDisabled();
-  finish();
-  await waitFor(()=>expect(check).toBeEnabled());
+  expect(check).toBeEnabled();
   expect(screen.queryByRole('textbox',{name:'Paragraph text'})).not.toBeInTheDocument();
   expect(controls.queryByRole('alert')).not.toBeInTheDocument();
   if(mode==='edit during setup'){
    api.planWorkspaceReplacement.mockImplementationOnce(planResponse);
    fireEvent.click(check);
   }
+  let finishNew!:()=>void;
+  listRuns.mockImplementationOnce(()=>new Promise(resolve=>{finishNew=()=>resolve({runs});}));
   fireEvent.click(await controls.findByRole('button',{name:handoff}));
+  await waitFor(()=>expect(finishNew).toBeDefined());
+  await act(async()=>{finish();});
+  expect(check).toBeDisabled();
+  expect(controls.getByText('Preparing paragraph…')).toBeVisible();
+  expect(controls.queryByRole('alert')).not.toBeInTheDocument();
+  expect(screen.queryByRole('textbox',{name:'Paragraph text'})).not.toBeInTheDocument();
+  finishNew();
   const paragraph=await screen.findByRole('textbox',{name:'Paragraph text'});
   expect(paragraph).toHaveTextContent(mode==='edit during setup'?'Revised text Alpha Beta Alpha Beta':'New text Alpha Beta Alpha Beta');
   return;

@@ -50,6 +50,7 @@ export function WorkspaceReplacementDialog(props:Props){
  const previewPicker=useRef<HTMLSelectElement>(null);
  const previewViewGroup=useId();
  const flow=useRef<WorkspaceReplacementWorkflow|null>(null),version=useRef(0);
+ const paragraphSetup=useRef<number|null>(null);
  const retainedMatches=useRef(props.initialRetainedMatches);
  const [intent,setIntent]=useState<WorkspaceReplacementIntent>(()=>({query:props.query,replacement:normalizeParagraphLineBreaks(props.initialReplacement??''),options:{...props.options},selected:props.initialSelection??null,scopePageId:props.initialScopePageId}));
  const [pageRange,setPageRange]=useState(props.initialPageRange);
@@ -90,7 +91,7 @@ export function WorkspaceReplacementDialog(props:Props){
    if(props.recheckOnOpen&&version.current===openingVersion)void prepare(false,undefined,props.initialPageRefusal);
    else setBusy(null);
   }).catch(cause=>{if(flow.current===value){setError(message(cause));setBusy(null);}});
-  return()=>{flow.current=null;version.current++;value.dispose();};
+  return()=>{flow.current=null;version.current++;paragraphSetup.current=null;value.dispose();};
  },[props.request]);
  useEffect(()=>{if(!props.isCurrent()){flow.current?.dispose();props.onCancel();}},[props.isCurrent,props.onCancel]);
  const cancel=()=>{version.current++;flow.current?.dispose();props.onCancel(draft());};
@@ -110,8 +111,9 @@ export function WorkspaceReplacementDialog(props:Props){
   input.current?.focus();
  };
  const stopParagraphSetup=()=>{
+  paragraphSetup.current=null;
   version.current++;
-  setBusy('Stopping paragraph setup…');
+  setBusy(null);
   input.current?.focus();
  };
  const backToMatches=async()=>{
@@ -137,13 +139,16 @@ export function WorkspaceReplacementDialog(props:Props){
    case 'Preparing paragraph…': stopParagraphSetup();return;
    case 'Stopping check…':
    case 'Stopping preview…':
-   case 'Discarding preview…':
-   case 'Stopping paragraph setup…': return;
+   case 'Discarding preview…': return;
    default: if(preview&&!busy)void backToMatches();else cancel();
   }
  };
  const edit=(change:Partial<WorkspaceReplacementIntent>,resetSelection=true)=>{
   retainedMatches.current=undefined;
+  if(paragraphSetup.current!==null){
+   paragraphSetup.current=null;
+   setBusy(null);
+  }
   version.current++;flow.current?.invalidate();setPreview(null);setError(null);setProgress(null);setPreviewFailure(null);
   if(!resetSelection&&plan){
    setRecheckReason('replacement');
@@ -498,17 +503,23 @@ export function WorkspaceReplacementDialog(props:Props){
  };
  const editParagraph=async(pageId:string,matches:readonly (readonly ReplacementParagraphSpan[])[],scope?:'anchor-paragraph')=>{
   const value=flow.current,edit=props.onEditParagraph;
-  if(!value||busy||!edit||!props.isCurrent())return;
+  if(!value||busy||paragraphSetup.current!==null||!edit||!props.isCurrent())return;
   const token=++version.current;
+  paragraphSetup.current=token;
   const current=()=>flow.current===value&&version.current===token&&latest.current.isCurrent();
   const savedDraft=draft();
   const selected=savedDraft.selected??checked.map(({pageId,match})=>({pageId,matchIndex:match.matchIndex}));
   setBusy('Preparing paragraph…');setError(null);
   const identities=recheckReason?[]:[...uniqueReplacementMatches(plan?.pages.find(page=>page.pageId===pageId)?.matches??[]).values()]
    .flatMap(row=>row?.selected&&row.matchIdentity?[row.matchIdentity]:[]);
-  try{if(await edit(pageId,matches,{...savedDraft,selected},current,scope,identities))value.dispose();}
+  try{if(await edit(pageId,matches,{...savedDraft,selected},current,scope,identities)&&current())value.dispose();}
   catch(cause){if(current())setError(message(cause));}
-  finally{if(flow.current===value)setBusy(null);}
+  finally{
+   if(paragraphSetup.current===token){
+    paragraphSetup.current=null;
+    if(flow.current===value)setBusy(null);
+   }
+  }
  };
  const previewing=busy==='Creating preview…';
  const canCheck=ready&&!busy&&validQuery&&!range.error;
