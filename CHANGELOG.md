@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.74.0-dev.46 — Windows development candidate (2026-11-26)
+
+- Inside a paragraph, use Ctrl+H to focus the replacement and Ctrl+Enter to replace the selected match and advance.
+- When a longer replacement overlaps neighboring text, check nearby text with the draft still available. Escape returns to the draft before a group is checked.
+
 ## 0.74.0-dev.45 — Windows development candidate (2026-11-25)
 
 - Preserve pasted Unicode line and paragraph breaks in existing text and Find and Replace drafts.
