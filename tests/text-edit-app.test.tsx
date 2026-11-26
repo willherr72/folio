@@ -94,6 +94,46 @@ it("returns from a refused grouped selection to the original replacement and car
  expect([restored.selectionStart,restored.selectionEnd,restored.selectionDirection]).toEqual([5,9,"backward"]);
  expect(screen.getAllByRole("dialog")).toHaveLength(1);
 });
+it("previews the original replacement as a paragraph after the suggested group is refused",async()=>{
+ const next={...run,objectIndex:3,text:" suffix",bounds:{...run.bounds,x:121}};
+ const refusal="The selected pieces contain generated spacing or ambiguous reading order.";
+ vi.spyOn(nativeAdapter as Required<typeof nativeAdapter>,"listTextRuns").mockResolvedValue({runs:[run,next]});
+ vi.spyOn(nativeAdapter as Required<typeof nativeAdapter>,"inspectTextGroup").mockRejectedValue(new Error(refusal));
+ vi.mocked(nativeAdapter.replaceText!).mockRejectedValueOnce(new Error("The replacement would overlap neighboring text."));
+ vi.spyOn(nativeAdapter as Required<typeof nativeAdapter>,"renderPagePlan").mockResolvedValue("data:image/png;base64,AA");
+ const suggest=vi.spyOn(nativeAdapter as Required<typeof nativeAdapter>,"suggestOccurrenceStyledParagraph").mockResolvedValue({
+  objectIndices:[2,3],text:"Original suffix",runs:[{text:"Original suffix",styleId:0}],
+  styles:[{styleId:0,objectIndices:[2,3],fontName:"Helvetica",fontDisplayName:null,fontSize:12,color:"#000000",isEmbedded:false}],
+  bounds:{x:30,y:40,width:180,height:50},alignment:null,lineSpacing:null,
+ });
+ const map=vi.spyOn(nativeAdapter as Required<typeof nativeAdapter>,"mapParagraphDraft").mockResolvedValue({
+  sourceId:"text-old",pageIndex:0,objectIndices:[2,3],anchorIndex:2,sourceText:"Original",paragraphText:"Original suffix",
+  sourceStart:0,sourceEnd:8,paragraphStart:0,paragraphEnd:8,
+ });
+ const preview=vi.spyOn(nativeAdapter as Required<typeof nativeAdapter>,"previewStyledParagraph").mockResolvedValue({id:"text-new",name:"Page.pdf",pages:[{width:300,height:400}]});
+ vi.spyOn(nativeAdapter as Required<typeof nativeAdapter>,"fitStyledParagraph").mockResolvedValue({x:30,y:40,width:180,height:50});
+ await open();fireEvent.click(screen.getByRole("button",{name:"Choose existing run"}));
+ const field=await screen.findByRole<HTMLInputElement>("textbox",{name:"Replacement text"});
+ fireEvent.change(field,{target:{value:"Original this"}});field.setSelectionRange(9,13,"backward");
+ fireEvent.click(screen.getByRole("button",{name:"Apply changes"}));await screen.findByText("The replacement would overlap neighboring text.");
+ fireEvent.click(screen.getByRole("button",{name:"Check with next text piece…"}));
+ const group=screen.getByRole("dialog",{name:"Edit text together"});
+ const check=within(group).getByRole("button",{name:"Check selection"});
+ await waitFor(()=>expect(check).toBeEnabled());fireEvent.click(check);await within(group).findByText(refusal);
+ const wrap=within(group).getByRole("button",{name:"Wrap original draft in paragraph…"});
+ expect(wrap).toHaveAccessibleDescription(refusal);fireEvent.click(wrap);
+ expect(await screen.findByRole("textbox",{name:"Paragraph text"})).toHaveTextContent("Original this suffix");
+ expect(suggest).toHaveBeenCalledWith("text-old",0,2,"Original");
+ expect(map).toHaveBeenCalledWith("text-old",0,[2,3],"Original suffix",2,"Original","styled");
+ await waitFor(()=>expect(preview).toHaveBeenCalledWith("text-old",0,expect.objectContaining({expectedText:"Original suffix",runs:[{styleId:0,text:"Original this suffix"}]})));
+ expect(screen.getByTestId("sources")).toHaveTextContent("text-old");
+ fireEvent.keyDown(await screen.findByRole("textbox",{name:"Paragraph text"}),{key:"Escape"});
+ const restoredGroup=await screen.findByRole("dialog",{name:"Edit text together"});
+ expect(within(restoredGroup).getByRole("alert")).toHaveTextContent(refusal);
+ fireEvent.click(within(restoredGroup).getByRole("button",{name:"Back to Edit text"}));
+ expect(field).toHaveValue("Original this");expect(field).toHaveFocus();
+ expect([field.selectionStart,field.selectionEnd,field.selectionDirection]).toEqual([9,13,"backward"]);
+});
 it("keeps Edit text active after Apply and through Undo/Redo for the next existing-text edit",async()=>{
  await open();await edit();await waitFor(()=>expect(screen.getByTestId("sources")).toHaveTextContent("text-new"));
  expect(screen.getByRole("button",{name:"Edit text"})).toHaveAttribute("aria-pressed","true");

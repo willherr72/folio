@@ -405,6 +405,9 @@ piece…** carries the draft into this workflow. Folio suggests a following piec
 only when it finds an eligible one on the same line. Review the selection and
 choose **Check selection**. **Ctrl+Enter** opens this recovery when paragraph
 wrapping is unavailable or paragraph setup has failed.
+If the first check of the suggested group fails, **Wrap original draft in
+paragraph…** can preview the original replacement with the surrounding text
+when paragraph editing is available.
 To remove the checked pieces, clear **Replacement text** and choose **Review removal…**.
 Inspect the removal preview before applying, or choose **Back to Edit together**
 to return to the same checked pieces and draft. Undo restores the pieces together.

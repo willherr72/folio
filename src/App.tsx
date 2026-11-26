@@ -1553,6 +1553,7 @@ export function App({ initialDemo = new URLSearchParams(location.search).get("de
       suspended={!!textParagraph||textRemoval?.origin==='text-group'} paragraphSetupAtCapacity={paragraphSetupAtCapacity} onCancelParagraphSetup={busy&&paragraphSetup.current?cancelParagraphSetup:undefined}
       onReviewRemoval={textEdit&&canReviewTextRemoval(textGroup.adapter,textGroup.document)?group=>reviewTextEditRemoval(textEdit,group):undefined}
       onEditParagraph={paragraphEditorKind(textGroup.adapter)==="styled"&&textGroup.adapter.mapParagraphDraft ? (group,draft,previewOnOpen)=>void beginParagraphRequest(textGroup,true,draft,{group,runs:textGroup.runs},previewOnOpen) : undefined}
+      onWrapOriginalDraft={textGroup.suggestNext&&paragraphEditorKind(textGroup.adapter)==="styled" ? ()=>void beginParagraphRequest(textGroup,true,textGroup.draft,undefined,true) : undefined}
       onBack={()=>{if(!operation.current){groupGeneration.current++;setTextGroup(null);setTextGroupError(null);clearParagraphSetupError(textGroup);}}}
       onCancel={()=>{if(!operation.current){groupGeneration.current++;setTextGroup(null);setTextGroupError(null);setTextEdit(null);setTextEditError(null);setParagraphSetupError(null);}}}/>}
     {(recovery.pending||recovery.error)&&<RecoveryDialog count={recovery.pending?.tabs.length??0} error={recovery.error} busy={recovery.working} onRestore={()=>void recovery.restore()} onDiscard={()=>void recovery.discard()} onSkip={recovery.skip}/>}

@@ -24,6 +24,7 @@ interface TextGroupDialogProps {
   onPreview?(group:TextGroupPreview,replacement:string,signal:AbortSignal):Promise<TextPagePreview>;
   previewPage?:Pick<PagePlan,"width"|"height"|"rotation"|"crop">;
   onEditParagraph?(group:TextGroupPreview,draft:ExistingTextDraft,previewOnOpen?:boolean):void;
+  onWrapOriginalDraft?():void;
   onReviewRemoval?(group:TextGroupPreview):void;
   onCancelParagraphSetup?():void;
   paragraphSetupAtCapacity?:boolean;
@@ -36,7 +37,7 @@ interface TextGroupDialogProps {
   fallbackFocus?: ModalFocusOrigin | null;
 }
 
-export function TextGroupDialog({anchor,runs,busy,error,paragraphSetupError,loading=false,onInspect,onApply,onPreview,previewPage,onEditParagraph,onReviewRemoval,onCancelParagraphSetup,paragraphSetupAtCapacity=false,suspended=false,onDraftChange,onCancel,onBack,initialDraft,suggestNext=false,fallbackFocus}: TextGroupDialogProps) {
+export function TextGroupDialog({anchor,runs,busy,error,paragraphSetupError,loading=false,onInspect,onApply,onPreview,previewPage,onEditParagraph,onWrapOriginalDraft,onReviewRemoval,onCancelParagraphSetup,paragraphSetupAtCapacity=false,suspended=false,onDraftChange,onCancel,onBack,initialDraft,suggestNext=false,fallbackFocus}: TextGroupDialogProps) {
   const [explicitSelection,setSelected]=useState<number[]|null>(null);
   const suggestedNext=useMemo(()=>suggestNext&&!loading?followingGroupPiece(anchor,runs):undefined,[anchor,runs,suggestNext,loading]);
   const selected=explicitSelection??(suggestedNext===undefined?[anchor.objectIndex]:[anchor.objectIndex,suggestedNext]);
@@ -410,6 +411,7 @@ export function TextGroupDialog({anchor,runs,busy,error,paragraphSetupError,load
           </div>}
         </div>}
         {message && <p id={errorId} className="existing-text-error" role="alert">{message}{recoveryReason&&<><br/>{recoveryReason}</>}</p>}
+        {onWrapOriginalDraft&&checkError&&!preview&&!checkedDraft.current&&<button type="button" className="button" aria-describedby={errorId} disabled={!paragraphSetupAvailable} onClick={onWrapOriginalDraft}>Wrap original draft in paragraph…</button>}
         {offerSubstitute&&<div><button type="button" className="button" aria-describedby={errorId} disabled={!canEditParagraph} onClick={openFontPicker}>Choose substitute font…</button></div>}
         {offerSubstitute&&<div><button ref={shortcuts.previewButton} aria-keyshortcuts="Control+Enter" title="Ctrl+Enter" type="button" className="button" aria-describedby={errorId} disabled={!canEditParagraph} onClick={()=>editParagraph()}>Change font for individual characters…</button></div>}
         {refusedGrapheme&&<button ref={selectCharacterShortcut?shortcuts.previewButton:undefined} aria-keyshortcuts={selectCharacterShortcut?"Control+Enter":undefined} title={selectCharacterShortcut?"Ctrl+Enter":undefined}
