@@ -348,6 +348,7 @@ export function StyledParagraphDialog({adapter:baseAdapter,occurrence,canvas,sou
  };
  const canvasPreview=useParagraphCanvasPreview(canvas,preview,canPreview,working||dragging||!!picker,makePreview,true);
  const shortcuts=usePreviewCommitShortcuts();
+ const positionShortcuts=usePreviewCommitShortcuts(false);
  const onCanvasReady=(ready:ParagraphPreview|null,pixels:number)=>{
   const fitted=pendingFitPreview.current;
   if(fitted&&ready===fitted.candidate&&ready===candidate.current){
@@ -405,7 +406,9 @@ export function StyledParagraphDialog({adapter:baseAdapter,occurrence,canvas,sou
     <div className="paragraph-dimensions"><label>Text color<input type="color" disabled={dragging} value={common(colors)??"#000000"} onChange={event=>format({type:"format",patch:{color:event.target.value}})}/></label><span>{common(colors)??"Mixed colors"}</span><button className="button" disabled={dragging} onClick={()=>format({type:"format",patch:{color:null}})}>Use original color</button></div>
     <label>Paragraph alignment<select disabled={dragging} value={snapshot.alignment} onChange={event=>transact({type:"paragraph",alignment:event.target.value as ParagraphAlignment})}><option value="left">Left</option><option value="center">Center</option><option value="right">Right</option><option value="justify">Justify</option></select></label>
     <NumberField label="Line spacing (× font size)" value={snapshot.lineSpacing} min={0.6} max={3} resetKey={editor.original} disabled={dragging} onValidity={valid=>fieldValidity("spacing",valid)} onChange={lineSpacing=>transact({type:"paragraph",lineSpacing})}/>
-    <div className="paragraph-dimensions" ref={positionFields}>{([["x","Left (pt)"],["y","Top (pt)"],["width","Area width (pt)"],["height","Area height (pt)"]] as const).map(([key,label])=><NumberField key={key} label={label} value={snapshot.bounds[key]} min={key==="x"||key==="y"?0:0.01} resetKey={editor.original} resetSignal={areaReset+(key==="x"||key==="y"?positionReset:0)} disabled={dragging} onValidity={valid=>fieldValidity(key,valid)} onChange={value=>patchBounds({[key]:value})}/>)}</div>
+    <div className="paragraph-dimensions" ref={positionFields} onKeyDown={event=>{
+     if(showFitAndPreview&&!event.shiftKey)positionShortcuts.onKeyDown(event);
+    }}>{([["x","Left (pt)"],["y","Top (pt)"],["width","Area width (pt)"],["height","Area height (pt)"]] as const).map(([key,label])=><NumberField key={key} label={label} value={snapshot.bounds[key]} min={key==="x"||key==="y"?0:0.01} resetKey={editor.original} resetSignal={areaReset+(key==="x"||key==="y"?positionReset:0)} disabled={dragging} onValidity={valid=>fieldValidity(key,valid)} onChange={value=>patchBounds({[key]:value})}/>)}</div>
     <div className="paragraph-selection-actions">
      <button className="button" disabled={dragging} onClick={()=>{transact({type:"reset-position"});setPositionReset(value=>value+1);}}>Reset position</button>
      <button className="button" disabled={dragging} onClick={()=>{
@@ -420,7 +423,10 @@ export function StyledParagraphDialog({adapter:baseAdapter,occurrence,canvas,sou
   <footer className="dialog-actions paragraph-editor-footer">
    {(canOfferFit||working||fitNotice||feedbackError||selectionOnly)&&<div className="paragraph-feedback" tabIndex={feedbackError?0:undefined}>
     {feedbackError&&<p id={frameErrorId} role="alert" className="existing-text-error">{feedbackError}</p>}
-    {showFitAndPreview&&<button ref={fitPreviewShortcut?shortcuts.previewButton:undefined} aria-keyshortcuts={fitPreviewShortcut?"Control+Enter":undefined} title={fitPreviewShortcut?"Ctrl+Enter in paragraph text":undefined} className="button" aria-describedby={feedbackError?frameErrorId:undefined} disabled={working||dragging} onClick={()=>{focusText();void makePreview(true,true);}}>Fit and preview paragraph</button>}
+    {showFitAndPreview&&<button ref={button=>{
+     positionShortcuts.previewButton.current=button;
+     if(fitPreviewShortcut)shortcuts.previewButton.current=button;
+    }} aria-keyshortcuts="Control+Enter" title={fitPreviewShortcut?"Ctrl+Enter in paragraph text or area controls":"Ctrl+Enter in area controls"} className="button" aria-describedby={feedbackError?frameErrorId:undefined} disabled={working||dragging} onClick={()=>{focusText();void makePreview(true,true);}}>Fit and preview paragraph</button>}
     {canAdjustFitPosition&&<button className="button" disabled={working||dragging} onClick={()=>positionFields.current?.querySelector<HTMLInputElement>("input")?.focus()}>Adjust paragraph position</button>}
     {fontRefusal&&<div id={fontRecoveryHintId}>{unsupportedRange
      ? <div className="paragraph-selection-actions">

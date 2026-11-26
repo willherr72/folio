@@ -62,7 +62,7 @@ it("keeps position recovery visible after a transferred draft fails its first pr
  expect(screen.getByRole("button",{name:"Adjust paragraph position"})).toBeEnabled();
  expect(input()).toHaveTextContent("one longer");
 });
-it("offers position recovery and checks the manually moved draft in one action",async()=>{
+it.each(["button","keyboard"])("offers position recovery and checks the manually moved draft in one action (%s)",async method=>{
  const moved={...fitted,x:8};
  const fit=vi.fn().mockRejectedValueOnce(new Error("invalid request: No clear area on this page can fit the paragraph at its current font sizes.")).mockResolvedValue(moved);
  const h=setup({fitStyledParagraph:fit});await edit();
@@ -72,7 +72,12 @@ it("offers position recovery and checks the manually moved draft in one action",
  expect(field("Left (pt)")).toHaveValue(original.bounds.x);
  click("Adjust paragraph position");expect(field("Left (pt)")).toHaveFocus();
  fireEvent.change(field("Left (pt)"),{target:{value:"8"}});
- click("Fit and preview paragraph");
+ if(method==="keyboard"){
+  fireEvent.keyDown(field("Left (pt)"),{key:"Enter",ctrlKey:true,repeat:true});
+  fireEvent.keyDown(field("Left (pt)"),{key:"Enter",ctrlKey:true,shiftKey:true});
+  expect(fit).toHaveBeenCalledOnce();expect(h.props.onApply).not.toHaveBeenCalled();
+  expect(fireEvent.keyDown(field("Left (pt)"),{key:"Enter",ctrlKey:true})).toBe(false);
+ }else click("Fit and preview paragraph");
  await waitFor(()=>expect(screen.getByRole("button",{name:"Apply paragraph"})).toBeEnabled());
  expect(fit).toHaveBeenLastCalledWith("source",0,expect.objectContaining({bounds:{...original.bounds,x:8},baselineAnchor:{x:8,y:42}}));
  expect(h.adapter.previewStyledParagraph).toHaveBeenCalledWith("source",0,expect.objectContaining({bounds:moved,baselineAnchor:{x:8,y:42}}));

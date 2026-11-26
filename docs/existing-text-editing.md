@@ -127,7 +127,8 @@ When a fixed-frame preview is refused for lack of room or overlap, **Fit and
 preview paragraph** tries a fitted frame and opens the checked preview in one step.
 If Folio can't fit the text at its current position, **Adjust paragraph position**
 takes you to the **Left (pt)** and **Top (pt)** controls. After moving the draft,
-use **Fit and preview paragraph** to check the new position before applying.
+use **Fit and preview paragraph**, or press **Ctrl+Enter** in the area controls,
+to check the new position before applying.
 Use **Reset area** to restore the original frame and baseline while keeping your
 edited text and formatting. An area change can be undone from the paragraph editor.
 When fitting a clear styled paragraph area, Folio treats nearby saved links
