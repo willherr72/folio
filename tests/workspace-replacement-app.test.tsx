@@ -1230,14 +1230,15 @@ it.each([true,false])('rechecks a refused replacement after navigating to its PD
  expect(api.previewWorkspaceReplacement).toHaveBeenCalledOnce();
  expect(api.applyWorkspaceReplacement).not.toHaveBeenCalled();
 });
-it.each(['single','direct checked matches','keyboard multiline','keyboard multiline with Unicode line separator','keyboard multiline with Unicode paragraph separator','font recovery button','font recovery shortcut','font recovery with multiple groups','partial suggestion','highlight suggestion refusal','wrong inspected pieces','exact inspection refused','mixed formatting','bad mapping','selected matches','later match omitted from suggestion','selected matches then duplicate','different paragraphs','preview refused','batch preview refused','reported preview refused','back to replace','within checked paragraph','edit during setup','stop setup','escape setup','resume after apply','apply and continue','retain same-page matches'])('opens only verified occurrences in one paragraph (%s)',async mode=>{
+it.each(['single','direct checked matches','keyboard multiline','keyboard multiline with Unicode line separator','keyboard multiline with Unicode paragraph separator','keyboard multiline across pages','font recovery button','font recovery shortcut','font recovery with multiple groups','partial suggestion','highlight suggestion refusal','wrong inspected pieces','exact inspection refused','mixed formatting','bad mapping','selected matches','later match omitted from suggestion','selected matches then duplicate','different paragraphs','preview refused','batch preview refused','reported preview refused','back to replace','within checked paragraph','edit during setup','stop setup','escape setup','resume after apply','apply and continue','retain same-page matches'])('opens only verified occurrences in one paragraph (%s)',async mode=>{
  const duplicate=mode==='selected matches then duplicate';
  const laterOmitted=mode==='later match omitted from suggestion';
  const back=mode==='back to replace';
  const retainSamePage=mode==='retain same-page matches';
  const continueAfterApply=mode==='apply and continue'||retainSamePage;
  const afterApply=mode==='resume after apply'||continueAfterApply;
- const scoped=mode==='within checked paragraph'||afterApply;
+ const acrossPages=mode==='keyboard multiline across pages';
+ const scoped=mode==='within checked paragraph'||afterApply||acrossPages;
  const previewRefused=mode.endsWith('preview refused');
  const direct=mode==='direct checked matches';
  const multiline=mode.startsWith('keyboard multiline');
@@ -1344,6 +1345,27 @@ it.each(['single','direct checked matches','keyboard multiline','keyboard multil
  }
  if(canApply)await within(dialog).findByText(`${matches.length} match${batch?'es':''} · ${matches.length} selected · 0 blocked`);
  else await within(dialog).findByText(blocker);
+ if(acrossPages){
+  const controls=within(dialog);
+  expect(controls.getByRole('button',{name:'Edit first checked paragraph on page 1…'})).toBeEnabled();
+  fireEvent.change(controls.getByRole('spinbutton',{name:'Match page'}),{target:{value:'2'}});
+  expect(controls.getByRole('button',{name:'Edit first checked paragraph on page 2…'})).toBeEnabled();
+  fireEvent.keyDown(controls.getByLabelText('Replace with'),{key:'Enter',ctrlKey:true});
+  const paragraph=await screen.findByRole('textbox',{name:'Paragraph text'});
+  expect(paragraph.textContent).toBe('New\ntext New\ntext New\ntext');
+  expect(suggest).toHaveBeenCalledWith('replacement-source',1,0,'Alpha ');
+  expect(api.previewWorkspaceReplacement).not.toHaveBeenCalled();
+  api.planWorkspaceReplacement.mockImplementationOnce(planResponse);
+  fireEvent.click(screen.getByRole('button',{name:'Back to Replace'}));
+  const returned=within(await screen.findByRole('dialog',{name:'Replace text'}));
+  expect(await returned.findByRole('button',{name:'Edit first checked paragraph on page 2…'})).toBeEnabled();
+  expect(returned.getByRole('spinbutton',{name:'Match page'})).toHaveValue(2);
+  fireEvent.change(returned.getByRole('spinbutton',{name:'Match page'}),{target:{value:''}});
+  expect(returned.getByRole('checkbox',{name:/Page 1, match 1/})).toBeChecked();
+  expect(returned.getByRole('checkbox',{name:/Page 2, match 4/})).toBeChecked();
+  expect(currentPages()).toEqual(before);
+  return;
+ }
  if(batch){
   api.planWorkspaceReplacement.mockImplementationOnce(async(_session:string,intent:any)=>({
    planId:'subset',query:intent.query,replacement:intent.replacement,options:intent.options,

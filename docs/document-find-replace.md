@@ -48,6 +48,9 @@ use the paragraph action for those matches when it appears. Ctrl+Enter in
 identify a single group. Choose a substitute font in the paragraph editor.
 When replacement text includes line breaks, including pasted Unicode line and
 paragraph separators, Ctrl+Enter can open the checked matches in a paragraph.
+With checked matches across several pages, **Edit first checked paragraph**
+starts on the page shown in **Match page**, or on the first eligible page if
+the filter is blank. Other matches stay checked when you return to Replace.
 **Back to Replace** restores the checked selection. After a paragraph edit,
 **Apply and check remaining matches** keeps untouched matches checked when Folio
 can identify them again. You can review the results before requesting the next
