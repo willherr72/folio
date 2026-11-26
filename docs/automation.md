@@ -872,8 +872,12 @@ When the draft does not fit within its frame, the reason is
 returns `paragraph_content_overlap`. Both reasons use `invalid_request` and
 can be used to decide when to retry with `fit:true` or supply different bounds.
 If fitting cannot find a clear area at the current font sizes, the same code
-includes `error.reason: "paragraph_fit_unavailable"`. Shorten the draft, change
-its font size, or adjust the area before retrying.
+includes `error.reason: "paragraph_fit_unavailable"`. The `error.hint` explains
+how to move the draft using `bounds.x` or `bounds.y`. Keep the inspected width and
+height to move the default baseline with the frame. If you supplied a
+`baselineAnchor`, update its coordinates as well. Retry with `fit:true` and
+review the preview. If the text needs to stay in place, shorten the draft or
+change its font size before retrying.
 
 Paragraph bundles use manifest v2, and existing text-run v1 bundles remain readable.
 

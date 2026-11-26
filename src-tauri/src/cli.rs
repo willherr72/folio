@@ -320,6 +320,9 @@ fn report(error: &mut impl Write, code: &str, message: &str, status: i32, reason
     let mut details = json!({"code":code,"message":message});
     if let Some(reason) = reason {
         details["reason"] = json!(reason);
+        if reason == automation::paragraph_preview::FIT_UNAVAILABLE_REASON {
+            details["hint"] = json!(automation::paragraph_preview::FIT_UNAVAILABLE_HINT);
+        }
     }
     let _ = writeln!(
         error,

@@ -5,7 +5,7 @@ use super::{
     protocol::{self, Call},
 };
 use crate::automation::text_preview::FileProof;
-use crate::automation::paragraph_preview::{ANNOTATION_OVERLAP_REASON, AREA_TOO_SMALL_REASON, CONTENT_OVERLAP_REASON, FIT_UNAVAILABLE_REASON};
+use crate::automation::paragraph_preview::{ANNOTATION_OVERLAP_REASON, AREA_TOO_SMALL_REASON, CONTENT_OVERLAP_REASON, FIT_UNAVAILABLE_HINT, FIT_UNAVAILABLE_REASON};
 use serde_json::{json, Value};
 use std::{
     fs::File,
@@ -503,8 +503,12 @@ impl Worker {
                             _ => None,
                         };
                         if let Some(message) = message {
+                            let mut error = json!({"code":"invalid_request","reason":reason,"message":message});
+                            if reason == FIT_UNAVAILABLE_REASON {
+                                error["hint"] = json!(FIT_UNAVAILABLE_HINT);
+                            }
                             return Some(protocol::tool_result(self.id.clone(), self.modern, json!({
-                                "error": {"code":"invalid_request","reason":reason,"message":message}
+                                "error": error
                             }), true));
                         }
                     }

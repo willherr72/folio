@@ -15,6 +15,7 @@ pub(crate) const ANNOTATION_OVERLAP_REASON: &str = "annotation_overlap";
 pub(crate) const AREA_TOO_SMALL_REASON: &str = "paragraph_area_too_small";
 pub(crate) const CONTENT_OVERLAP_REASON: &str = "paragraph_content_overlap";
 pub(crate) const FIT_UNAVAILABLE_REASON: &str = "paragraph_fit_unavailable";
+pub(crate) const FIT_UNAVAILABLE_HINT: &str = "To move the paragraph, change bounds.x or bounds.y while keeping the inspected width and height, then retry with fit:true.";
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all="camelCase", deny_unknown_fields)]

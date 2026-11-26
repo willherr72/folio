@@ -1593,14 +1593,34 @@ fn paragraph_overlap_returns_a_safe_reason_and_allows_a_fit_retry() {
     let mut unfittable = request.clone();
     unfittable["fit"] = json!(true);
     unfittable["runs"][0]["text"] = json!("WWWWWWWWWW");
-    let rejection = call(&mut session, 7, "folio_preview_paragraph", unfittable);
+    let rejection = call(&mut session, 7, "folio_preview_paragraph", unfittable.clone());
     let fit_error = &rejection["result"]["structuredContent"]["error"];
     assert_eq!(rejection["result"]["isError"], true);
     assert_eq!(fit_error["code"], "invalid_request");
     assert_eq!(fit_error["reason"], "paragraph_fit_unavailable", "{rejection}");
     assert_eq!(fit_error["message"], "No clear area can fit the paragraph at its current font sizes. Shorten the text, change its size, or adjust the area.");
+    let hint = fit_error["hint"].as_str().expect("The fit refusal explains how to move the paragraph.");
+    for field in ["bounds.x", "bounds.y", "width and height", "fit:true"] {
+        assert!(hint.contains(field), "{hint}");
+    }
     assert!(!rejection.to_string().contains("private-paragraph.pdf"));
     assert!(!rejection.to_string().contains("WWWWWWWWWW"));
+    assert_eq!(std::fs::read_dir(&output).unwrap().count(), 0);
+
+    unfittable.as_object_mut().unwrap().remove("documentId");
+    let edit = dir.path().join("unfittable.json");
+    std::fs::write(&edit, serde_json::to_vec(&unfittable).unwrap()).unwrap();
+    let cli = Command::new(env!("CARGO_BIN_EXE_folio-cli"))
+        .arg("preview-paragraph").arg(&source)
+        .arg("--request").arg(&edit).arg("--out-dir").arg(&output)
+        .arg("--engine").arg(Path::new(env!("CARGO_MANIFEST_DIR")).join("resources/pdfium/pdfium.dll"))
+        .output().unwrap();
+    assert!(!cli.status.success());
+    assert!(cli.stdout.is_empty());
+    let cli_error = serde_json::from_slice::<Value>(&cli.stderr).unwrap();
+    assert_eq!(cli_error["error"]["code"], fit_error["code"]);
+    assert_eq!(cli_error["error"]["reason"], fit_error["reason"]);
+    assert_eq!(cli_error["error"]["hint"], hint);
     assert_eq!(std::fs::read_dir(&output).unwrap().count(), 0);
 
     request["fit"] = json!(true);
