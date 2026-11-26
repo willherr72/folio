@@ -5,6 +5,7 @@ import {uniqueReplacementMatches,WorkspaceReplacementWorkflow,type CheckedWorksp
 import type {ReplacementMatchIdentity,ReplacementPageRefusal,ReplacementParagraphSpan,ReplacementResultView,RetainedReplacementMatches,WorkspaceReplacementDraft,WorkspaceReplacementIntent,WorkspaceReplacementMatch,WorkspaceReplacementPlan,WorkspaceReplacementProgress} from '../editor/workspace-replacement-transport';
 import type {MatchRemovalArea} from '../editor/text-removal-workflow';
 import {normalizeSearchQuery} from '../editor/search-matching';
+import {normalizeParagraphLineBreaks} from '../editor/styled-paragraph';
 import {PAGE_RANGE_EXAMPLE,selectPages} from '../editor/page-selection';
 import {searchNavigationRect,type SearchRect} from '../editor/search';
 import {pageVisibleRect} from '../editor/geometry';
@@ -50,7 +51,7 @@ export function WorkspaceReplacementDialog(props:Props){
  const previewViewGroup=useId();
  const flow=useRef<WorkspaceReplacementWorkflow|null>(null),version=useRef(0);
  const retainedMatches=useRef(props.initialRetainedMatches);
- const [intent,setIntent]=useState<WorkspaceReplacementIntent>({query:props.query,replacement:props.initialReplacement??'',options:{...props.options},selected:props.initialSelection??null,scopePageId:props.initialScopePageId});
+ const [intent,setIntent]=useState<WorkspaceReplacementIntent>(()=>({query:props.query,replacement:normalizeParagraphLineBreaks(props.initialReplacement??''),options:{...props.options},selected:props.initialSelection??null,scopePageId:props.initialScopePageId}));
  const [pageRange,setPageRange]=useState(props.initialPageRange);
  const [ready,setReady]=useState(false),[busy,setBusy]=useState<string|null>('Preparing document…'),[error,setError]=useState<string|null>(null);
  const [progress,setProgress]=useState<WorkspaceReplacementProgress|null>(null);
@@ -531,7 +532,7 @@ export function WorkspaceReplacementDialog(props:Props){
  return <Modal title="Replace text" onClose={cancel} onEscape={escape} onKeyDown={applyFromKeyboard} initialFocusRef={input} className="workspace-replacement-dialog" description="Use Enter in Find text or Ctrl+Enter in Replace with to check or preview. Use Ctrl+Shift+Enter to apply a ready preview as one Undo action.">
   <div className="replacement-fields">
    <label>Find text<input ref={input} value={intent.query} aria-keyshortcuts="Enter" onKeyDown={checkOrPreviewFromField} onChange={event=>edit({query:event.target.value})}/></label>
-   <label>Replace with<textarea rows={2} value={intent.replacement} aria-keyshortcuts="Control+Enter" onKeyDown={checkOrPreviewFromField} onChange={event=>edit({replacement:event.target.value},false)}/></label>
+   <label>Replace with<textarea rows={2} value={intent.replacement} aria-keyshortcuts="Control+Enter" onKeyDown={checkOrPreviewFromField} onChange={event=>edit({replacement:normalizeParagraphLineBreaks(event.target.value)},false)}/></label>
   </div>
   <div className="replacement-options">
    <label><input type="checkbox" checked={intent.options.matchCase} onChange={event=>edit({options:{...intent.options,matchCase:event.target.checked}})}/>Match case</label>

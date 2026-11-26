@@ -46,6 +46,8 @@ When **Check matches** identifies a character the original font cannot encode,
 use the paragraph action for those matches when it appears. Ctrl+Enter in
 **Replace with** opens the paragraph when Folio can
 identify a single group. Choose a substitute font in the paragraph editor.
+When replacement text includes line breaks, including pasted Unicode line and
+paragraph separators, Ctrl+Enter can open the checked matches in a paragraph.
 **Back to Replace** restores the checked selection. After a paragraph edit,
 **Apply and check remaining matches** keeps untouched matches checked when Folio
 can identify them again. You can review the results before requesting the next

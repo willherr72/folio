@@ -1230,7 +1230,7 @@ it.each([true,false])('rechecks a refused replacement after navigating to its PD
  expect(api.previewWorkspaceReplacement).toHaveBeenCalledOnce();
  expect(api.applyWorkspaceReplacement).not.toHaveBeenCalled();
 });
-it.each(['single','direct checked matches','keyboard multiline','font recovery button','font recovery shortcut','font recovery with multiple groups','partial suggestion','highlight suggestion refusal','wrong inspected pieces','exact inspection refused','mixed formatting','bad mapping','selected matches','later match omitted from suggestion','selected matches then duplicate','different paragraphs','preview refused','batch preview refused','reported preview refused','back to replace','within checked paragraph','edit during setup','stop setup','escape setup','resume after apply','apply and continue','retain same-page matches'])('opens only verified occurrences in one paragraph (%s)',async mode=>{
+it.each(['single','direct checked matches','keyboard multiline','keyboard multiline with Unicode line separator','keyboard multiline with Unicode paragraph separator','font recovery button','font recovery shortcut','font recovery with multiple groups','partial suggestion','highlight suggestion refusal','wrong inspected pieces','exact inspection refused','mixed formatting','bad mapping','selected matches','later match omitted from suggestion','selected matches then duplicate','different paragraphs','preview refused','batch preview refused','reported preview refused','back to replace','within checked paragraph','edit during setup','stop setup','escape setup','resume after apply','apply and continue','retain same-page matches'])('opens only verified occurrences in one paragraph (%s)',async mode=>{
  const duplicate=mode==='selected matches then duplicate';
  const laterOmitted=mode==='later match omitted from suggestion';
  const back=mode==='back to replace';
@@ -1240,7 +1240,7 @@ it.each(['single','direct checked matches','keyboard multiline','font recovery b
  const scoped=mode==='within checked paragraph'||afterApply;
  const previewRefused=mode.endsWith('preview refused');
  const direct=mode==='direct checked matches';
- const multiline=mode==='keyboard multiline';
+ const multiline=mode.startsWith('keyboard multiline');
  const fontRecovery=mode.startsWith('font recovery');
  const multipleFontGroups=mode==='font recovery with multiple groups';
  const canApply=previewRefused||direct;
@@ -1252,7 +1252,8 @@ it.each(['single','direct checked matches','keyboard multiline','font recovery b
  const highlighted=mode==='highlight suggestion refusal';
  const partial=mode==='partial suggestion'||highlighted||inspectRefused||wrongInspected;
  const mixed=mode==='mixed formatting';
- const replacement=multiline?'New\ntext':mixed?'Alpha new Beta':'New text';
+ const lineBreak=mode.endsWith('Unicode line separator')?'\u2028':mode.endsWith('Unicode paragraph separator')?'\u2029':'\n';
+ const replacement=multiline?`New${lineBreak}text`:mixed?'Alpha new Beta':'New text';
  const text='Alpha Beta Alpha Beta Alpha Beta';
  const fixture=styledEditorFixture();
  const selection={...fixture,text,objectIndices:[0,1],
@@ -1412,6 +1413,7 @@ it.each(['single','direct checked matches','keyboard multiline','font recovery b
  const paragraph=await screen.findByRole('textbox',{name:'Paragraph text'});
  if(multiline){
   expect(paragraph.textContent).toBe('New\ntext New\ntext Alpha Beta');
+  expect(api.planWorkspaceReplacement).toHaveBeenCalledWith(expect.any(String),expect.objectContaining({replacement:'New\ntext'}),expect.any(Function));
   expect(api.previewWorkspaceReplacement).not.toHaveBeenCalled();
   expect(currentPages()).toEqual(before);
   return;
