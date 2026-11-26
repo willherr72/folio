@@ -134,6 +134,25 @@ it.each([
 });
 function type(text:string){act(()=>screen.getByRole("textbox",{name:"Paragraph text"}).dispatchEvent(new InputEvent("beforeinput",{bubbles:true,cancelable:true,inputType:"insertText",data:text})));}
 
+it.each([true,false])("offers an existing substitute only if it covers the next missing character (%s)",async coversNext=>{
+ const first=coversNext?"Ω":"é",second=coversNext?"🙂":"Ω";
+ const refusal=(character:string,position:number)=>new Error(`The embedded font has no verified glyph. (Paragraph character ${position}, U+${character.codePointAt(0)!.toString(16).toUpperCase().padStart(4,"0")}.)`);
+ const nativePreview=vi.fn().mockRejectedValueOnce(refusal(first,7)).mockRejectedValueOnce(refusal(second,8)).mockResolvedValue(candidate);
+ const h=setup({previewStyledParagraph:nativePreview});await ready();select(6,7);type(first+second);
+ click("Preview paragraph");await screen.findByRole("alert");
+ click("Choose font for unsupported character…");click(coversNext?"Choose symbol font":"Choose test font");
+ await waitFor(()=>expect(screen.getByRole("alert")).toHaveTextContent("Paragraph character 8"));
+ const reuse=screen.queryByRole("button",{name:/Use .* for unsupported character/});
+ if(!coversNext){expect(reuse).not.toBeInTheDocument();expect(nativePreview).toHaveBeenCalledTimes(2);return;}
+ expect(reuse).toBeEnabled();fireEvent.click(reuse!);
+ expect(screen.queryByTestId("font-sample")).not.toBeInTheDocument();
+ await waitFor(()=>expect(screen.getByRole("button",{name:"Apply paragraph"})).toBeEnabled());
+ expect(nativePreview).toHaveBeenCalledTimes(3);
+ const request=nativePreview.mock.lastCall![2],style=request.styleChanges.find((change:{fontId?:string})=>change.fontId===symbolFont.id);
+ expect(request.runs).toEqual([{text:"one ",styleId:0},{text:"tw",styleId:1},{text:first+second,styleId:style.styleId}]);
+ expect(h.props.onApply).not.toHaveBeenCalled();
+});
+
 it("opens font recovery for the reported copy of a repeated character after a supplementary scalar",async()=>{
  const refusal="The standard font character is outside the supported Latin repertoire. (Paragraph character 11, U+03A9.)";
  const nativePreview=vi.fn().mockRejectedValueOnce(new Error(refusal)).mockResolvedValue(candidate);

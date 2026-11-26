@@ -148,6 +148,9 @@ for unsupported character…** opens the picker for that character alone and
 checks a new paragraph preview after you choose a font.
 If that character repeats in the same draft style, you can choose one font for
 the matching characters. The group changes in a single undoable step.
+If the next missing character can use a substitute already in the draft,
+**Use [font] for unsupported character** applies it to that character and
+checks a new preview.
 After a missing-glyph refusal, **Ctrl+Enter** in **Paragraph text** opens the
 font chooser for the identified character or matching characters in its style.
 This recovery also works when you reopen a paragraph with a previously embedded

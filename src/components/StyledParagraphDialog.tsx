@@ -219,9 +219,35 @@ export function StyledParagraphDialog({adapter:baseAdapter,occurrence,canvas,sou
  }:null;
  const matchingCharacterCount=snapshot&&unsupportedRange
   ?matchingStyledGraphemes(snapshot.draft,unsupportedRange.start,unsupportedRange.end).length:0;
+ const reusableFont=(()=>{
+  if(!snapshot||!unsupportedRange)return;
+  const {start,end}=unsupportedRange;
+  const currentStyle=styledRangeStyle(snapshot.draft,start,end);
+  const currentFont=snapshot.styles.find(style=>style.id===currentStyle)?.fontId;
+  const usedStyles=new Set(snapshot.draft.runs.map(run=>run.styleId));
+  const usedFonts=new Set(snapshot.styles.filter(style=>usedStyles.has(style.id)).map(style=>style.fontId));
+  const character=text.slice(start,end);
+  const compatible=[...usedFonts].flatMap(id=>{
+   const font=id&&id!==currentFont?fonts.current.get(id):undefined;
+   return font&&!customTextProblem(font,character)?[font]:[];
+  });
+  if(compatible.length===1)return compatible[0];
+ })();
  const fontRecoveryShortcut=fontRefusal&&!!unsupportedRange;
  const fitPreviewShortcut=fitAndPreview&&!fontRecoveryShortcut;
  const fontRecoveryBlocked=working||dragging||provisionalInput;
+ const applyFontChoice=(state:StyledEditorState,info:FontInfo,previewAfterChoice:boolean,matchingGraphemes?:boolean)=>{
+  const next=editStyledEditor(state,{type:"format",patch:{fontId:info.id},matchingGraphemes});
+  fonts.current.set(info.id,info);change(next,"edit");setPicker(null);focusText();
+  if(previewAfterChoice)canvasPreview.queue();
+ };
+ const reuseUnsupportedFont=()=>{
+  if(!editor||!unsupportedRange||!reusableFont||fontRecoveryBlocked||picker||current.current!==editor)return;
+  try {
+   const selected=editStyledEditor(editor,{type:"select",...unsupportedRange});
+   applyFontChoice(selected,reusableFont,true);
+  }catch(error){setError(message(error));}
+ };
  const recoverUnsupportedCharacter=(action:"select"|"choose"|"choose-matching")=>{
   if(!editor||!unsupportedRange||fontRecoveryBlocked||picker)return;
   const next=editStyledEditor(editor,{type:"select",...unsupportedRange});
@@ -349,9 +375,7 @@ export function StyledParagraphDialog({adapter:baseAdapter,occurrence,canvas,sou
    :"Choose a font for the selected text. Check the PDF preview before applying.";
   pickerView=<FontPicker sourceFontName={common(activeStyles.map(style=>editor.original.styles[style.sourceStyleId].fontDisplayName??editor.original.styles[style.sourceStyleId].fontName))??undefined} text={styledText(picker.state.present.draft).slice(start,end)} fontSize={common(sizes)??12} currentFontId={common(activeStyles.map(style=>style.fontId))??undefined} title="Choose a substitute font" description={description} onClose={()=>{setPicker(null);focusText();}} onChoose={info=>{
    if(!alive.current||picker.token!==generation.current||current.current!==picker.state)throw new Error("The paragraph changed. Choose the font again.");
-   const next=editStyledEditor(picker.state,{type:"format",patch:{fontId:info.id},matchingGraphemes:picker.matchingGraphemes});
-   fonts.current.set(info.id,info);change(next,"edit");setPicker(null);focusText();
-   if(picker.previewAfterChoice)canvasPreview.queue();
+   applyFontChoice(picker.state,info,picker.previewAfterChoice,picker.matchingGraphemes);
   }}/>;
  }
  const content=<>
@@ -392,6 +416,7 @@ export function StyledParagraphDialog({adapter:baseAdapter,occurrence,canvas,sou
     {fitAndPreview&&<button ref={fitPreviewShortcut?shortcuts.previewButton:undefined} aria-keyshortcuts={fitPreviewShortcut?"Control+Enter":undefined} title={fitPreviewShortcut?"Ctrl+Enter in paragraph text":undefined} className="button" aria-describedby={frameErrorId} disabled={working||dragging} onClick={()=>{focusText();void makePreview(true,true);}}>Fit and preview paragraph</button>}
     {fontRefusal&&<div id={fontRecoveryHintId}>{unsupportedRange
      ? <div className="paragraph-selection-actions">
+      {reusableFont&&<button className="button" disabled={fontRecoveryBlocked} onClick={reuseUnsupportedFont}>Use {reusableFont.name} for unsupported character</button>}
       <button ref={matchingCharacterCount<2?shortcuts.previewButton:undefined} aria-keyshortcuts={matchingCharacterCount<2?"Control+Enter":undefined} title={matchingCharacterCount<2?"Ctrl+Enter in paragraph text":undefined} className="button" disabled={fontRecoveryBlocked} onClick={()=>recoverUnsupportedCharacter("choose")}>Choose font for unsupported character…</button>
       {matchingCharacterCount>1&&<button ref={shortcuts.previewButton} aria-keyshortcuts="Control+Enter" title="Ctrl+Enter in paragraph text" className="button" disabled={fontRecoveryBlocked} onClick={()=>recoverUnsupportedCharacter("choose-matching")}>Choose font for {matchingCharacterCount} matching characters…</button>}
       <button className="button" disabled={fontRecoveryBlocked} onClick={()=>recoverUnsupportedCharacter("select")}>Select unsupported character</button>
