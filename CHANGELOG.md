@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.74.0-dev.44 — Windows development candidate (2026-11-25)
+
+- When a single-line or grouped edit cannot preserve the requested text or page, try the same draft in a checked paragraph preview. Cancel to return to the original draft and selection.
+- Find and Replace lists verified preview failures under Checked with blockers. Uncheck those matches and review the remaining selection before previewing again.
+
 ## 0.74.0-dev.43 — Windows development candidate (2026-11-25)
 
 - Add an optional subject when posting a PDF comment. See subjects in Review, and edit or clear subjects on existing comments and markup notes.
