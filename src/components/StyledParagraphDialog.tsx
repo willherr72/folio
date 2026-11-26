@@ -6,7 +6,7 @@ import {paragraphReadAdapter,previewStyledParagraph,type ParagraphOccurrence,typ
 import {useEffect,useMemo,useId,useRef,useState} from "react";
 import type {FolioAdapter} from "../editor/adapter";
 import {applyAutomaticParagraphFit,checkedParagraphFitBounds,fitEditedParagraphDraft} from "../editor/paragraph-draft-fit";
-import {isParagraphFrameRefusal,isTextEditFontRefusal,textEditRefusedCharacter,type PreparedParagraphDraft} from "../editor/paragraph-draft";
+import {isParagraphFitUnavailable,isParagraphFrameRefusal,isTextEditFontRefusal,textEditRefusedCharacter,type PreparedParagraphDraft} from "../editor/paragraph-draft";
 import type {AnnotationRect,DocumentInfo,PageContentReplacement,EditableTextRun,Overlay,ParagraphAlignment,StyledParagraphSelection} from "../editor/types";
 import {createStyledEditor,editStyledEditor,redoStyledEditor,styledEditorFontIds,styledEditorRequest,undoStyledEditor,type StyledEditorState,type StyledEditorTransaction} from "../editor/styled-paragraph-editor";
 import {matchingStyledGraphemes,snapStyledCaret,styledRangeStyle,styledText} from "../editor/styled-paragraph";
@@ -73,7 +73,7 @@ export function StyledParagraphDialog({adapter:baseAdapter,occurrence,canvas,sou
  const pendingFitPreview=useRef<{candidate:Candidate;fit:PreviewFit}|null>(null);
  const transferredFit=useRef<PreviewFit|null>(null);
  const leases=useRef(new Map<string,()=>Promise<void>>()),fonts=useRef(new Map<string,FontInfo>());
- const inputContainer=useRef<HTMLDivElement>(null),pieceGroup=useRef<HTMLFieldSetElement>(null);
+ const inputContainer=useRef<HTMLDivElement>(null),pieceGroup=useRef<HTMLFieldSetElement>(null),positionFields=useRef<HTMLDivElement>(null);
  const working=operationWorking||nativeBusy;
  const choosing=!editor||adjusting;
  const syncFonts=(next:StyledEditorState|null)=>{
@@ -197,6 +197,11 @@ export function StyledParagraphDialog({adapter:baseAdapter,occurrence,canvas,sou
  // the active operation there; restore draft validation when editing resumes.
  const feedbackError=error||(!choosing?fontError:null)||fieldError;
  const fitAndPreview=!!fitSeed&&(!areaVisible||fitRecovery!==null&&fitRecovery===feedbackError);
+ const draftPosition=snapshot&&(snapshot.baselineAnchor??snapshot.bounds);
+ const originalPosition=editor&&(editor.original.baselineAnchor??editor.original.bounds);
+ const moved=!!draftPosition&&!!originalPosition&&(draftPosition.x!==originalPosition.x||draftPosition.y!==originalPosition.y);
+ const showFitAndPreview=fitAndPreview||!!fitSeed&&moved&&!preview;
+ const canAdjustFitPosition=canOfferFit&&(isParagraphFitUnavailable(feedbackError)||isParagraphFitUnavailable(fitNotice));
  const position=/ \(Paragraph character ([0-9]{1,4}), U\+([0-9A-F]{4,6})\.\)$/.exec(error??"");
  const fontRefusal=!choosing&&(!!position||isTextEditFontRefusal(error)||(!error&&!!fontError));
  const refusedCharacter=fontRefusal?textEditRefusedCharacter(error):null;
@@ -398,7 +403,7 @@ export function StyledParagraphDialog({adapter:baseAdapter,occurrence,canvas,sou
     <div className="paragraph-dimensions"><label>Text color<input type="color" disabled={dragging} value={common(colors)??"#000000"} onChange={event=>format({type:"format",patch:{color:event.target.value}})}/></label><span>{common(colors)??"Mixed colors"}</span><button className="button" disabled={dragging} onClick={()=>format({type:"format",patch:{color:null}})}>Use original color</button></div>
     <label>Paragraph alignment<select disabled={dragging} value={snapshot.alignment} onChange={event=>transact({type:"paragraph",alignment:event.target.value as ParagraphAlignment})}><option value="left">Left</option><option value="center">Center</option><option value="right">Right</option><option value="justify">Justify</option></select></label>
     <NumberField label="Line spacing (× font size)" value={snapshot.lineSpacing} min={0.6} max={3} resetKey={editor.original} disabled={dragging} onValidity={valid=>fieldValidity("spacing",valid)} onChange={lineSpacing=>transact({type:"paragraph",lineSpacing})}/>
-    <div className="paragraph-dimensions">{([["x","Left (pt)"],["y","Top (pt)"],["width","Area width (pt)"],["height","Area height (pt)"]] as const).map(([key,label])=><NumberField key={key} label={label} value={snapshot.bounds[key]} min={key==="x"||key==="y"?0:0.01} resetKey={editor.original} resetSignal={areaReset+(key==="x"||key==="y"?positionReset:0)} disabled={dragging} onValidity={valid=>fieldValidity(key,valid)} onChange={value=>patchBounds({[key]:value})}/>)}</div>
+    <div className="paragraph-dimensions" ref={positionFields}>{([["x","Left (pt)"],["y","Top (pt)"],["width","Area width (pt)"],["height","Area height (pt)"]] as const).map(([key,label])=><NumberField key={key} label={label} value={snapshot.bounds[key]} min={key==="x"||key==="y"?0:0.01} resetKey={editor.original} resetSignal={areaReset+(key==="x"||key==="y"?positionReset:0)} disabled={dragging} onValidity={valid=>fieldValidity(key,valid)} onChange={value=>patchBounds({[key]:value})}/>)}</div>
     <div className="paragraph-selection-actions">
      <button className="button" disabled={dragging} onClick={()=>{transact({type:"reset-position"});setPositionReset(value=>value+1);}}>Reset position</button>
      <button className="button" disabled={dragging} onClick={()=>{
@@ -413,7 +418,8 @@ export function StyledParagraphDialog({adapter:baseAdapter,occurrence,canvas,sou
   <footer className="dialog-actions paragraph-editor-footer">
    {(canOfferFit||working||fitNotice||feedbackError||selectionOnly)&&<div className="paragraph-feedback" tabIndex={feedbackError?0:undefined}>
     {feedbackError&&<p id={frameErrorId} role="alert" className="existing-text-error">{feedbackError}</p>}
-    {fitAndPreview&&<button ref={fitPreviewShortcut?shortcuts.previewButton:undefined} aria-keyshortcuts={fitPreviewShortcut?"Control+Enter":undefined} title={fitPreviewShortcut?"Ctrl+Enter in paragraph text":undefined} className="button" aria-describedby={frameErrorId} disabled={working||dragging} onClick={()=>{focusText();void makePreview(true,true);}}>Fit and preview paragraph</button>}
+    {showFitAndPreview&&<button ref={fitPreviewShortcut?shortcuts.previewButton:undefined} aria-keyshortcuts={fitPreviewShortcut?"Control+Enter":undefined} title={fitPreviewShortcut?"Ctrl+Enter in paragraph text":undefined} className="button" aria-describedby={feedbackError?frameErrorId:undefined} disabled={working||dragging} onClick={()=>{focusText();void makePreview(true,true);}}>Fit and preview paragraph</button>}
+    {canAdjustFitPosition&&<button className="button" disabled={working||dragging} onClick={()=>positionFields.current?.querySelector<HTMLInputElement>("input")?.focus()}>Adjust paragraph position</button>}
     {fontRefusal&&<div id={fontRecoveryHintId}>{unsupportedRange
      ? <div className="paragraph-selection-actions">
       {reusableFont&&<button className="button" disabled={fontRecoveryBlocked} onClick={reuseUnsupportedFont}>Use {reusableFont.name} for unsupported character</button>}

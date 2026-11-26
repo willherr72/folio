@@ -50,6 +50,22 @@ it("keeps a transferred frame provisional through a failed raster and adopts it 
  expect(field("Area width (pt)")).toHaveValue(200);
  expect(input()).toHaveTextContent("one two");
 });
+it("offers position recovery and checks the manually moved draft in one action",async()=>{
+ const moved={...fitted,x:8};
+ const fit=vi.fn().mockRejectedValueOnce(new Error("invalid request: No clear area on this page can fit the paragraph at its current font sizes.")).mockResolvedValue(moved);
+ const h=setup({fitStyledParagraph:fit});await edit();
+ const toggle=screen.getByRole("checkbox",{name:"Automatically fit edited text"});fireEvent.click(toggle);
+ click("Fit area to text");expect(await screen.findByRole("alert")).toHaveTextContent("No clear area");
+ expect(h.adapter.previewStyledParagraph).not.toHaveBeenCalled();
+ expect(field("Left (pt)")).toHaveValue(original.bounds.x);
+ click("Adjust paragraph position");expect(field("Left (pt)")).toHaveFocus();
+ fireEvent.change(field("Left (pt)"),{target:{value:"8"}});
+ click("Fit and preview paragraph");
+ await waitFor(()=>expect(screen.getByRole("button",{name:"Apply paragraph"})).toBeEnabled());
+ expect(fit).toHaveBeenLastCalledWith("source",0,expect.objectContaining({bounds:{...original.bounds,x:8},baselineAnchor:{x:8,y:42}}));
+ expect(h.adapter.previewStyledParagraph).toHaveBeenCalledWith("source",0,expect.objectContaining({bounds:moved,baselineAnchor:{x:8,y:42}}));
+ expect(input()).toHaveTextContent("one longer");expect(toggle).not.toBeChecked();expect(h.props.onApply).not.toHaveBeenCalled();
+});
 it("fits and previews a refused fixed frame by keyboard without changing the automatic-fit preference",async()=>{
  const preview=vi.fn().mockRejectedValueOnce(new Error("invalid request: The paragraph area would overlap neighboring text.")).mockResolvedValue(doc);
  const h=setup({previewStyledParagraph:preview});await edit();

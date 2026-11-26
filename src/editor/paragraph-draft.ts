@@ -26,6 +26,9 @@ export function isTextEditPreservationRefusal(message:string|null|undefined):boo
 export function isParagraphFrameRefusal(message:string|null|undefined):boolean {
  return /^(?:invalid request: )?(?:A word does not fit in the paragraph area\.|The text does not fit in the paragraph area\.|The paragraph area would overlap neighboring text\.|The paragraph overlaps graphics or highlighting\.|The paragraph would overlap a neighboring annotation or form field\.)/.test(message??"");
 }
+export function isParagraphFitUnavailable(message:string|null|undefined):boolean {
+ return /^(?:invalid request: )?No clear area (?:on this page|inside the visible crop) can fit the paragraph at its current font sizes\./.test(message??"");
+}
 export function isTextEditFontRefusal(message:string|null|undefined):boolean {
  return /^(?:invalid request: )?The (?:embedded font has no verified glyph for U\+|standard font cannot encode this character\.)/.test(message??"");
 }
@@ -238,7 +241,7 @@ async function fitDraftWithFallback(
  const fitted=await fitTransferredParagraphDraft(adapter,sourceId,pageIndex,editor,context);
  const feedback=fitted.fitFeedback;
  if(narrower&&context.isCurrent?.()!==false&&feedback?.kind==="unavailable"
-  &&/^(?:invalid request: )?No clear area (?:on this page|inside the visible crop) can fit the paragraph at its current font sizes\./.test(feedback.message)){
+  &&isParagraphFitUnavailable(feedback.message)){
   try{
    const exact=await narrower();
    const fit=await fitTransferredParagraphDraft(adapter,sourceId,pageIndex,exact,context);
