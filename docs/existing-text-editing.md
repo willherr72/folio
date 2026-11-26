@@ -411,6 +411,10 @@ If a group check or line preview reports a layout problem, **Ctrl+Enter** can
 open the draft in the paragraph editor and start a preview. This also works
 from the single-line editor when it offers **Wrap in paragraph…**, and for
 staged multiline pastes and valid drafts beyond the single-line limit.
+If Folio cannot verify that a line edit preserved the requested text or the
+surrounding page, choose **Try in paragraph…** or press **Ctrl+Enter** to check
+the same draft in the paragraph editor. Review the preview before applying.
+Cancel to return to the original draft and selection.
 If the suggested paragraph cannot fit around nearby content, Folio can open
 just the selected text when that selection independently passes the fit check.
 `examples/Edit text together.pdf` provides split words and phrases to practice on.

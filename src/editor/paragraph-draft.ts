@@ -18,6 +18,11 @@ export function isTextEditLayoutRefusal(message:string|null|undefined):boolean {
 export function isTextEditNeighborRefusal(message:string|null|undefined):boolean {
  return /^(?:invalid request: )?The replacement would overlap neighboring text\./.test(message??"");
 }
+export function isTextEditPreservationRefusal(message:string|null|undefined):boolean {
+ const reason=message?.replace(/^invalid request: /,"");
+ return reason==="The replacement could not preserve the font, placement, or surrounding text."
+  ||reason==="The edited PDF did not retain the exact replacement text. The original page has been kept.";
+}
 export function isParagraphFrameRefusal(message:string|null|undefined):boolean {
  return /^(?:invalid request: )?(?:A word does not fit in the paragraph area\.|The text does not fit in the paragraph area\.|The paragraph area would overlap neighboring text\.|The paragraph overlaps graphics or highlighting\.|The paragraph would overlap a neighboring annotation or form field\.)/.test(message??"");
 }

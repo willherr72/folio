@@ -35,16 +35,20 @@ it("selects a uniquely rejected grapheme by shortcut when the group cannot open 
  expect(candidate.apply).toHaveBeenCalledOnce();
  expect(props.onInspect).toHaveBeenCalledOnce();
 });
-it("keeps a refused grouped Apply draft available for layout recovery but blocks retries",async()=>{
+it.each([
+ ["The replacement would overlap neighboring text.","Wrap in paragraph…"],
+ ["The replacement could not preserve the font, placement, or surrounding text.","Try in paragraph…"],
+])("keeps the grouped draft available for paragraph recovery after %s",async(message,action)=>{
  const props=options(),onEditParagraph=vi.fn(),onPreview=vi.fn();
- props.onApply.mockRejectedValueOnce(new Error("The replacement would overlap neighboring text."));
+ props.onApply.mockRejectedValueOnce(new Error(message));
  render(<TextGroupDialog {...props} onEditParagraph={onEditParagraph} onPreview={onPreview}/>);
  fireEvent.click(screen.getByRole("checkbox",{name:"world"}));
  fireEvent.click(screen.getByRole("button",{name:"Check selection"}));
  const field=await screen.findByRole("textbox",{name:"Replacement text"});
  fireEvent.change(field,{target:{value:"Long replacement text"}});
  fireEvent.click(screen.getByRole("button",{name:"Apply changes"}));
- expect(await screen.findByRole("alert")).toHaveTextContent("overlap neighboring text");
+ expect(await screen.findByRole("alert")).toHaveTextContent(message);
+ expect(screen.getByRole("button",{name:action})).toHaveAccessibleDescription(message);
  expect(screen.getByRole("button",{name:"Apply changes"})).toBeDisabled();
  expect(screen.getByRole("button",{name:"Preview on page"})).toBeDisabled();
  fireEvent.submit(field.closest("form")!);

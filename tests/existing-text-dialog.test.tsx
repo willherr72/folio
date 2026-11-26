@@ -369,6 +369,30 @@ describe("existing text dialog", () => {
     expect(screen.getByRole("button",{name:"Edit paragraph…"})).toBeEnabled();
     expect(screen.queryByRole("button",{name:"Wrap in paragraph…"})).not.toBeInTheDocument();
   });
+  it.each([
+    "The replacement could not preserve the font, placement, or surrounding text.",
+    "The edited PDF did not retain the exact replacement text. The original page has been kept.",
+  ])("offers a checked paragraph preview after %s",async message=>{
+    const onEditParagraph=vi.fn(),onPreview=vi.fn().mockRejectedValue(new Error(`invalid request: ${message}`));
+    const props=options();
+    render(<ExistingTextDialog {...props} onEditParagraph={onEditParagraph} onPreview={onPreview}/>);
+    const field=screen.getByRole<HTMLInputElement>("textbox",{name:"Replacement text"});
+    fireEvent.change(field,{target:{value:"Original this text"}});
+    field.setSelectionRange(9,13,"backward");
+    fireEvent.keyDown(field,{key:"Enter",ctrlKey:true});
+    expect(await screen.findByRole("alert")).toHaveTextContent(message);
+    expect(screen.getByRole("button",{name:"Try in paragraph…"})).toHaveAccessibleDescription(`invalid request: ${message}`);
+    expect(screen.getByRole("button",{name:"Apply changes"})).toBeDisabled();
+    fireEvent.keyDown(field,{key:"Enter",ctrlKey:true});
+    expect(onEditParagraph).toHaveBeenCalledWith({
+      originalText:run.text,replacement:"Original this text",selection:{start:9,end:13,direction:"backward"},font:null,
+    },true);
+    expect(onPreview).toHaveBeenCalledOnce();
+    expect(props.onApply).not.toHaveBeenCalled();
+    fireEvent.change(field,{target:{value:"Shorter draft"}});
+    expect(screen.queryByRole("button",{name:"Try in paragraph…"})).not.toBeInTheDocument();
+    expect(screen.getByRole("button",{name:"Preview on page"})).toBeEnabled();
+  });
   it("puts the substitute-font action at a verified missing-glyph error",async()=>{
     const error="invalid request: The embedded font has no verified glyph for U+00E9 (é). Choose an explicit substitute font to use this character.";
     render(<ExistingTextDialog {...options()} run={{...run,canSubstitute:true}} onPreview={vi.fn().mockRejectedValue(new Error(error))}/>);

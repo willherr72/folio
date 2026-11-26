@@ -129,9 +129,11 @@ it.each(["verified","highlighted group","different membership","native refusal"]
  expect(plans()).toEqual(before);
 });
 
-it.each(["manual","unchanged","mismatch","reviewed mismatch","wrap mismatch","preview overflow","apply overflow","annotation overlap","font recovery","individual character recovery","keyboard character recovery","keyboard line break","keyboard line break mismatch"])("transfers only a verified group and preserves its draft on return (%s)",async mode=>{
- const keyboard=mode.startsWith("keyboard"),mismatched=mode.endsWith("mismatch"),wrap=mode.endsWith("overflow")||mode==="annotation overlap"||mode==="wrap mismatch",recoverFont=mode==="font recovery";
+it.each(["manual","unchanged","mismatch","reviewed mismatch","wrap mismatch","preview overflow","apply overflow","annotation overlap","keyboard preservation failure","font recovery","individual character recovery","keyboard character recovery","keyboard line break","keyboard line break mismatch"])("transfers only a verified group and preserves its draft on return (%s)",async mode=>{
+ const preservation=mode==="keyboard preservation failure";
+ const keyboard=mode.startsWith("keyboard"),mismatched=mode.endsWith("mismatch"),wrap=mode.endsWith("overflow")||mode==="annotation overlap"||mode==="wrap mismatch"||preservation,recoverFont=mode==="font recovery";
  const selectiveFont=mode.endsWith("character recovery"),missingGlyph=recoverFont||selectiveFont;
+ const paragraphAction=missingGlyph?"Change font for individual characters…":preservation?"Try in paragraph…":"Wrap in paragraph…";
  const replacement=mode==="unchanged"?"Old words":missingGlyph?"New café":"New text";
  const font={id:"7".repeat(64),name:"Full Serif",weight:400,italic:false,coverage:[[32,126],[233,233]] as [number,number][]};
  const text=mismatched?"Old words words":"Old words\nNext line.";
@@ -157,7 +159,9 @@ it.each(["manual","unchanged","mismatch","reviewed mismatch","wrap mismatch","pr
  }
  field.setSelectionRange(selectionStart,selectionEnd,"backward");
  if(wrap||missingGlyph){
-  const refusal=missingGlyph?"The embedded font has no verified glyph for U+00E9 (é). Choose an explicit substitute font to use this character.":mode==="annotation overlap"?"The replacement would overlap a neighboring annotation or form field.":"The replacement would extend outside the visible page.";
+  const refusal=missingGlyph?"The embedded font has no verified glyph for U+00E9 (é). Choose an explicit substitute font to use this character."
+   :preservation?"The replacement could not preserve the font, placement, or surrounding text."
+   :mode==="annotation overlap"?"The replacement would overlap a neighboring annotation or form field.":"The replacement would extend outside the visible page.";
   lineRefusal=refusal;
   vi.mocked((nativeAdapter as any).replaceTextGroupOccurrence).mockRejectedValueOnce(new Error(refusal));
   vi.spyOn(nativeAdapter as Required<typeof nativeAdapter>,"renderPagePlan").mockResolvedValue("data:image/png;base64,AA");
@@ -178,7 +182,7 @@ it.each(["manual","unchanged","mismatch","reviewed mismatch","wrap mismatch","pr
    fireEvent.click(await screen.findByRole("button",{name:font.name}));
    const applyFont=screen.getByRole("button",{name:"Apply font"});await waitFor(()=>expect(applyFont).toBeEnabled());fireEvent.click(applyFont);
   }else{
-   const action=await screen.findByRole("button",{name:selectiveFont?"Change font for individual characters…":"Wrap in paragraph…"});
+   const action=await screen.findByRole("button",{name:paragraphAction});
    if(keyboard){
     fireEvent.keyDown(field,{key:"Enter",ctrlKey:true,repeat:true});
     expect(map).not.toHaveBeenCalled();
@@ -218,7 +222,7 @@ it.each(["manual","unchanged","mismatch","reviewed mismatch","wrap mismatch","pr
  }
  if(wrap||missingGlyph){
   expect(screen.getByRole("alert")).toHaveTextContent(lineRefusal!);
-  expect(screen.getByRole("button",{name:missingGlyph?"Change font for individual characters…":"Wrap in paragraph…"})).toBeEnabled();
+  expect(screen.getByRole("button",{name:paragraphAction})).toBeEnabled();
   fireEvent.change(field,{target:{value:"Revised text"}});
   expect(screen.queryByRole("alert")).not.toBeInTheDocument();
   fireEvent.change(field,{target:{value:replacement}});
