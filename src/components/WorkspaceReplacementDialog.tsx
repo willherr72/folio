@@ -155,7 +155,6 @@ export function WorkspaceReplacementDialog(props:Props){
  };
  const replacementChanged=recheckReason==='replacement';
  const needsRecheck=recheckReason==='selection'||recheckReason==='preview-discarded'||replacementChanged;
- const canPreview=needsRecheck?(plan?.selectedCount??0)>0:!recheckReason&&!!plan?.canApply;
  async function prepare(wantPreview=false,revised?:RevisedSelection,restoredRefusal?:ReplacementPageRefusal){
   const value=flow.current;
   if(!value||range.error||(wantPreview&&!(revised?revised.selected.length>0:canPreview)))return;
@@ -356,6 +355,7 @@ export function WorkspaceReplacementDialog(props:Props){
   reportedCount>0&&pageId===refusedPageId&&reportedIndices.has(match.matchIndex);
  const isBlocked=(pageId:string,match:WorkspaceReplacementMatch)=>match.blocker!==null||isReported(pageId,match);
  const blockedCount=(plan?.blockedCount??0)+reported.filter(({match})=>match.blocker===null).length;
+ const canPreview=needsRecheck?(plan?.selectedCount??0)>0:!recheckReason&&!!plan?.canApply&&reportedCount===0;
  const reportedPosition=checkedOnRefusedPage.indexOf(reported[0]);
  const reportedSpans=reportedCount&&reported.every(row=>row.match.paragraphSpans)?reported.map(row=>row.match.paragraphSpans!):null;
  const reportedLabel=reportedCount===1?`reported match ${reported[0].match.matchIndex+1}`:`${reportedCount} reported matches`;
@@ -445,6 +445,15 @@ export function WorkspaceReplacementDialog(props:Props){
  function unblockedSelection(){
   return checked.filter(({pageId,match})=>!isBlocked(pageId,match))
    .map(({pageId,match})=>({pageId,matchIndex:match.matchIndex}));
+ }
+ function uncheckBlockedMatches(){
+  chooseMatches(unblockedSelection());
+  if(matchFilter==='blocked'){
+   setMatchFilter('checked');
+   setMatchPageNumber('');
+   setMatchPage(0);
+  }
+  checkButton.current?.focus();
  }
  function skipRefusedPage(){
   setMatchFilter('checked');setMatchPageNumber('');setMatchPage(0);
@@ -584,12 +593,9 @@ export function WorkspaceReplacementDialog(props:Props){
     {editedPageNumber!==undefined&&<button type="button" disabled={!!busy} onClick={()=>reviewPageMatches(editedPageNumber,'all')}>
      Review remaining matches on edited page {editedPageNumber}
     </button>}
-    {!recheckReason&&plan.blockedCount>0&&plan.selectedCount>blockedCount&&<>
-     <button disabled={!!busy} onClick={()=>{
-      chooseMatches(unblockedSelection());
-      checkButton.current?.focus();
-     }}>Uncheck blocked matches</button>
-     <button type="button" disabled={!!busy} onClick={()=>previewSelection(unblockedSelection())}>Preview unblocked matches</button>
+    {!recheckReason&&blockedCount>0&&plan.selectedCount>blockedCount&&<>
+     <button type="button" disabled={!!busy} onClick={uncheckBlockedMatches}>Uncheck blocked matches</button>
+     {plan.blockedCount>0&&<button type="button" disabled={!!busy} onClick={()=>previewSelection(unblockedSelection())}>Preview unblocked matches</button>}
     </>}
     {smallerBatchSize>0&&<button disabled={!!busy} onClick={()=>{
      chooseMatches(checked.slice(0,smallerBatchSize).map(({pageId,match})=>({pageId,matchIndex:match.matchIndex})));

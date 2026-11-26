@@ -550,6 +550,7 @@ it.each(['verified','verified keyboard','verified preservation','invalid member'
  expect(dialog.getAllByText('Reported by preview')).toHaveLength(2);
  if(mode==='verified preservation'){
   expect(dialog.getByText('4 matches · 4 selected · 2 blocked')).toBeVisible();
+  expect(dialog.getByRole('button',{name:'Preview replacements'})).toBeDisabled();
   fireEvent.change(dialog.getByRole('combobox',{name:'Show matches'}),{target:{value:'blocked'}});
   expect(dialog.getByRole('checkbox',{name:/Page 2, match 1/})).toBeChecked();
   expect(dialog.getByRole('checkbox',{name:/Page 2, match 2/})).toBeChecked();
@@ -573,8 +574,16 @@ it.each(['verified','verified keyboard','verified preservation','invalid member'
   expect(reopened.getByRole('combobox',{name:'Show matches'})).toHaveValue('blocked');
   expect(await reopened.findByText('4 matches · 4 selected · 2 blocked')).toBeVisible();
   expect(reopened.queryByRole('checkbox',{name:/Page 1, match 1/})).not.toBeInTheDocument();
- }
- fireEvent.click(await reopened.findByRole('button',{name:skip}));
+  const planned=api.planWorkspaceReplacement.mock.calls.length;
+  fireEvent.click(reopened.getByRole('button',{name:'Uncheck blocked matches'}));
+  expect(reopened.getByRole('combobox',{name:'Show matches'})).toHaveValue('checked');
+  expect(reopened.getByRole('checkbox',{name:/Page 1, match 1/})).toBeChecked();
+  expect(reopened.getByRole('checkbox',{name:/Page 2, match 3/})).toBeChecked();
+  expect(reopened.queryByRole('checkbox',{name:/Page 2, match [12]/})).not.toBeInTheDocument();
+  expect(api.planWorkspaceReplacement).toHaveBeenCalledTimes(planned);
+  expect(api.previewWorkspaceReplacement).toHaveBeenCalledTimes(1);
+  fireEvent.click(reopened.getByRole('button',{name:'Preview replacements'}));
+ }else fireEvent.click(await reopened.findByRole('button',{name:skip}));
  await waitFor(()=>expect(api.planWorkspaceReplacement).toHaveBeenLastCalledWith(expect.any(String),expect.objectContaining({selected:[
   {pageId:before[0].id,matchIndex:0},{pageId:before[1].id,matchIndex:2},
  ]}),expect.any(Function)));

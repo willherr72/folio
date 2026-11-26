@@ -30,7 +30,8 @@ a page where the replacement cannot be made, review that page's matches or skip
 the page and preview the remaining checked matches. When a failed preview
 identifies specific checked matches, **Checked with blockers** shows those
 matches alongside any blockers found during **Check matches**. Use the
-paragraph action to check the same replacement when it is available.
+paragraph action to check the same replacement when it is available, or choose
+**Uncheck blocked matches** to review the remaining selection before previewing.
 
 Replacement includes imported and duplicate page occurrences and editable added
 text. Matches partly outside the visible page are listed as blocked, including
