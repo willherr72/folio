@@ -180,7 +180,7 @@ struct Prepared {
     runs:Vec<StyledParagraphRun>,
     backgrounds:Vec<paragraph_highlight_geometry::Background>,
     highlight_sources:Vec<paragraph_highlights::BoundHighlight>,
-    partial_source_highlight: bool,
+    highlight_selection_extension: Vec<usize>,
 }
 
 fn number(value: &Object) -> EngineResult<f32> {
@@ -722,7 +722,7 @@ fn prepare_page(
         deferred_whitespace,
         reproducible_text_state,
         styles,runs,
-        backgrounds:vec![],highlight_sources:vec![],partial_source_highlight:false,
+        backgrounds:vec![],highlight_sources:vec![],highlight_selection_extension:vec![],
     })
 }
 
@@ -975,11 +975,7 @@ impl WorkerRuntime {
         // optional atomic step must not prevent font substitution or inspection
         // on a page whose other artwork is outside the highlight policy.
         if mixed&&!prepared.remembered&&page.objects().iter().any(|o|o.as_path_object().is_some()) {
-            if let Err(EngineError::InvalidRequest(reason)) =
-                paragraph_highlights::install_source_backgrounds(&mut prepared,&page)
-            {
-                prepared.partial_source_highlight = reason == paragraph_highlights::PARTIAL_HIGHLIGHT_SELECTION;
-            }
+            let _=paragraph_highlights::install_source_backgrounds(&mut prepared,&page);
         }
         let image = raster(&page)?;
         if image
@@ -1012,8 +1008,15 @@ impl WorkerRuntime {
 
     fn inspect_styled_selection(&self,source_id:&str,page_index:usize,indices:&[usize],suggestion:bool)->EngineResult<StyledParagraphSelection>{
         let (mut prepared,_)=self.paragraph_baseline_mode(source_id,page_index,indices,true)?;
-        if suggestion && prepared.partial_source_highlight {
-            return Err(invalid(paragraph_highlights::PARTIAL_HIGHLIGHT_SELECTION));
+        if suggestion && !prepared.highlight_selection_extension.is_empty() {
+            let refused=||invalid(paragraph_highlights::PARTIAL_HIGHLIGHT_SELECTION);
+            let members=&prepared.highlight_selection_extension;
+            if members.len()>64 {return Err(refused());}
+            let (expanded,_)=self.paragraph_baseline_mode(source_id,page_index,members,true).map_err(|_|refused())?;
+            if expanded.highlight_sources.is_empty() || !expanded.highlight_selection_extension.is_empty(){
+                return Err(refused());
+            }
+            prepared=expanded;
         }
         // A best-effort suggestion must not prevent inspection/font substitution
         // when existing source glyphs cannot yet be measured for reflow.

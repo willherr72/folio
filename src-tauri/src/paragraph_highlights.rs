@@ -2,6 +2,7 @@
 //! Publication must bind paint operators and all covered text before use, and
 //! continue applying the existing page preflight and other-object collision gate.
 use super::*;
+use std::collections::BTreeSet;
 
 const MAX_RECTANGLES:usize=64;
 const MAX_GLYPHS:usize=16_384;
@@ -45,6 +46,16 @@ pub(super) struct AttributedStyle {
 #[derive(Clone,Debug,PartialEq,Eq)]
 pub(super) struct LogicalRange {pub start:usize,pub end:usize,pub background_id:usize}
 pub(super) struct ParagraphAttribution {pub styles:Vec<AttributedStyle>,pub runs:Vec<StyledParagraphRun>}
+
+#[derive(Debug)]
+pub(super) enum HighlightBindingError {
+ Engine(EngineError),
+ IncompleteSelection(Vec<usize>),
+}
+
+impl From<EngineError> for HighlightBindingError {
+ fn from(error:EngineError)->Self { Self::Engine(error) }
+}
 
 /// Project source bytes using the builder's ownership map, never substring
 /// search. This map is internal preparation evidence, not saved-hint authority.
@@ -106,8 +117,8 @@ fn attribute_runs(runs:&[StyledParagraphRun],logical:&str,ranges:&[LogicalRange]
 
 /// Source attribution requires the existing preflight, native page-copy
 /// equivalence and publication gates. Saved backgrounds use independent replay.
-pub(super) fn bind_selection(prepared:&Prepared,page:&PdfPage<'_>)->EngineResult<(Vec<BoundHighlight>,ParagraphAttribution)>{
- if prepared.remembered{return Err(invalid("Saved highlights require verified background memory."));}
+pub(super) fn bind_selection(prepared:&Prepared,page:&PdfPage<'_>)->Result<(Vec<BoundHighlight>,ParagraphAttribution),HighlightBindingError>{
+ if prepared.remembered{return Err(invalid("Saved highlights require verified background memory.").into());}
  let glyphs=page_object_glyphs(page)?;
  let rectangles=source_rectangles(page,prepared.geometry)?;
  let mut candidates=classify(rectangles.clone(),&glyphs)?.into_iter().map(|c|(c,None)).collect::<Vec<_>>();
@@ -131,6 +142,21 @@ pub(super) fn bind_selection(prepared:&Prepared,page:&PdfPage<'_>)->EngineResult
  }
  candidates.sort_by_key(|(c,_)|c.rectangle.object_index);
  let selected=&prepared.selection.object_indices;
+ let mut members:BTreeSet<_>=selected.iter().copied().collect();
+ // A text object can link two separate highlights. Include their owners
+ // together before attempting one new native paragraph inspection.
+ loop {
+  let before=members.len();
+  for (candidate,_) in &candidates {
+   if candidate.coverage.iter().any(|owner|members.contains(&owner.object_index)) {
+    members.extend(candidate.coverage.iter().map(|owner|owner.object_index));
+   }
+  }
+  if members.len()==before||members.len()>64{break;}
+ }
+ if members.len()>selected.len(){
+  return Err(HighlightBindingError::IncompleteSelection(members.into_iter().collect()));
+ }
  let mut backgrounds=Vec::new();
  for (candidate,cell) in candidates {
   if !candidate.coverage.iter().any(|c|selected.contains(&c.object_index)){continue;}
@@ -146,7 +172,14 @@ pub(super) fn bind_selection(prepared:&Prepared,page:&PdfPage<'_>)->EngineResult
 /// Install only complete native-proven attribution. Errors leave the original
 /// palette and bounds intact; publication still has its separate graphics gate.
 pub(super) fn install_source_backgrounds(prepared:&mut Prepared,page:&PdfPage<'_>)->EngineResult<()>{
- let (marks,attribution)=bind_selection(prepared,page)?;
+ let (marks,attribution)=match bind_selection(prepared,page){
+  Ok(binding)=>binding,
+  Err(HighlightBindingError::Engine(error))=>return Err(error),
+  Err(HighlightBindingError::IncompleteSelection(members))=>{
+   prepared.highlight_selection_extension=members;
+   return Err(invalid(PARTIAL_HIGHLIGHT_SELECTION));
+  }
+ };
  if marks.is_empty(){return Ok(());}
  let backgrounds=paragraph_highlight_geometry::source_backgrounds(&marks,&prepared.glyphs,&prepared.source_text)?;
  let styles=attribution.styles.iter().map(|entry|{

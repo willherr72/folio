@@ -64,8 +64,12 @@ fn incomplete_ownership_is_atomic_and_unrelated_plain_paragraphs_stay_editable()
  assert_eq!(complete.text,"AA BB");
  let runs=e.list_occurrence_text_runs(&source.id,0).unwrap().runs;
  let anchor=runs.iter().find(|run|run.object_index==1).unwrap();
- let suggestion=e.suggest_occurrence_styled_paragraph(&source.id,0,1,&anchor.text).unwrap_err();
- assert_eq!(suggestion.to_string(),"invalid request: Select all text covered by the highlight.");
+ let suggestion=e.suggest_occurrence_styled_paragraph(&source.id,0,1,&anchor.text).unwrap();
+ assert_eq!(suggestion.object_indices,vec![1,2]);
+ assert_eq!(suggestion.text,complete.text);
+ assert_eq!(suggestion.styles[0].background_color,complete.styles[0].background_color);
+ let neighbor=runs.iter().find(|run|run.object_index==3).unwrap();
+ assert_eq!(e.suggest_occurrence_styled_paragraph(&source.id,0,3,&neighbor.text).unwrap().object_indices,vec![3]);
  let partial=e.inspect_styled_paragraph(&source.id,0,&[1]).unwrap();assert_eq!(partial.styles.len(),1);assert_eq!(partial.text,"AA");
  let mut edit=request(0,AnnotationRect{x:40.,y:60.,width:25.,height:100.});edit.expected_text=partial.text;edit.runs=partial.runs;
  assert!(e.preview_styled_paragraph(&source.id,0,&edit).unwrap_err().to_string().contains("highlight"));
@@ -73,6 +77,48 @@ fn incomplete_ownership_is_atomic_and_unrelated_plain_paragraphs_stay_editable()
  edit.object_indices=vec![3];edit.expected_text=plain.text;edit.runs=vec![StyledParagraphRun{text:"Neighbor edited".into(),style_id:0}];edit.bounds=AnnotationRect{x:40.,y:450.,width:200.,height:60.};
  let preview=e.preview_styled_paragraph(&source.id,0,&edit).unwrap();assert_eq!(e.source_bytes(&source.id).unwrap(),original);assert_eq!(std::fs::read(&path).unwrap(),original.as_ref());
  e.close_document(&preview.id).unwrap();e.close_document(&source.id).unwrap();
+}
+
+#[test]
+fn highlight_suggestions_refuse_expansion_to_skewed_text(){
+ let e=engine();
+ let temp=tempfile::tempdir().unwrap();
+ let path=temp.path().join("skewed-highlight.pdf");
+ fixture(&path,0,true);
+ let mut pdf=Document::load(&path).unwrap();
+ let page=pdf.get_pages()[&1];
+ let stream=pdf.add_object(Stream::new(dictionary!{},b"q 1 1 0 rg 45 490 60 30 re f Q BT /F1 12 Tf 50 500 Td (AA) Tj ET BT /F1 12 Tf 1 0.1 0 1 80 500 Tm (BB) Tj ET".to_vec()));
+ pdf.get_dictionary_mut(page).unwrap().set("Contents",stream);
+ pdf.save(&path).unwrap();
+ let source=e.open_document(&path).unwrap();
+ let before=e.source_bytes(&source.id).unwrap();
+ let runs=e.list_occurrence_text_runs(&source.id,0).unwrap().runs;
+ let anchor=runs.iter().find(|run|run.object_index==1).unwrap();
+ assert!(e.inspect_occurrence_styled_paragraph(&source.id,0,&[1,2]).is_err());
+ let error=e.suggest_occurrence_styled_paragraph(&source.id,0,1,&anchor.text).unwrap_err();
+ assert_eq!(error.to_string(),"invalid request: Select all text covered by the highlight.");
+ assert_eq!(e.source_bytes(&source.id).unwrap(),before);
+}
+
+#[test]
+fn highlight_suggestions_include_text_linking_two_separate_marks(){
+ let e=engine();
+ let temp=tempfile::tempdir().unwrap();
+ let path=temp.path().join("linked-highlights.pdf");
+ fixture(&path,0,true);
+ let mut pdf=Document::load(&path).unwrap();
+ let page=pdf.get_pages()[&1];
+ let stream=pdf.add_object(Stream::new(dictionary!{},b"q 0 1 1 rg 88 496 62 16 re f Q q 1 1 0 rg 35 496 52 16 re f Q BT /F1 12 Tf 40 500 Td (AA) Tj ET BT /F1 12 Tf 78 500 Td (B B) Tj ET BT /F1 12 Tf 130 500 Td (CC) Tj ET BT /F1 12 Tf 50 100 Td (Neighbor) Tj ET".to_vec()));
+ pdf.get_dictionary_mut(page).unwrap().set("Contents",stream);
+ pdf.save(&path).unwrap();
+ let source=e.open_document(&path).unwrap();
+ let runs=e.list_occurrence_text_runs(&source.id,0).unwrap().runs;
+ let anchor=runs.iter().find(|run|run.object_index==2).unwrap();
+ let selection=e.suggest_occurrence_styled_paragraph(&source.id,0,2,&anchor.text).unwrap();
+ assert_eq!(selection.object_indices,vec![2,3,4]);
+ assert_eq!(selection.text,"AA B B CC");
+ assert!(selection.styles.iter().any(|style|style.background_color.as_deref()==Some("#FFFF00")));
+ assert!(selection.styles.iter().any(|style|style.background_color.as_deref()==Some("#00FFFF")));
 }
 
 #[test]
