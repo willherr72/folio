@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.74.0-dev.45 — Windows development candidate (2026-11-25)
+
+- Preserve pasted Unicode line and paragraph breaks in existing text and Find and Replace drafts.
+- Open multiline replacements one paragraph at a time while keeping other matches checked across pages and paragraphs.
+- Stop paragraph setup or keep revising the draft while earlier checks finish. Late results cannot restore a superseded draft.
+
 ## 0.74.0-dev.44 — Windows development candidate (2026-11-25)
 
 - When a single-line or grouped edit cannot preserve the requested text or page, try the same draft in a checked paragraph preview. Cancel to return to the original draft and selection.
