@@ -97,6 +97,16 @@ it("selects next/previous matches and wraps without changing text or history",as
  const h=setup();open();query("one");click("Next match");await waitFor(()=>expect(h.root).toHaveFocus());expect(h.state().present.selection).toMatchObject({start:0,end:3});
  fireEvent.keyDown(h.root,{key:"F3"});expect(h.state().present.selection).toMatchObject({start:8,end:11});fireEvent.keyDown(h.root,{key:"F3",shiftKey:true});expect(h.state().present.selection).toMatchObject({start:0,end:3});expect(h.state().past).toHaveLength(0);
 });
+it.each([[false,16],[true,8]])("navigates from the live caret before selectionchange with Shift=%s",async(shiftKey,start)=>{
+ const h=setup("one two one two one");open();query("one");click("Next match");
+ await waitFor(()=>expect(h.root).toHaveFocus());
+ const node=h.root.querySelector("span")!.firstChild!;
+ h.root.ownerDocument.getSelection()!.setBaseAndExtent(node,12,node,12);
+ expect(h.state().present.selection).toMatchObject({start:0,end:3});
+ fireEvent.keyDown(h.root,{key:"F3",shiftKey});
+ expect(h.state().present.selection).toMatchObject({start,end:start+3});
+ expect(h.state().past).toHaveLength(0);
+});
 it("uses case and Unicode whole-word options",()=>{
  setup("ONE one ones");open();query("one");expect(screen.getByRole("status")).toHaveTextContent("3 matches");fireEvent.click(screen.getByRole("checkbox",{name:"Match case"}));expect(screen.getByRole("status")).toHaveTextContent("2 matches");fireEvent.click(screen.getByRole("checkbox",{name:"Whole words"}));expect(screen.getByRole("status")).toHaveTextContent("1 match");
 });

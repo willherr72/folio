@@ -18,9 +18,23 @@ export function ParagraphTextEditor({value,onChange,onError,onPendingInput,onKey
  const options={matchCase,wholeWords};
  // The current selection can be a literal match that overlaps one found by
  // starting at the beginning. Check it with the full paragraph's boundaries.
- const atSelection=index<0&&!result.error&&selection.start<selection.end
-  ?findParagraphMatches(text,query,options,selection.start)[0]:undefined;
- const selectedMatch=matches[index]??(atSelection?.start===selection.start&&atSelection.end===selection.end?atSelection:undefined);
+ const overlappingMatch=(range:ParagraphMatch)=>{
+  if(result.error||range.start===range.end)return;
+  const match=findParagraphMatches(text,query,options,range.start)[0];
+  if(match?.start===range.start&&match.end===range.end)return match;
+ };
+ const selectedMatch=matches[index]??overlappingMatch(selection);
+ const withLiveSelection=()=>{
+  const root=input.current?.querySelector<HTMLElement>('[role="textbox"]');
+  if(root&&root.ownerDocument.activeElement===root&&root.textContent===text){
+   // The browser may have moved the selection before its queued event arrives.
+   try{
+    const range=styledDomSelection(root);
+    if(range)return editStyledEditor(value,{type:"select",...range});
+   }catch{/* Keep the last valid range if the browser splits a grapheme. */}
+  }
+  return value;
+ };
  const focusDraft=()=>requestAnimationFrame(()=>{const root=input.current?.querySelector<HTMLElement>('[role="textbox"]');if(root){const range=latest.current.present.selection;root.focus();restoreStyledDomSelection(root,range);}});
  const focusFindField=(field:"find"|"replace")=>{
   const target=field==="replace"?replaceField.current:find.current;
@@ -28,18 +42,8 @@ export function ParagraphTextEditor({value,onChange,onError,onPendingInput,onKey
  };
  const show=(forReplacement=false)=>{
   if(disabled)return;
-  let current=value;
-  if(!open){
-   const root=input.current?.querySelector<HTMLElement>('[role="textbox"]');
-   if(root&&root.ownerDocument.activeElement===root&&root.textContent===text){
-    // The browser may have moved the selection before its queued event arrives.
-    try{
-     const range=styledDomSelection(root);
-     if(range)current=editStyledEditor(value,{type:"select",...range});
-    }catch{/* Keep the last valid range if the browser splits a grapheme. */}
-   }
-   if(current!==value)onChange(current);
-  }
+  const current=open?value:withLiveSelection();
+  if(current!==value)onChange(current);
   const range=current.present.selection;
   const selectedText=!open?text.slice(range.start,range.end):"";
   if(selectedText)setQuery(selectedText);
@@ -54,9 +58,11 @@ export function ParagraphTextEditor({value,onChange,onError,onPendingInput,onKey
  useLayoutEffect(()=>{setOpen(false);setQuery("");setReplacement("");setError(null);setMatchCase(false);setWholeWords(false);},[value.original]);
  useEffect(()=>setError(null),[query,replacement,matchCase,wholeWords,value.present.draft]);
  const navigate=(direction:1|-1)=>{
-  if(disabled)return;
-  const following=direction===1&&index<0&&selectedMatch?findParagraphMatches(text,query,options,selectedMatch.end)[0]:undefined;
-  const match=following??nextParagraphMatch(matches,selection,direction);if(match){onChange(editStyledEditor(value,{type:"select",...match}));focusDraft();}
+  if(disabled||!matches.length)return;
+  const current=withLiveSelection(),range=current.present.selection;
+  const followsOverlap=direction===1&&!matches.some(match=>match.start===range.start&&match.end===range.end)&&overlappingMatch(range);
+  const following=followsOverlap?findParagraphMatches(text,query,options,range.end)[0]:undefined;
+  const match=following??nextParagraphMatch(matches,range,direction);if(match){onChange(editStyledEditor(current,{type:"select",...match}));focusDraft();}
  };
  const replace=(all:boolean,keepFieldFocus=false)=>{
   const ranges=all?matches:selectedMatch?[selectedMatch]:[];
