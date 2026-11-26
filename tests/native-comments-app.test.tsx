@@ -83,7 +83,9 @@ it("reads a saved reply from the thread without overwriting a comment draft",asy
  const link=screen.getByRole("button",{name:"View reply by Second reviewer"});
  fireEvent.change(screen.getByRole("textbox",{name:"Comment text"}),{target:{value:"My unsaved change"}});
  expect(link).toBeDisabled();
- fireEvent.change(screen.getByRole("textbox",{name:"Comment text"}),{target:{value:note.text}});
+ fireEvent.click(screen.getByRole("button",{name:"Discard changes"}));
+ expect(screen.getByRole("textbox",{name:"Comment text"})).toHaveValue(note.text);
+ expect(screen.getByRole("textbox",{name:"Comment text"})).toHaveFocus();
  fireEvent.click(link);
  expect(await screen.findByRole("textbox",{name:"Comment text"})).toHaveValue("Follow-up");
  expect(screen.getByRole("textbox",{name:"Comment text"})).toHaveAttribute("readonly");
@@ -91,6 +93,25 @@ it("reads a saved reply from the thread without overwriting a comment draft",asy
  fireEvent.click(screen.getByRole("button",{name:"Close"}));
  await waitFor(()=>expect(original).toHaveFocus());
  expect(nativeAdapter.editNativeComment).not.toHaveBeenCalled();
+});
+it("applies a threaded comment edit and keeps its replies available",async()=>{
+ const reply={...note,annotationIndex:3,replyTo:note.annotationIndex,text:"Follow-up",author:"Second reviewer"};
+ vi.mocked(nativeAdapter.listNativeComments!).mockImplementation(async id=>[
+  id==="edited"?{...note,text:"Corrected original"}:note,reply,
+ ]);
+ await open();
+ fireEvent.click(screen.getByRole("button",{name:"Page 2: Original sticky note"}));
+ fireEvent.change(screen.getByRole("textbox",{name:"Comment text"}),{target:{value:"Corrected original"}});
+ fireEvent.click(screen.getByRole("button",{name:"Apply comment"}));
+ await waitFor(()=>expect(screen.getByTestId("sources")).toHaveTextContent("edited,edited"));
+ expect(screen.getByRole("textbox",{name:"Comment text"})).toHaveValue("Corrected original");
+ fireEvent.click(await screen.findByRole("button",{name:"View reply by Second reviewer"}));
+ expect(screen.getByRole("textbox",{name:"Comment text"})).toHaveValue("Follow-up");
+ fireEvent.click(screen.getByRole("button",{name:"View original comment"}));
+ expect(screen.getByRole("textbox",{name:"Comment text"})).toHaveValue("Corrected original");
+ fireEvent.click(screen.getByRole("button",{name:"Close"}));
+ fireEvent.click(screen.getByRole("button",{name:"Undo"}));
+ expect(await screen.findByRole("button",{name:"Page 2: Original sticky note"})).toBeInTheDocument();
 });
 it("keeps the thread open after posting and removes the reply in one Undo step",async()=>{
  const parent={...note,canReply:true};

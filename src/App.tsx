@@ -988,9 +988,19 @@ export function App({ initialDemo = new URLSearchParams(location.search).get("de
     const {document,id}=updated;
     const page=document.pages.find(page=>page.id===request.page.id);
     const isReply=request.comment.replyTo!==undefined;
-    const keepOpen=(action.kind==="reply"||(action.kind==="edit"&&isReply))&&page&&workspaceCurrent.current.activeId===request.tabId;
+    const isThreaded = (nativeCommentThread?.length ?? 0) > 1;
+    const keepOpen = request === nativeComment && page && workspaceCurrent.current.activeId === request.tabId
+      && (action.kind === "reply" || (action.kind === "edit" && (isReply || isThreaded)));
     let comment=request.comment;
-    if(action.kind==="edit")comment={...comment,text:action.changes.text};
+    if (action.kind === "edit") {
+      const {text, position, color} = action.changes;
+      comment = {
+        ...comment,
+        text,
+        bounds: position ? {...comment.bounds, ...position} : comment.bounds,
+        color: color ?? comment.color,
+      };
+    }
     if(action.kind==="reply")comment={...comment,deleteReason:comment.deleteReason??"This comment has dependent replies or annotations."};
     setNativeComment(keepOpen?{...request,page,document,comment}:null);
     setNotice(action.kind==="reply"?"Reply added. Save a copy when finished."

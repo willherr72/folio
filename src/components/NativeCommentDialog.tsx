@@ -24,6 +24,16 @@ export function NativeCommentDialog({comment,page,pageNumber,reason,thread,onSwi
  const x=Number(left),y=Number(top);
  const validPosition=!positionChanged||(left.trim()!==""&&top.trim()!==""&&Number.isFinite(x)&&Number.isFinite(y)&&x>=0&&y>=0&&x+bounds.width<=size.width+0.01&&y+bounds.height<=size.height+0.01);
  const close=()=>{if(!pending.current)onClose();};
+ const discardChanges = () => {
+  if (pending.current) return;
+  setText(comment.text);
+  setLeft(String(bounds.x));
+  setTop(String(bounds.y));
+  setColor(comment.color ?? "#ffcc00");
+  setColorEdited(false);
+  setError(null);
+  textInput.current?.focus();
+ };
  const run=async(action:()=>Promise<void>,completed?:()=>void)=>{
   if(pending.current)return;
   pending.current=true;setBusy(true);setError(null);
@@ -61,7 +71,7 @@ export function NativeCommentDialog({comment,page,pageNumber,reason,thread,onSwi
      {!current&&<p>{excerpt}</p>}
     </li>;
    })}</ol>
-   {changed&&<p>Apply or discard your draft to switch comments.</p>}
+   {changed&&<button type="button" className="button" disabled={busy} onClick={discardChanges}>Discard changes</button>}
   </section>}
   {hasIconControls&&<div className="native-comment-position">
    <label>Left (pt)<input type="number" step="any" min={0} max={Math.max(0,size.width-bounds.width)} value={left} disabled={busy||!!reason||composing} onChange={event=>setLeft(event.target.value)}/></label>
