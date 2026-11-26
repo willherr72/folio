@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.74.0-dev.47 — Windows development candidate (2026-11-26)
+
+- If the suggested text group fails its first check, try the original draft in a paragraph preview.
+- Use F3 and Shift+F3 to navigate paragraph matches from the current caret, including immediately after moving it.
+
 ## 0.74.0-dev.46 — Windows development candidate (2026-11-26)
 
 - Inside a paragraph, use Ctrl+H to focus the replacement and Ctrl+Enter to replace the selected match and advance.
