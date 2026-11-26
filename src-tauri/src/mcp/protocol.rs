@@ -652,7 +652,7 @@ fn tools() -> Value {
     let remove_action=schema(json!({"kind":{"const":"remove"}}),json!(["kind"]));
     let subject_action=schema(json!({"kind":{"const":"setSubject"},"subject":{"type":"string","maxLength":4096,"description":"Single-line subject for an original note or markup, up to 4096 UTF-8 bytes. An empty string clears the subject."}}),json!(["kind","subject"]));
     let note_position=schema(json!({"x":{"type":"number","minimum":0},"y":{"type":"number","minimum":0}}),json!(["x","y"]));
-    let create_action=schema(json!({"kind":{"const":"create"},"position":note_position,"text":{"type":"string","minLength":1,"maxLength":16384},"author":{"type":"string","maxLength":16384}}),json!(["kind","position","text"]));
+    let create_action=schema(json!({"kind":{"const":"create"},"position":note_position,"text":{"type":"string","minLength":1,"maxLength":16384},"author":{"type":"string","maxLength":16384},"subject":{"type":"string","maxLength":4096,"description":"Optional single-line subject, up to 4096 UTF-8 bytes."}}),json!(["kind","position","text"]));
     let mut comment_edit=schema(json!({"documentId":document,"page":page,"selectionId":{"type":"string","pattern":"^comment-v1-[0-9a-f]{64}$"},"text":{"type":"string","maxLength":16384},"action":{"oneOf":[create_action,reply_action,remove_action,subject_action]}}),json!(["documentId","page","selectionId"]));
     comment_edit["oneOf"]=json!([{"required":["text"]},{"required":["action"]}]);
     json!([

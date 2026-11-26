@@ -96,6 +96,7 @@ pub(crate) struct CreateNativeCommentRequest {
     pub position: Point,
     pub text: String,
     pub author: Option<String>,
+    pub subject: Option<String>,
     #[serde(default)]
     pub visible_bounds: Option<AnnotationRect>,
 }
@@ -985,6 +986,8 @@ fn create_note(bytes:&[u8], excluded:&HashMap<usize,HashSet<usize>>, request:&Cr
     if request.text.trim().is_empty() {return Err(bad("Enter comment text."));}
     let author=request.author.as_deref().map(str::trim).filter(|value|!value.is_empty());
     if let Some(author)=author {validate_annotation_text(author)?;}
+    let subject = request.subject.as_deref().map(normalize_comment_subject).transpose()?
+        .filter(|value| !value.is_empty());
     let mut doc=load(bytes)?;
     if let Some(reason)=signature_reason(&doc)? {return Err(bad(reason));}
     crate::acroforms::filling_document(bytes)?;
@@ -1021,11 +1024,13 @@ fn create_note(bytes:&[u8], excluded:&HashMap<usize,HashSet<usize>>, request:&Cr
     };
     mark.set(REVIEW_OWNERSHIP,true);
     if let Some(author)=author {mark.set("T",pdf_comment_text(author));}
+    if let Some(subject)=subject {mark.set("Subj",pdf_comment_text(subject));}
     slots.push(Object::Reference(doc.add_object(mark)));
     doc.get_dictionary_mut(page).map_err(bad)?.set("Annots",slots);
     let output=crate::pdf_output::save(&mut doc)?;
     if !read(&load(&output)?,excluded)?.iter().any(|note| note.page_index==request.page_index
-        && note.annotation_index==index && note.can_reply && note.text==request.text && note.author.as_deref()==author)
+        && note.annotation_index==index && note.can_reply && note.text==request.text
+        && note.author.as_deref()==author && note.subject.as_deref()==subject)
     {
         return Err(bad("Serialized review note differs from the requested annotation."));
     }

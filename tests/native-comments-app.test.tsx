@@ -36,7 +36,7 @@ it("finds a subject-only edit in Review and restores the old subject with Undo",
  expect(await screen.findByRole("button",{name})).toBeInTheDocument();
 });
 it("posts a native comment as one undo step and preserves the draft on failure",async()=>{
- const created:NativeComment={...note,annotationIndex:4,text:"A new thread",author:"New reviewer",canReply:true};
+ const created:NativeComment={...note,annotationIndex:4,text:"A new thread",author:"New reviewer",subject:"Révision 日本語",canReply:true};
  vi.spyOn(nativeAdapter as Required<typeof nativeAdapter>,"createNativeComment")
   .mockRejectedValueOnce(new Error("Could not post")).mockResolvedValue({...info,id:"created"});
  vi.mocked(nativeAdapter.listNativeComments!).mockImplementation(async id=>id==="created"?[note,created]:[note]);
@@ -48,14 +48,19 @@ it("posts a native comment as one undo step and preserves the draft on failure",
  expect(screen.getByRole("button",{name:"Post comment"})).toBeDisabled();
  fireEvent.change(screen.getByRole("textbox",{name:"Comment text"}),{target:{value:created.text}});
  fireEvent.change(screen.getByRole("textbox",{name:"Author (optional)"}),{target:{value:created.author}});
+ const subject=screen.getByRole("textbox",{name:"Subject (optional)"});
+ fireEvent.change(subject,{target:{value:"é".repeat(2049)}});
+ expect(screen.getByRole("button",{name:"Post comment"})).toBeDisabled();
+ fireEvent.change(subject,{target:{value:`  ${created.subject}  `}});
  fireEvent.click(screen.getByRole("button",{name:"Post comment"}));
  expect(await screen.findByRole("alert")).toHaveTextContent("Could not post");
  expect(screen.getByRole("textbox",{name:"Comment text"})).toHaveValue(created.text);
+ expect(subject).toHaveValue(`  ${created.subject}  `);
  fireEvent.click(screen.getByRole("button",{name:"Post comment"}));
  const saved=await screen.findByRole("button",{name:"Page 2: A new thread"});
  expect(screen.getByTestId("sources")).toHaveTextContent("created,created");
  expect(nativeAdapter.createNativeComment).toHaveBeenCalledWith("source",{
-  pageIndex:1,position:{x:80,y:100},text:created.text,author:created.author,
+  pageIndex:1,position:{x:80,y:100},text:created.text,author:created.author,subject:created.subject,
  });
  fireEvent.click(saved);
  expect(screen.getByRole("button",{name:"Reply"})).toBeEnabled();

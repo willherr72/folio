@@ -682,10 +682,11 @@ recorded change in `commentAction`.
 
 To start a thread, use the page's `createSelectionId` as the request
 `selectionId`. The position is the sticky note's upper-left corner in
-displayed-page points. The full icon must fit inside the page.
+displayed-page points. The full icon must fit inside the page. You can include
+an optional single-line subject of up to 4,096 UTF-8 bytes.
 
 ```json
-{"page":1,"selectionId":"comment-v1-<createSelectionId>","action":{"kind":"create","position":{"x":36,"y":48},"text":"Please check this","author":"Reviewer"}}
+{"page":1,"selectionId":"comment-v1-<createSelectionId>","action":{"kind":"create","position":{"x":36,"y":48},"text":"Please check this","author":"Reviewer","subject":"Engineering review"}}
 ```
 
 ```json

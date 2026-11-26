@@ -28,6 +28,8 @@ pub(crate) enum CommentAction {
         position: CommentPosition,
         #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "super::paragraph_preview::non_null")]
         author: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "super::paragraph_preview::non_null")]
+        subject: Option<String>,
     },
     Reply {
         text: String,
@@ -47,9 +49,12 @@ impl CommentAction {
                 return Err(invalid("Enter nonblank review text and an optional author within their byte limits."));
             }
         }
-        if let Self::Create { position, .. } = self {
+        if let Self::Create { position, subject, .. } = self {
             if !position.x.is_finite() || !position.y.is_finite() || position.x<0.0 || position.y<0.0 {
                 return Err(invalid("Choose a finite comment position inside the page."));
+            }
+            if let Some(subject) = subject {
+                normalize_comment_subject(subject)?;
             }
         }
         if let Self::SetSubject { subject } = self {
@@ -238,11 +243,15 @@ pub(super) fn preview(
     if let Some(CommentAction::SetSubject { subject }) = &mut edit.action {
         *subject = normalize_comment_subject(subject)?.to_owned();
     }
+    if let Some(CommentAction::Create { subject, .. }) = &mut edit.action {
+        *subject = subject.as_deref().map(normalize_comment_subject).transpose()?
+            .filter(|value| !value.is_empty()).map(str::to_owned);
+    }
     let stale = || invalid("The review selection is stale or unavailable. Inspect this PDF again.");
-    let (mut changed, old_text, replacement) = if let Some(CommentAction::Create { text, position, author }) = &edit.action {
+    let (mut changed, old_text, replacement) = if let Some(CommentAction::Create { text, position, author, subject }) = &edit.action {
         if edit.selection_id != create_selection(&hash,edit.page) {return Err(stale());}
         let changed=engine.create_native_comment(&info.id,CreateNativeCommentRequest {
-            page_index:index,position:crate::Point{x:position.x,y:position.y},text:text.clone(),author:author.clone(),visible_bounds:None,
+            page_index:index,position:crate::Point{x:position.x,y:position.y},text:text.clone(),author:author.clone(),subject:subject.clone(),visible_bounds:None,
         })?;
         (changed,String::new(),String::new())
     } else {

@@ -15,7 +15,7 @@ fn preview_comment_creates_a_thread_on_a_page_without_annotations() {
     assert_eq!(first["items"],json!([]));
     let selection=&first["createSelectionId"];
     assert!(selection.is_string());
-    let action=json!({"kind":"create","position":{"x":40.0,"y":60.0},"text":"Please verify café 日本語","author":"Reviewer"});
+    let action=json!({"kind":"create","position":{"x":40.0,"y":60.0},"text":"Please verify café 日本語","author":"Reviewer","subject":"Engineering review"});
     let wrong_page=call(&mut s,2,"folio_preview_comment",json!({"documentId":"document-1","page":1,"selectionId":selection,"action":action}));
     assert_eq!(wrong_page["result"]["isError"],true);
     let preview=success(call(&mut s,3,"folio_preview_comment",json!({"documentId":"document-1","page":2,"selectionId":selection,"action":action})));
@@ -27,6 +27,7 @@ fn preview_comment_creates_a_thread_on_a_page_without_annotations() {
     let root=&notes["items"][0];
     assert_eq!(root["text"],"Please verify café 日本語");
     assert_eq!(root["author"],"Reviewer");
+    assert_eq!(root["subject"],"Engineering review");
     assert_eq!(root["bounds"]["x"],40.0);
     assert_eq!(root["bounds"]["y"],60.0);
     let escaped=call(&mut s,6,"folio_preview_comment",json!({"documentId":id,"page":2,"selectionId":notes["createSelectionId"],
@@ -40,6 +41,7 @@ fn preview_comment_creates_a_thread_on_a_page_without_annotations() {
     assert_eq!(annotations.len(),2);
     let parent=opened.get_dictionary(annotations[1].get(b"IRT").unwrap().as_reference().unwrap()).unwrap();
     assert_eq!(lopdf::decode_text_string(parent.get(b"Contents").unwrap()).unwrap(),"Please verify café 日本語");
+    assert_eq!(lopdf::decode_text_string(parent.get(b"Subj").unwrap()).unwrap(),"Engineering review");
     s.stop();
     assert_eq!(std::fs::read(input).unwrap(),bytes);
 }

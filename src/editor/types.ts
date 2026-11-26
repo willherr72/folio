@@ -195,5 +195,6 @@ export interface NativeCommentChanges {text:string;position?:{x:number;y:number}
 export interface EditNativeCommentRequest extends NativeCommentChanges {pageIndex:number;annotationIndex:number;expectedText:string}
 export interface DeleteNativeCommentRequest {pageIndex:number;annotationIndex:number;expectedText:string}
 export interface NativeCommentReply {text:string;author?:string}
-export interface CreateNativeCommentRequest extends NativeCommentReply {pageIndex:number;position:InkPoint;visibleBounds?:AnnotationRect}
+export interface NativeCommentDraft extends NativeCommentReply {subject?:string}
+export interface CreateNativeCommentRequest extends NativeCommentDraft {pageIndex:number;position:InkPoint;visibleBounds?:AnnotationRect}
 export interface ReplyNativeCommentRequest extends NativeCommentReply, DeleteNativeCommentRequest {}

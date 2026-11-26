@@ -9,6 +9,12 @@ export const nativeMarkupLabel:Record<NonNullable<NativeComment["markup"]>,strin
  highlight:"Highlight", underline:"Underline", strikeout:"Strikeout", squiggly:"Squiggly underline",
 };
 
+const subjectBytes = new TextEncoder();
+export const commentSubjectError = "Use a single-line subject within 4,096 UTF-8 bytes.";
+export function validCommentSubject(subject: string): boolean {
+ return !/[\u0000-\u001f\u007f-\u009f]/.test(subject) && subjectBytes.encode(subject).length <= 4096;
+}
+
 export function useNativeComments(adapter:FolioAdapter,pages:PagePlan[]){
  const key=JSON.stringify([...new Set(pages.map(page=>page.sourceId))]);
  const [state,setState]=useState<{adapter:FolioAdapter;key:string;notes:Map<string,NativeComment[]>;errors:string[];loading:boolean}|null>(null);

@@ -61,15 +61,17 @@ fn preview_comment_creates_at_displayed_points_on_a_rotated_cropped_page() {
     assert_eq!(start["width"],360.0);assert_eq!(start["height"],480.0);
     let request=dir.path().join("create.json");
     std::fs::write(&request,serde_json::json!({"page":2,"selectionId":start["createSelectionId"],
-        "action":{"kind":"create","text":"Check rotated page","position":{"x":46,"y":72}}}).to_string()).unwrap();
+        "action":{"kind":"create","text":"Check rotated page","position":{"x":46,"y":72},"subject":"  Révision 日本語  "}}).to_string()).unwrap();
     let args=&[OsStr::new("--request"),request.as_os_str(),OsStr::new("--out-dir"),dir.path().as_os_str()];
     let preview=success(invoke("preview-comment",&source,args,None));
+    assert_eq!(preview["commentAction"]["subject"], "Révision 日本語");
     let output=dir.path().join("saved.pdf");
     success(invoke("save-text-preview",std::path::Path::new(preview["folder"].as_str().unwrap()),
         &[OsStr::new("--manifest-sha256"),OsStr::new(preview["manifestSha256"].as_str().unwrap()),OsStr::new("--out"),output.as_os_str()],None));
     let saved=success(invoke("inspect-comments",&output,page,None));
     let note=&saved["items"][0];
     assert_eq!(note["text"],"Check rotated page");
+    assert_eq!(note["subject"],"Révision 日本語");
     assert_eq!(note["bounds"]["x"],46.0);assert_eq!(note["bounds"]["y"],72.0);
     assert_eq!(saved["totalItems"],1);
     assert_eq!(std::fs::read(source).unwrap(),original);

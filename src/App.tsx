@@ -16,7 +16,7 @@ import {prepareParagraphDraft,prepareReplacementParagraph,type ExistingTextDraft
 import {NativeCommentDialog} from "./components/NativeCommentDialog";
 import {NewNativeCommentDialog} from "./components/NewNativeCommentDialog";
 import {useNativeComments,commitNativeCommentReplacement,groupNativeComments} from "./editor/native-comments";
-import type {NativeComment,NativeCommentChanges,NativeCommentReply} from "./editor/types";
+import type {NativeComment,NativeCommentChanges,NativeCommentDraft,NativeCommentReply} from "./editor/types";
 import {useWorkspaceImages} from "./editor/use-image-resources";
 import {useWorkspaceSources} from "./editor/use-workspace-sources";
 import {useActiveTabVisibility} from "./editor/use-active-tab-visibility";
@@ -961,7 +961,7 @@ export function App({ initialDemo = new URLSearchParams(location.search).get("de
       operation.current=false;if(mounted.current)setBusy(null);
     }
   };
-  const postNativeComment=async(note:NativeCommentReply,position:InkPoint)=>{
+  const postNativeComment=async(note:NativeCommentDraft,position:InkPoint)=>{
     const request=nativeCommentDraft;
     if(!request)throw new Error("Reopen the new comment draft.");
     const {page,adapter:owner}=request;

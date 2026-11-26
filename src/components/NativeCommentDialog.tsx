@@ -3,10 +3,7 @@ import "./release-dialogs.css";
 import {Modal,type ModalFocusOrigin} from "./Modal";
 import type {NativeComment,NativeCommentChanges,NativeCommentReply,PagePlan} from "../editor/types";
 import {displayDimensions} from "../editor/geometry";
-import {displayNativeCommentBounds,nativeCommentPosition,nativeMarkupLabel} from "../editor/native-comments";
-
-const subjectBytes = new TextEncoder();
-const maxSubjectBytes = 4096;
+import {commentSubjectError,displayNativeCommentBounds,nativeCommentPosition,nativeMarkupLabel,validCommentSubject} from "../editor/native-comments";
 
 export function NativeCommentDialog({comment,page,pageNumber,reason,thread,onSwitchComment,focusOrigin,onApply,onDelete,onPostReply,onClose}:{comment:NativeComment;page:PagePlan;pageNumber:number;reason?:string|null;thread?:readonly NativeComment[];onSwitchComment?(note:NativeComment):void;focusOrigin?:ModalFocusOrigin|null;onApply(changes:NativeCommentChanges):Promise<void>;onDelete?():Promise<void>;onPostReply?(reply:NativeCommentReply):Promise<void>;onClose():void}){
  const bounds=displayNativeCommentBounds(comment.bounds,page),size=displayDimensions(page.width,page.height,page.rotation);
@@ -24,7 +21,7 @@ export function NativeCommentDialog({comment,page,pageNumber,reason,thread,onSwi
  const markupLabel=comment.markup?nativeMarkupLabel[comment.markup]:undefined;
  const hasIconControls=!isReply&&!comment.markup;
  const subjectChanged=!isReply&&subject!==(comment.subject??"")&&subject.trim()!==(comment.subject??"");
- const validSubject=!subjectChanged||(!/[\u0000-\u001f\u007f-\u009f]/.test(subject)&&subjectBytes.encode(subject).length<=maxSubjectBytes);
+ const validSubject=!subjectChanged||validCommentSubject(subject);
  const positionChanged=hasIconControls&&(left!==String(bounds.x)||top!==String(bounds.y)),colorChanged=hasIconControls&&!!comment.canChangeColor&&colorEdited&&color!==comment.color;
  const changed=text!==comment.text||positionChanged||colorChanged||subjectChanged;
  const validText=!isReply||!!text.trim();
@@ -102,7 +99,7 @@ export function NativeCommentDialog({comment,page,pageNumber,reason,thread,onSwi
   {!validPosition&&<p>Place the entire comment icon inside the page.</p>}
   {hasIconControls&&comment.canChangeColor===false&&<p>This icon has a custom appearance. Its original color is preserved.</p>}
   {changed&&!validText&&<p>Enter reply text.</p>}
-  {!validSubject&&<p id={subjectErrorId} role="alert" className="error-note">Use a single-line subject within 4,096 UTF-8 bytes.</p>}
+  {!validSubject&&<p id={subjectErrorId} role="alert" className="error-note">{commentSubjectError}</p>}
   {reason&&<p>{reason}</p>}{!reason&&comment.deleteReason&&<p>{comment.deleteReason}</p>}
   {error&&<p role="alert" className="error-note">{error}</p>}{busy&&<p role="status">Updating comment…</p>}
   </div>
