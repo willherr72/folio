@@ -507,7 +507,7 @@ it.each([1,3,undefined])('skips one match on a refused page and previews the oth
  expect(dialog.getByRole('combobox',{name:'Preview area'})).toHaveDisplayValue('Match 2 detail');
  expect(api.applyWorkspaceReplacement).not.toHaveBeenCalled();
 });
-it.each(['verified','verified keyboard','invalid member','duplicate member'])('recovers only the exact matches in one refused text piece (%s)',async mode=>{
+it.each(['verified','verified keyboard','verified preservation','invalid member','duplicate member'])('recovers only the exact matches in one refused text piece (%s)',async mode=>{
  const text='Alpha Alpha Alpha';
  const bounds={x:30,y:40,width:180,height:16};
  const original={...styledEditorFixture(),text,objectIndices:[0],runs:[{text,styleId:0}],styles:[{...styledEditorFixture().styles[0],objectIndices:[0]}]};
@@ -533,18 +533,30 @@ it.each(['verified','verified keyboard','invalid member','duplicate member'])('r
  await dialog.findByText('4 matches · 4 selected · 0 blocked');
  const verified=mode.startsWith('verified');
  const suffix=verified?'1, 2':mode==='invalid member'?'1, 4':'1, 1';
- api.previewWorkspaceReplacement.mockRejectedValueOnce(`invalid request: Could not replace text on page 2. The embedded font has no verified glyph for U+03A9 (Ω). (Checked matches ${suffix}.)`);
+ const reason=mode==='verified preservation'?'The replacement could not preserve the font, placement, or surrounding text.'
+  :'The embedded font has no verified glyph for U+03A9 (Ω).';
+ api.previewWorkspaceReplacement.mockRejectedValueOnce(`invalid request: Could not replace text on page 2. ${reason} (Checked matches ${suffix}.)`);
  fireEvent.click(dialog.getByRole('button',{name:'Preview replacements'}));
- expect(await dialog.findByRole('alert')).toHaveTextContent('U+03A9');
+ expect(await dialog.findByRole('alert')).toHaveTextContent(reason);
  const handoff='Edit 2 reported matches on page 2 in paragraph…';
  const skip='Skip 2 reported matches on page 2 and preview remaining matches';
  if(!verified){
   expect(dialog.queryByRole('button',{name:handoff})).not.toBeInTheDocument();
   expect(dialog.queryByRole('button',{name:skip})).not.toBeInTheDocument();
   expect(dialog.queryByText('Reported by preview')).not.toBeInTheDocument();
+  expect(dialog.getByText('4 matches · 4 selected · 0 blocked')).toBeVisible();
   return;
  }
  expect(dialog.getAllByText('Reported by preview')).toHaveLength(2);
+ if(mode==='verified preservation'){
+  expect(dialog.getByText('4 matches · 4 selected · 2 blocked')).toBeVisible();
+  fireEvent.change(dialog.getByRole('combobox',{name:'Show matches'}),{target:{value:'blocked'}});
+  expect(dialog.getByRole('checkbox',{name:/Page 2, match 1/})).toBeChecked();
+  expect(dialog.getByRole('checkbox',{name:/Page 2, match 2/})).toBeChecked();
+  expect(dialog.queryByRole('checkbox',{name:/Page 2, match 3/})).not.toBeInTheDocument();
+  expect(dialog.queryByRole('checkbox',{name:/Page 1, match 1/})).not.toBeInTheDocument();
+  expect(dialog.getByRole('button',{name:'Edit match 2 on page 2 in paragraph'})).toBeEnabled();
+ }
  if(mode==='verified keyboard'){
   const field=dialog.getByLabelText('Replace with');
   fireEvent.keyDown(field,{key:'Enter',ctrlKey:true,repeat:true});
@@ -557,6 +569,11 @@ it.each(['verified','verified keyboard','invalid member','duplicate member'])('r
  expect(currentPages()).toEqual(before);
  fireEvent.click(screen.getByRole('button',{name:'Back to Replace'}));
  const reopened=within(await screen.findByRole('dialog',{name:'Replace text'}));
+ if(mode==='verified preservation'){
+  expect(reopened.getByRole('combobox',{name:'Show matches'})).toHaveValue('blocked');
+  expect(await reopened.findByText('4 matches · 4 selected · 2 blocked')).toBeVisible();
+  expect(reopened.queryByRole('checkbox',{name:/Page 1, match 1/})).not.toBeInTheDocument();
+ }
  fireEvent.click(await reopened.findByRole('button',{name:skip}));
  await waitFor(()=>expect(api.planWorkspaceReplacement).toHaveBeenLastCalledWith(expect.any(String),expect.objectContaining({selected:[
   {pageId:before[0].id,matchIndex:0},{pageId:before[1].id,matchIndex:2},

@@ -352,6 +352,10 @@ export function WorkspaceReplacementDialog(props:Props){
  const reported=reportedCandidates.length===previewFailure?.matchIndices?.length&&reportedCandidates.length===reportedIndices.size
   ?reportedCandidates:[];
  const reportedCount=reported.length;
+ const isReported=(pageId:string,match:WorkspaceReplacementMatch)=>
+  reportedCount>0&&pageId===refusedPageId&&reportedIndices.has(match.matchIndex);
+ const isBlocked=(pageId:string,match:WorkspaceReplacementMatch)=>match.blocker!==null||isReported(pageId,match);
+ const blockedCount=(plan?.blockedCount??0)+reported.filter(({match})=>match.blocker===null).length;
  const reportedPosition=checkedOnRefusedPage.indexOf(reported[0]);
  const reportedSpans=reportedCount&&reported.every(row=>row.match.paragraphSpans)?reported.map(row=>row.match.paragraphSpans!):null;
  const reportedLabel=reportedCount===1?`reported match ${reported[0].match.matchIndex+1}`:`${reportedCount} reported matches`;
@@ -366,7 +370,7 @@ export function WorkspaceReplacementDialog(props:Props){
   return {...intent,selected,pageRange,resultView:{filter:matchFilter,pageId:pageFilterId},pageRefusal,retainedMatches:retainedMatches.current};
  }
  const pageMatches=matchPageNumber===''?listed:listed.filter(row=>row.pageId===pageFilterId);
- const filtered=matchFilter==='all'?pageMatches:pageMatches.filter(({match})=>match.selected&&(matchFilter==='checked'||match.blocker!==null));
+ const filtered=matchFilter==='all'?pageMatches:pageMatches.filter(({pageId,match})=>match.selected&&(matchFilter==='checked'||isBlocked(pageId,match)));
  const lastMatchPage=Math.max(0,Math.ceil(filtered.length/MATCHES_PER_PAGE)-1);
  const visibleMatchPage=Math.min(matchPage,lastMatchPage);
  const firstMatch=visibleMatchPage*MATCHES_PER_PAGE;
@@ -439,7 +443,7 @@ export function WorkspaceReplacementDialog(props:Props){
   if(selected.length>0)void prepare(true,{selected,review});
  }
  function unblockedSelection(){
-  return checked.filter(({match})=>match.blocker===null)
+  return checked.filter(({pageId,match})=>!isBlocked(pageId,match))
    .map(({pageId,match})=>({pageId,matchIndex:match.matchIndex}));
  }
  function skipRefusedPage(){
@@ -556,7 +560,7 @@ export function WorkspaceReplacementDialog(props:Props){
   {queryError&&<p role="alert" className="replacement-error">{queryError}</p>}
   {range.error&&<p role={pageRange?.trim()?'alert':undefined} className="replacement-error">{range.error}</p>}
   {plan&&<section ref={matchResults} tabIndex={-1} aria-label="Replacement matches">
-   <p role="status">{total} match{total===1?'':'es'} · {plan.selectedCount} selected{!replacementChanged&&` · ${plan.blockedCount} blocked`}</p>
+   <p role="status">{total} match{total===1?'':'es'} · {plan.selectedCount} selected{!replacementChanged&&` · ${blockedCount} blocked`}</p>
    {!busy&&!recheckReason&&total===0&&<p role="status">No matches found in the search scope.</p>}
    {!busy&&!recheckReason&&plan.selectedCount>0&&plan.blockedCount===0&&!plan.canApply&&!plan.batchBlocker&&
     <p role="status">The selected matches already contain the replacement text.</p>}
@@ -580,7 +584,7 @@ export function WorkspaceReplacementDialog(props:Props){
     {editedPageNumber!==undefined&&<button type="button" disabled={!!busy} onClick={()=>reviewPageMatches(editedPageNumber,'all')}>
      Review remaining matches on edited page {editedPageNumber}
     </button>}
-    {!recheckReason&&plan.blockedCount>0&&plan.selectedCount>plan.blockedCount&&<>
+    {!recheckReason&&plan.blockedCount>0&&plan.selectedCount>blockedCount&&<>
      <button disabled={!!busy} onClick={()=>{
       chooseMatches(unblockedSelection());
       checkButton.current?.focus();
@@ -627,7 +631,7 @@ export function WorkspaceReplacementDialog(props:Props){
     <span>Page {number}, match {match.matchIndex+1} · {match.overlayId?'added text':'PDF text'}
      {match.snippet&&<bdi className="replacement-match-snippet">{match.snippet.before}<mark>{match.snippet.matched}</mark>{match.snippet.after}</bdi>}
      {blocker&&<span className="replacement-error">{blocker}</span>}
-     {pageId===refusedPageId&&reportedCount>0&&reportedIndices.has(match.matchIndex)&&<span className="replacement-error">Reported by preview</span>}
+     {isReported(pageId,match)&&<span className="replacement-error">Reported by preview</span>}
     </span>
    </label>
     <div className="replacement-match-actions">

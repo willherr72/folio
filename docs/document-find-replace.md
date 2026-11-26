@@ -27,7 +27,10 @@ For replacement:
 
 If a page image fails to load, choose **Retry page preview**. If Folio identifies
 a page where the replacement cannot be made, review that page's matches or skip
-the page and preview the remaining checked matches.
+the page and preview the remaining checked matches. When a failed preview
+identifies specific checked matches, **Checked with blockers** shows those
+matches alongside any blockers found during **Check matches**. Use the
+paragraph action to check the same replacement when it is available.
 
 Replacement includes imported and duplicate page occurrences and editable added
 text. Matches partly outside the visible page are listed as blocked, including
