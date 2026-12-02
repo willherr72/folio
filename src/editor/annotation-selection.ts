@@ -58,6 +58,22 @@ interface HighlightLayer {
   onHighlight(rects: AnnotationRect[]): void;
 }
 const highlightLayers = new Map<HTMLElement, HighlightLayer>();
+type HighlightRangeHandler = (firstPageId: string, lastPageId: string, visibleRects: ReadonlyMap<string, AnnotationRect[]>) => void;
+const highlightViewports = new WeakMap<Element, HighlightRangeHandler>();
+
+export function registerHighlightViewport(viewport: HTMLElement, complete: HighlightRangeHandler) {
+  highlightViewports.set(viewport, complete);
+  return () => highlightViewports.delete(viewport);
+}
+
+function highlightBoundaryPage(node: Node, viewport: Element | null): string | undefined {
+  const element = node instanceof Element ? node : node.parentElement;
+  const layer = element?.closest<HTMLElement>('[data-highlighting="true"]');
+  if (layer && highlightLayers.has(layer) && layer.closest(".document-viewport") === viewport) {
+    return layer.closest<HTMLElement>(".document-page")?.dataset.pageId;
+  }
+}
+
 let gesture: { origin: HTMLElement; pointer: number; viewport: Element | null } | null = null;
 function startHighlightGesture(event: PointerEvent) {
   const origin = event.target instanceof Element ? event.target.closest<HTMLElement>('[data-highlighting="true"]') : null;
@@ -72,11 +88,23 @@ function finishHighlightGesture(event: PointerEvent) {
   // A single native listener gathers all pages before any callback can render,
   // unmount a layer, or clear the range. Newly mounted pages join the registry.
   const changes: Array<{ layer: HighlightLayer; rects: AnnotationRect[] }> = [];
+  const complete = current.viewport && highlightViewports.get(current.viewport);
+  const range = complete && selection.rangeCount === 1 ? selection.getRangeAt(0) : null;
+  const first = range && highlightBoundaryPage(range.startContainer, current.viewport);
+  const last = range && highlightBoundaryPage(range.endContainer, current.viewport);
+  const visibleRects = complete && first && last && first !== last ? new Map<string, AnnotationRect[]>() : null;
   const layers = [...highlightLayers].sort(([a], [b]) => a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING ? -1 : 1);
   for (const [element, layer] of layers) {
     if (element.closest(".document-viewport") !== current.viewport) continue;
     const rects = selectedHighlightRects(element, layer.characters, selection, layer.rotation);
+    const pageId = visibleRects && element.closest<HTMLElement>(".document-page")?.dataset.pageId;
+    if (pageId) visibleRects?.set(pageId, rects);
     if (rects.length) changes.push({ layer, rects });
+  }
+  if (visibleRects && complete && first && last) {
+    selection.removeAllRanges();
+    complete(first, last, visibleRects);
+    return;
   }
   if (!changes.length) return;
   selection.removeAllRanges();

@@ -1,4 +1,5 @@
 import {Channel,invoke} from "@tauri-apps/api/core";
+import {startExportJob} from "./export-job";
 import {bookmarkPage} from "./bookmarks";
 import {canArrangePages} from "./protection";
 import {selectPages} from "./page-selection";
@@ -38,11 +39,5 @@ export const splitPdfApi={
  start:(jobId:string,request:SplitPdfRequest,onProgress:(event:SplitPdfProgress)=>void)=>{const progress=new Channel<SplitPdfProgress>();progress.onmessage=onProgress;return invoke<SplitPdfResult|null>("split_pdf",{jobId,request,progress});},
 };
 export function startPdfSplit(request:SplitPdfRequest,onProgress:(event:SplitPdfProgress)=>void){
- let jobId:string|null=null,cancelled=false,finished=false;
- const result=(async()=>{try{
-  jobId=await splitPdfApi.register();
-  if(cancelled){await splitPdfApi.cancel(jobId);return null;}
-  return await splitPdfApi.start(jobId,request,event=>{if(!finished&&!cancelled&&event.jobId===jobId)onProgress(event);});
- }finally{finished=true;if(jobId)await splitPdfApi.cancel(jobId).catch(()=>{});}})();
- return {result,cancel:async()=>{if(finished)return false;cancelled=true;return jobId?splitPdfApi.cancel(jobId):true;}};
+ return startExportJob(splitPdfApi,request,onProgress);
 }

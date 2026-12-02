@@ -24,7 +24,7 @@ fn native_residency_comment_edit_replacement_keeps_imports_and_answer_after_evic
     let mut rt=runtime();let original=opened(&mut rt);
     let (reply,receive)=mpsc::channel();
     request(&mut rt,WorkerRequest::EditNativeComment{source_id:original.id.clone(),request:native_comments::EditNativeCommentRequest{
-        page_index:1,annotation_index:1,expected_text:"keep native".into(),text:"Edited resident comment".into(),position:None,color:None,subject:None},reply});
+        page_index:1,annotation_index:1,expected_text:"keep native".into(),text:"Edited resident comment".into(),position:None,color:None,subject:None},viewport:Default::default(),reply});
     let edited=receive.recv().unwrap().unwrap();
     assert_ne!(edited.id,original.id);
     assert_replay(&mut rt,&edited,&[0,2],1);

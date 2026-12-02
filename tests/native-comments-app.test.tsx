@@ -14,6 +14,7 @@ beforeEach(()=>{
  vi.spyOn(nativeAdapter as Required<typeof nativeAdapter>,"listNativeComments").mockImplementation(async id=>[{...note,text:id==="edited"?"Changed note":note.text}]);
  vi.spyOn(nativeAdapter as Required<typeof nativeAdapter>,"editNativeComment").mockResolvedValue({...info,id:"edited"});
  vi.spyOn(nativeAdapter as Required<typeof nativeAdapter>,"deleteNativeComment").mockResolvedValue({...info,id:"deleted"});
+ vi.spyOn(nativeAdapter as Required<typeof nativeAdapter>,"nativeCommentPositionRange").mockResolvedValue({minX:0,minY:0,maxX:280,maxY:380});
 });
 afterEach(()=>{cleanup();vi.restoreAllMocks();});
 async function open(){const view=render(<App initialDemo={false}/>);fireEvent.click(screen.getByRole("button",{name:"Open a PDF"}));await screen.findByRole("button",{name:"Page 2: Original sticky note"});return view;}
@@ -43,7 +44,7 @@ it("posts a native comment as one undo step and preserves the draft on failure",
  await open();
  fireEvent.click(screen.getByRole("button",{name:"New PDF comment"}));
  fireEvent.click(screen.getByRole("button",{name:"Click page for comment"}));
- const dialog=screen.getByRole("dialog",{name:"New PDF comment"});
+ const dialog=await screen.findByRole("dialog",{name:"New PDF comment"});
  expect(dialog).toBeInTheDocument();
  expect(screen.getByRole("button",{name:"Post comment"})).toBeDisabled();
  fireEvent.change(screen.getByRole("textbox",{name:"Comment text"}),{target:{value:created.text}});
@@ -68,6 +69,42 @@ it("posts a native comment as one undo step and preserves the draft on failure",
  fireEvent.click(screen.getByRole("button",{name:"Undo"}));
  await waitFor(()=>expect(screen.queryByRole("button",{name:"Page 2: A new thread"})).not.toBeInTheDocument());
  expect(screen.getByTestId("sources")).toHaveTextContent("source,source");
+});
+it("posts an upright note inside a rotated crop and refuses outward numeric changes",async()=>{
+ const create=vi.spyOn(nativeAdapter as Required<typeof nativeAdapter>,"createNativeComment").mockResolvedValue({...info,id:"created"});
+ vi.mocked(nativeAdapter.nativeCommentPositionRange!).mockResolvedValueOnce({minX:20,minY:45,maxX:70,maxY:110});
+ await open();
+ fireEvent.click(screen.getByRole("button",{name:"Next page"}));
+ fireEvent.click(screen.getByRole("button",{name:"Rotate"}));
+ fireEvent.click(screen.getByRole("button",{name:"Crop page…"}));
+ for(const [side,value] of Object.entries({Left:290,Top:20,Right:25,Bottom:210})){
+  fireEvent.change(screen.getByLabelText(`${side} margin (pt)`),{target:{value:String(value)}});
+ }
+ fireEvent.click(screen.getByRole("button",{name:"Preview crop"}));
+ fireEvent.load(await screen.findByAltText("Cropped page preview"));
+ const apply=screen.getByRole("button",{name:"Apply crop"});
+ await waitFor(()=>expect(apply).toBeEnabled());
+ fireEvent.click(apply);
+ fireEvent.click(screen.getByRole("button",{name:"New PDF comment"}));
+ fireEvent.click(screen.getByRole("button",{name:"Click page for comment"}));
+ await screen.findByRole("dialog",{name:"New PDF comment"});
+ expect(nativeAdapter.nativeCommentPositionRange).toHaveBeenCalledWith("source",{pageIndex:1,rotation:90,visibleBounds:{x:20,y:25,width:70,height:85}});
+ const x=screen.getByRole("spinbutton",{name:"PDF page X (pt)"});
+ const y=screen.getByRole("spinbutton",{name:"PDF page Y (pt)"});
+ expect(x).toHaveValue(70);
+ expect(y).toHaveValue(100);
+ fireEvent.change(screen.getByRole("textbox",{name:"Comment text"}),{target:{value:"Review the edge"}});
+ const post=screen.getByRole("button",{name:"Post comment"});
+ fireEvent.change(x,{target:{value:"71"}});
+ expect(post).toBeDisabled();
+ expect(create).not.toHaveBeenCalled();
+ fireEvent.change(x,{target:{value:"70"}});
+ fireEvent.click(post);
+ await waitFor(()=>expect(screen.queryByRole("dialog",{name:"New PDF comment"})).not.toBeInTheDocument());
+ expect(create).toHaveBeenCalledOnce();
+ expect(create).toHaveBeenCalledWith("source",{
+  pageIndex:1,rotation:90,position:{x:70,y:100},text:"Review the edge",visibleBounds:{x:20,y:25,width:70,height:85},
+ });
 });
 it("edits a native underline note through Review without offering icon controls",async()=>{
  const underline:NativeComment={...note,annotationIndex:4,markup:"underline",text:"Double check the total",onPage:false};

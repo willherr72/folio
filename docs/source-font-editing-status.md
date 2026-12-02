@@ -8,6 +8,19 @@ paragraphs and reusable form content use the verified source mapping. Explicit
 font substitution remains a separate choice when the existing subset cannot
 represent the replacement.
 
+For eligible embedded CID TrueType fonts, Folio also handles `ﬁ` and `ﬃ`
+stored as single Unicode characters. Search with the ligature or its letters.
+Folio verifies the PDF code against the embedded font before editing, and
+keeps the original glyph and Unicode mapping when adjacent text changes.
+
+The dev.96 Windows development candidate extends editing of `ﬀ`, `ﬁ`, `ﬂ`, `ﬃ`,
+and `ﬄ` to raw CID-keyed CFF fonts with a verified horizontal `Identity-H`
+mapping. The PDF’s `ToUnicode` map supplies the text, and Folio checks the original CID,
+embedded outline, and advance before editing. This covers eligible text runs,
+paragraphs, and text inside reused PDF forms. You can keep the embedded font or
+choose an explicit substitute. Ambiguous mappings and conflicting font evidence
+still prevent the edit.
+
 A newer source component extends this model to eligible CFF source ligatures,
 including verified simple-font codes. Its native, frontend and normal optimized
 GUI/CLI checks passed, along with actual CLI/MCP/Windows edits and independent

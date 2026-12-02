@@ -5,8 +5,8 @@ import type {DocumentBookmark,PagePlan} from '../editor/types';
 import type {PdfSaveProgress,PdfSaveTask} from '../editor/pdf-save';
 import {defaultPdfPermissions,protectionChangeDenied,type ProtectionChange} from '../editor/protected-copy';
 import './release-dialogs.css';
-interface Props{pages:PagePlan[];bookmarks?:DocumentBookmark[];metadata?:import("../editor/document-properties").DocumentMetadataEdit;adapter:FolioAdapter;onClose():void;onComplete(path:string):void;onBusyChange(busy:boolean):void}
-export function ProtectedCopyDialog({pages,bookmarks,metadata,adapter,onClose,onComplete,onBusyChange}:Props){
+interface Props{pages:PagePlan[];bookmarks?:DocumentBookmark[];metadata?:import("../editor/document-properties").DocumentMetadataEdit;documentName?:string;adapter:FolioAdapter;onClose():void;onComplete(path:string):void;onBusyChange(busy:boolean):void}
+export function ProtectedCopyDialog({pages,bookmarks,metadata,documentName,adapter,onClose,onComplete,onBusyChange}:Props){
  const [mode,setMode]=useState<'passwords'|'remove'>('passwords'),[user,setUser]=useState(''),[userConfirm,setUserConfirm]=useState(''),[owner,setOwner]=useState(''),[ownerConfirm,setOwnerConfirm]=useState('');
  const [permissions,setPermissions]=useState(defaultPdfPermissions),[busy,setBusy]=useState(false),[cancelling,setCancelling]=useState(false),[finishing,setFinishing]=useState(false),[failure,setFailure]=useState<string|null>(null),[notice,setNotice]=useState<string|null>(null),[progress,setProgress]=useState<PdfSaveProgress|null>(null);
  const pending=useRef(false),alive=useRef(true),task=useRef<PdfSaveTask|null>(null),cancelPending=useRef<PdfSaveTask|null>(null),notifyBusy=useRef(onBusyChange);notifyBusy.current=onBusyChange;
@@ -27,7 +27,7 @@ export function ProtectedCopyDialog({pages,bookmarks,metadata,adapter,onClose,on
   const security:ProtectionChange=mode==='remove'?{mode:'remove'}:{mode:'passwords',userPassword:user,ownerPassword:owner,permissions};
   pending.current=true;notifyBusy.current(true);setBusy(true);setFailure(null);setNotice(null);setProgress(null);setFinishing(false);setCancelling(false);
   try{
-   const work=adapter.startPdfSave(pages,{security,...(metadata!==undefined?{metadata}:{}),...(bookmarks!==undefined?{bookmarks}:{})},event=>{if(alive.current){setProgress(event);if(event.stage==='finishing')setFinishing(true);}});task.current=work;
+   const work=adapter.startPdfSave(pages,{security,...(documentName!==undefined?{documentName}:{}),...(metadata!==undefined?{metadata}:{}),...(bookmarks!==undefined?{bookmarks}:{})},event=>{if(alive.current){setProgress(event);if(event.stage==='finishing')setFinishing(true);}});task.current=work;
    const output=await work.result;if(alive.current){if(output)onComplete(output);else setNotice('Save cancelled. The current document is unchanged.');}
   }catch(error){if(alive.current)setFailure(error instanceof Error?error.message:String(error));}
   finally{task.current=null;pending.current=false;notifyBusy.current(false);if(alive.current){clearPasswords();setBusy(false);setCancelling(false);setFinishing(false);}}

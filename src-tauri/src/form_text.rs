@@ -243,29 +243,6 @@ fn font_proof(
         }
     }
 
-    if font.get(b"Subtype").and_then(Object::as_name).ok() != Some(b"Type1")
-        || !font
-            .get(b"BaseFont")
-            .and_then(Object::as_name)
-            .ok()
-            .and_then(|n| std::str::from_utf8(n).ok())
-            .is_some_and(base_font)
-    {
-        return Err(invalid("Form text requires a standard Latin font or a verified embedded TrueType font."));
-    }
-    for key in [
-        b"FontDescriptor".as_slice(),
-        b"Widths",
-        b"ToUnicode",
-        b"FirstChar",
-        b"LastChar",
-    ] {
-        if font.has(key) {
-            return Err(invalid(
-                "Custom or embedded form font mappings cannot be proved safely.",
-            ));
-        }
-    }
     standard_font::StandardFont::read(pdf, font)?;
     Ok(value.clone())
 }
@@ -775,8 +752,19 @@ fn validate_flat(
             run.proof.as_ref().ok_or_else(|| invalid("The embedded form font could not be verified."))?
                 .decode(&occurrence.encoded)?
         } else if let Some(proof) = &run.standard {
-            proof.decode(&occurrence.encoded)?
+            if let Some(binding) = &run.source_encoding {
+                let glyphs = binding.encoded();
+                if glyphs.bytes() != occurrence.encoded {
+                    return Err(invalid("The verified form glyphs do not match the original text operands."));
+                }
+                glyphs.text().to_owned()
+            } else {
+                proof.decode(&occurrence.encoded)?
+            }
         } else {
+            if dictionary_ref(&model.pdf, &occurrence.font.resource)?.has(b"Widths") {
+                return Err(invalid("Form text uses a character outside its verified standard font widths."));
+            }
             std::str::from_utf8(&occurrence.encoded).map_err(err)?.to_owned()
         };
         let valid = run.allows_source_text(&decoded);
@@ -1340,9 +1328,10 @@ impl WorkerRuntime {
                 text_edit_restriction: OnceLock::new(),
                 form_admission:form_admission::Admission::default(),
                 bookmarks:OnceLock::new(),
+                page_labels:OnceLock::new(),
             },
         );
-        Ok(DocumentInfo { id, name, pages,bookmarks:vec![],bookmark_error:None,protection })
+        Ok(DocumentInfo { id, name, pages,page_labels:vec![],bookmarks:vec![],bookmark_error:None,protection })
     }
 }
 #[cfg(test)]

@@ -46,6 +46,33 @@ it('rejects empty numeric fields and handles source/candidate image failures',as
  fireEvent.error(screen.getByAltText('Page after text removal'));expect(screen.getByRole('button',{name:'Apply removal'})).toBeDisabled();
  fireEvent.error(image);expect(screen.getByRole('button',{name:'Add selection'})).toBeDisabled();
 });
+it('retries the removal comparison without recreating the working copy or accepting old image loads',async()=>{
+ const {props,adapter}=fixture();render(<TextRemovalDialog {...props}/>);await prepared();mark();await preview();
+ const apply=screen.getByRole('button',{name:'Apply removal'});
+ await waitFor(()=>expect(apply).toBeEnabled());
+ const old=screen.getByAltText('Page after text removal');
+ fireEvent.error(old);expect(apply).toBeDisabled();
+ fireEvent.click(screen.getByRole('button',{name:'Retry page comparison'}));
+ const original=await screen.findByAltText('Current edited page'),candidate=await screen.findByAltText('Page after text removal');
+ expect(candidate).not.toBe(old);expect(apply).toBeDisabled();
+ fireEvent.load(old);fireEvent.load(candidate);expect(apply).toBeDisabled();
+ fireEvent.load(original);await waitFor(()=>expect(apply).toBeEnabled());
+ expect(screen.getByText('1 of 64 selections')).toBeInTheDocument();
+ expect(adapter.prepareTextRemovalSource).toHaveBeenCalledTimes(1);
+ expect(adapter.previewSourceTextRemoval).toHaveBeenCalledTimes(1);
+ expect(adapter.renderPage).toHaveBeenCalledTimes(4);
+});
+
+it('requires a fresh source image load after leaving and returning to a page',async()=>{
+ const {props}=fixture();render(<TextRemovalDialog {...props}/>);const before=await prepared();
+ fireEvent.click(screen.getByRole('button',{name:'Next page'}));await screen.findByAltText('Current edited page');
+ fireEvent.click(screen.getByRole('button',{name:'Previous page'}));
+ const after=await screen.findByAltText('Current edited page');
+ expect(after).not.toBe(before);
+ const add=screen.getByRole('button',{name:'Add selection'});
+ expect(add).toBeDisabled();
+ fireEvent.load(after);expect(add).toBeEnabled();
+});
 it('shows a live pointer rectangle, clamps it to the page and discards cancelled gestures',async()=>{
  vi.stubGlobal('PointerEvent',class extends MouseEvent{pointerId:number;constructor(type:string,init:PointerEventInit){super(type,init);this.pointerId=init.pointerId??1;}});
  const {props}=fixture();render(<TextRemovalDialog {...props}/>);await prepared();

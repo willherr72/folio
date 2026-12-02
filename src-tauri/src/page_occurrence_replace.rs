@@ -198,6 +198,14 @@ impl WorkerRuntime {
         native_comments::repair_popup_parents(&mut original)?;
         crate::acroforms::preserve_retained_document(&mut original, &sources)?;
         links.apply(&mut original)?;
+        // The new physical page represents another occurrence of the source
+        // page. Continuing the final label range would change its label.
+        let labels = source.source_page_labels()?;
+        if let Some(label) = labels.get(page_index) {
+            let mut output_labels: Vec<_> = labels.iter().map(Option::as_deref).collect();
+            output_labels.push(label.as_deref());
+            crate::bookmarks::page_labels::write_output(&mut original, &output_labels, &mut || Ok(()))?;
+        }
         crate::page_resources::prune_unreachable(&mut original)?;
         crate::pdf_output::save(&mut original)
     }

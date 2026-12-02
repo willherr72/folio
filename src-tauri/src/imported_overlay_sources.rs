@@ -114,6 +114,11 @@ impl Index {
     pub(super) fn bound_to(&self,source:&crate::source_storage::SourceIdentity)->bool {
         self.trusted && self.source.same_source(source)
     }
+    pub(super) fn owned_popup_pages(&self) -> impl Iterator<Item = usize> + '_ {
+        self.bindings.iter().filter_map(|binding| {
+            (self.trusted && !binding.popup_indices.is_empty()).then_some(binding.page_index)
+        })
+    }
     pub(super) fn capturing(source: crate::source_storage::SourceIdentity) -> Self {
         Self {
             source,

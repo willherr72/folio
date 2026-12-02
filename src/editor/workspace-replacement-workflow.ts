@@ -14,6 +14,8 @@ export function uniqueReplacementMatches(matches:readonly WorkspaceReplacementMa
 }
 
 const capabilities=['beginWorkspaceReplacement','planWorkspaceReplacement','previewWorkspaceReplacement','applyWorkspaceReplacement','cancelWorkspaceReplacement','releaseWorkspaceReplacement'] as const;
+// The desktop host returns this diagnostic when the session no longer exists.
+const unavailableSession='Workspace replacement session is unavailable. Reopen Replace and try again.';
 export function supportsWorkspaceReplacement(adapter:FolioAdapter):adapter is FolioAdapter&WorkspaceReplacementAdapter {
  return adapter.kind==='native'&&typeof adapter.renderPagePlan==='function'&&capabilities.every(key=>typeof (adapter as unknown as Record<string,unknown>)[key]==='function');
 }
@@ -39,7 +41,15 @@ export class WorkspaceReplacementWorkflow {
   if(!this.guards.isCurrent()){this.dispose();throw new Error('The document changed. Reopen Replace and try again.');}
   requireValue(!this.closed&&(generation===undefined||generation===this.generation),'The replacement request changed or was cancelled.');
  }
- private async run<T>(work:()=>Promise<T>):Promise<T>{this.current();requireValue(!this.busy,'Replace is already working.');this.busy=true;try{return await work();}finally{this.busy=false;}}
+ private async run<T>(work:()=>Promise<T>):Promise<T>{
+  this.current();requireValue(!this.busy,'Replace is already working.');this.busy=true;
+  try{return await work();}
+  catch(error){
+   if((error instanceof Error?error.message:error)===unavailableSession)this.dispose();
+   throw error;
+  }
+  finally{this.busy=false;}
+ }
  private release():void{
   if(!this.session||this.released)return;this.released=true;const session=this.session;
   void this.cancellation.then(()=>this.adapter.releaseWorkspaceReplacement(session)).catch(()=>{});
@@ -80,6 +90,7 @@ export class WorkspaceReplacementWorkflow {
    finally{reporting=false;}
    this.current(generation);
    requireValue(id(plan.planId)&&plan.query===requested.query&&plan.replacement===requested.replacement&&plan.options?.matchCase===requested.options.matchCase&&plan.options?.wholeWords===requested.options.wholeWords);
+   requireValue((plan.preserveCase??false)===(requested.preserveCase??false));
    requireValue(Array.isArray(plan.pages)&&plan.pages.length<=10_000&&typeof plan.canApply==='boolean'&&(plan.batchBlocker===null||typeof plan.batchBlocker==='string'));
    const chosen=requested.selected==null?null:new Set(requested.selected.map(s=>JSON.stringify([s.pageId,s.matchIndex])));
    for(const page of plan.pages){
@@ -87,6 +98,7 @@ export class WorkspaceReplacementWorkflow {
     for(const [index,match] of page.matches.entries()){
      requireValue(match.matchIndex===index&&typeof match.selected==='boolean'&&(match.overlayId===null||typeof match.overlayId==='string')&&(match.blocker===null||typeof match.blocker==='string')&&Array.isArray(match.rects)&&match.rects.length<=10_000);
      requireValue(match.selected===(chosen===null||chosen.has(JSON.stringify([page.pageId,index]))));
+     requireValue(match.unchanged===undefined||(match.unchanged===true&&match.selected&&match.blocker===null));
      for(const rect of match.rects)requireValue(rect&&[rect.x,rect.y,rect.width,rect.height].every(Number.isFinite)&&rect.width>=0&&rect.height>=0);
      const identity=match.matchIdentity;
      if(identity!==undefined)requireValue(identity&&typeof identity.key==='string'&&/^[0-9a-f]{64}$/.test(identity.key)
@@ -95,6 +107,10 @@ export class WorkspaceReplacementWorkflow {
      if(spans!==undefined)requireValue(match.overlayId===null&&Array.isArray(spans)&&spans.length>0&&spans.length<=32
       &&spans.every((span,i)=>span&&[span.objectIndex,span.start,span.end].every(n=>Number.isSafeInteger(n)&&n>=0)
        &&span.start<span.end&&span.end<=16384&&(i===0||span.objectIndex>spans[i-1].objectIndex)));
+     const objectIndices=identity?.objectIndices;
+     if(objectIndices!==undefined)requireValue(identity?.objectIndex===undefined&&Array.isArray(objectIndices)
+      &&spans!==undefined&&spans.length>=2&&objectIndices.length===spans.length
+      &&spans.every((span,index)=>span.objectIndex===objectIndices[index]));
      const snippet=match.snippet;
      if(snippet!==undefined)requireValue(snippet&&typeof snippet.before==='string'&&snippet.before.length<=50
       &&typeof snippet.matched==='string'&&snippet.matched.length<=130&&snippet.matched.trim().length>0
@@ -104,7 +120,7 @@ export class WorkspaceReplacementWorkflow {
    }
    // Each returned row is unique and its checked state has been verified above.
    requireValue(chosen===null||selected===requested.selected?.length,'Replace could not find every checked match. Review your selection and check matches again.');
-   requireValue(plan.selectedCount===selected&&plan.blockedCount===blocked&&Array.isArray(plan.affectedPageIds)&&plan.affectedPageIds.length<=32&&new Set(plan.affectedPageIds).size===plan.affectedPageIds.length&&plan.affectedPageIds.every(page=>known.has(page)&&plan.pages.some(p=>p.pageId===page&&p.matches.some(m=>m.selected&&m.blocker===null))));
+   requireValue(plan.selectedCount===selected&&plan.blockedCount===blocked&&Array.isArray(plan.affectedPageIds)&&plan.affectedPageIds.length<=32&&new Set(plan.affectedPageIds).size===plan.affectedPageIds.length&&plan.affectedPageIds.every(page=>known.has(page)&&plan.pages.some(p=>p.pageId===page&&p.matches.some(m=>m.selected&&m.blocker===null&&!m.unchanged))));
    requireValue(!plan.canApply||(selected>0&&blocked===0&&plan.batchBlocker===null&&plan.affectedPageIds.length>0));
    this.planValue=frozen(plan);return this.planValue;
   });

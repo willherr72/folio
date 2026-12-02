@@ -1,4 +1,4 @@
-import {act,cleanup,fireEvent,render,screen,waitFor} from "@testing-library/react";
+import {act,cleanup,fireEvent,render,screen,waitFor,within} from "@testing-library/react";
 import {afterEach,beforeEach,expect,it,vi} from "vitest";
 import {App} from "../src/App";
 import {nativeAdapter} from "../src/editor/adapter";
@@ -37,6 +37,61 @@ it.each([false,true])("checks a substitute before adopting its source (original 
  expect(nativeAdapter.replaceTextOccurrence).toHaveBeenCalledTimes(unsupported?1:2);
  fireEvent.click(screen.getByRole("button",{name:"Undo"}));expect(screen.getByTestId("source")).toHaveTextContent("original");fireEvent.click(screen.getByRole("button",{name:"Redo"}));expect(screen.getByTestId("source")).toHaveTextContent("derived");
  fireEvent.click(screen.getByRole("button",{name:"Save a copy"}));await waitFor(()=>expect(nativeAdapter.exportPdf).toHaveBeenCalled());expect(vi.mocked(nativeAdapter.exportPdf).mock.calls[0][0][0].sourceId).toBe("derived");
+});
+it("requires a visible substitute preview after discarding an image that failed to load",async()=>{
+ const replace=vi.mocked(nativeAdapter.replaceTextOccurrence!);
+ replace.mockRejectedValueOnce(new Error("The embedded font has no verified glyph for U+00E9 (é). Choose an explicit substitute font to use this character."))
+  .mockResolvedValueOnce({document:{id:"failed-preview",name:"Page.pdf",pages:[{width:300,height:400}]},pageIndices:[0]});
+ await open();
+ const apply=screen.getByRole("button",{name:"Apply changes"});
+ fireEvent.click(apply);
+ expect(await screen.findByRole("alert")).toHaveTextContent("U+00E9");
+ await substitute();
+ fireEvent.error(await screen.findByAltText("Rendered PDF page with replacement text"));
+ expect(apply).toBeDisabled();
+ fireEvent.click(screen.getByRole("button",{name:"Discard preview"}));
+ const draft=screen.getByRole("textbox",{name:"Replacement text"});
+ expect(draft).toHaveValue("New café");
+ expect(draft).toHaveFocus();
+ expect(apply).toBeDisabled();
+ const editor=screen.getByRole("dialog",{name:"Edit existing text"});
+ expect(within(editor).getByRole("status")).toHaveTextContent("A page preview is required for this font change.");
+ await waitFor(()=>expect(nativeAdapter.closeDocument).toHaveBeenCalledWith("failed-preview"));
+ expect(screen.getByTestId("source")).toHaveTextContent("original");
+ expect(fontApi.release).not.toHaveBeenCalled();
+
+ fireEvent.click(screen.getByRole("button",{name:"Preview on page"}));
+ const retried=await screen.findByAltText("Rendered PDF page with replacement text");
+ expect(apply).toBeDisabled();
+ fireEvent.load(retried);
+ fireEvent.click(apply);
+ await waitFor(()=>expect(screen.getByTestId("source")).toHaveTextContent("derived"));
+ expect(replace).toHaveBeenLastCalledWith("original",[0],0,1,"Original","New café",id);
+ expect(replace).toHaveBeenCalledTimes(3);
+});
+it("requires a fresh substitute-font preview when a reviewed draft changes",async()=>{
+ selectedRun={...run,supported:false,reason:"The original PDF font has no verified encoding."};
+ const replace=vi.mocked(nativeAdapter.replaceTextOccurrence!);
+ replace.mockResolvedValueOnce({document:{id:"first-preview",name:"Page.pdf",pages:[{width:300,height:400}]},pageIndices:[0]});
+ await open();
+ await substitute();
+ const apply=screen.getByRole("button",{name:"Apply changes"});
+ fireEvent.load(await screen.findByAltText("Rendered PDF page with replacement text"));
+ expect(apply).toBeEnabled();
+ const draft=screen.getByRole("textbox",{name:"Replacement text"});
+ fireEvent.change(draft,{target:{value:"Updated café"}});
+ expect(apply).toBeDisabled();
+ expect(replace).toHaveBeenCalledTimes(1);
+ expect(screen.getByTestId("source")).toHaveTextContent("original");
+ await waitFor(()=>expect(nativeAdapter.closeDocument).toHaveBeenCalledWith("first-preview"));
+
+ fireEvent.keyDown(draft,{key:"Enter",ctrlKey:true});
+ fireEvent.load(await screen.findByAltText("Rendered PDF page with replacement text"));
+ expect(apply).toBeEnabled();
+ fireEvent.keyDown(draft,{key:"Enter",ctrlKey:true,shiftKey:true});
+ await waitFor(()=>expect(screen.getByTestId("source")).toHaveTextContent("derived"));
+ expect(replace).toHaveBeenLastCalledWith("original",[0],0,1,"Original","Updated café",id);
+ expect(replace).toHaveBeenCalledTimes(2);
 });
 it("cancels a chosen substitute without editing the PDF or leaking its font",async()=>{
  await open();await substitute();fireEvent.click(screen.getByRole("button",{name:"Cancel"}));expect(nativeAdapter.replaceTextOccurrence).not.toHaveBeenCalled();expect(screen.getByTestId("source")).toHaveTextContent("original");await waitFor(()=>expect(fontApi.release).toHaveBeenCalledWith(id));

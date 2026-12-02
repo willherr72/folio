@@ -4,6 +4,7 @@ import type { AnnotationRect, PagePlan, PageText } from "../editor/types";
 import "./page-interactions.css";
 import "./annotations.css";
 import { registerHighlightLayer } from "../editor/annotation-selection";
+import { copyPdfSelectionWithMissingPages, joinPdfTextFragments } from "../editor/pdf-copy-selection";
 import { selectableTextSpans, selectedScalarText } from "../editor/selectable-text";
 import {rectVisibleOnPage} from "../editor/geometry";
 
@@ -14,6 +15,7 @@ export const clearPageTextCache = clearSearchTextCache;
 // Extraction objects live in the bounded source-text cache. Weak keys let
 // their measured geometry disappear when that cache/source is released.
 const measuredScales = new WeakMap<PageText, Float64Array>();
+const MAX_GLYPH_WIDTHS_PER_LAYER = 4096;
 
 function usePageText(adapter: FolioAdapter, page: PagePlan, needsGeometry: boolean) {
   const canCopy = page.protection?.permissions.copyContent !== false;
@@ -51,13 +53,24 @@ function usePageText(adapter: FolioAdapter, page: PagePlan, needsGeometry: boole
 export function PdfTextLayer({ adapter, page, pageNumber, selectable: requestedSelectable, highlighting = false, onHighlight }: {
   adapter: FolioAdapter; page: PagePlan; pageNumber: number; selectable: boolean; highlighting?: boolean; onHighlight?(rects: AnnotationRect[]): void;
 }) {
+  const {width:pageWidth,height:pageHeight,crop} = page;
   const {text, reading} = usePageText(adapter, page, requestedSelectable || !!page.crop);
   const selectable = requestedSelectable && !!text;
   const intrinsicRotation = text?.intrinsicRotation ?? 0;
   const sideways = intrinsicRotation === 90 || intrinsicRotation === 270;
+  const startAtRight = intrinsicRotation === 90 || intrinsicRotation === 180;
+  const startAtBottom = intrinsicRotation === 180 || intrinsicRotation === 270;
   // Uncropped logical reading needs no hit targets or duplicated glyph boxes.
   const characters = useMemo(() => text && (selectable || page.crop) ? selectableTextSpans(text) : [], [text, selectable, page.crop]);
-  const scales = text&&!page.crop ? measuredScales.get(text) : undefined;
+  const glyphs = useMemo(() => selectable ? characters.map(character => ({
+    character,
+    left: character.x + (startAtRight ? character.width : 0),
+    top: character.y + (startAtBottom ? character.height : 0),
+    height: Math.max(1, sideways ? character.width : character.height),
+    hidden: !!crop && !rectVisibleOnPage({
+      ...character, width: Math.max(.001, character.width), height: Math.max(.001, character.height),
+    },{width:pageWidth,height:pageHeight,crop}),
+  })) : [], [selectable,characters,startAtRight,startAtBottom,sideways,pageWidth,pageHeight,crop]);
   const logicalRuns = useMemo(() => {
     if (selectable) return [];
     if (!page.crop) return reading ? [{ start: 0, text: reading, hidden: false }] : [];
@@ -72,6 +85,7 @@ export function PdfTextLayer({ adapter, page, pageNumber, selectable: requestedS
     return runs;
   }, [characters, text, reading, selectable, page.crop]);
   const layerRef = useRef<HTMLDivElement>(null);
+  const glyphHost = useRef<HTMLDivElement>(null);
   const highlightCallback = useRef(onHighlight);
   highlightCallback.current = onHighlight;
   useLayoutEffect(() => {
@@ -81,24 +95,55 @@ export function PdfTextLayer({ adapter, page, pageNumber, selectable: requestedS
     return registerHighlightLayer(layer, { characters: text.characters, rotation: intrinsicRotation, onHighlight: rects => highlightCallback.current?.(rects) });
   }, [highlighting, selectable, text, intrinsicRotation]);
   useLayoutEffect(() => {
-    if (!selectable || !text || scales) return;
-    const spans = layerRef.current?.querySelectorAll<HTMLElement>("[data-pdf-character]");
-    if (!spans?.length) return;
-    // A sibling duplicate can populate the cache after this layer rendered.
-    // Apply that result too, without measuring the same source page twice.
-    let measured = page.crop?undefined:measuredScales.get(text);
+    const host = glyphHost.current;
+    if (!selectable || !text || !host || !glyphs.length) return;
+    const document = host.ownerDocument;
+    let measured = crop ? undefined : measuredScales.get(text);
     if (!measured) {
-      // Reads before writes avoid per-glyph forced layouts on the first visit.
-      const widths = Array.from(spans, span => span.offsetWidth);
-      measured = new Float64Array(widths.length);
-      characters.forEach((character, index) => {
-        const width = sideways ? character.height : character.width;
-        measured![index] = width > 0 && widths[index] > 0 ? width / widths[index] : 1;
+      // Measure representative glyphs under the same CSS before the full
+      // selection layer exists, so the width read lays out only the probes.
+      type Probe = {span:HTMLSpanElement;width?:number};
+      const byStyle = new Map<string, Probe>();
+      const fragment = document.createDocumentFragment();
+      const measurementForGlyph = glyphs.map(({character,left,top,height,hidden})=>{
+        if (hidden) return undefined;
+        const key = `${left}:${height}:${character.text}`;
+        const existing = byStyle.get(key);
+        if (existing) return existing;
+        const span = document.createElement("span");
+        span.setAttribute("aria-hidden","true");
+        span.style.cssText = `left:${left}px;top:${top}px;height:${height}px;font-size:${height}px;visibility:hidden`;
+        span.textContent = character.text;
+        fragment.append(span);
+        const probe:Probe = {span};
+        if (byStyle.size < MAX_GLYPH_WIDTHS_PER_LAYER) byStyle.set(key,probe);
+        return probe;
       });
-      if(!page.crop)measuredScales.set(text, measured);
+      host.append(fragment);
+      measured = new Float64Array(glyphs.length);
+      for (const [index,{character}] of glyphs.entries()) {
+        const probe = measurementForGlyph[index];
+        const naturalWidth = probe ? (probe.width ??= probe.span.offsetWidth) : 0;
+        const width = sideways ? character.height : character.width;
+        measured[index] = width > 0 && naturalWidth > 0 ? width / naturalWidth : 1;
+      }
+      if(!crop)measuredScales.set(text, measured);
     }
-    spans.forEach((span, index) => { span.style.transform = `rotate(${intrinsicRotation}deg) scaleX(${measured![index]})`; });
-  }, [selectable, text, intrinsicRotation, sideways, scales, characters,page.crop]);
+    // The span nodes have no individual handlers. React owns the host and
+    // leaves its contents alone so ordinary viewport updates keep DOM ranges.
+    const selectionLayer = document.createDocumentFragment();
+    for (const [index,{character,left,top,height,hidden}] of glyphs.entries()) {
+      const span = document.createElement("span");
+      span.hidden = hidden;
+      span.dataset.pdfCharacter = String(character.start);
+      span.dataset.pdfCharacterEnd = String(character.end);
+      span.style.cssText = `left:${left}px;top:${top}px;font-size:${height}px;height:${height}px;transform:rotate(${intrinsicRotation}deg) scaleX(${measured[index]})`;
+      span.textContent = character.text;
+      selectionLayer.append(span);
+    }
+    host.replaceChildren(selectionLayer);
+    return () => { host.replaceChildren(); };
+  }, [selectable,text,glyphs,sideways,intrinsicRotation,crop]);
 
   useLayoutEffect(() => {
     if (!selectable) return;
@@ -113,6 +158,7 @@ export function PdfTextLayer({ adapter, page, pageNumber, selectable: requestedS
       const scope = layer.closest(".document-viewport");
       const layers = scope ? scope.querySelectorAll('.pdf-text-layer[data-selectable="true"]') : [layer];
       const fragments: string[] = [];
+      const byPage = new Map<string,string>();
       for (const selectedLayer of layers) {
         const pieces: string[] = [];
         for (let index = 0; index < selection.rangeCount; index++) {
@@ -128,14 +174,12 @@ export function PdfTextLayer({ adapter, page, pageNumber, selectable: requestedS
           });
         }
         const fragment = pieces.join("");
-        if (fragment) fragments.push(fragment);
+        fragments.push(fragment);
+        const pageId=selectedLayer.closest<HTMLElement>(".document-page")?.dataset.pageId;
+        if(pageId)byPage.set(pageId,fragment);
       }
-      let copied = "";
-      for (const fragment of fragments) {
-        if (copied && !/[\r\n]$/.test(copied) && !/^[\r\n]/.test(fragment)) copied += "\n";
-        copied += fragment;
-      }
-      event.clipboardData.setData("text/plain", copied);
+      if(scope&&copyPdfSelectionWithMissingPages(scope,selection,byPage,event))return;
+      event.clipboardData.setData("text/plain", joinPdfTextFragments(fragments));
       event.preventDefault();
     };
     document.addEventListener("copy", copy);
@@ -144,14 +188,8 @@ export function PdfTextLayer({ adapter, page, pageNumber, selectable: requestedS
 
   return <foreignObject className="pdf-text-host" width={page.width} height={page.height} pointerEvents={selectable ? "auto" : "none"}>
     <div ref={layerRef} className="pdf-text-layer" role="document" aria-label={`Page ${pageNumber} text`} data-selectable={selectable} data-highlighting={highlighting && selectable}>
-      {selectable ? characters.map((character, index) => {
-        // Bounds already include source rotation. Restore the glyph's local axes
-        // within that rectangle so browser carets face the same way as the PDF.
-        const left = character.x + (intrinsicRotation === 90 || intrinsicRotation === 180 ? character.width : 0);
-        const top = character.y + (intrinsicRotation === 180 || intrinsicRotation === 270 ? character.height : 0);
-        const height = Math.max(1, sideways ? character.width : character.height);
-        return <span key={character.start} hidden={!!page.crop&&!rectVisibleOnPage({...character,width:Math.max(.001,character.width),height:Math.max(.001,character.height)},page)} data-pdf-character={character.start} data-pdf-character-end={character.end} style={{ left, top, fontSize: height, height, transform: scales ? `rotate(${intrinsicRotation}deg) scaleX(${scales[index]})` : undefined }}>{character.text}</span>;
-      }) : logicalRuns.map(run => <span key={run.start} className="pdf-logical-text" hidden={run.hidden}>{run.text}</span>)}
+      {selectable ? <div ref={glyphHost} className="pdf-glyph-host"/> :
+        logicalRuns.map(run => <span key={run.start} className="pdf-logical-text" hidden={run.hidden}>{run.text}</span>)}
       {highlighting && ((!adapter.getPageText) || (text && !text.characters.some(character => character.text.trim()))) && <div className="annotation-empty-cue">No embedded text to highlight on this page. Use a comment instead.</div>}
     </div>
   </foreignObject>;

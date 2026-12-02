@@ -1,9 +1,9 @@
 import { invoke } from "@tauri-apps/api/core";
 
 export interface FontInfo { id: string; name: string; weight: number; italic: boolean; coverage: [number, number][]; shapedCoverage?: [number, number][] }
-export interface InstalledFont { id: string; name: string; supported: boolean; reason?: string | null }
+export interface InstalledFont { id: string; name: string; supported: boolean; reason?: string | null; coversSample?: boolean }
 export const fontApi = {
-  listInstalled: () => invoke<InstalledFont[]>("list_installed_fonts"),
+  listInstalled: (sample?: string) => invoke<InstalledFont[]>("list_installed_fonts", { sample }),
   loadInstalled: (id: string) => invoke<FontInfo>("load_installed_font", { id }),
   importFont: () => invoke<FontInfo | null>("import_font"),
   info: (id: string) => invoke<FontInfo>("font_info", { id }),

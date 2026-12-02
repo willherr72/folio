@@ -3,9 +3,10 @@ import type {FolioAdapter} from "./adapter";
 import type {SourceReplacement} from "./types";
 import {discardOpenedDocument} from "./discard-opened-document";
 import {awaitOrCancel} from "./await-or-cancel";
+import {openProtectedPdfBatch,type OpenPdfOptions,type PdfBatchCallbacks,type PdfBatchProgress,type PdfBatchSource} from "./password-native";
 
-export interface PasswordPrompt {mode:"open"|"owner";name:string;busy:boolean;error:string|null}
-interface Session {controller:AbortController;answer:((value:string|null)=>void)|null}
+export interface PasswordPrompt {mode:"open"|"owner";name:string;busy:boolean;error:string|null;batch?:PdfBatchProgress}
+interface Session {controller:AbortController;answer:((value:string|null)=>void)|null;batch?:PdfBatchProgress}
 
 /** Passwords live only in the input and the current invocation, never workspace state. */
 export function usePasswordWorkflow() {
@@ -27,26 +28,49 @@ export function usePasswordWorkflow() {
  const finish=(session:Session)=>{if(active.current===session){active.current=null;if(alive.current){setPrompt(null);setOpening(false);}}};
  const ask=(session:Session,mode:"open"|"owner",name:string,error:string|null):Promise<string|null>=>{
   if(session.controller.signal.aborted||!alive.current)return Promise.resolve(null);
-  setPrompt({mode,name,error,busy:false});
+  setPrompt({mode,name,error,busy:false,batch:session.batch});
   return new Promise(resolve=>{session.answer=resolve;});
  };
  const submit=(password:string)=>{
   const session=active.current,resolve=session?.answer;if(!session||!resolve||session.controller.signal.aborted)return;
   session.answer=null;setPrompt(current=>current?{...current,error:null,busy:true}:null);resolve(password);
  };
+ const skip=()=>{
+  const session=active.current;
+  if(!session?.batch||!session.answer||session.controller.signal.aborted)return;
+  const answer=session.answer;session.answer=null;
+  setPrompt(null);answer(null);
+ };
+ const openOptions=(session:Session):OpenPdfOptions=>({signal:session.controller.signal,
+  requestPassword:challenge=>ask(session,"open",challenge.name,challenge.incorrect?"That password is incorrect. Try again.":null)});
  const open=async(adapter:FolioAdapter,prepare?:()=>Promise<void>)=>{
   const session=start(true),signal=session.controller.signal;
   const discard=(document:Awaited<ReturnType<FolioAdapter["openPdf"]>>)=>document?discardOpenedDocument(document,id=>adapter.closeDocument(id)):Promise.resolve();
   try {
    if(prepare){const prepared=await awaitOrCancel(prepare(),signal,()=>{});if(prepared.cancelled)return null;}
    if(signal.aborted||!alive.current)return null;
-   const result=await awaitOrCancel(adapter.openPdf({signal,requestPassword:challenge=>ask(session,"open",challenge.name,challenge.incorrect?"That password is incorrect. Try again.":null)}),signal,discard);
+   const result=await awaitOrCancel(adapter.openPdf(openOptions(session)),signal,discard);
    if(result.cancelled)return null;
    const document=result.value;
    if(signal.aborted||!alive.current){void discard(document).catch(()=>{});return null;}
    return document;
   } catch(error) {if(session.controller.signal.aborted||!alive.current)return null;throw error;}
   finally {finish(session);}
+ };
+ const openMany=async(prepare:()=>Promise<void>,callbacks:PdfBatchCallbacks,source?:PdfBatchSource):Promise<boolean>=>{
+  const session=start(true),signal=session.controller.signal;
+  try{
+   const prepared=await awaitOrCancel(prepare(),signal,()=>{});
+   if(prepared.cancelled||signal.aborted||!alive.current)return signal.aborted;
+   await awaitOrCancel(openProtectedPdfBatch(openOptions(session),{
+    ...callbacks,
+    onProgress:progress=>{session.batch=progress;callbacks.onProgress(progress);},
+    onOpen:document=>{setPrompt(null);callbacks.onOpen(document);},
+    onError:error=>{setPrompt(null);callbacks.onError(error);},
+   },source),signal,()=>{});
+  }catch(error){if(!signal.aborted&&alive.current)throw error;}
+  finally{finish(session);}
+  return signal.aborted;
  };
  const unlock=async(adapter:FolioAdapter,sourceIds:string[],name:string):Promise<SourceReplacement[]|null>=>{
   if(!adapter.unlockSources)throw new Error("Owner unlock is unavailable.");
@@ -69,5 +93,5 @@ export function usePasswordWorkflow() {
   } catch(error) {if(session.controller.signal.aborted||!alive.current)return null;throw error;}
   finally {finish(session);}
  };
- return {prompt,opening,open,unlock,submit,cancel};
+ return {prompt,opening,open,openMany,unlock,submit,skip,cancel};
 }

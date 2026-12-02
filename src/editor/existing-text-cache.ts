@@ -4,11 +4,15 @@ import {supportsOccurrenceForm} from "./text-edit";
 
 type TopReader=FolioAdapter["listTextRuns"];
 type FormReader=FolioAdapter["listFormTextRuns"];
+export interface ExistingTextInspection extends TextRuns {
+ inspectionError?:string;
+}
 interface Entry {
  sourceId:string;
  top:TopReader;
  forms:FormReader;
- request?:Promise<TextRuns>;
+ request?:Promise<ExistingTextInspection>;
+ value?:ExistingTextInspection;
  topValue?:TextRuns;
  formsValue?:TextRuns;
  bytes:number;
@@ -19,7 +23,7 @@ let nextAdapterId=0;
 const MAX_ENTRIES=32;
 const MAX_BYTES=2*1024*1024;
 
-function copy(result:TextRuns):TextRuns {
+function copy<T extends TextRuns>(result:T):T {
  return {...result,runs:result.runs.map(run=>({...run,bounds:{...run.bounds},...(run.objectPath?{objectPath:[...run.objectPath]}:{})}))};
 }
 function estimatedBytes(result:TextRuns):number {
@@ -47,7 +51,7 @@ export function clearExistingTextCache(sourceIds?:readonly string[]):void {
 }
 
 /** Discovery only. Every edit still passes the native source and output proofs. */
-export function readExistingTextRuns(adapter:FolioAdapter,sourceId:string,pageIndex:number):Promise<TextRuns> {
+export function readExistingTextRuns(adapter:FolioAdapter,sourceId:string,pageIndex:number):Promise<ExistingTextInspection> {
  let adapterId=adapterIds.get(adapter);
  if(adapterId===undefined){adapterId=++nextAdapterId;adapterIds.set(adapter,adapterId);}
  const key=JSON.stringify([adapterId,sourceId,pageIndex]);
@@ -56,6 +60,9 @@ export function readExistingTextRuns(adapter:FolioAdapter,sourceId:string,pageIn
  let entry=entries.get(key);
  if(entry&&(entry.top!==top||entry.forms!==forms)){entries.delete(key);entry=undefined;}
  if(!entry)entry={sourceId,top,forms,bytes:256+key.length*2};
+ // Retain access order for pending, partially completed, and completed requests.
+ entries.delete(key);entries.set(key,entry);prune();
+ if(entry.value)return Promise.resolve(copy(entry.value));
  if(!entry.request){
   const next=entry;
   next.request=Promise.allSettled([
@@ -66,15 +73,22 @@ export function readExistingTextRuns(adapter:FolioAdapter,sourceId:string,pageIn
    const reason=(error:unknown)=>error instanceof Error?error.message:String(error);
    const a=topResult.status==="fulfilled"?topResult.value:{runs:[],reason:reason(topResult.reason)};
    const b=formResult.status==="fulfilled"?formResult.value:{runs:[],reason:reason(formResult.reason)};
-   const result=copy({runs:[...a.runs,...b.runs],reason:b.reason??a.reason});
+   const inspectionError=topResult.status==="rejected"?a.reason:formResult.status==="rejected"?b.reason:undefined;
+   // Both results already belong to the cache. Only callers need a fresh copy.
+   const result={runs:[...a.runs,...b.runs],reason:b.reason??a.reason,inspectionError};
    if(entries.get(key)===next){
     next.request=undefined;
     // A form refusal must not discard successful top-level discovery (or vice versa).
-    next.topValue=topResult.status==="fulfilled"&&!a.reason?copy(a):undefined;
-    next.formsValue=formResult.status==="fulfilled"&&!b.reason?copy(b):undefined;
-    if(!next.topValue&&!next.formsValue)entries.delete(key);
+    next.topValue=topResult.status==="fulfilled"&&!a.reason?a:undefined;
+    next.formsValue=formResult.status==="fulfilled"&&!b.reason?b:undefined;
+    if(next.topValue&&next.formsValue){
+     next.value=result;
+     next.topValue=undefined;next.formsValue=undefined;
+    }
+    const retained=next.value??next.topValue??next.formsValue;
+    if(!retained)entries.delete(key);
     else {
-     next.bytes=estimatedBytes({runs:[...(next.topValue?.runs??[]),...(next.formsValue?.runs??[])]})+key.length*2;
+     next.bytes=estimatedBytes(retained)+key.length*2;
      // One oversized page must not flush every useful smaller inspection.
      if(next.bytes>MAX_BYTES)entries.delete(key);else prune();
     }
@@ -82,7 +96,5 @@ export function readExistingTextRuns(adapter:FolioAdapter,sourceId:string,pageIn
    return result;
   }).catch((error:unknown)=>{if(entries.get(key)===next)entries.delete(key);throw error;});
  }
- // Retain access order for both pending and completed requests.
- entries.delete(key);entries.set(key,entry);prune();
- return entry.request!.then(copy);
+ return entry.request!.then(result=>copy(result));
 }

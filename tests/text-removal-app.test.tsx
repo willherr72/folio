@@ -76,7 +76,7 @@ it('adopts one duplicate-aware complete source, supports exact Undo/Redo and sav
  const after=plans();expect(after.map((p:any)=>p.id)).toEqual(before.map((p:any)=>p.id));expect(after.map((p:any)=>[p.sourceId,p.pageIndex])).toEqual([['candidate',0],['candidate',1],['candidate',2]]);
  expect(nativeAdapter.closeDocument).not.toHaveBeenCalledWith('source');expect(nativeAdapter.closeDocument).not.toHaveBeenCalledWith('candidate');
  fireEvent.click(screen.getByRole('button',{name:'Undo'}));expect(plans()).toEqual(before);fireEvent.click(screen.getByRole('button',{name:'Redo'}));expect(plans()).toEqual(after);
- fireEvent.click(screen.getByRole('button',{name:'Save a copy'}));await waitFor(()=>expect(nativeAdapter.startPdfSave).toHaveBeenCalledWith(after,{bookmarks:[]},expect.any(Function)));
+ fireEvent.click(screen.getByRole('button',{name:'Save a copy'}));await waitFor(()=>expect(nativeAdapter.startPdfSave).toHaveBeenCalledWith(after,{bookmarks:[],documentName:'Original.pdf'},expect.any(Function)));
 });
 it('cancels an in-flight Apply, protects a newly opened tab and closes only the orphan candidate',async()=>{
  await open();const before=plans();await preview();let resolve!:(value:any)=>void;

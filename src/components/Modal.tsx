@@ -17,6 +17,10 @@ interface ModalProps {
 const focusableSelector = 'button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), a[href], [tabindex]:not([tabindex="-1"])';
 type FocusTarget = HTMLElement | SVGElement;
 const isFocusTarget = (element: Element | null): element is FocusTarget => element instanceof HTMLElement || element instanceof SVGElement;
+const isAvailable = (element: FocusTarget) =>
+  !element.matches(':disabled, input[type="hidden"]') && !element.closest('[hidden], [inert], [aria-hidden="true"]');
+const dialogControls = (dialog: HTMLElement | null) =>
+  Array.from(dialog?.querySelectorAll<HTMLElement>(focusableSelector) ?? []).filter(isAvailable);
 export type ModalFocusOrigin = { target: FocusTarget; page: HTMLElement | null };
 
 export function captureModalFocus(): ModalFocusOrigin | null {
@@ -25,7 +29,7 @@ export function captureModalFocus(): ModalFocusOrigin | null {
 }
 
 function focusTarget(target?: FocusTarget | null): boolean {
-  if (!target || target === document.body || !target.isConnected || target.closest('[inert], [hidden]') || target.matches(':disabled, [aria-disabled="true"]')) return false;
+  if (!target || target === document.body || !target.isConnected || !isAvailable(target) || target.matches('[aria-disabled="true"]')) return false;
   target.focus({ preventScroll: true });
   return document.activeElement === target;
 }
@@ -38,15 +42,24 @@ export function Modal({ title, children, onClose, onEscape, onKeyDown, className
   const dialogRef = useRef<HTMLElement>(null);
   const initialFocus = useRef(initialFocusRef);
   const openerRef = useRef<ModalFocusOrigin | null>(null);
+  const compositionTarget = useRef<EventTarget | null>(null);
   const headingId = useId();
   const descriptionId = useId();
 
   useLayoutEffect(() => {
-    if (!active) return;
+    if (!active) {
+      compositionTarget.current = null;
+      return;
+    }
     openerRef.current ??= captureModalFocus();
     const previousFocus = openerRef.current;
     const dialog = dialogRef.current;
-    const focusInside = () => (initialFocus.current?.current ?? dialog?.querySelector<HTMLElement>(focusableSelector) ?? dialog)?.focus();
+    const focusInside = () => {
+      const preferred = initialFocus.current?.current;
+      const target = preferred && dialog?.contains(preferred) && isAvailable(preferred)
+        ? preferred : dialogControls(dialog)[0] ?? dialog;
+      target?.focus();
+    };
     focusInside();
     const background = Array.from(document.body.children)
       .filter((element): element is HTMLElement => element instanceof HTMLElement && element !== dialog?.parentElement)
@@ -80,8 +93,7 @@ export function Modal({ title, children, onClose, onEscape, onKeyDown, className
     if (event.nativeEvent.isComposing || event.keyCode === 229) return;
     if (event.key === "Escape") { event.preventDefault(); if(!event.repeat)(onEscape??onClose)(); return; }
     if (event.key !== "Tab") { onKeyDown?.(event); return; }
-    const elements = Array.from(dialogRef.current?.querySelectorAll<HTMLElement>(focusableSelector) ?? [])
-      .filter((element) => !element.hidden && element.getAttribute("aria-hidden") !== "true");
+    const elements = dialogControls(dialogRef.current);
     const first = elements[0];
     const last = elements[elements.length - 1];
     if (!first) { event.preventDefault(); dialogRef.current?.focus(); }
@@ -95,7 +107,15 @@ export function Modal({ title, children, onClose, onEscape, onKeyDown, className
   return createPortal(
     <div className="modal-backdrop" hidden={!active} style={active ? undefined : {display: "none"}} onPointerDown={(event) => { if (active && event.target === event.currentTarget) onClose(); }}>
       <section ref={dialogRef} className={`modal-dialog ${className}`} role="dialog" aria-modal="true" aria-labelledby={headingId}
-        aria-describedby={description ? descriptionId : undefined} tabIndex={-1} onKeyDown={handleKeyDown}>
+        aria-describedby={description ? descriptionId : undefined} tabIndex={-1} onKeyDown={handleKeyDown}
+        onCompositionStartCapture={event=>{if(active)compositionTarget.current=event.target;}}
+        onCompositionEndCapture={event=>{if(compositionTarget.current===event.target)compositionTarget.current=null;}}
+        onBlurCapture={event=>{if(compositionTarget.current===event.target)compositionTarget.current=null;}}
+        onKeyDownCapture={event=>{
+          // Keep input and modal shortcuts from claiming unmarked IME keys.
+          // The browser can still perform its default composition action.
+          if(active&&compositionTarget.current===event.target)event.stopPropagation();
+        }}>
         <header className="modal-heading"><h2 id={headingId}>{title}</h2>{description && <p id={descriptionId}>{description}</p>}</header>
         {children}
       </section>

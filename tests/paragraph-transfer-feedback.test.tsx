@@ -18,6 +18,7 @@ it("shows successful transfer fitting as a proposal that still needs Preview",as
 it("keeps a nonfatal automatic-fit notice separate from an active selection failure",async()=>{
  setup({kind:"unavailable",message:"Automatic fitting could not find a clear area."},true);await screen.findByRole("textbox",{name:"Paragraph text"});
  expect(screen.getByRole("alert")).toHaveTextContent("Current selection could not be read");expect(screen.getByRole("status")).toHaveTextContent("Automatic fitting could not find");
+ expect(screen.getByRole("button",{name:"Retry finding paragraph pieces"})).toBeEnabled();
 });
 it("preserves manual correction controls when automatic fitting was unavailable",async()=>{
  setup({kind:"unavailable",message:"Your transferred text is preserved; adjust the area."});await screen.findByRole("textbox",{name:"Paragraph text"});expect(screen.queryByRole("alert")).toBeNull();expect(screen.getByRole("status")).toHaveTextContent("transferred text is preserved");expect(screen.getByRole("button",{name:"Fit area to text"})).toBeEnabled();expect(screen.getByRole("button",{name:"Preview paragraph"})).toBeEnabled();

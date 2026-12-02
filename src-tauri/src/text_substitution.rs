@@ -283,6 +283,213 @@ fn source_width(run: &RunSnapshot, text: &str) -> EngineResult<f64> {
         serde_json::from_value(serde_json::Value::String(run.font.clone())).map_err(|_| bad())?;
     Ok(f64::from(persistence::text_advance(text, font)?))
 }
+
+/// Preserve the surrounding fields and the literal separators of one numeric edit.
+pub(super) struct ColumnEdit {
+    pub(super) before: std::ops::Range<usize>,
+    pub(super) after: std::ops::Range<usize>,
+    pub(super) first_glyph: usize,
+    spaces_after: usize,
+}
+
+impl ColumnEdit {
+    pub(super) const FIELD_SPACES: [char; 2] = [' ', '\u{a0}'];
+
+    pub(super) fn find(original: &str, replacement: &str) -> Option<Self> {
+        fn fields(value: &str) -> impl Iterator<Item = std::ops::Range<usize>> + '_ {
+            value.split("   ").scan(0, |offset, field| {
+                let start = *offset + field.len() - field.trim_start_matches(' ').len();
+                *offset += field.len() + 3;
+                Some(start..start + field.trim_matches(' ').len())
+            }).filter(|field| !field.is_empty())
+        }
+        fn currency_code(value: &str) -> bool {
+            matches!(value, "AUD" | "BRL" | "CAD" | "CHF" | "CNY" | "CZK" | "DKK" | "EUR"
+                | "GBP" | "HKD" | "HUF" | "INR" | "JPY" | "KRW" | "MXN" | "NOK" | "NZD"
+                | "PLN" | "SEK" | "SGD" | "TRY" | "USD" | "ZAR")
+        }
+        fn ascii_digits(value: &str) -> bool {
+            !value.is_empty() && value.bytes().all(|b| b.is_ascii_digit())
+        }
+        fn numeric_field(mut field: &str) -> bool {
+            let spaces = ColumnEdit::FIELD_SPACES;
+            if let Some((hours, rest)) = field.split_once(':') {
+                return !hours.is_empty() && hours.bytes().all(|b| b.is_ascii_digit())
+                    && rest.split(':').enumerate().all(|(i, part)| {
+                        i < 2 && part.len() == 2 && part.bytes().all(|b| b.is_ascii_digit())
+                            && part.parse::<u8>().is_ok_and(|n| n < 60)
+                    });
+            }
+            if let Some(accounting) = field.strip_prefix('(') {
+                let Some(amount) = accounting.strip_suffix(')') else { return false; };
+                field = amount.trim_matches(spaces);
+            }
+            const SIGNS: [char; 3] = ['+', '-', '−'];
+            const CURRENCIES: [char; 5] = ['$', '€', '£', '¥', '¢'];
+            let signed = field.strip_prefix(SIGNS);
+            field = signed.unwrap_or(field).trim_start_matches(spaces);
+            let prefix = field.strip_prefix(CURRENCIES).or_else(|| {
+                field.split_once(spaces).filter(|(code, _)| currency_code(code)).map(|(_, amount)| amount)
+            });
+            field = if let Some(amount) = prefix {
+                let amount = amount.trim_start_matches(spaces);
+                let unsigned = if signed.is_none() { amount.strip_prefix(SIGNS).unwrap_or(amount) } else { amount };
+                unsigned.trim_start_matches(spaces)
+            } else {
+                field.strip_suffix(['%', '‰']).or_else(|| field.strip_suffix(CURRENCIES))
+                    .or_else(|| field.rsplit_once(spaces).filter(|(_, code)| currency_code(code)).map(|(amount, _)| amount))
+                    .unwrap_or(field).trim_end_matches(spaces)
+            };
+            if let Some((whole, last)) = field.rsplit_once(spaces) {
+                let mut groups = whole.split(spaces).filter(|group| !group.is_empty());
+                let first = groups.next().unwrap_or_default();
+                let (last, fraction) = last.split_once(['.', ','])
+                    .map_or((last, None), |(digits, fraction)| (digits, Some(fraction)));
+                return first.len() <= 3 && ascii_digits(first)
+                    && groups.all(|group| group.len() == 3 && ascii_digits(group))
+                    && last.len() == 3 && ascii_digits(last)
+                    && fraction.is_none_or(ascii_digits);
+            }
+            let digits = field.strip_prefix('.').unwrap_or(field);
+            digits.as_bytes().first().is_some_and(u8::is_ascii_digit)
+                && digits.bytes().all(|b| b.is_ascii_digit() || matches!(b, b'-' | b'.' | b','))
+        }
+        let mut original_fields = fields(original);
+        let mut replacement_fields = fields(replacement);
+        let (before, after) = original_fields.by_ref().zip(replacement_fields.by_ref())
+            .find(|(a, b)| original[a.clone()] != replacement[b.clone()])?;
+        let prefix = &original[..before.start];
+        let suffix = &original[before.end..];
+        if prefix != &replacement[..after.start] || suffix != &replacement[after.end..]
+            || !numeric_field(&original[before.clone()]) || !numeric_field(&replacement[after.clone()])
+        {
+            return None;
+        }
+        let has_prefix = !prefix.trim().is_empty();
+        let has_suffix = !suffix.trim().is_empty();
+        let spaces_after = if has_suffix { suffix.bytes().take_while(|&b| b == b' ').count() } else { 0 };
+        if !(has_prefix || has_suffix)
+            || (has_prefix && !prefix.ends_with("   "))
+            || (has_suffix && spaces_after < 3)
+        {
+            return None;
+        }
+        let first_glyph = prefix.chars().filter(|ch| !Self::FIELD_SPACES.contains(ch)).count();
+        Some(Self { before, after, first_glyph, spaces_after })
+    }
+
+    fn rewrite(
+        &self, run: &RunSnapshot, mapped: &Mapped, replacement_text: &str, replacement: &[u8],
+        rounding_correction: f64,
+    ) -> EngineResult<Option<Operation>> {
+        let Some(font) = &run.standard else { return Ok(None); };
+        if run.embedded
+            || mapped.state.character != 0. || mapped.state.word != 0.
+            || run.matrix[0] <= 0. || run.matrix[1] != 0. || run.matrix[2] != 0. || run.matrix[3] <= 0.
+        {
+            return Ok(None);
+        }
+        // Each proved nominal-font code decodes to one scalar. UTF-8 ranges
+        // locate the fields in the text and scalar offsets locate PDF codes.
+        if font.decode(&mapped.encoded)? != run.text || font.decode(replacement)? != replacement_text {
+            return Ok(None);
+        }
+
+        let previous_field = &run.text[self.before.clone()];
+        let replacement_field = &replacement_text[self.after.clone()];
+        let field_start = run.text[..self.before.start].chars().count();
+        let old_end = field_start + previous_field.chars().count();
+        let new_end = field_start + replacement_field.chars().count();
+        let units = |text| -> EngineResult<f64> { Ok(f64::from(font.advance(text)?) * 1000.) };
+        let delta = units(replacement_field)? - units(previous_field)?;
+        if old_end == new_end && delta.abs() <= 0.01 {
+            return Ok(None);
+        }
+
+        let show = &mapped.ops[mapped.index];
+        let source_gap = old_end + 1..=old_end + self.spaces_after;
+        let mut old_adjustment = 0.;
+        let mut new_adjustments = Vec::new();
+        match (show.operator.as_str(), show.operands.as_slice()) {
+            ("Tj", [_]) => {}
+            ("TJ", [Object::Array(values)]) => {
+                let mut cursor = 0;
+                for value in values {
+                    if let Ok(text) = value.as_str() {
+                        cursor += text.len();
+                    } else if source_gap.contains(&cursor) {
+                        old_adjustment += f64::from(number(value)?);
+                    } else if cursor > field_start && cursor <= old_end {
+                        // Preserve authored positioning outside the field.
+                        // Inside it, font advances alone no longer prove width.
+                        return Ok(None);
+                    } else {
+                        let position = if cursor > old_end {
+                            new_end + (cursor - old_end)
+                        } else { cursor };
+                        new_adjustments.push((position, value.clone()));
+                    }
+                }
+            }
+            _ => return Ok(None),
+        }
+
+        if self.spaces_after > 0 {
+            // Leave one nominal space, including when re-editing an already
+            // compressed gap. Other numeric advances are kept in source order.
+            let space_width = units(" ")?;
+            let max_adjustment = space_width * (self.spaces_after - 1) as f64;
+            let adjustment = old_adjustment + delta;
+            if adjustment > max_adjustment + 0.01
+                || adjustment + rounding_correction > max_adjustment + 0.01
+            {
+                return Err(EngineError::TableColumnFitUnavailable);
+            }
+            let adjustment = if adjustment.abs() > 0.01 { adjustment } else { 0. };
+            if adjustment != 0. || rounding_correction != 0. {
+                let digit_width = units("0")?;
+                let count = if adjustment.abs() <= space_width.max(digit_width) + 0.01 {
+                    1
+                } else if adjustment > 0. && space_width < digit_width {
+                    // Concentrate compression in digit-width steps, leaving
+                    // more consecutive spaces intact for text extraction.
+                    (adjustment / digit_width).round_ties_even() as usize
+                } else if adjustment >= 5.5 * space_width
+                    && adjustment > 0.8 * self.spaces_after as f64 * space_width
+                {
+                    // In a nearly exhausted fixed-width gap, spreading the
+                    // compression over every space can merge them in readers.
+                    (adjustment / (1.25 * space_width)).ceil() as usize
+                } else {
+                    self.spaces_after
+                };
+                let count = count.clamp(1, self.spaces_after);
+                let first = new_end + self.spaces_after + 1 - count;
+                let each = numeric(adjustment / count as f64)?;
+                let last = numeric(adjustment - f64::from(number(&each)?) * (count - 1) as f64
+                    + rounding_correction)?;
+                let at = new_adjustments.partition_point(|(position, _)| *position < first);
+                new_adjustments.splice(at..at, (0..count).map(|i| {
+                    (first + i, if i + 1 == count { last.clone() } else { each.clone() })
+                }));
+            }
+        }
+
+        let mut operands = Vec::new();
+        let mut cursor = 0;
+        for (position, adjustment) in new_adjustments {
+            if cursor < position {
+                operands.push(Object::String(replacement[cursor..position].to_vec(), StringFormat::Hexadecimal));
+            }
+            operands.push(adjustment);
+            cursor = position;
+        }
+        if cursor < replacement.len() {
+            operands.push(Object::String(replacement[cursor..].to_vec(), StringFormat::Hexadecimal));
+        }
+        Ok(Some(Operation::new("TJ", vec![Object::Array(operands)])))
+    }
+}
 fn utf16(text: &str) -> Vec<u8> {
     text.encode_utf16().flat_map(u16::to_be_bytes).collect()
 }
@@ -348,6 +555,16 @@ impl Plan {
         runs: &[RunSnapshot],
         replacement: &str,
     ) -> EngineResult<Self> {
+        Self::prepare_original_with_column(bytes, selected, runs, replacement, None)
+    }
+
+    pub(super) fn prepare_original_with_column(
+        bytes: &[u8],
+        selected: &RunSnapshot,
+        runs: &[RunSnapshot],
+        replacement: &str,
+        column: Option<(&ColumnEdit, f64)>,
+    ) -> EngineResult<Self> {
         // Outer context planning runs before the transaction's public checks.
         // Bound the input here as well, before mapping or embedded encoding.
         if !selected.allows_source_text(replacement) {
@@ -360,19 +577,28 @@ impl Plan {
         let encoded = positioned_text::encoded(selected, replacement)?;
         let old = m.ops[m.index].clone();
         let mut changed = old.clone();
-        let (old_gaps, new_gaps) = match (old.operator.as_str(), changed.operands.as_mut_slice()) {
-            ("Tj" | "'", [v]) | ("\"", [_, _, v]) => {
-                if replacement != selected.text {
-                    *v = Object::String(encoded.clone(), StringFormat::Hexadecimal);
+        let (old_gaps, new_gaps) = if let Some((column, rounding_correction)) = column {
+            changed = column.rewrite(selected, &m, replacement, &encoded, rounding_correction)?.ok_or_else(bad)?;
+            let sum = |op: &Operation| match op.operands.as_slice() {
+                [Object::Array(values)] if op.operator == "TJ" => gaps(values),
+                _ => Ok(0.),
+            };
+            (sum(&old)?, sum(&changed)?)
+        } else {
+            match (old.operator.as_str(), changed.operands.as_mut_slice()) {
+                ("Tj" | "'", [v]) | ("\"", [_, _, v]) => {
+                    if replacement != selected.text {
+                        *v = Object::String(encoded.clone(), StringFormat::Hexadecimal);
+                    }
+                    (0., 0.)
                 }
-                (0., 0.)
+                ("TJ", [Object::Array(values)]) => {
+                    let old_gaps = gaps(values)?;
+                    *values = positioned_text::rewrite(selected,values,&m.encoded,&encoded,replacement)?;
+                    (old_gaps, gaps(values)?)
+                }
+                _ => return Err(bad()),
             }
-            ("TJ", [Object::Array(values)]) => {
-                let old_gaps = gaps(values)?;
-                *values = positioned_text::rewrite(selected,values,&m.encoded,&encoded,replacement)?;
-                (old_gaps, gaps(values)?)
-            }
-            _ => return Err(bad()),
         };
         let end = m.index + 1;
         let source_resource=m.fonts.get(original_font[0].as_name().map_err(|_|bad())?).map_err(|_|bad())?.clone();

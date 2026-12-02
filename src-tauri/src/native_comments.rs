@@ -5,6 +5,56 @@ use serde::{Deserialize, Serialize};
 
 pub(super) const REVIEW_OWNERSHIP: &[u8] = b"FolioNativeReview";
 const MAX_SUBJECT_BYTES: usize = 4096;
+// PDFium's built-in Text appearance is a square of this size in source units.
+const NOTE_ICON_SIZE: f32 = 20.0;
+const UPRIGHT_NOTE_FLAGS: i64 = 4 | 8 | 16;
+
+#[cfg(test)]
+mod placement_tests {
+    use super::*;
+
+    #[test]
+    fn new_note_keeps_the_requested_upright_anchor_on_an_already_rotated_page() {
+        let mut pdf=Document::with_version("1.7");
+        let tree=pdf.new_object_id();
+        let page=pdf.add_object(dictionary!{"Type"=>"Page","Parent"=>tree,"Rotate"=>90});
+        pdf.objects.insert(tree,dictionary!{"Type"=>"Pages","Count"=>1,"Kids"=>vec![Object::Reference(page)],
+            "MediaBox"=>vec![0.into(),0.into(),300.into(),400.into()],"Resources"=>dictionary!{}}.into());
+        let root=pdf.add_object(dictionary!{"Type"=>"Catalog","Pages"=>tree});
+        pdf.trailer.set("Root",root);
+        let bytes=crate::pdf_output::save(&mut pdf).unwrap();
+        let request=CreateNativeCommentRequest{page_index:0,position:Point{x:210.,y:80.},
+            text:"Upright note".into(),author:None,subject:None,visible_bounds:None,rotation:0};
+        let geometry=PageGeometry{left:0.,bottom:0.,right:300.,top:400.,rotation:90};
+        let output=load(&create_note(&bytes,&HashMap::new(),&request,geometry,1.).unwrap()).unwrap();
+        let notes=read(&output,&HashMap::new()).unwrap();
+        assert_eq!(notes.len(),1);
+        let note=&notes[0];
+        let anchor=geometry.pdf_to_displayed(note.bounds.x,note.bounds.y+note.bounds.height);
+        assert_eq!((anchor.x,anchor.y),(210.,80.));
+        assert!(note.no_rotate);
+        assert!(note.can_change_color);
+    }
+
+    #[test]
+    fn upright_creation_range_keeps_the_full_icon_within_a_crop_at_every_rotation() {
+        let geometry=PageGeometry{left:10.,bottom:30.,right:310.,top:430.,rotation:0};
+        let crop=AnnotationRect{x:20.,y:25.,width:70.,height:85.};
+        for (rotation, expected) in [
+            (0, (20.,25.,70.,90.)),
+            (90, (20.,45.,70.,110.)),
+            (180, (40.,45.,90.,110.)),
+            (270, (40.,25.,90.,90.)),
+        ] {
+            let range=note_position_range(geometry,rotation,Some(&crop),1.).unwrap().unwrap();
+            assert_eq!((range.min_x,range.min_y,range.max_x,range.max_y),expected);
+        }
+        let unit=2.;
+        let scaled_crop=AnnotationRect{x:40.,y:50.,width:140.,height:170.};
+        let range=note_position_range(geometry,90,Some(&scaled_crop),unit).unwrap().unwrap().in_points(unit).unwrap();
+        assert_eq!((range.min_x,range.min_y,range.max_x,range.max_y),(40.,90.,140.,220.));
+    }
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -99,6 +149,145 @@ pub(crate) struct CreateNativeCommentRequest {
     pub subject: Option<String>,
     #[serde(default)]
     pub visible_bounds: Option<AnnotationRect>,
+    #[serde(default)]
+    pub rotation: u16,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub(crate) struct NativeCommentPlacementRequest {
+    pub page_index: usize,
+    #[serde(default)]
+    pub rotation: u16,
+    pub visible_bounds: Option<AnnotationRect>,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub(crate) struct NativeCommentViewport {
+    #[serde(default)]
+    rotation: u16,
+    visible_bounds: Option<AnnotationRect>,
+}
+
+#[derive(Debug, Clone, Copy, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct NativeCommentPositionRange {
+    min_x: f32,
+    min_y: f32,
+    max_x: f32,
+    max_y: f32,
+}
+
+impl NativeCommentPositionRange {
+    fn in_points(mut self, unit: f32) -> EngineResult<Self> {
+        self.min_x.scale(unit)?;
+        self.max_x.scale(unit)?;
+        self.min_y.scale(unit)?;
+        self.max_y.scale(unit)?;
+        Ok(self)
+    }
+
+    fn contains(&self, point: Point) -> bool {
+        point.x >= self.min_x && point.x <= self.max_x
+            && point.y >= self.min_y && point.y <= self.max_y
+    }
+}
+
+// Bounds of the rotated icon relative to its upper-left anchor.
+fn icon_footprint(rotation: u16, width: f32, height: f32) -> AnnotationRect {
+    match rotation {
+        0 => AnnotationRect { x: 0., y: 0., width, height },
+        90 => AnnotationRect { x: -height, y: 0., width: height, height: width },
+        180 => AnnotationRect { x: -width, y: -height, width, height },
+        270 => AnnotationRect { x: 0., y: -width, width: height, height: width },
+        _ => unreachable!("rotation must be a quarter turn"),
+    }
+}
+
+fn comment_view_bounds(
+    geometry: PageGeometry,
+    rotation: u16,
+    visible: Option<&AnnotationRect>,
+    unit: f32,
+) -> EngineResult<AnnotationRect> {
+    if !matches!(rotation, 0 | 90 | 180 | 270) {
+        return Err(bad("Comment placement rotation must be a quarter turn."));
+    }
+    let size = geometry.displayed_size();
+    let crop = visible.map(|crop| super::page_crop::in_raw(crop, unit)).transpose()?;
+    super::page_crop::validate(crop.as_ref(), size.width, size.height, unit.recip())?;
+    Ok(match crop {
+        Some(crop) => AnnotationRect { width: crop.width.min(size.width - crop.x), height: crop.height.min(size.height - crop.y), ..crop },
+        None => AnnotationRect { x: 0., y: 0., width: size.width, height: size.height },
+    })
+}
+
+fn footprint_position_range(visible: &AnnotationRect, ink: &AnnotationRect) -> NativeCommentPositionRange {
+    NativeCommentPositionRange {
+        min_x: visible.x - ink.x,
+        min_y: visible.y - ink.y,
+        max_x: visible.x + visible.width - (ink.width + ink.x),
+        max_y: visible.y + visible.height - (ink.height + ink.y),
+    }
+}
+
+fn note_position_range(geometry: PageGeometry, rotation: u16, visible: Option<&AnnotationRect>, unit: f32)
+    -> EngineResult<Option<NativeCommentPositionRange>>
+{
+    let visible = comment_view_bounds(geometry, rotation, visible, unit)?;
+    let ink = icon_footprint((360 - rotation) % 360, NOTE_ICON_SIZE, NOTE_ICON_SIZE);
+    let range = footprint_position_range(&visible, &ink);
+    Ok((range.min_x <= range.max_x && range.min_y <= range.max_y).then_some(range))
+}
+
+fn source_display_boxes(note: &NativeComment, geometry: PageGeometry) -> (AnnotationRect, AnnotationRect) {
+    let raw = &note.bounds;
+    let projected = |width, height| {
+        let a = geometry.pdf_to_displayed(raw.x, raw.y + height);
+        let b = geometry.pdf_to_displayed(raw.x + width, raw.y);
+        AnnotationRect { x: a.x.min(b.x), y: a.y.min(b.y), width: (a.x - b.x).abs(), height: (a.y - b.y).abs() }
+    };
+    let bounds = projected(raw.width, raw.height);
+    let (width, height) = if note.default_appearance { (NOTE_ICON_SIZE, NOTE_ICON_SIZE) } else { (raw.width, raw.height) };
+    let hit = if note.no_rotate {
+        let anchor = geometry.pdf_to_displayed(raw.x, raw.y + height);
+        AnnotationRect { x: anchor.x, y: anchor.y, width, height }
+    } else {
+        projected(width, height)
+    };
+    (bounds, hit)
+}
+
+fn move_position(note: &NativeComment, geometry: PageGeometry, viewport: &NativeCommentViewport, unit: f32, point: Point) -> EngineResult<Point> {
+    let visible = comment_view_bounds(geometry, viewport.rotation, viewport.visible_bounds.as_ref(), unit)?;
+    let (bounds, hit) = source_display_boxes(note, geometry);
+    let mut ink = if note.no_rotate {
+        icon_footprint((360 - viewport.rotation) % 360, hit.width, hit.height)
+    } else {
+        AnnotationRect { x: 0., y: 0., width: hit.width, height: hit.height }
+    };
+    ink.x += hit.x - bounds.x;
+    ink.y += hit.y - bounds.y;
+    let mut range = footprint_position_range(&visible, &ink);
+    let size = geometry.displayed_size();
+    if !note.no_rotate {
+        range.min_x = range.min_x.max(0.);
+        range.min_y = range.min_y.max(0.);
+        range.max_x = range.max_x.min(size.width - bounds.width);
+        range.max_y = range.max_y.min(size.height - bounds.height);
+    }
+    // Cover the display-to-PDF f32 round trip at the edge, then write a
+    // coordinate inside the bound.
+    let tolerance = 4. * f32::EPSILON * size.width.max(size.height);
+    if range.min_x > range.max_x || range.min_y > range.max_y
+        || !point.x.is_finite() || !point.y.is_finite()
+        || point.x < range.min_x - tolerance || point.x > range.max_x + tolerance
+        || point.y < range.min_y - tolerance || point.y > range.max_y + tolerance
+    {
+        return Err(bad("comment position must fit inside the visible page"));
+    }
+    Ok(Point { x: point.x.clamp(range.min_x, range.max_x), y: point.y.clamp(range.min_y, range.max_y) })
 }
 fn bad(message: impl std::fmt::Display) -> EngineError {
     EngineError::InvalidRequest(format!("PDF comments: {message}"))
@@ -614,9 +803,9 @@ pub(super) fn preserve_geometry(
     Ok(changed)
 }
 
-/// PDFium's page copy can turn Popup.Parent into a self-reference. The unique
-/// forward annotation Popup link identifies the owner without relying on object numbers
-/// from a different document. Run before forms/overlay finalization and publication.
+/// PDFium's page copy can turn an explicit Popup.Parent into a self-reference.
+/// The unique forward annotation Popup link identifies the owner in the copy.
+/// Missing and null backlinks are valid and retain their original representation.
 pub(super) fn repair_popup_parents(doc: &mut Document) -> EngineResult<bool> {
     let mut owners = HashMap::new();
     for page in doc.get_pages().values() {
@@ -641,8 +830,7 @@ pub(super) fn repair_popup_parents(doc: &mut Document) -> EngineResult<bool> {
             if matches!(resolve(doc, popup)?, Object::Null) {
                 continue;
             }
-            let owner = terminal_reference(doc, value)?
-                .ok_or_else(|| bad("popup owner has no indirect identity"))?;
+            let owner = terminal_reference(doc, value)?;
             let popup_id = terminal_reference(doc, popup)?
                 .ok_or_else(|| bad("popup has no indirect identity"))?;
             let popup_data = resolve(doc, popup)?.as_dict().map_err(bad)?;
@@ -653,7 +841,7 @@ pub(super) fn repair_popup_parents(doc: &mut Document) -> EngineResult<bool> {
             }
             if owners
                 .insert(popup_id, owner)
-                .is_some_and(|previous| previous != owner)
+                .is_some_and(|previous| owner.is_none() || previous != owner)
             {
                 return Err(bad("one popup is linked to multiple comment owners"));
             }
@@ -665,14 +853,16 @@ pub(super) fn repair_popup_parents(doc: &mut Document) -> EngineResult<bool> {
     let mut changed = false;
     for (popup, owner) in owners {
         let data = doc.get_dictionary(popup).map_err(bad)?;
-        // PDFium can leave a dangling Parent when importing only one page from
-        // an edited multipage source. The validated, unique Text.Popup forward
-        // link above is authoritative even when this copied backlink is broken.
-        let parent = data
-            .get(b"Parent")
-            .ok()
-            .and_then(|v| terminal_reference(doc, v).ok())
-            .flatten();
+        let Ok(parent) = data.get(b"Parent") else {
+            continue;
+        };
+        if matches!(resolve(doc, parent), Ok(Object::Null)) {
+            continue;
+        }
+        let owner = owner.ok_or_else(|| bad("popup owner has no indirect identity"))?;
+        // Page import can also leave a dangling reference. The unique forward
+        // link identifies the owner even when that backlink cannot be resolved.
+        let parent = terminal_reference(doc, parent).ok().flatten();
         if parent != Some(owner) {
             doc.get_dictionary_mut(popup)
                 .map_err(bad)?
@@ -688,6 +878,8 @@ fn edit(
     excluded: &HashMap<usize, HashSet<usize>>,
     request: &EditNativeCommentRequest,
     geometry: PageGeometry,
+    viewport: &NativeCommentViewport,
+    unit: f32,
 ) -> EngineResult<Vec<u8>> {
     validate_annotation_text(&request.text)?;
     let mut doc = load(bytes)?;
@@ -745,30 +937,13 @@ fn edit(
     if subject != note.subject.as_deref() {
         entries.set("Subj", subject.map(pdf_comment_text).unwrap_or(Object::Null));
     }
-    if let Some(position) = &request.position {
-        let a = geometry.pdf_to_displayed(note.bounds.x, note.bounds.y);
-        let b = geometry.pdf_to_displayed(
-            note.bounds.x + note.bounds.width,
-            note.bounds.y + note.bounds.height,
-        );
-        let (width, height) = ((a.x - b.x).abs(), (a.y - b.y).abs());
-        let size = geometry.displayed_size();
-        if !position.x.is_finite()
-            || !position.y.is_finite()
-            || position.x < 0.0
-            || position.y < 0.0
-            || position.x + width > size.width + 0.01
-            || position.y + height > size.height + 0.01
-        {
-            return Err(bad("comment position must fit inside the page"));
-        }
-        let a = geometry.displayed_to_pdf(Point {
-            x: position.x,
-            y: position.y,
-        });
+    let position = request.position.map(|point| move_position(note, geometry, viewport, unit, point)).transpose()?;
+    if let Some(position) = position {
+        let (bounds, _) = source_display_boxes(note, geometry);
+        let a = geometry.displayed_to_pdf(position);
         let b = geometry.displayed_to_pdf(Point {
-            x: position.x + width,
-            y: position.y + height,
+            x: position.x + bounds.width,
+            y: position.y + bounds.height,
         });
         entries.set(
             "Rect",
@@ -819,7 +994,7 @@ fn edit(
                 .color
                 .as_ref()
                 .is_none_or(|c| n.color.as_deref() == Some(c.to_ascii_lowercase().as_str()))
-            && request.position.as_ref().is_none_or(|position| {
+            && position.is_none_or(|position| {
                 let a = geometry.pdf_to_displayed(n.bounds.x, n.bounds.y);
                 let b = geometry
                     .pdf_to_displayed(n.bounds.x + n.bounds.width, n.bounds.y + n.bounds.height);
@@ -981,7 +1156,16 @@ fn delete(
     Ok(DeletedComment { bytes: output, removed })
 }
 
-fn create_note(bytes:&[u8], excluded:&HashMap<usize,HashSet<usize>>, request:&CreateNativeCommentRequest, geometry:PageGeometry) -> EngineResult<Vec<u8>> {
+fn comment_creation_geometry(source:&OpenDocument,page_index:usize) -> EngineResult<(PageGeometry,f32)> {
+    if source.for_printing || source.policy.as_ref().is_some_and(|p| !p.protection.permissions().annotate) {
+        return Err(EngineError::PermissionDenied("creating annotations"));
+    }
+    let page=source.pdf()?.pages().get(page_index_i32(page_index)?)?;
+    let unit=*source.units()?.get(page_index).ok_or_else(||bad("page is no longer available"))?;
+    Ok((page_geometry(&page)?,unit))
+}
+
+fn create_note(bytes:&[u8], excluded:&HashMap<usize,HashSet<usize>>, request:&CreateNativeCommentRequest, geometry:PageGeometry, unit:f32) -> EngineResult<Vec<u8>> {
     validate_annotation_text(&request.text)?;
     if request.text.trim().is_empty() {return Err(bad("Enter comment text."));}
     let author=request.author.as_deref().map(str::trim).filter(|value|!value.is_empty());
@@ -992,24 +1176,23 @@ fn create_note(bytes:&[u8], excluded:&HashMap<usize,HashSet<usize>>, request:&Cr
     if let Some(reason)=signature_reason(&doc)? {return Err(bad(reason));}
     crate::acroforms::filling_document(bytes)?;
     let page=*doc.get_pages().values().nth(request.page_index).ok_or_else(||bad("page is no longer available"))?;
-    let size=geometry.displayed_size();
-    let Point{x,y}=request.position;
-    // The renderer's default Text appearance is a 20-point square.
-    const ICON:f32=20.0;
-    if !x.is_finite() || !y.is_finite() || x<0.0 || y<0.0 || x+ICON>size.width || y+ICON>size.height {
-        return Err(bad("The entire comment icon must fit inside the page."));
+    let outside = || bad(if request.visible_bounds.is_some() {
+        "The entire comment icon must fit inside the visible page crop."
+    } else {
+        "The entire comment icon must fit inside the page."
+    });
+    let range = note_position_range(geometry, request.rotation, request.visible_bounds.as_ref(), unit)?
+        .ok_or_else(outside)?;
+    if !range.in_points(unit)?.contains(request.position) {
+        return Err(outside());
     }
-    if let Some(bounds)=&request.visible_bounds {
-        if ![bounds.x,bounds.y,bounds.width,bounds.height].iter().all(|value|value.is_finite())
-            || x<bounds.x || y<bounds.y || x+ICON>bounds.x+bounds.width || y+ICON>bounds.y+bounds.height
-        {
-            return Err(bad("The entire comment icon must fit inside the visible page crop."));
-        }
-    }
-    let a=geometry.displayed_to_pdf(Point{x,y});
-    let b=geometry.displayed_to_pdf(Point{x:x+ICON,y:y+ICON});
-    let rect=vec![Object::Real(a.0.value.min(b.0.value)),Object::Real(a.1.value.min(b.1.value)),
-        Object::Real(a.0.value.max(b.0.value)),Object::Real(a.1.value.max(b.1.value))];
+    // The accepted physical coordinates can round across a raw endpoint.
+    let (x, y) = geometry.displayed_to_pdf(Point {
+        x: (request.position.x / unit).clamp(range.min_x, range.max_x),
+        y: (request.position.y / unit).clamp(range.min_y, range.max_y),
+    });
+    let rect = vec![Object::Real(x.value), Object::Real(y.value - NOTE_ICON_SIZE),
+        Object::Real(x.value + NOTE_ICON_SIZE), Object::Real(y.value)];
     let mut slots=match doc.get_dictionary(page).map_err(bad)?.get(b"Annots") {
         Ok(value)=>match resolve(&doc,value)? {
             Object::Null=>Vec::new(),
@@ -1019,7 +1202,7 @@ fn create_note(bytes:&[u8], excluded:&HashMap<usize,HashSet<usize>>, request:&Cr
     };
     let index=slots.len();
     let mut mark=dictionary!{
-        "Type"=>"Annot","Subtype"=>"Text","Rect"=>rect,"P"=>page,"F"=>4,"Name"=>"Note",
+        "Type"=>"Annot","Subtype"=>"Text","Rect"=>rect,"P"=>page,"F"=>UPRIGHT_NOTE_FLAGS,"Name"=>"Note",
         "C"=>vec![Object::Real(1.0),Object::Real(0.8),Object::Real(0.0)],"Contents"=>pdf_comment_text(&request.text),
     };
     mark.set(REVIEW_OWNERSHIP,true);
@@ -1101,47 +1284,7 @@ impl WorkerRuntime {
                 .pages()
                 .get(i32::try_from(note.page_index).map_err(bad)?)?;
             let geometry = page_geometry(&page)?;
-            // PDFium's pinned Text appearance generator uses a 20pt square anchored
-            // at Rect's lower-left. NoRotate keeps that appearance upright about
-            // its transformed upper-left anchor, rather than rotating its bounds.
-            let width = if note.default_appearance {
-                20.0
-            } else {
-                note.bounds.width
-            };
-            let height = if note.default_appearance {
-                20.0
-            } else {
-                note.bounds.height
-            };
-            let top_left = geometry.pdf_to_displayed(note.bounds.x, note.bounds.y + height);
-            let bottom_right = geometry.pdf_to_displayed(note.bounds.x + width, note.bounds.y);
-            note.hit_bounds = if note.no_rotate {
-                AnnotationRect {
-                    x: top_left.x,
-                    y: top_left.y,
-                    width,
-                    height,
-                }
-            } else {
-                AnnotationRect {
-                    x: top_left.x.min(bottom_right.x),
-                    y: top_left.y.min(bottom_right.y),
-                    width: (bottom_right.x - top_left.x).abs(),
-                    height: (bottom_right.y - top_left.y).abs(),
-                }
-            };
-            let a = geometry.pdf_to_displayed(note.bounds.x, note.bounds.y);
-            let b = geometry.pdf_to_displayed(
-                note.bounds.x + note.bounds.width,
-                note.bounds.y + note.bounds.height,
-            );
-            note.bounds = AnnotationRect {
-                x: a.x.min(b.x),
-                y: a.y.min(b.y),
-                width: (b.x - a.x).abs(),
-                height: (b.y - a.y).abs(),
-            };
+            (note.bounds, note.hit_bounds) = source_display_boxes(note, geometry);
             if source
                 .policy
                 .as_ref()
@@ -1158,6 +1301,7 @@ impl WorkerRuntime {
         &mut self,
         source_id: &str,
         request: &EditNativeCommentRequest,
+        viewport: &NativeCommentViewport,
     ) -> EngineResult<DocumentInfo> {
         let source = self.document(source_id)?;
         if source.for_printing
@@ -1174,11 +1318,14 @@ impl WorkerRuntime {
             .get(i32::try_from(request.page_index).map_err(bad)?)?;
         let geometry = page_geometry(&page)?;
         drop(page);
+        let unit = self.source_page_unit(source_id, request.page_index)?;
         let bytes = edit(
             source.bytes()?.as_ref(),
             &source.imported_annotations,
             request,
             geometry,
+            viewport,
+            unit,
         )?;
         self.register_comment_replacement(source_id, bytes, None)
     }
@@ -1209,14 +1356,14 @@ impl WorkerRuntime {
     }
     pub(super) fn create_native_comment(&mut self, source_id:&str, request:&CreateNativeCommentRequest) -> EngineResult<DocumentInfo> {
         let source=self.document(source_id)?;
-        if source.for_printing || source.policy.as_ref().is_some_and(|p| !p.protection.permissions().annotate) {
-            return Err(EngineError::PermissionDenied("creating annotations"));
-        }
-        let page=source.pdf()?.pages().get(page_index_i32(request.page_index)?)?;
-        let geometry=page_geometry(&page)?;
-        drop(page);
-        let bytes=create_note(source.bytes()?.as_ref(),&source.imported_annotations,request,geometry)?;
+        let (geometry, unit)=comment_creation_geometry(source,request.page_index)?;
+        let bytes=create_note(source.bytes()?.as_ref(),&source.imported_annotations,request,geometry,unit)?;
         self.register_comment_replacement(source_id,bytes,None)
+    }
+    pub(super) fn native_comment_position_range(&self, source_id:&str, request:&NativeCommentPlacementRequest) -> EngineResult<Option<NativeCommentPositionRange>> {
+        let (geometry, unit)=comment_creation_geometry(self.document(source_id)?,request.page_index)?;
+        note_position_range(geometry,request.rotation,request.visible_bounds.as_ref(),unit)?
+            .map(|range|range.in_points(unit)).transpose()
     }
     fn register_comment_replacement(
         &mut self,

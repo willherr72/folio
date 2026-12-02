@@ -3,7 +3,7 @@ use super::*;
 
 pub(super) enum Request {
     Inspect{source:String,page:usize,indices:Vec<usize>,reply:mpsc::Sender<EngineResult<TextGroupPreview>>},
-    Replace{source:String,occurrences:Vec<usize>,selected:usize,indices:Vec<usize>,expected:String,replacement:String,crop:Option<AnnotationRect>,reply:mpsc::Sender<EngineResult<PageContentReplacement>>},
+    Replace{source:String,occurrences:Vec<usize>,selected:usize,indices:Vec<usize>,expected:Option<String>,replacement:String,crop:Option<AnnotationRect>,reply:mpsc::Sender<EngineResult<(PageContentReplacement,String)>>},
 }
 
 impl PdfEngine {
@@ -16,12 +16,30 @@ impl PdfEngine {
         self.replace_text_group_occurrence_within(source_id,occurrences,selected,indices,expected,replacement,None)
     }
     pub fn replace_text_group_occurrence_within(&self,source_id:&str,occurrences:&[usize],selected:usize,indices:&[usize],expected:&str,replacement:&str,crop:Option<&AnnotationRect>)->EngineResult<PageContentReplacement>{
+        self.replace_occurrence_group(source_id,occurrences,selected,indices,Some(expected),replacement,crop)
+            .map(|(document, _)| document)
+    }
+
+    /// Automation has already bound the exact source bytes and object indices
+    /// using inspected selection IDs. Return the text from the replacement proof.
+    pub(crate) fn replace_resolved_text_group(
+        &self, source_id: &str, occurrences: &[usize], selected: usize,
+        indices: &[usize], replacement: &str,
+    ) -> EngineResult<(PageContentReplacement, String)> {
+        self.replace_occurrence_group(source_id,occurrences,selected,indices,None,replacement,None)
+    }
+
+    fn replace_occurrence_group(
+        &self, source_id: &str, occurrences: &[usize], selected: usize, indices: &[usize],
+        expected: Option<&str>, replacement: &str, crop: Option<&AnnotationRect>,
+    ) -> EngineResult<(PageContentReplacement, String)> {
         if occurrences.is_empty()||occurrences.len()>100_000||selected>=occurrences.len(){return Err(EngineError::InvalidRequest("Invalid group page occurrence selection.".into()));}
         let (reply,receive)=mpsc::channel();
         let crop=crop.map(|rect|self.in_raw(source_id,occurrences[selected],rect)).transpose()?;
-        self.send(WorkerRequest::OccurrenceGroup(Request::Replace{source:source_id.into(),occurrences:occurrences.to_vec(),selected,indices:indices.to_vec(),expected:expected.into(),replacement:replacement.into(),crop,reply}))?;
-        let mut result=receive.recv().map_err(|_|EngineError::WorkerStopped)??;
-        result.document=self.document_in_points(Ok(result.document))?;Ok(result)
+        self.send(WorkerRequest::OccurrenceGroup(Request::Replace{source:source_id.into(),occurrences:occurrences.to_vec(),selected,indices:indices.to_vec(),expected:expected.map(str::to_owned),replacement:replacement.into(),crop,reply}))?;
+        let (mut result, old_text)=receive.recv().map_err(|_|EngineError::WorkerStopped)??;
+        result.document=self.document_in_points(Ok(result.document))?;
+        Ok((result,old_text))
     }
 }
 
@@ -35,10 +53,17 @@ impl WorkerRuntime {
                 let _=reply.send(result);
             }
             Request::Replace{source,occurrences,selected,indices,expected,replacement,crop,reply}=>{
+                let mut old_text=String::new();
                 let result=self.group_source_admission(&source).and_then(|()|
                     self.publish_text_occurrence(&source,&occurrences,selected,|rt,page|
-                        rt.with_text_projection(&source,page,|rt,id|rt.replace_text_group_within(id,0,&indices,&expected,&replacement,crop.as_ref()))));
-                if let Err(mpsc::SendError(Ok(result)))=reply.send(result){self.discard_unpublished_source(&result.document.id);}
+                        rt.with_text_projection(&source,page,|rt,id|{
+                            let (document, text)=rt.replace_text_group_checked(
+                                id,0,&indices,expected.as_deref(),&replacement,crop.as_ref(),
+                            )?;
+                            old_text=text;
+                            Ok(document)
+                        }))).map(|published|(published,old_text));
+                if let Err(mpsc::SendError(Ok((result,_))))=reply.send(result){self.discard_unpublished_source(&result.document.id);}
             }
         }
     }
@@ -62,12 +87,13 @@ mod tests {
         pdf.get_dictionary_mut(page).unwrap().set("PieceInfo",dictionary!{});
         let guarded=rt.register_generated_document(crate::pdf_output::save(&mut pdf).unwrap(),"Guarded.pdf").unwrap();
         let before=rt.documents.len();
-        for case in ["stale","publication","abandoned","success","noop"]{
+        for case in ["stale","publication","abandoned","success","noop","resolved"]{
             let (reply,receive)=mpsc::channel();let receive=if case=="abandoned"{drop(receive);None}else{Some(receive)};
-            rt.handle_occurrence_group(Request::Replace{source:if case=="publication"{guarded.id.clone()}else{source.id.clone()},occurrences:vec![0,0],selected:1,indices:vec![0,1],expected:if case=="stale"{"stale"}else{"Old words"}.into(),replacement:if case=="noop"{"Old words"}else{"New text"}.into(),crop:None,reply});
+            let expected=match case {"resolved"=>None,"stale"=>Some("stale".into()),_=>Some("Old words".into())};
+            rt.handle_occurrence_group(Request::Replace{source:if case=="publication"{guarded.id.clone()}else{source.id.clone()},occurrences:vec![0,0],selected:1,indices:vec![0,1],expected,replacement:if case=="noop"{"Old words"}else{"New text"}.into(),crop:None,reply});
             if let Some(receive)=receive{
                 let result=receive.recv().unwrap();
-                if matches!(case,"success"|"noop"){let result=result.unwrap();assert_eq!(rt.documents.len(),before+1);rt.discard_unpublished_source(&result.document.id);}
+                if matches!(case,"success"|"noop"|"resolved"){let (result,text)=result.unwrap();assert_eq!(text,"Old words");assert_eq!(rt.documents.len(),before+1);rt.discard_unpublished_source(&result.document.id);}
                 else{let error=result.unwrap_err();assert!(error.to_string().contains(if case=="stale"{"changed"}else{"document-linked"}),"{case}: {error}");}
             }
             assert_eq!(rt.documents.len(),before,"{case}");

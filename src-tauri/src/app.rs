@@ -54,8 +54,12 @@ async fn create_native_comment(engine:State<'_,PdfEngine>,source_id:String,reque
     let engine=engine.inner().clone();on_worker(move||engine.create_native_comment(&source_id,request)).await
 }
 #[tauri::command]
-async fn edit_native_comment(engine:State<'_,PdfEngine>,source_id:String,request:crate::EditNativeCommentRequest)->Result<DocumentInfo,String> {
-    let engine=engine.inner().clone();on_worker(move||engine.edit_native_comment(&source_id,request)).await
+async fn native_comment_position_range(engine:State<'_,PdfEngine>,source_id:String,request:crate::engine::native_comments::NativeCommentPlacementRequest)->Result<Option<crate::engine::native_comments::NativeCommentPositionRange>,String> {
+    let engine=engine.inner().clone();on_worker(move||engine.native_comment_position_range(&source_id,request)).await
+}
+#[tauri::command]
+async fn edit_native_comment(engine:State<'_,PdfEngine>,source_id:String,request:crate::EditNativeCommentRequest,viewport:Option<crate::engine::native_comments::NativeCommentViewport>)->Result<DocumentInfo,String> {
+    let engine=engine.inner().clone();on_worker(move||engine.edit_native_comment_in_view(&source_id,request,viewport.unwrap_or_default())).await
 }
 
 #[tauri::command]
@@ -152,9 +156,10 @@ async fn prepare_text_overlay(
 #[tauri::command]
 async fn list_installed_fonts(
     engine: State<'_, PdfEngine>,
+    sample: Option<String>,
 ) -> Result<Vec<crate::InstalledFont>, String> {
     let fonts = engine.fonts();
-    on_worker(move || fonts.list_installed()).await
+    on_worker(move || fonts.list_installed_for_sample(sample.as_deref())).await
 }
 #[tauri::command]
 async fn load_installed_font(
@@ -698,6 +703,7 @@ pub fn run(context: tauri::Context<tauri::Wry>) {
             app.manage(crate::pdf_split_commands::PdfSplitJobs::default());
             app.manage(crate::text_export_commands::TextExportJobs::default());
             app.manage(crate::pdf_save_commands::PdfSaveJobs::default());
+            app.manage(crate::pdf_open_batch::PdfOpenBatches::with_startup_paths(std::env::args_os().skip(1)));
             let recovery_root = std::env::var_os("FOLIO_DATA_DIR")
                 .map(PathBuf::from)
                 .map(Ok)
@@ -718,6 +724,7 @@ pub fn run(context: tauri::Context<tauri::Wry>) {
                 }
             }
             if matches!(event,tauri::WindowEvent::Destroyed){if let Some(jobs)=window.try_state::<crate::pdf_save_commands::PdfSaveJobs>(){jobs.abandon(window.label());}}
+            if matches!(event,tauri::WindowEvent::Destroyed){if let Some(batches)=window.try_state::<crate::pdf_open_batch::PdfOpenBatches>(){batches.abandon(window.label());}}
             if matches!(event,tauri::WindowEvent::Destroyed){if let Some(jobs)=window.try_state::<crate::pdf_split_commands::PdfSplitJobs>(){jobs.abandon(window.label());}if let Some(jobs)=window.try_state::<crate::text_export_commands::TextExportJobs>(){jobs.abandon(window.label());}if let Some(jobs)=window.try_state::<crate::image_export_commands::ImageExportJobs>(){jobs.abandon(window.label());}}
         })
         .invoke_handler(tauri::generate_handler![
@@ -753,6 +760,11 @@ pub fn run(context: tauri::Context<tauri::Wry>) {
             check_source_combination,
             search_page,
             begin_open_pdf,
+            crate::pdf_open_batch::pick_pdf_batch,
+            crate::pdf_open_batch::startup_pdf_batch_pending,
+            crate::pdf_open_batch::take_startup_pdf_batch,
+            crate::pdf_open_batch::open_pdf_batch_next,
+            crate::pdf_open_batch::release_pdf_batch,
             submit_open_password,
             cancel_open_pdf,
             unlock_sources,
@@ -802,6 +814,7 @@ pub fn run(context: tauri::Context<tauri::Wry>) {
             delete_native_comment,
             reply_native_comment,
             create_native_comment,
+            native_comment_position_range,
             list_form_fields,
             fill_form_field,
             create_form_field_occurrence,

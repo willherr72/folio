@@ -28,13 +28,14 @@ interface Props {
   onApply(document:DocumentInfo,replacement?:PageContentReplacement):boolean;
   onCancel():void;
   onReviewRemoval?(indices:readonly number[],runs:readonly EditableTextRun[]):void;
+  onAppliedMove?(sourceId:string,bounds:AnnotationRect):void;
   removalOpen?:boolean;
 }
-type Candidate=ParagraphPreview&{url:string};
+type Candidate=ParagraphPreview&{url:string;bounds:AnnotationRect};
 const message=(error:unknown)=>error instanceof Error?error.message:String(error);
 const spacingDraft=(value:number)=>String(value);
 
-export function TextParagraphDialog({adapter:baseAdapter,occurrence,canvas,sourceId,pageIndex,pageWidth,pageHeight,crop,overlays=NO_PARAGRAPH_OVERLAYS,anchor,onApply,onCancel,onReviewRemoval,removalOpen}:Props) {
+export function TextParagraphDialog({adapter:baseAdapter,occurrence,canvas,sourceId,pageIndex,pageWidth,pageHeight,crop,overlays=NO_PARAGRAPH_OVERLAYS,anchor,onApply,onCancel,onReviewRemoval,removalOpen,onAppliedMove}:Props) {
  const flight=useRef(false),[nativeBusy,setNativeBusy]=useState(false);
  const adapter=useMemo(()=>paragraphReadAdapter(baseAdapter,occurrence,"uniform"),[baseAdapter,occurrence]);
   const [runs,setRuns]=useState<EditableTextRun[]>([]);
@@ -197,7 +198,7 @@ export function TextParagraphDialog({adapter:baseAdapter,occurrence,canvas,sourc
       if(!alive.current || token!==generation.current)return;
       url=canvas?"":await renderParagraphPage(adapter,owned.document.id,owned.pageIndex,pageWidth,pageHeight,overlays);
       if(!alive.current || token!==generation.current)return;
-      const value={...owned,url};candidate.current=value;setPreview(value);owned=null;url=null;
+      const value={...owned,url,bounds:area};candidate.current=value;setPreview(value);owned=null;url=null;
     } catch(error) {if(alive.current && token===generation.current)setError(message(error));}
     finally {
       if(canvas){flight.current=false;if(alive.current)setNativeBusy(false);}
@@ -215,6 +216,9 @@ export function TextParagraphDialog({adapter:baseAdapter,occurrence,canvas,sourc
     candidate.current=null;
     try {
       if(value.replacement?onApply(value.document,value.replacement):onApply(value.document)){
+        if(selection&&(selection.bounds.x!==value.bounds.x||selection.bounds.y!==value.bounds.y)){
+          onAppliedMove?.(value.document.id,value.bounds);
+        }
         if(value.url.startsWith("blob:"))URL.revokeObjectURL(value.url);
         setPreview(null);return;
       }

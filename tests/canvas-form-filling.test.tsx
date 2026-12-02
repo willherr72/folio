@@ -8,14 +8,17 @@ import type {DocumentInfo,FormField} from "../src/editor/types";
 const field:FormField={annotationIndex:2,name:"person.name",label:"Full name",kind:"text",value:{kind:"text",text:"Original"},options:[],selectedIndices:[],readOnly:false,required:false,multiline:false,password:false,multiSelect:false,editableChoice:false,reason:null,visible:true,bounds:{x:30,y:50,width:180,height:25}};
 const consent:FormField={...field,annotationIndex:4,name:"consent",label:"Consent",kind:"checkbox",value:{kind:"toggle",checked:false},bounds:{x:30,y:100,width:20,height:20}};
 const info:DocumentInfo={id:"canvas-form",name:"Canvas form.pdf",pages:[{width:300,height:400},{width:300,height:400}]};
+const originalByteRenderer = nativeAdapter.renderPageBytes;
 beforeEach(()=>{
+ // This suite supplies its own page image URLs.
+ nativeAdapter.renderPageBytes = undefined;
  localStorage.clear();vi.spyOn(nativeAdapter,"openPdf").mockResolvedValue(info);
  vi.spyOn(nativeAdapter,"renderPage").mockResolvedValue("data:image/png;base64,");vi.spyOn(nativeAdapter as Required<typeof nativeAdapter>,"renderPagePlan").mockResolvedValue("data:image/png;base64,");
  vi.spyOn(nativeAdapter,"exportPdf").mockResolvedValue("saved.pdf");vi.spyOn(nativeAdapter,"closeDocument").mockResolvedValue();
  vi.spyOn(nativeAdapter as Required<typeof nativeAdapter>,"listFormFields").mockImplementation(async(id,page)=>[{...field,label:page===0?"Full name":"Second name",value:{kind:"text",text:id==="canvas-filled"?"New name":"Original"}},consent]);
  vi.spyOn(nativeAdapter as Required<typeof nativeAdapter>,"fillFormField").mockResolvedValue({...info,id:"canvas-filled"});
 });
-afterEach(()=>{cleanup();clearRenderCache(["canvas-form","canvas-filled"]);vi.restoreAllMocks();});
+afterEach(()=>{cleanup();clearRenderCache(["canvas-form","canvas-filled"]);vi.restoreAllMocks();nativeAdapter.renderPageBytes = originalByteRenderer;});
 async function open(){render(<App initialDemo={false}/>);fireEvent.click(screen.getByRole("button",{name:"Open a PDF"}));await screen.findByRole("tab",{name:info.name});fireEvent.click(screen.getByRole("button",{name:"Fill forms"}));await screen.findByRole("textbox",{name:"Full name"});}
 
 it("fills on the document canvas with a persistent properties editor instead of a default modal",async()=>{

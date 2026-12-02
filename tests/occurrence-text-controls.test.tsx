@@ -1,4 +1,4 @@
-import {cleanup,render,screen,waitFor} from "@testing-library/react";
+import {cleanup,render,screen} from "@testing-library/react";
 import {afterEach,expect,it,vi} from "vitest";
 import {ExistingTextLayer} from "../src/components/ExistingTextLayer";
 import {createDemoAdapter} from "../src/editor/adapter";
@@ -11,5 +11,8 @@ it("uses complete-source inspection only when its apply capability is available"
  await screen.findByRole("button",{name:`Edit text: ${run.text}`});
  expect(adapter.listOccurrenceTextRuns).toHaveBeenCalledWith("source",2);expect(adapter.listTextRuns).not.toHaveBeenCalled();
  view.rerender(<svg><ExistingTextLayer adapter={{...adapter,replaceTextOccurrence:undefined}} page={page}/></svg>);
- await waitFor(()=>expect(adapter.listTextRuns).toHaveBeenCalled());await screen.findByText("shared fields");
+ expect(await screen.findByRole("alert")).toHaveTextContent("shared fields");
+ expect(screen.getByRole("button",{name:"Retry finding text"})).toBeEnabled();
+ expect(adapter.listTextRuns).toHaveBeenCalledWith("source",2);
+ expect(adapter.listOccurrenceTextRuns).toHaveBeenCalledTimes(1);
 });

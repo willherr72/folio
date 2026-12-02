@@ -1,6 +1,140 @@
 use serde_json::{json, Value};
 #[path = "support/review_inspection.rs"]
 mod review_inspection;
+#[path = "support/group_text_automation.rs"]
+mod group_text_automation;
+
+#[test]
+fn group_preview_can_save_apply_and_chain_through_mcp() {
+    let dir = tempfile::tempdir().unwrap();
+    let input = dir.path().join("group.pdf");
+    group_text_automation::fixture(&input);
+    let original = std::fs::read(&input).unwrap();
+    let output = dir.path().join("out");
+    std::fs::create_dir(&output).unwrap();
+    let mut s = Session::start(&input, &output);
+    let selection = success(call(&mut s, 1, "folio_inspect_text", json!({"documentId":"document-1","page":1})));
+    let runs = selection["runs"].as_array().unwrap();
+    let mut args = json!({"documentId":"document-1","page":1,
+        "selectionIds":[runs[0]["selectionId"],runs[1]["selectionId"]]});
+    let checked = success(call(&mut s, 2, "folio_inspect_text_group", args.clone()));
+    assert_eq!(checked["text"], "Office flow");
+    assert_eq!(checked["lineEditable"], true);
+    assert_eq!(checked["selectionIds"], args["selectionIds"]);
+    assert!(std::fs::read_dir(&output).unwrap().next().is_none());
+    args["replacement"] = json!("Office new flow");
+    let preview = success(call(&mut s, 3, "folio_preview_text_group", args.clone()));
+    assert_eq!(preview["oldText"], "Office flow");
+    assert_eq!(preview["selectionId"], checked["selectionId"]);
+    let preview_id = &preview["previewId"];
+    let saved = success(call(&mut s, 4, "folio_save_preview", json!({"previewId":preview_id})));
+    assert!(std::path::Path::new(saved["path"].as_str().unwrap()).is_file());
+    let applied = success(call(&mut s, 5, "folio_apply_preview", json!({"previewId":preview_id})));
+    let next = &applied["documentId"];
+    let inspected = success(call(&mut s, 6, "folio_inspect_text", json!({"documentId":next,"page":1})));
+    assert_eq!(inspected["runs"][0]["text"], "Office new flow");
+    let mut stale = args;
+    stale["documentId"] = next.clone();
+    let rejected = call(&mut s, 7, "folio_preview_text_group", stale);
+    assert_eq!(rejected["result"]["isError"], true);
+    let stale_check = call(&mut s, 8, "folio_inspect_text_group", json!({"documentId":next,
+        "page":1,"selectionIds":checked["selectionIds"]}));
+    assert_eq!(stale_check["result"]["isError"], true);
+    let reedit = success(call(&mut s, 9, "folio_preview_text", json!({"documentId":next,"page":1,
+        "selectionId":inspected["runs"][0]["selectionId"],"replacement":"Office again"})));
+    assert_eq!(reedit["oldText"], "Office new flow");
+    s.stop();
+    assert_eq!(std::fs::read(input).unwrap(), original);
+}
+
+#[test]
+fn refused_text_group_can_recover_through_mcp_paragraph_preview() {
+    let dir = tempfile::tempdir().unwrap();
+    let input = dir.path().join("mixed.pdf");
+    group_text_automation::mixed_style_fixture(&input);
+    let original = std::fs::read(&input).unwrap();
+    let output = dir.path().join("out");
+    std::fs::create_dir(&output).unwrap();
+    let mut session = Session::start(&input, &output);
+    let inspected = success(call(&mut session, 1, "folio_inspect_text", json!({"documentId":"document-1","page":1})));
+    let seed = &inspected["runs"][0]["selectionId"];
+    let line = call(&mut session, 10, "folio_preview_text", json!({
+        "documentId":"document-1","page":1,"selectionId":seed,"replacement":"Title this ",
+    }));
+    assert_eq!(line["result"]["isError"], true);
+    let error = &line["result"]["structuredContent"]["error"];
+    assert_eq!(error["code"], "invalid_request");
+    assert_eq!(error["reason"], "text_neighbor_overlap", "{line}");
+    assert!(error["hint"].as_str().unwrap().contains("folio_inspect_paragraph"));
+    let mut args = json!({"documentId":"document-1","page":1,"selectionIds":[seed,inspected["runs"][1]["selectionId"]]});
+    for (id,name) in [(2,"folio_inspect_text_group"),(3,"folio_preview_text_group")] {
+        if id==3 { args["replacement"] = json!("Title Original this"); }
+        let response=call(&mut session,id,name,args.clone());
+        assert_eq!(response["result"]["isError"],true);
+        let error=&response["result"]["structuredContent"]["error"];
+        assert_eq!(error["code"],"invalid_request");
+        assert_eq!(error["reason"],"text_group_style_mismatch");
+        assert!(error["hint"].as_str().unwrap().contains("folio_inspect_paragraph"));
+    }
+    assert!(std::fs::read_dir(&output).unwrap().next().is_none());
+    let selection=success(call(&mut session,4,"folio_inspect_paragraph",json!({
+        "documentId":"document-1","page":1,"selectionId":seed,
+    })));
+    let paragraph=&selection["paragraph"];
+    let mut runs=paragraph["runs"].clone();
+    assert_eq!(paragraph["styles"].as_array().unwrap().len(),2);
+    let run=runs.as_array_mut().unwrap().iter_mut().find(|run|run["text"]=="Original").unwrap();
+    run["text"]=json!("Original this");
+    let preview=success(call(&mut session,5,"folio_preview_paragraph",json!({
+        "documentId":"document-1","page":1,"seedSelectionId":selection["seedSelectionId"],
+        "paragraphId":selection["paragraphId"],"runs":runs,"fit":true,
+    })));
+    let saved=success(call(&mut session,6,"folio_save_preview",json!({"previewId":preview["previewId"]})));
+    assert_eq!(saved["sha256"],preview["candidateSha256"]);
+    let pdf=lopdf::Document::load(saved["path"].as_str().unwrap()).unwrap();
+    let text=pdf.extract_text(&[1]).unwrap();
+    assert!(text.split_whitespace().collect::<Vec<_>>().windows(2).any(|words|words==["Original","this"]));
+    session.stop();
+    assert_eq!(std::fs::read(input).unwrap(),original);
+}
+
+#[test]
+fn batch_collision_identifies_the_original_request_member() {
+    let dir = tempfile::tempdir().unwrap();
+    let input = dir.path().join("mixed.pdf");
+    group_text_automation::mixed_style_fixture(&input);
+    let original = std::fs::read(&input).unwrap();
+    let out = dir.path().join("out");
+    std::fs::create_dir(&out).unwrap();
+    let mut session = Session::start(&input, &out);
+    let first = success(call(&mut session,1,"folio_inspect_text",json!({"documentId":"document-1","page":1})));
+    let second = success(call(&mut session,2,"folio_inspect_text",json!({"documentId":"document-1","page":2})));
+    let edits = [
+        json!({"page":2,"selectionId":second["runs"][0]["selectionId"],"replacement":"Other edited page"}),
+        json!({"page":1,"selectionId":first["runs"][0]["selectionId"],"replacement":"Title this "}),
+        json!({"page":1,"selectionId":first["runs"][2]["selectionId"],"replacement":"Neighbor checked"}),
+    ];
+    let failed = call(&mut session,3,"folio_preview_text_batch",json!({
+        "documentId":"document-1","version":1,"edits":edits,
+    }));
+    assert_eq!(failed["result"]["isError"], true);
+    let error = &failed["result"]["structuredContent"]["error"];
+    assert_eq!(error["code"], "invalid_request");
+    assert_eq!(error["reason"], "text_neighbor_overlap", "{failed}");
+    assert_eq!(error["editIndex"], 1, "{failed}");
+    assert_eq!(error["page"], 1);
+    assert!(error["hint"].as_str().unwrap().contains("folio_inspect_paragraph"));
+    assert!(std::fs::read_dir(&out).unwrap().next().is_none());
+    let preview = success(call(&mut session,4,"folio_preview_text_batch",json!({
+        "documentId":"document-1","version":1,"edits":[edits[0],edits[2]],
+    })));
+    let applied = success(call(&mut session,5,"folio_apply_preview",json!({"previewId":preview["previewId"]})));
+    let after = success(call(&mut session,6,"folio_inspect_text",json!({"documentId":applied["documentId"],"page":1})));
+    assert_eq!(after["runs"][0]["text"], first["runs"][0]["text"]);
+    assert_eq!(after["runs"][2]["text"], "Neighbor checked");
+    session.stop();
+    assert_eq!(std::fs::read(input).unwrap(), original);
+}
 
 #[test]
 fn preview_comment_creates_a_thread_on_a_page_without_annotations() {
@@ -463,7 +597,15 @@ fn current_discovery_tools_and_metadata_validation() {
         .contains(&json!("2026-07-28")));
     let v = s.request(2, "tools/list", json!({}));
     let tools = v["result"]["tools"].as_array().unwrap();
-    assert_eq!(tools.len(), 28);
+    assert_eq!(tools.len(), 30);
+    let inspect_group = tools.iter().find(|tool| tool["name"] == "folio_inspect_text_group").unwrap();
+    assert_eq!(inspect_group["annotations"]["readOnlyHint"], true);
+    assert_eq!(inspect_group["inputSchema"]["required"], json!(["documentId","page","selectionIds"]));
+    let group = tools.iter().find(|tool| tool["name"] == "folio_preview_text_group").unwrap();
+    let ids = &group["inputSchema"]["properties"]["selectionIds"];
+    assert_eq!(ids["minItems"], 2);
+    assert_eq!(ids["maxItems"], 8);
+    assert_eq!(ids["uniqueItems"], true);
     let batch=tools.iter().find(|tool|tool["name"]=="folio_preview_text_batch").unwrap();
     assert_eq!(batch["inputSchema"]["properties"]["edits"]["maxItems"],64);
     assert_eq!(batch["annotations"]["readOnlyHint"],false);
@@ -509,7 +651,7 @@ fn legacy_handshake_and_modern_requests_do_not_share_version_state() {
     s.send(json!({"jsonrpc":"2.0","method":"notifications/initialized"}));
     s.send(json!({"jsonrpc":"2.0","id":2,"method":"tools/list"}));
     let v = s.receive();
-    assert_eq!(v["result"]["tools"].as_array().unwrap().len(), 28);
+    assert_eq!(v["result"]["tools"].as_array().unwrap().len(), 30);
     assert!(v["result"]["tools"].as_array().unwrap().iter().any(|tool|tool["name"]=="folio_preview_text_batch"));
     assert!(v["result"].get("resultType").is_none());
     let v = s.request(3, "tools/list", json!({}));

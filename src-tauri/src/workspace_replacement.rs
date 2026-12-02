@@ -3,7 +3,7 @@ use super::*;
 use serde::{Deserialize,Serialize};
 use super::workspace_text_batch::{WorkspaceTextBatchEdit,WorkspaceSourceReplacement};
 use super::physical_units::Scale;
-use super::replacement_plan::{ReplacementMatchIdentity,ReplacementSnippet,TextReplacementPagePlan,TextReplacementMatch,TextReplacementBlocker};
+use super::replacement_plan::{ReplacementMatchIdentity,ReplacementSnippet,ReplacementText,TextReplacementPagePlan,TextReplacementMatch,TextReplacementBlocker};
 use sha2::{Digest,Sha256};
 #[path="workspace_replacement_overlays.rs"]mod overlays;
 pub(crate) const MAX_PENDING_BYTES:usize=512*1024*1024;
@@ -17,6 +17,7 @@ pub struct WorkspaceReplacementSelection {pub page_id:String,pub match_index:usi
 pub struct WorkspaceReplacementIntent {
     pub query:String,pub replacement:String,
     #[serde(default)]pub options:PageSearchOptions,
+    #[serde(default)]pub preserve_case:bool,
     #[serde(default)]pub selected:Option<Vec<WorkspaceReplacementSelection>>,
     #[serde(default)]pub scope_page_id:Option<String>,
     #[serde(default)]pub scope_page_ids:Option<Vec<String>>,
@@ -25,6 +26,8 @@ pub struct WorkspaceReplacementIntent {
 #[serde(rename_all="camelCase")]
 pub struct WorkspaceReplacementMatch {
     pub match_index:usize,pub overlay_id:Option<String>,pub rects:Vec<AnnotationRect>,pub selected:bool,pub blocker:Option<String>,
+    #[serde(skip_serializing_if="std::ops::Not::not")]
+    unchanged:bool,
     #[serde(skip_serializing_if="Option::is_none")]
     pub(super) blocker_code:Option<TextReplacementBlocker>,
     #[serde(skip_serializing_if="Vec::is_empty")]
@@ -46,6 +49,7 @@ pub struct WorkspaceOverlayReplacement {pub page_id:String,pub overlay_id:String
 #[serde(rename_all="camelCase")]
 pub struct WorkspaceReplacementPlan {
     pub plan_id:String,pub query:String,pub replacement:String,pub options:PageSearchOptions,
+    pub preserve_case:bool,
     pub pages:Vec<WorkspaceReplacementPage>,pub selected_count:usize,pub blocked_count:usize,
     pub affected_page_ids:Vec<String>,pub batch_blocker:Option<String>,pub can_apply:bool,
     #[serde(skip)]pub(super) binding:String,
@@ -174,6 +178,7 @@ thread_local! { static PLANNING_PAGE_SERIALIZATIONS:std::cell::Cell<usize>=const
 fn validate_intent<'a>(pages:&[PagePlan],intent:&'a WorkspaceReplacementIntent)->EngineResult<Option<HashSet<&'a str>>> {
     if pages.is_empty()||pages.len()>10000||intent.selected.as_ref().is_some_and(|s|s.len()>10000){return Err(invalid());}
     super::document_replacement_plan::validate(&intent.query,&intent.replacement,None)?;
+    if intent.preserve_case&&intent.options.match_case{return Err(invalid());}
     let ids=match (&intent.scope_page_id,&intent.scope_page_ids){
         (None,None)=>None,
         (Some(id),None)=>Some(std::slice::from_ref(id)),
@@ -288,7 +293,8 @@ impl WorkerRuntime {
         let scoped_pages=pages.iter().zip(&raw).filter(|(page,_)|scope.as_ref().is_none_or(|ids|ids.contains(page.id.as_str())));
         let selected=intent.selected.as_ref().map(|s|s.iter().map(|s|(s.page_id.as_str(),s.match_index)).collect::<HashSet<_>>());
         let chosen=|id:&str,index:usize|selected.as_ref().is_none_or(|s|s.contains(&(id,index)));
-        let mut result=WorkspaceReplacementPlan{plan_id:Uuid::new_v4().to_string(),query:intent.query.clone(),replacement:intent.replacement.clone(),options:intent.options,pages:vec![],selected_count:0,blocked_count:0,affected_page_ids:vec![],batch_blocker:None,can_apply:false,binding,native_edits:vec![],overlay_edits:vec![]};
+        let mut result=WorkspaceReplacementPlan{plan_id:Uuid::new_v4().to_string(),query:intent.query.clone(),replacement:intent.replacement.clone(),options:intent.options,preserve_case:intent.preserve_case,pages:vec![],selected_count:0,blocked_count:0,affected_page_ids:vec![],batch_blocker:None,can_apply:false,binding,native_edits:vec![],overlay_edits:vec![]};
+        let replacement=ReplacementText::new(&intent.replacement,intent.preserve_case);
         let mut budget=PlanJsonBudget::default();
         let mut standard_overlay_ink=HashMap::new();
         let mut total=0;let mut bytes=0usize;
@@ -300,7 +306,7 @@ impl WorkerRuntime {
             let details=budget.details;
             let snippet_view = details.snippets().then_some(viewport);
             let mut native=if editable{
-                self.plan_text_replacement_page_with_selection(&page.source_id,page.page_index,&intent.query,&intent.replacement,intent.options,snippet_view.map(|view|(view,unit)),details.match_identities(),|matches|{
+                self.plan_text_replacement_page_with_selection(&page.source_id,page.page_index,&intent.query,&replacement,intent.options,snippet_view.map(|view|(view,unit)),details.match_identities(),|matches|{
                     let mut indices=Vec::new();
                     let mut ordinal=0;
                     for (index,rects) in matches.iter().enumerate(){
@@ -327,6 +333,7 @@ impl WorkerRuntime {
                 let blocker_code=found.blocker.filter(|code|!clipped&&*code==TextReplacementBlocker::MissingFontCharacter);
                 rows.push(WorkspaceReplacementMatch {
                     match_index: ordinal, overlay_id: None, rects: found.rects, selected,
+                    unchanged: selected && !clipped && found.source_range.is_some() && found.blocker.is_none() && !found.changes_source,
                     blocker: if clipped { Some(CLIPPED_MATCH.into()) } else if blocker_code.is_some() {
                         found.source_reason.or_else(||found.blocker.map(blocker))
                     } else { found.blocker.map(blocker) },
@@ -340,7 +347,7 @@ impl WorkerRuntime {
             let native_changed=!native.edits.is_empty();
             result.native_edits.extend(native.edits.into_iter().map(|edit|WorkspaceTextBatchEdit{page_id:page.id.clone(),edit}));
             let before=result.overlay_edits.len();
-            self.plan_workspace_overlays(page,intent,&chosen,&mut rows,&mut result.overlay_edits,snippet_view,details.match_identities(),&mut standard_overlay_ink)?;
+            self.plan_workspace_overlays(page,intent,&replacement,&chosen,&mut rows,&mut result.overlay_edits,snippet_view,details.match_identities(),&mut standard_overlay_ink)?;
             if native_changed||result.overlay_edits.len()>before{budget.push_affected(&mut result,page.id.clone());}
             if rows.len()>1000{return Err(invalid());}total+=rows.len();if total>10000{return Err(invalid());}
             result.selected_count+=rows.iter().filter(|m|m.selected).count();result.blocked_count+=rows.iter().filter(|m|m.selected&&m.blocker.is_some()).count();

@@ -2,8 +2,13 @@ import { documentToPages, type FolioAdapter } from "./adapter";
 import { createHistory, planDigest, uniqueId } from "./model";
 import type { DocumentInfo, EditorDocument, History } from "./types";
 import {importBookmarks} from "./bookmarks";
-import {emptyNavigationHistory,type NavigationHistory,type NavigationRequest} from './navigation-history';
-export interface ScrollPosition { top: number; left: number }
+import {emptyNavigationHistory,type NavigationHistory,type NavigationRequest,type ReadingLocation} from './navigation-history';
+export interface ScrollPosition {
+  top: number;
+  left: number;
+  viewMode?: "continuous" | "single";
+  location?: ReadingLocation;
+}
 export interface DocumentSession {
   id: string;
   adapter: FolioAdapter;

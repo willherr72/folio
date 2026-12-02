@@ -2,11 +2,18 @@ import {useEffect,useId,useRef,useState} from "react";
 import "./release-dialogs.css";
 import {Modal,type ModalFocusOrigin} from "./Modal";
 import type {NativeComment,NativeCommentChanges,NativeCommentReply,PagePlan} from "../editor/types";
-import {displayDimensions} from "../editor/geometry";
-import {commentSubjectError,displayNativeCommentBounds,nativeCommentPosition,nativeMarkupLabel,validCommentSubject} from "../editor/native-comments";
+import {commentSubjectError,displayNativeCommentBounds,nativeCommentMoveLimits,nativeCommentPageHitBounds,nativeCommentPosition,nativeMarkupLabel,validCommentSubject} from "../editor/native-comments";
 
-export function NativeCommentDialog({comment,page,pageNumber,reason,thread,onSwitchComment,focusOrigin,onApply,onDelete,onPostReply,onClose}:{comment:NativeComment;page:PagePlan;pageNumber:number;reason?:string|null;thread?:readonly NativeComment[];onSwitchComment?(note:NativeComment):void;focusOrigin?:ModalFocusOrigin|null;onApply(changes:NativeCommentChanges):Promise<void>;onDelete?():Promise<void>;onPostReply?(reply:NativeCommentReply):Promise<void>;onClose():void}){
- const bounds=displayNativeCommentBounds(comment.bounds,page),size=displayDimensions(page.width,page.height,page.rotation);
+export function NativeCommentDialog({comment,page,pageNumber,nativeRotation=false,reason,thread,onSwitchComment,focusOrigin,onApply,onDelete,onPostReply,onClose}:{comment:NativeComment;page:PagePlan;pageNumber:number;nativeRotation?:boolean;reason?:string|null;thread?:readonly NativeComment[];onSwitchComment?(note:NativeComment):void;focusOrigin?:ModalFocusOrigin|null;onApply(changes:NativeCommentChanges):Promise<void>;onDelete?():Promise<void>;onPostReply?(reply:NativeCommentReply):Promise<void>;onClose():void}){
+ const reference=comment.noRotate?(nativeRotation?nativeCommentPageHitBounds(comment,page):comment.hitBounds??comment.bounds):comment.bounds;
+ const dx=reference.x-comment.bounds.x,dy=reference.y-comment.bounds.y;
+ const bounds=displayNativeCommentBounds(reference,page);
+ const range=nativeCommentMoveLimits(comment,page,nativeRotation);
+ const canMove=range.minX<=range.maxX&&range.minY<=range.maxY;
+ const first=displayNativeCommentBounds({...reference,x:range.minX+dx,y:range.minY+dy},page);
+ const last=displayNativeCommentBounds({...reference,x:range.maxX+dx,y:range.maxY+dy},page);
+ const minLeft=Math.min(first.x,last.x),maxLeft=Math.max(first.x,last.x);
+ const minTop=Math.min(first.y,last.y),maxTop=Math.max(first.y,last.y);
  const [text,setText]=useState(comment.text),[left,setLeft]=useState(String(bounds.x)),[top,setTop]=useState(String(bounds.y)),[color,setColor]=useState(comment.color??"#ffcc00");
  const [subject,setSubject]=useState(comment.subject??"");
  const subjectErrorId=useId();
@@ -26,7 +33,8 @@ export function NativeCommentDialog({comment,page,pageNumber,reason,thread,onSwi
  const changed=text!==comment.text||positionChanged||colorChanged||subjectChanged;
  const validText=!isReply||!!text.trim();
  const x=Number(left),y=Number(top);
- const validPosition=!positionChanged||(left.trim()!==""&&top.trim()!==""&&Number.isFinite(x)&&Number.isFinite(y)&&x>=0&&y>=0&&x+bounds.width<=size.width+0.01&&y+bounds.height<=size.height+0.01);
+ const validPosition=!positionChanged||(canMove&&left.trim()!==""&&top.trim()!==""&&Number.isFinite(x)&&Number.isFinite(y)
+  &&x>=minLeft&&x<=maxLeft&&y>=minTop&&y<=maxTop);
  const close=()=>{if(!pending.current)onClose();};
  const discardChanges = () => {
   if (pending.current) return;
@@ -48,7 +56,10 @@ export function NativeCommentDialog({comment,page,pageNumber,reason,thread,onSwi
  const apply=()=>{
   if(!changed||!validText||!validPosition||!validSubject||reason||reply)return;
   const changes:NativeCommentChanges={text};
-  if(positionChanged)changes.position=nativeCommentPosition({...bounds,x,y},page);
+  if(positionChanged){
+   const position=nativeCommentPosition({...bounds,x,y},page);
+   changes.position={x:position.x-dx,y:position.y-dy};
+  }
   if(colorChanged)changes.color=color;
   if(subjectChanged)changes.subject=subject.trim();
   void run(()=>onApply(changes));
@@ -83,8 +94,8 @@ export function NativeCommentDialog({comment,page,pageNumber,reason,thread,onSwi
    {changed&&<button type="button" className="button" disabled={busy} onClick={discardChanges}>Discard changes</button>}
   </section>}
   {hasIconControls&&<div className="native-comment-position">
-   <label>Left (pt)<input type="number" step="any" min={0} max={Math.max(0,size.width-bounds.width)} value={left} disabled={busy||!!reason||composing} onChange={event=>setLeft(event.target.value)}/></label>
-   <label>Top (pt)<input type="number" step="any" min={0} max={Math.max(0,size.height-bounds.height)} value={top} disabled={busy||!!reason||composing} onChange={event=>setTop(event.target.value)}/></label>
+   <label>Left (pt)<input type="number" step="any" min={minLeft} max={maxLeft} value={left} disabled={busy||!!reason||composing||!canMove} onChange={event=>setLeft(event.target.value)}/></label>
+   <label>Top (pt)<input type="number" step="any" min={minTop} max={maxTop} value={top} disabled={busy||!!reason||composing||!canMove} onChange={event=>setTop(event.target.value)}/></label>
    <label>Comment color<input type="color" value={color} disabled={busy||!!reason||!comment.canChangeColor||composing} onChange={event=>{setColor(event.target.value);setColorEdited(true);}}/></label>
   </div>}
   {reply&&<fieldset className="native-comment-reply" disabled={busy}>
@@ -96,7 +107,8 @@ export function NativeCommentDialog({comment,page,pageNumber,reason,thread,onSwi
     <button type="button" className="button primary" disabled={!reply.text.trim()} onClick={postReply}>Post reply</button>
    </div>
   </fieldset>}
-  {!validPosition&&<p>Place the entire comment icon inside the page.</p>}
+  {!validPosition&&<p>Place the entire comment icon inside {page.crop?"the visible crop":"the page"}.</p>}
+  {hasIconControls&&!reason&&!canMove&&<p>The comment icon does not fit inside {page.crop?"the visible crop":"the page"}.</p>}
   {hasIconControls&&comment.canChangeColor===false&&<p>This icon has a custom appearance. Its original color is preserved.</p>}
   {changed&&!validText&&<p>Enter reply text.</p>}
   {!validSubject&&<p id={subjectErrorId} role="alert" className="error-note">{commentSubjectError}</p>}

@@ -114,8 +114,7 @@ fn fits_visible_crop(
     candidate: &[PdfTextCharacter],
     original: &[PdfTextCharacter],
     original_offsets: &[usize],
-    edits: &[(usize, usize)],
-    replacement_len: usize,
+    edits: &[(usize, usize, &str)],
     crop: &AnnotationRect,
 ) -> bool {
     let mut edits = edits.iter().copied().peekable();
@@ -130,12 +129,12 @@ fn fits_visible_crop(
 
         // Text already outside the crop can stay if this character comes
         // from an untouched range and still has the same position and size.
-        while let Some(&(edit_start, edit_end)) = edits.peek() {
+        while let Some(&(edit_start, edit_end, replacement)) = edits.peek() {
             let replacement_start = candidate_cursor + (edit_start - original_cursor);
             if offset <= replacement_start {
                 break;
             }
-            let replacement_end = replacement_start + replacement_len;
+            let replacement_end = replacement_start + replacement.len();
             if start < replacement_end {
                 return false;
             }
@@ -156,10 +155,10 @@ fn fits_visible_crop(
 impl WorkerRuntime{
     fn added_text_fits_crop(
         &self, text: &TextOverlay, original: &[PdfTextCharacter], layout: &[PdfTextCharacter],
-        offsets: &[usize], edits: &[(usize, usize)], replacement_len: usize, crop: &AnnotationRect,
+        offsets: &[usize], edits: &[(usize, usize, &str)], crop: &AnnotationRect,
         standard: &mut HashMap<TextFont, StandardInk>,
     ) -> EngineResult<bool> {
-        let fits = |layout, original| fits_visible_crop(layout, original, offsets, edits, replacement_len, crop);
+        let fits = |layout, original| fits_visible_crop(layout, original, offsets, edits, crop);
         if text.shaping.is_some() { return Ok(fits(layout, original)); }
         let (original, layout) = if let Some(id) = text.font_id.as_deref() {
             let font = self.fonts.get(id)?;
@@ -183,7 +182,7 @@ impl WorkerRuntime{
             };
             (legacy_crop_ink(text, original, measure)?, legacy_crop_ink(text, layout, measure)?)
         };
-        Ok(fits_visible_crop(&layout, &original, offsets, edits, replacement_len, crop))
+        Ok(fits_visible_crop(&layout, &original, offsets, edits, crop))
     }
 
     fn workspace_overlay_characters(&self,text:&TextOverlay,page:&PagePlan)->EngineResult<Vec<PdfTextCharacter>>{
@@ -208,7 +207,7 @@ impl WorkerRuntime{
         for c in &mut characters{let mut r=AnnotationRect{x:c.x,y:c.y,width:c.width,height:c.height};rotate(text,&mut r);c.x=r.x;c.y=r.y;c.width=r.width;c.height=r.height;}
         Ok(characters)
     }
-    pub(super) fn plan_workspace_overlays(&self,page:&PagePlan,intent:&WorkspaceReplacementIntent,chosen:&impl Fn(&str,usize)->bool,rows:&mut Vec<WorkspaceReplacementMatch>,patches:&mut Vec<WorkspaceOverlayReplacement>,snippet_view:Option<&AnnotationRect>,include_identities:bool,standard:&mut HashMap<TextFont,StandardInk>)->EngineResult<()>{
+    pub(super) fn plan_workspace_overlays(&self,page:&PagePlan,intent:&WorkspaceReplacementIntent,replacements:&ReplacementText<'_>,chosen:&impl Fn(&str,usize)->bool,rows:&mut Vec<WorkspaceReplacementMatch>,patches:&mut Vec<WorkspaceOverlayReplacement>,snippet_view:Option<&AnnotationRect>,include_identities:bool,standard:&mut HashMap<TextFont,StandardInk>)->EngineResult<()>{
         let annotate=self.document(&page.source_id)?.policy.as_ref().is_none_or(|p|p.protection.permissions().annotate);
         let bounds = AnnotationRect { x: 0., y: 0., width: page.width, height: page.height };
         let viewport = page.crop.as_ref().unwrap_or(&bounds);
@@ -232,24 +231,33 @@ impl WorkerRuntime{
                 let clipped = !match_fits_crop(&rects, viewport);
                 let index = rows.len();
                 let selected = chosen(&page.id, index);
-                if selected && !clipped { edits.push((offsets[range.start], offsets[range.end])); }
+                let mut unchanged = false;
+                if selected && !clipped {
+                    let (start,end)=(offsets[range.start],offsets[range.end]);
+                    let matched=&text.text[start..end];
+                    let insertion=replacements.for_match(matched);
+                    unchanged = matched == insertion;
+                    if !unchanged && annotate {
+                        edits.push((start,end,insertion));
+                    }
+                }
                 let snippet = if clipped { None } else {
                     snippet_view.and_then(|view| super::super::replacement_plan::replacement_snippet(&characters, range.clone(), view, 1.))
                 };
                 let blocker = if clipped { Some(CLIPPED_MATCH.into()) } else {
-                    (!annotate).then(|| "This PDF does not permit changes to added text annotations.".into())
+                    (!annotate && !unchanged).then(|| "This PDF does not permit changes to added text annotations.".into())
                 };
                 let match_identity=owner.as_ref().filter(|_|!clipped&&!rects.is_empty()).map(|owner|
                     ReplacementMatchIdentity::for_range(b"Folio added text\0",owner,offsets[range.start],offsets[range.end],&rects,None));
-                rows.push(WorkspaceReplacementMatch{match_index:index,overlay_id:Some(text.id.clone()),rects,selected,blocker,blocker_code:None,paragraph_spans:vec![],match_identity,snippet,source_object_path:None});
+                rows.push(WorkspaceReplacementMatch{match_index:index,overlay_id:Some(text.id.clone()),rects,selected,blocker,unchanged,blocker_code:None,paragraph_spans:vec![],match_identity,snippet,source_object_path:None});
                 if rows.len()>1000{return Err(invalid());}
             }
-            if edits.is_empty()||!annotate{continue;}
-            let length=edits.iter().try_fold(text.text.len(),|n,(a,b)|n.checked_sub(b-a)?.checked_add(intent.replacement.len())).ok_or_else(invalid)?;
+            if edits.is_empty(){continue;}
+            let length=edits.iter().try_fold(text.text.len(),|n,(a,b,insertion)|n.checked_sub(b-a)?.checked_add(insertion.len())).ok_or_else(invalid)?;
             let mut replacement=String::new();let mut reason=None;
             if length>512*1024{reason=Some("The added text exceeds the replacement batch limit.");}
             else{
-                replacement=text.text.clone();for &(a,b) in edits.iter().rev(){replacement.replace_range(a..b,&intent.replacement);}
+                replacement=text.text.clone();for &(a,b,insertion) in edits.iter().rev(){replacement.replace_range(a..b,insertion);}
                 if replacement==text.text{continue;}
                 if !replacement.is_empty(){
                     let mut candidate = text.clone();
@@ -259,7 +267,7 @@ impl WorkerRuntime{
                         Ok(layout) if layout.iter().filter(|c| !c.text.chars().all(whitespace))
                             .all(|c| character_fits(c, &bounds)) => {
                             match self.added_text_fits_crop(
-                                text, &characters, &layout, &offsets, &edits, intent.replacement.len(), viewport, standard,
+                                text, &characters, &layout, &offsets, &edits, viewport, standard,
                             ) {
                                 Ok(true) => None,
                                 Ok(false) => Some("The replacement would extend outside the visible page."),
@@ -270,7 +278,7 @@ impl WorkerRuntime{
                     };
                 }
             }
-            if let Some(reason)=reason{for row in &mut rows[start..]{if row.selected && row.blocker.is_none(){row.blocker=Some(reason.into());}}}
+            if let Some(reason)=reason{for row in &mut rows[start..]{if row.selected && !row.unchanged && row.blocker.is_none(){row.blocker=Some(reason.into());}}}
             else{patches.push(WorkspaceOverlayReplacement{page_id:page.id.clone(),overlay_id:text.id.clone(),expected_text:text.text.clone(),text:(!replacement.is_empty()).then_some(replacement)});}
         }Ok(())
     }

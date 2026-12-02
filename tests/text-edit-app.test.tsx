@@ -59,7 +59,7 @@ it.each([true,false])("suggests the following piece after a collision only on th
  fireEvent.change(field,{target:{value:"Original this"}});field.setSelectionRange(9,13,"backward");
  fireEvent.click(screen.getByRole("button",{name:"Apply changes"}));
  expect(await screen.findByRole("alert")).toHaveTextContent("overlap neighboring text");
- fireEvent.click(screen.getByRole("button",{name:"Check with next text piece…"}));
+ fireEvent.click(screen.getByRole("button",{name:"Check with nearby text piece…"}));
  const piece=await screen.findByRole("checkbox",{name:"suffix"});
  const check=screen.getByRole("button",{name:"Check selection"});
  expect(inspect).not.toHaveBeenCalled();
@@ -73,13 +73,37 @@ it.each([true,false])("suggests the following piece after a collision only on th
  }else{
   expect(piece).not.toBeChecked();expect(check).toBeDisabled();
   const dialog=screen.getByRole("dialog",{name:"Edit text together"});
-  expect.soft(within(dialog).queryByText(/No following piece was suggested/)).toHaveAttribute("role","status");
+  expect.soft(within(dialog).queryByText(/No nearby piece was suggested/)).toHaveAttribute("role","status");
   fireEvent.keyDown(within(dialog).getByRole("button",{name:"Back to Edit text"}),{key:"Escape"});
   const restored=screen.getByRole<HTMLInputElement>("textbox",{name:"Replacement text"});
   expect(restored).toBe(field);expect(restored).toHaveValue("Original this");expect(restored).toHaveFocus();
   expect([restored.selectionStart,restored.selectionEnd,restored.selectionDirection]).toEqual([9,13,"backward"]);
   expect(screen.getByRole("alert")).toHaveTextContent("overlap neighboring text");
  }
+ expect(screen.getByTestId("sources")).toHaveTextContent("text-old");
+});
+it("suggests the preceding piece when the following piece is across a column gap",async()=>{
+ const previous={...run,objectIndex:1,text:"Prefix ",bounds:{...run.bounds,x:0,width:29}};
+ const distant={...run,objectIndex:3,text:"Other column",bounds:{...run.bounds,x:215}};
+ vi.spyOn(nativeAdapter as Required<typeof nativeAdapter>,"listTextRuns").mockResolvedValue({runs:[previous,run,distant]});
+ const inspect=vi.spyOn(nativeAdapter as Required<typeof nativeAdapter>,"inspectTextGroup").mockResolvedValue({
+  objectIndices:[1,2],text:"Prefix Original",fontName:"Helvetica",fontSize:12,
+ });
+ vi.mocked(nativeAdapter.replaceText!).mockRejectedValueOnce(new Error("The replacement would overlap neighboring text."));
+ await open();fireEvent.click(screen.getByRole("button",{name:"Choose existing run"}));
+ const field=await screen.findByRole<HTMLInputElement>("textbox",{name:"Replacement text"});
+ fireEvent.change(field,{target:{value:"Original this"}});field.setSelectionRange(9,13,"backward");
+ fireEvent.click(screen.getByRole("button",{name:"Apply changes"}));
+ await screen.findByRole("alert");
+ fireEvent.click(screen.getByRole("button",{name:/Check with .*text piece/}));
+ expect(await screen.findByRole("checkbox",{name:"Prefix"})).toBeChecked();
+ expect(screen.getByRole("checkbox",{name:"Other column"})).not.toBeChecked();
+ expect(inspect).not.toHaveBeenCalled();
+ fireEvent.click(screen.getByRole("button",{name:"Check selection"}));
+ const draft=await screen.findByRole<HTMLInputElement>("textbox",{name:"Replacement text"});
+ expect(inspect).toHaveBeenCalledWith("text-old",0,[1,2]);
+ expect(draft).toHaveValue("Prefix Original this");
+ expect([draft.selectionStart,draft.selectionEnd,draft.selectionDirection]).toEqual([16,20,"backward"]);
  expect(screen.getByTestId("sources")).toHaveTextContent("text-old");
 });
 it("returns from a refused grouped selection to the original replacement and caret",async()=>{
@@ -94,11 +118,11 @@ it("returns from a refused grouped selection to the original replacement and car
  expect([restored.selectionStart,restored.selectionEnd,restored.selectionDirection]).toEqual([5,9,"backward"]);
  expect(screen.getAllByRole("dialog")).toHaveLength(1);
 });
-it("previews the original replacement as a paragraph after the suggested group is refused",async()=>{
+it.each(["suggested","manual"] as const)("previews the original replacement as a paragraph after a %s group is refused",async mode=>{
  const next={...run,objectIndex:3,text:" suffix",bounds:{...run.bounds,x:121}};
  const refusal="The selected pieces contain generated spacing or ambiguous reading order.";
  vi.spyOn(nativeAdapter as Required<typeof nativeAdapter>,"listTextRuns").mockResolvedValue({runs:[run,next]});
- vi.spyOn(nativeAdapter as Required<typeof nativeAdapter>,"inspectTextGroup").mockRejectedValue(new Error(refusal));
+ const inspect=vi.spyOn(nativeAdapter as Required<typeof nativeAdapter>,"inspectTextGroup").mockRejectedValue(new Error(refusal));
  vi.mocked(nativeAdapter.replaceText!).mockRejectedValueOnce(new Error("The replacement would overlap neighboring text."));
  vi.spyOn(nativeAdapter as Required<typeof nativeAdapter>,"renderPagePlan").mockResolvedValue("data:image/png;base64,AA");
  const suggest=vi.spyOn(nativeAdapter as Required<typeof nativeAdapter>,"suggestOccurrenceStyledParagraph").mockResolvedValue({
@@ -115,16 +139,25 @@ it("previews the original replacement as a paragraph after the suggested group i
  await open();fireEvent.click(screen.getByRole("button",{name:"Choose existing run"}));
  const field=await screen.findByRole<HTMLInputElement>("textbox",{name:"Replacement text"});
  fireEvent.change(field,{target:{value:"Original this"}});field.setSelectionRange(9,13,"backward");
- fireEvent.click(screen.getByRole("button",{name:"Apply changes"}));await screen.findByText("The replacement would overlap neighboring text.");
- fireEvent.click(screen.getByRole("button",{name:"Check with next text piece…"}));
+ if(mode==="suggested"){
+  fireEvent.click(screen.getByRole("button",{name:"Apply changes"}));await screen.findByText("The replacement would overlap neighboring text.");
+ }
+ fireEvent.click(screen.getByRole("button",{name:mode==="suggested"?"Check with nearby text piece…":"Edit together…"}));
  const group=screen.getByRole("dialog",{name:"Edit text together"});
+ if(mode==="manual")fireEvent.click(await within(group).findByRole("checkbox",{name:"suffix"}));
  const check=within(group).getByRole("button",{name:"Check selection"});
  await waitFor(()=>expect(check).toBeEnabled());fireEvent.click(check);await within(group).findByText(refusal);
  const wrap=within(group).getByRole("button",{name:"Wrap original draft in paragraph…"});
- expect(wrap).toHaveAccessibleDescription(refusal);fireEvent.click(wrap);
+ expect(wrap).toHaveAccessibleDescription(refusal);
+ expect(wrap).toHaveAttribute("aria-keyshortcuts","Control+Enter");
+ expect(wrap).toHaveFocus();
+ expect(check).toBeEnabled();
+ expect(check).not.toHaveAttribute("aria-keyshortcuts");
+ fireEvent.keyDown(wrap,{key:"Enter",ctrlKey:true});
  expect(await screen.findByRole("textbox",{name:"Paragraph text"})).toHaveTextContent("Original this suffix");
  expect(suggest).toHaveBeenCalledWith("text-old",0,2,"Original");
  expect(map).toHaveBeenCalledWith("text-old",0,[2,3],"Original suffix",2,"Original","styled");
+ expect(inspect).toHaveBeenCalledOnce();
  await waitFor(()=>expect(preview).toHaveBeenCalledWith("text-old",0,expect.objectContaining({expectedText:"Original suffix",runs:[{styleId:0,text:"Original this suffix"}]})));
  expect(screen.getByTestId("sources")).toHaveTextContent("text-old");
  fireEvent.keyDown(await screen.findByRole("textbox",{name:"Paragraph text"}),{key:"Escape"});

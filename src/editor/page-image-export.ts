@@ -1,4 +1,5 @@
 import {Channel,invoke} from "@tauri-apps/api/core";
+import {startExportJob} from "./export-job";
 import {pageVisibleRect} from "./geometry";
 import {selectPages} from "./page-selection";
 import {pageAllows} from "./protection";
@@ -23,13 +24,5 @@ export const imageExportApi={
  start:(jobId:string,request:PageImageRequest,onProgress:(event:PageImageProgress)=>void)=>{const progress=new Channel<PageImageProgress>();progress.onmessage=onProgress;return invoke<PageImageResult|null>("export_page_images",{jobId,request,progress});},
 };
 export function startPageImageExport(request:PageImageRequest,onProgress:(event:PageImageProgress)=>void){
- let jobId:string|null=null,cancelled=false,finished=false;
- const result=(async()=>{
-  try{
-   jobId=await imageExportApi.register();
-   if(cancelled){await imageExportApi.cancel(jobId);return null;}
-   return await imageExportApi.start(jobId,request,event=>{if(!finished&&!cancelled&&event.jobId===jobId)onProgress(event);});
-  }finally{finished=true;if(jobId)await imageExportApi.cancel(jobId).catch(()=>{});}
- })();
- return {result,cancel:async()=>{if(finished)return false;cancelled=true;return jobId?imageExportApi.cancel(jobId):true;}};
+ return startExportJob(imageExportApi,request,onProgress);
 }

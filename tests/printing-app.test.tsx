@@ -1,4 +1,4 @@
-import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import { App } from "../src/App";
 import { PrintDialog } from "../src/components/PrintDialog";
@@ -105,6 +105,45 @@ it("keeps the print range and orientation available when Windows cancels the job
     { scale: "fit", orientation: "landscape" },
   );
   expect(screen.queryByRole("dialog", { name: "Print document" })).not.toBeInTheDocument();
+});
+
+it("keeps failed print job settings available for retry and clears the error on the next attempt", async () => {
+  vi.stubGlobal("__TAURI_INTERNALS__", { invoke: vi.fn().mockResolvedValue(0), transformCallback: () => 0 });
+  vi.spyOn(nativeAdapter, "openPdf").mockResolvedValue({
+    id: "print-job-source", name: "Job.pdf", pages: Array.from({ length: 5 }, () => ({ width: 300, height: 400 })),
+  });
+  vi.spyOn(nativeAdapter, "renderPage").mockResolvedValue("data:image/png;base64,AA");
+  const print = vi.spyOn(printing, "printPdf")
+    .mockRejectedValueOnce("The printer could not finish the document.")
+    .mockResolvedValueOnce(false);
+  render(<App initialDemo={false}/>);
+  fireEvent.click(screen.getByRole("button", { name: "Open a PDF" }));
+  await screen.findByRole("tab", { name: "Job.pdf" });
+  fireEvent.click(screen.getByRole("button", { name: "Print" }));
+  const dialog = within(screen.getByRole("dialog", { name: "Print document" }));
+  fireEvent.change(dialog.getByLabelText("Pages"), { target: { value: "range" } });
+  fireEvent.change(dialog.getByLabelText("Page range"), { target: { value: "2-" } });
+  fireEvent.change(dialog.getByLabelText("Page subset"), { target: { value: "odd" } });
+  fireEvent.click(dialog.getByLabelText("Reverse page order"));
+  fireEvent.change(dialog.getByLabelText("Orientation"), { target: { value: "landscape" } });
+  fireEvent.change(dialog.getByLabelText("Sizing"), { target: { value: "actual" } });
+  fireEvent.click(dialog.getByRole("button", { name: "Choose printer…" }));
+  expect(await dialog.findByRole("alert")).toHaveTextContent("Couldn’t print: The printer could not finish the document.");
+  expect(screen.getByRole("dialog", { name: "Print document" })).toBeVisible();
+  expect(dialog.getByLabelText("Page range")).toHaveValue("2-");
+  expect(dialog.getByRole("status")).toHaveTextContent("Print order: 5, 3");
+  expect(dialog.getByLabelText("Orientation")).toHaveValue("landscape");
+  expect(dialog.getByLabelText("Sizing")).toHaveValue("actual");
+  fireEvent.click(dialog.getByRole("button", { name: "Choose printer…" }));
+  await screen.findByText("Printing cancelled");
+  expect(dialog.queryByRole("alert")).toBeNull();
+  expect(print).toHaveBeenCalledTimes(2);
+  expect(print.mock.calls[1]).toEqual(print.mock.calls[0]);
+  fireEvent.click(dialog.getByRole("button", { name: "Cancel" }));
+  fireEvent.click(screen.getByRole("button", { name: "Print" }));
+  const fresh = within(screen.getByRole("dialog", { name: "Print document" }));
+  expect(fresh.queryByRole("alert")).toBeNull();
+  expect(fresh.getByLabelText("Pages")).toHaveValue("all");
 });
 
 it.each(["native render", "image decode"])("retries a failed print preview after %s without changing the print settings", async (failure) => {

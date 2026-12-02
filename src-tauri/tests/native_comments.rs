@@ -59,6 +59,25 @@ fn request(text: &str) -> EditNativeCommentRequest {
 }
 
 #[test]
+fn upright_note_can_move_after_reopening_a_narrow_rotated_crop() {
+    let engine=engine();
+    let dir=tempfile::tempdir().unwrap();
+    let input=dir.path().join("narrow-rotated-note.pdf");
+    let mut document=Document::load_mem(&fixture(20,false,false,90)).unwrap();
+    let page=document.get_pages()[&1];
+    document.get_dictionary_mut(page).unwrap().set("CropBox",vec![40.into(),240.into(),240.into(),270.into()]);
+    document.save(&input).unwrap();
+    let source=engine.open_document(&input).unwrap();
+    let mut edit=request("Original note");
+    edit.position=Some(folio_engine::Point{x:-14.,y:35.});
+    let moved=engine.edit_native_comment(&source.id,edit.clone()).unwrap();
+    let note=engine.list_native_comments(&moved.id).unwrap().into_iter().find(|note|note.text=="Original note").unwrap();
+    assert_eq!((note.hit_bounds.x,note.hit_bounds.y,note.hit_bounds.width,note.hit_bounds.height),(4.,35.,18.,18.));
+    edit.position=Some(folio_engine::Point{x:-19.,y:35.});
+    assert!(engine.edit_native_comment(&moved.id,edit).is_err());
+}
+
+#[test]
 fn subject_edits_preserve_note_text_appearance_and_save_reopen() {
     let e=engine();
     let dir=tempfile::tempdir().unwrap();

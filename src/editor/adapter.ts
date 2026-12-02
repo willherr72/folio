@@ -9,9 +9,9 @@ import {openProtectedPdf,type OpenPdfOptions} from "./password-native";
 import type {SourceReplacement,PageSearchResult,PageSearchOptions,PageContentReplacement} from "./types";
 import type {StyledParagraphSelection,StyledParagraphLayoutRequest,FormParagraphRuns} from "./types";
 import type {FormField,FillFormFieldRequest} from "./types";
-import type {NativeComment,CreateNativeCommentRequest,EditNativeCommentRequest,DeleteNativeCommentRequest,ReplyNativeCommentRequest} from "./types";
+import type {NativeComment,NativeCommentPlacementRequest,NativeCommentPositionRange,CreateNativeCommentRequest,EditNativeCommentRequest,DeleteNativeCommentRequest,ReplyNativeCommentRequest} from "./types";
 import type {OcrPreparedPage,OcrUpdate} from "./ocr/types";
-import type { DocumentInfo, PagePlan, PageText, TextRuns, TextGroupPreview, TextParagraphSelection, AnnotationRect, FormTextRuns, ImagePageOptions, DocumentBookmark } from "./types";
+import type { DocumentInfo, PagePlan, PageText, TextRuns, TextGroupPreview, TextParagraphSelection, AnnotationRect, FormTextRuns, ImagePageOptions, DocumentBookmark, Rotation } from "./types";
 
 export interface FolioAdapter extends Partial<TextRemovalAdapter>,Partial<ContentRemovalAdapter>,Partial<WorkspaceReplacementAdapter> {
   mapParagraphDraft?(sourceId:string,pageIndex:number,objectIndices:number[],expectedParagraphText:string,anchorIndex:number,expectedSourceText:string,kind:"uniform"|"styled"):Promise<import('./paragraph-draft').ParagraphDraftMapping>;
@@ -29,9 +29,10 @@ export interface FolioAdapter extends Partial<TextRemovalAdapter>,Partial<Conten
   kind: "native" | "demo";
   listNativeComments?(sourceId:string):Promise<NativeComment[]>;
   createNativeComment?(sourceId:string,request:CreateNativeCommentRequest):Promise<DocumentInfo>;
+  nativeCommentPositionRange?(sourceId:string,request:NativeCommentPlacementRequest):Promise<NativeCommentPositionRange|null>;
   deleteNativeComment?(sourceId:string,request:DeleteNativeCommentRequest):Promise<DocumentInfo>;
   replyNativeComment?(sourceId:string,request:ReplyNativeCommentRequest):Promise<DocumentInfo>;
-  editNativeComment?(sourceId:string,request:EditNativeCommentRequest):Promise<DocumentInfo>;
+  editNativeComment?(sourceId:string,request:EditNativeCommentRequest,viewport?:{rotation:Rotation;visibleBounds?:AnnotationRect}):Promise<DocumentInfo>;
   openPdf(options?:OpenPdfOptions): Promise<DocumentInfo | null>;
   unlockSources?(sourceIds:string[],password:string):Promise<SourceReplacement[]|null>;
   checkSourceCombination?(sourceIds:string[]):Promise<void>;
@@ -56,6 +57,8 @@ export interface FolioAdapter extends Partial<TextRemovalAdapter>,Partial<Conten
   pickImages?():Promise<string[]|null>;
   createImageDocument?(paths:string[],options:ImagePageOptions):Promise<DocumentInfo>;
   renderPage(sourceId: string, pageIndex: number, width: number): Promise<string>;
+  /** Transfers ownership of a fresh PNG buffer to the page image cache. */
+  renderPageBytes?(sourceId: string, pageIndex: number, width: number): Promise<ArrayBuffer>;
   renderPagePlan?(plan:PagePlan,width:number):Promise<string>;
   renderPrintPage?(plan:PagePlan,width:number):Promise<string>;
   getPageText?(sourceId: string, pageIndex: number): Promise<PageText>;
@@ -93,13 +96,19 @@ export interface FolioAdapter extends Partial<TextRemovalAdapter>,Partial<Conten
   engineStatus(): Promise<string>;
 }
 
+function rasterBuffer(value: ArrayBuffer | Uint8Array | number[]): ArrayBuffer {
+  return value instanceof ArrayBuffer ? value : Uint8Array.from(value).buffer;
+}
+
 function bytesToUrl(value: ArrayBuffer | Uint8Array | number[]): string {
-  const bytes = value instanceof ArrayBuffer
-    ? new Uint8Array(value)
-    : value instanceof Uint8Array ? value : new Uint8Array(value);
-  const copy = new Uint8Array(bytes.byteLength);
-  copy.set(bytes);
-  return URL.createObjectURL(new Blob([copy.buffer], { type: "image/png" }));
+  return URL.createObjectURL(new Blob([rasterBuffer(value)], { type: "image/png" }));
+}
+
+async function renderNativePageBytes(sourceId: string, pageIndex: number, width: number): Promise<ArrayBuffer> {
+  const bytes = await invoke<ArrayBuffer | Uint8Array | number[]>("render_page", {
+    sourceId, pageIndex, width: Math.max(64, Math.min(2400, Math.round(width))),
+  });
+  return rasterBuffer(bytes);
 }
 
 export const nativeAdapter: FolioAdapter = {
@@ -121,9 +130,10 @@ export const nativeAdapter: FolioAdapter = {
   kind: "native",
   listNativeComments:sourceId=>invoke<NativeComment[]>("list_native_comments",{sourceId}),
   createNativeComment:(sourceId,request)=>invoke<DocumentInfo>("create_native_comment",{sourceId,request}),
+  nativeCommentPositionRange:(sourceId,request)=>invoke<NativeCommentPositionRange|null>("native_comment_position_range",{sourceId,request}),
   deleteNativeComment:(sourceId,request)=>invoke<DocumentInfo>("delete_native_comment",{sourceId,request}),
   replyNativeComment:(sourceId,request)=>invoke<DocumentInfo>("reply_native_comment",{sourceId,request}),
-  editNativeComment:(sourceId,request)=>invoke<DocumentInfo>("edit_native_comment",{sourceId,request}),
+  editNativeComment:(sourceId,request,viewport)=>invoke<DocumentInfo>("edit_native_comment",{sourceId,request,viewport}),
   openPdf: options => options?openProtectedPdf(options):invoke<DocumentInfo | null>("open_pdf"),
   unlockSources:(sourceIds,password)=>invoke<SourceReplacement[]|null>("unlock_sources",{sourceIds,password}),
   checkSourceCombination:sourceIds=>invoke<void>("check_source_combination",{sourceIds}),
@@ -158,13 +168,9 @@ export const nativeAdapter: FolioAdapter = {
     return bytesToUrl(await invoke<ArrayBuffer | Uint8Array | number[]>("render_print_page",{plan,width}));
   },
   async renderPage(sourceId, pageIndex, width) {
-    const bytes = await invoke<ArrayBuffer | Uint8Array | number[]>("render_page", {
-      sourceId,
-      pageIndex,
-      width: Math.max(64, Math.min(2400, Math.round(width))),
-    });
-    return bytesToUrl(bytes);
+    return bytesToUrl(await renderNativePageBytes(sourceId, pageIndex, width));
   },
+  renderPageBytes: renderNativePageBytes,
   getPageText: (sourceId, pageIndex) => invoke<PageText>("page_text", { sourceId, pageIndex }),
   getPageReadingText: (sourceId, pageIndex) => invoke<string>("page_reading_text", { sourceId, pageIndex }),
   listFormTextRuns: (sourceId, pageIndex) => invoke<FormTextRuns>("list_form_text_runs", {sourceId,pageIndex}),
@@ -289,6 +295,7 @@ export function documentToPages(info: DocumentInfo): PagePlan[] {
     sourceId: info.id,
     ...(info.protection?{protection:info.protection}:{}),
     pageIndex,
+    ...(info.pageLabels?.[pageIndex] ? {pageLabel:info.pageLabels[pageIndex]} : {}),
     width: page.width,
     height: page.height,
     rotation: 0,

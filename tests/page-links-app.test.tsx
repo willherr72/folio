@@ -7,7 +7,10 @@ import type {PageLinks} from '../src/editor/types';
 const reply:PageLinks={links:[{annotationIndex:0,regions:[[{x:70,y:350},{x:320,y:350},{x:320,y:390},{x:70,y:390}]],target:{pageIndex:1,point:{x:72,y:650}}}],unsupportedCount:0,hiddenCount:0};
 const empty:PageLinks={links:[],unsupportedCount:0,hiddenCount:0};
 function rect(left:number,top:number,width:number,height:number):DOMRect{return{left,top,width,height,right:left+width,bottom:top+height,x:left,y:top,toJSON(){}};}
+const originalByteRenderer = nativeAdapter.renderPageBytes;
 beforeEach(()=>{
+ // This suite supplies its own page image URLs.
+ nativeAdapter.renderPageBytes = undefined;
  localStorage.clear();vi.spyOn(nativeAdapter,'openPdf').mockResolvedValue({id:'links-app-source',name:'Internal links.pdf',pages:Array.from({length:3},()=>({width:600,height:1000}))});
  vi.spyOn(nativeAdapter,'renderPage').mockResolvedValue('data:image/png;base64,');vi.spyOn(nativeAdapter,'closeDocument').mockResolvedValue();
  vi.spyOn(nativeAdapter as Required<typeof nativeAdapter>,'getPageText').mockResolvedValue({characters:[]});
@@ -18,7 +21,7 @@ beforeEach(()=>{
   return rect(0,0,0,0);
  });
 });
-afterEach(()=>{cleanup();clearRenderCache(['links-app-source','links-app-other']);vi.restoreAllMocks();});
+afterEach(()=>{cleanup();clearRenderCache(['links-app-source','links-app-other']);vi.restoreAllMocks();nativeAdapter.renderPageBytes = originalByteRenderer;});
 async function open(){render(<App initialDemo={false}/>);fireEvent.click(screen.getByRole('button',{name:'Open a PDF'}));await screen.findByRole('tab',{name:'Internal links.pdf'});}
 it('follows a source link with reading Back/Forward and retains clean edit history',async()=>{
  await open();const host=screen.getByRole('main',{name:'Document'});host.scrollTop=280;fireEvent.scroll(host);

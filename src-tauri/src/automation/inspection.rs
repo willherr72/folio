@@ -105,19 +105,7 @@ pub(super) fn resolve_seed(
     page: u32,
     id: &str,
 ) -> EngineResult<(EditableTextRun, String)> {
-    if page == 0 || page > 10_000 || page as usize > info.pages.len() {
-        return Err(invalid("The selected text page is outside this PDF."));
-    }
-    if info
-        .protection
-        .as_ref()
-        .is_some_and(|p| !p.permissions.copy_content || !p.permissions.edit_content)
-    {
-        return Err(EngineError::PermissionDenied(
-            "editing existing text through automation",
-        ));
-    }
-    let hash = Sha256::digest(engine.source_bytes(&info.id)?.as_ref());
+    let hash = checked_source_hash(engine, info, page)?;
     let listed = engine.list_occurrence_text_runs(&info.id, page as usize - 1)?;
     let mut matches = listed
         .runs
@@ -130,6 +118,41 @@ pub(super) fn resolve_seed(
         return Err(invalid("The text selection is ambiguous."));
     }
     Ok((run, hex(&hash)))
+}
+
+fn checked_source_hash(engine: &PdfEngine, info: &DocumentInfo, page: u32) -> EngineResult<[u8; 32]> {
+    if page == 0 || page > 10_000 || page as usize > info.pages.len() {
+        return Err(invalid("The selected text page is outside this PDF."));
+    }
+    if info
+        .protection
+        .as_ref()
+        .is_some_and(|p| !p.permissions.copy_content || !p.permissions.edit_content)
+    {
+        return Err(EngineError::PermissionDenied(
+            "editing existing text through automation",
+        ));
+    }
+    Ok(Sha256::digest(engine.source_bytes(&info.id)?.as_ref()).into())
+}
+
+pub(super) fn resolve_group(
+    engine: &PdfEngine, info: &DocumentInfo, page: u32, ids: &[String],
+) -> EngineResult<(Vec<usize>, String)> {
+    let hash = checked_source_hash(engine, info, page)?;
+    let listed = engine.list_occurrence_text_runs(&info.id, page as usize - 1)?;
+    let mut indices = vec![None; ids.len()];
+    for run in listed.runs {
+        let Ok((id, _)) = selection(&hash, page, &run) else { continue };
+        if let Some(position) = ids.iter().position(|value| *value == id) {
+            if !run.supported || indices[position].replace(run.object_index).is_some() {
+                return Err(invalid("A grouped text selection is unsupported or ambiguous."));
+            }
+        }
+    }
+    let indices = indices.into_iter().collect::<Option<Vec<_>>>()
+        .ok_or_else(|| invalid("A grouped text selection is stale or unavailable. Inspect this PDF again."))?;
+    Ok((indices, hex(&hash)))
 }
 
 pub(super) fn inspect(

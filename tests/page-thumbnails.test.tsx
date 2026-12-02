@@ -1,4 +1,4 @@
-import {cleanup,fireEvent,render,screen,waitFor} from "@testing-library/react";
+import {act,cleanup,fireEvent,render,screen,waitFor} from "@testing-library/react";
 import {afterEach,expect,it,vi} from "vitest";
 import {PageThumbnails} from "../src/components/PageThumbnails";
 import {createDemoAdapter} from "../src/editor/adapter";
@@ -12,6 +12,35 @@ it("mounts bounded buttons and navigates to unmounted pages without trapping Tab
 });
 it("reveals selected pages on external navigation but permits independent manual scrolling",async()=>{
  const p=props(),view=render(<PageThumbnails {...p}/>);view.rerender(<PageThumbnails {...p} selectedPageId="p9999"/>);expect(screen.getByRole("button",{name:"Page 10000 of 10000"})).toBeInTheDocument();const host=screen.getByRole("group",{name:"Page thumbnails"});expect(host.scrollTop).toBeGreaterThan(1000000);host.scrollTop=500000;fireEvent.scroll(host);await waitFor(()=>expect(screen.getAllByRole("button").some(x=>Number(x.getAttribute("data-page-index"))>3000&&Number(x.getAttribute("data-page-index"))<4000)).toBe(true));expect(host.scrollTop).toBe(500000);view.rerender(<PageThumbnails {...p} pages={p.pages.map(page=>({...page}))} selectedPageId="p9999"/>);expect(host.scrollTop).toBe(500000);
+});
+it("follows the latest passive page after scrolling settles and reveals explicit jumps immediately",()=>{
+ vi.useFakeTimers();
+ try{
+  const p=props(),view=render(<PageThumbnails {...p} navigationRevision={null}/>);
+  const host=screen.getByRole("group",{name:"Page thumbnails"});
+  view.rerender(<PageThumbnails {...p} selectedPageId="p20" navigationRevision={null}/>);
+  expect(host.scrollTop).toBe(0);
+  view.rerender(<PageThumbnails {...p} selectedPageId="p30" navigationRevision={null}/>);
+  expect(host.scrollTop).toBe(0);
+  act(()=>vi.runOnlyPendingTimers());
+  expect(host.scrollTop).toBeGreaterThan(3500);
+  expect(screen.getByRole("button",{name:"Page 31 of 10000"}).tabIndex).toBe(0);
+  view.rerender(<PageThumbnails {...p} selectedPageId="p9999" navigationRevision={1}/>);
+  expect(host.scrollTop).toBeGreaterThan(1000000);
+ }finally{vi.useRealTimers();}
+});
+it("honors a manual sidebar gesture while a passive reveal is queued",()=>{
+ vi.useFakeTimers();
+ try{
+  const p=props(),view=render(<PageThumbnails {...p} navigationRevision={null}/>);
+  const host=screen.getByRole("group",{name:"Page thumbnails"});
+  view.rerender(<PageThumbnails {...p} selectedPageId="p50" navigationRevision={null}/>);
+  fireEvent.wheel(host,{deltaY:240});
+  host.scrollTop=240;
+  fireEvent.scroll(host);
+  act(()=>vi.runOnlyPendingTimers());
+  expect(host.scrollTop).toBe(240);
+ }finally{vi.useRealTimers();}
 });
 it("retains a drag source and forwards logical targets after scrolling",async()=>{
  const p=props();render(<PageThumbnails {...p} draggedPageId="p0"/>);const first=screen.getByRole("button",{name:"Page 1 of 10000"}),host=screen.getByRole("group",{name:"Page thumbnails"});host.scrollTop=500000;fireEvent.scroll(host);await waitFor(()=>expect(screen.getAllByRole("button").some(x=>Number(x.getAttribute("data-page-index"))>3000)).toBe(true));expect(first).toBeInTheDocument();const target=screen.getAllByRole("button").find(x=>Number(x.getAttribute("data-page-index"))>3000)!;fireEvent.drop(target,{dataTransfer:{}});expect(p.onDrop.mock.calls[0][1]).toBe(target.getAttribute("data-thumbnail-id"));

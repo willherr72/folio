@@ -262,8 +262,8 @@ impl WorkerRuntime {
         let name=path.file_name().and_then(|n|n.to_str()).unwrap_or("document.pdf").to_string();let id=Uuid::new_v4().to_string();
         let retained = self.source_store.capture(bytes.clone())?;
         self.documents.insert(id.clone(),OpenDocument{form_admission:form_admission::Admission::default(),physical_units:OnceLock::from(physical_units::read(&bytes,document.pages().len() as usize).map_err(|e|e.to_string())),legacy_comment_import:false,imported_annotations:Default::default(),unpublished_fonts:vec![],image_leases:None,
-            path,original_path,document: native_residency::ResidentDocument::new(document, self.pdfium, retained.clone()),imported_overlay_sources:imported_overlay_sources::Index::unbound(retained.identity().clone()),source_bytes:retained,for_printing:false,print_max_dpi:None,policy,text_edit_restriction:OnceLock::new(),bookmarks:OnceLock::new()});
-        Ok(DocumentInfo{id,name,pages:vec![page_size],bookmarks:vec![],bookmark_error:None,protection})
+            path,original_path,document: native_residency::ResidentDocument::new(document, self.pdfium, retained.clone()),imported_overlay_sources:imported_overlay_sources::Index::unbound(retained.identity().clone()),source_bytes:retained,for_printing:false,print_max_dpi:None,policy,text_edit_restriction:OnceLock::new(),bookmarks:OnceLock::new(),page_labels:OnceLock::new()});
+        Ok(DocumentInfo{id,name,pages:vec![page_size],page_labels:vec![],bookmarks:vec![],bookmark_error:None,protection})
     }
 
 }

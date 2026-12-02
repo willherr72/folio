@@ -137,6 +137,32 @@ it("keeps the chosen font alive through a delayed automatic fit and ignores its 
  }finally{nativeAdapter.mapParagraphDraft=previous;}
 });
 
+it.each(["cancel","revise"])("does not map a late paragraph suggestion after %s and can retry the draft",async mode=>{
+ let finish!:(value:typeof selection)=>void;
+ const previous=nativeAdapter.mapParagraphDraft;
+ nativeAdapter.mapParagraphDraft=vi.fn().mockResolvedValue(mapping);
+ const suggest=vi.spyOn(nativeAdapter as Required<typeof nativeAdapter>,"suggestOccurrenceStyledParagraph")
+  .mockImplementationOnce(()=>new Promise(done=>{finish=done;})).mockResolvedValue(selection);
+ try{
+  await open();
+  const input=screen.getByRole("textbox",{name:"Replacement text"});
+  fireEvent.change(input,{target:{value:"one first"}});
+  fireEvent.click(screen.getByRole("button",{name:"Edit paragraph…"}));
+  await waitFor(()=>expect(finish).toBeTypeOf("function"));
+  if(mode==="cancel")fireEvent.click(screen.getByRole("button",{name:"Cancel paragraph setup"}));
+  fireEvent.change(input,{target:{value:"one second"}});
+  await act(async()=>finish(selection));
+  expect(nativeAdapter.mapParagraphDraft).not.toHaveBeenCalled();
+  expect(input).toHaveValue("one second");
+  expect(screen.queryByRole("textbox",{name:"Paragraph text"})).not.toBeInTheDocument();
+
+  fireEvent.click(screen.getByRole("button",{name:"Edit paragraph…"}));
+  expect(await screen.findByRole("textbox",{name:"Paragraph text"})).toHaveTextContent("one second two");
+  expect(suggest).toHaveBeenCalledTimes(2);
+  expect(nativeAdapter.mapParagraphDraft).toHaveBeenCalledOnce();
+ }finally{nativeAdapter.mapParagraphDraft=previous;}
+});
+
 it.each(["cancel","revise"])("abandons a pending paragraph fit (%s) without restoring its old draft",async mode=>{
  let finish!:(value:typeof selection.bounds)=>void;
  const previous=nativeAdapter.mapParagraphDraft;

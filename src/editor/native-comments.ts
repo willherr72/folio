@@ -95,3 +95,16 @@ export function nativeCommentPageHitBounds(note:NativeComment,page:PagePlan):Ann
  const anchor=toDisplayPoint(hit,page.width,page.height,page.rotation);
  return mapBounds({...hit,...anchor},point=>fromDisplayPoint(point,page.width,page.height,page.rotation));
 }
+
+export function nativeCommentMoveLimits(note:NativeComment,page:PagePlan,nativeRotation=false) {
+ const hit=nativeRotation?nativeCommentPageHitBounds(note,page):note.hitBounds??note.bounds;
+ const visible=page.crop??{x:0,y:0,width:page.width,height:page.height};
+ const dx=hit.x-note.bounds.x,dy=hit.y-note.bounds.y;
+ const range={
+  minX:visible.x-dx,maxX:visible.x+visible.width-hit.width-dx,
+  minY:visible.y-dy,maxY:visible.y+visible.height-hit.height-dy,
+ };
+ if(note.noRotate)return range;
+ return {minX:Math.max(0,range.minX),maxX:Math.min(page.width-note.bounds.width,range.maxX),
+  minY:Math.max(0,range.minY),maxY:Math.min(page.height-note.bounds.height,range.maxY)};
+}

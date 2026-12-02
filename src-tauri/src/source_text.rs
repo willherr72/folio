@@ -122,6 +122,7 @@ fn read_on_page(pdf: &Document, page: lopdf::ObjectId, runs: &[RunSnapshot], res
     let mut result = vec![];
     let mut binding_budget=16*1024*1024usize;
     let mut direct_programs = HashMap::<Vec<u8>, Option<String>>::new();
+    let mut standard_fonts = HashMap::<Vec<u8>, Option<Arc<standard_font::StandardFont>>>::new();
     for op in &content.operations {
         match op.operator.as_str() {
             "q" => { if stack.len() >= 64 { return Err(error()); } stack.push(active.clone()); }
@@ -162,7 +163,8 @@ fn read_on_page(pdf: &Document, page: lopdf::ObjectId, runs: &[RunSnapshot], res
                 let mut source = run.clone();
                 source.source_encoding=None;
                 if !source.embedded {
-                    source.standard = standard_font::StandardFont::read(pdf, font).ok().map(Arc::new);
+                    source.standard = standard_fonts.entry(name.clone()).or_insert_with(||
+                        standard_font::StandardFont::read(pdf, font).ok().map(Arc::new)).clone();
                 }
                 let run = &source;
                 let max_len = if run.proof.as_ref().is_some_and(|proof| !proof.single_byte()) { 8192 } else { 4096 };
@@ -170,12 +172,22 @@ fn read_on_page(pdf: &Document, page: lopdf::ObjectId, runs: &[RunSnapshot], res
                 // A unique mapping and verified encoding are required. Whitespace
                 // may differ in reader extraction; every non-space character must
                 // agree in the same order. The source owns the actual spaces.
-                let parsed = (|| -> EngineResult<(String,Option<Arc<source_glyphs::BoundText>>)> {
-                    let candidate=run.proof.as_ref().map(|proof|proof.bind(&encoded)).transpose()?.flatten();
+                let parsed = (|| -> EngineResult<(String,Option<Arc<source_glyphs::BoundText>>,usize)> {
+                    let candidate = if let Some(proof) = &run.proof {
+                        proof.bind(&encoded)?
+                    } else if let Some(font) = &run.standard {
+                        font.bind_ligatures(&encoded)?
+                    } else {
+                        None
+                    };
                     // The resource may encode a replacement sequence even when
                     // this operand currently contains only scalar glyphs.
                     let binding=candidate.clone();
-                    if binding.as_ref().is_some_and(|bound|bound.retained_bytes()>binding_budget) {return Err(error());}
+                    let charge = binding.as_ref().map_or(0, |bound| {
+                        let owned_book = run.standard.as_ref().is_some_and(|font| font.has_declared_widths());
+                        bound.retained_bytes() + if owned_book { bound.codebook().retained_bytes() } else { 0 }
+                    });
+                    if charge > binding_budget {return Err(error());}
                     let mut checked=run.clone();checked.source_encoding=binding.clone();let run=&checked;
                     let value = if let Some(bound)=candidate {bound.encoded().text().to_owned()}else if let Some(proof) = &run.proof {
                         // Bound decoder work before copying and stop decoded UTF-8
@@ -194,20 +206,23 @@ fn read_on_page(pdf: &Document, page: lopdf::ObjectId, runs: &[RunSnapshot], res
                     // Saved paragraph fragments can contain only literal spaces.
                     // Their encoding proof still belongs to the source resource,
                     // even when PDFium returns no visible text for the fragment.
+                    let reader_space = |c| c == ' ' || (run.standard.is_some() && c == '\u{a0}');
                     let nominal_spaces = (run.standard.is_some() || run.proof.is_some()) && !value.is_empty()
-                        && value.bytes().all(|byte| byte == b' ');
+                        && value.chars().all(reader_space);
                     if !(nominal_spaces || run.allows_source_text(&value))
                         || positioned_text::encoded(run, &value)? != encoded
-                        || !value.chars().filter(|c| *c != ' ').eq(run.text.chars().filter(|c| !matches!(c, ' ' | '\r' | '\n'))) { return Err(error()); }
+                        || !value.chars().filter(|&c| !reader_space(c))
+                            .eq(run.text.chars().filter(|&c| !reader_space(c) && !matches!(c, '\r' | '\n')))
+                    { return Err(error()); }
                     if let ("TJ", [Object::Array(values)]) = (op.operator.as_str(), op.operands.as_slice()) {
                         let boundaries = positioned_text::boundaries(run,&value)?;
                         text_show::validate_segments(values, &encoded, &boundaries)?;
                     }
-                    Ok((value,binding))
+                    Ok((value,binding,charge))
                 })().ok();
                 let (value,binding)=match parsed {
-                    Some((value,binding))=>{
-                        binding_budget-=binding.as_ref().map_or(0,|bound|bound.retained_bytes());
+                    Some((value,binding,charge))=>{
+                        binding_budget-=charge;
                         (Some(value),binding)
                     },
                     None=>(None,None),

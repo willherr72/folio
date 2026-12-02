@@ -65,7 +65,7 @@ fn assemble_impl(
         for (key,value) in catalog.iter() {
             check()?;
             if matches!(value,Object::Null){continue;}
-            require([b"Type".as_slice(),b"Pages",b"Version",b"Lang",b"ViewerPreferences",b"Metadata",b"StructTreeRoot",b"MarkInfo"].contains(&key.as_slice())
+            require([b"Type".as_slice(),b"Pages",b"Version",b"Lang",b"ViewerPreferences",b"Metadata",b"StructTreeRoot",b"MarkInfo",b"PageLabels"].contains(&key.as_slice())
                 || (allow_forms && key==b"AcroForm")
                 || (intent!=OutlineIntent::Guarded && [b"Outlines".as_slice(),b"Dests",b"Names"].contains(&key.as_slice())))?;
         }

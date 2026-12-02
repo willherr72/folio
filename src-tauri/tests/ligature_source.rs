@@ -1366,15 +1366,25 @@ fn ligature_paragraph_font_recovery_locates_absent_characters_after_a_hard_break
         let error = error.to_string();
         assert!(error.ends_with("(Paragraph character 5, U+03A9.)"), "{error}");
     }
+    request.runs[0].text = "ffi\nΩЖ".into();
+    for error in [
+        e.fit_styled_paragraph(&source.id, 0, &request).unwrap_err(),
+        e.preview_styled_paragraph(&source.id, 0, &request).unwrap_err(),
+    ] {
+        let error = error.to_string();
+        assert!(error.ends_with("(Paragraph character 5, U+03A9.) (Additional paragraph glyphs: 6/U+0416.)"), "{error}");
+    }
     for incomplete in ["f\nfi", "ffi\u{301}"] {
         request.runs[0].text = incomplete.into();
         let error = e.preview_styled_paragraph(&source.id, 0, &request).unwrap_err().to_string();
         assert!(!error.contains("Paragraph character"), "{error}");
     }
 
-    let substitute = e.fonts().register(include_bytes!("../../tests/fixtures/corpus/fonts/DejaVuSerif.ttf").to_vec()).unwrap();
+    // This test unregisters its font. Use a distinct asset because the
+    // integration tests share one engine and its registry.
+    let substitute = e.fonts().register(include_bytes!("../../tests/fixtures/shaped-text/DejaVuSans-greek-test.ttf").to_vec()).unwrap();
     request.runs[0].text = "ffi\n".into();
-    request.runs.push(folio_engine::StyledParagraphRun {text:"ΩΩ".into(),style_id:1});
+    request.runs.push(folio_engine::StyledParagraphRun {text:"ΝΝ".into(),style_id:1});
     request.style_changes.push(folio_engine::StyledParagraphStyleChange {
         style_id:1, source_style_id:0, font_size:None, color:None, font_id:Some(substitute.id.clone()),
     });
@@ -1384,11 +1394,21 @@ fn ligature_paragraph_font_recovery_locates_absent_characters_after_a_hard_break
     e.fonts().remove(&substitute.id).unwrap();
     let reopened = e.open_document(&output).unwrap();
     let replay = replay_paragraph_request(&e, &reopened);
-    assert_eq!(replay.expected_text, "ffi\nΩΩ");
+    assert_eq!(replay.expected_text, "ffi\nΝΝ");
+    let mut missing_after_reopen = replay.clone();
+    missing_after_reopen.runs.last_mut().unwrap().text.push_str("ΩЖΩ");
+    for error in [
+        e.fit_styled_paragraph(&reopened.id, 0, &missing_after_reopen).unwrap_err(),
+        e.preview_styled_paragraph(&reopened.id, 0, &missing_after_reopen).unwrap_err(),
+    ] {
+        assert!(error.to_string().ends_with(
+            "(Paragraph character 7, U+03A9.) (Additional paragraph glyphs: 8/U+0416, 9/U+03A9.)"
+        ), "{error}");
+    }
     let runs = e.list_text_runs(&reopened.id, 0).unwrap().runs;
     let before = e.list_text_runs(&source.id, 0).unwrap().runs;
     assert!(runs.iter().any(|run| run.text=="ffi" && run.font_name==before[0].font_name));
-    assert!(runs.iter().any(|run| run.text=="ΩΩ" && run.font_name.contains(&substitute.id)));
+    assert!(runs.iter().any(|run| run.text=="ΝΝ" && run.font_name.contains(&substitute.id)));
     assert!(runs.iter().any(|run| run.text=="Neighbor safe"));
     let noop = e.preview_styled_paragraph(&reopened.id, 0, &replay).unwrap();
     assert!(e.render_page(&reopened.id, 0, 800).unwrap()==e.render_page(&noop.id, 0, 800).unwrap());

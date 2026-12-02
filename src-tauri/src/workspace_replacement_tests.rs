@@ -13,8 +13,58 @@ fn runtime()->WorkerRuntime{WorkerRuntime::new(&PathBuf::from(env!("CARGO_MANIFE
 fn source(rt:&mut WorkerRuntime,unit:f32)->DocumentInfo{rt.register_generated_document(fixture("Alpha",unit),"Authored.pdf").unwrap()}
 fn page(source:&str,id:&str,unit:f32)->PagePlan{PagePlan{id:id.into(),source_id:source.into(),page_index:0,width:400.*unit,height:500.*unit,rotation:90,crop:Some(AnnotationRect{x:10.*unit,y:100.*unit,width:380.*unit,height:150.*unit}),overlays:vec![]}}
 fn added(text:&str)->Overlay{Overlay::Text(TextOverlay{id:"added".into(),x:40.,y:200.,text:text.into(),font_size:12.,font_name:TextFont::Helvetica,font_id:None,shaping:None,area:None,color:"#123456".into(),rotation:0})}
-fn intent(query:&str,replacement:&str)->WorkspaceReplacementIntent{WorkspaceReplacementIntent{query:query.into(),replacement:replacement.into(),options:Default::default(),selected:None,scope_page_id:None,scope_page_ids:None}}
+fn intent(query:&str,replacement:&str)->WorkspaceReplacementIntent{WorkspaceReplacementIntent{query:query.into(),replacement:replacement.into(),options:Default::default(),preserve_case:false,selected:None,scope_page_id:None,scope_page_ids:None}}
 fn plan(rt:&mut WorkerRuntime,pages:&[PagePlan],intent:&WorkspaceReplacementIntent)->EngineResult<WorkspaceReplacementPlan>{rt.plan_workspace_replacement(pages,intent,&Default::default())}
+
+#[test]
+fn workspace_replacement_preserves_case_in_source_and_added_text() {
+    let mut rt=runtime();
+    let original=fixture("draft Draft DRAFT dRaFt",1.);
+    let info=rt.register_generated_document(original.clone(),"Authored.pdf").unwrap();
+    let mut current=page(&info.id,"page",1.);
+    current.overlays.push(added("DRAFT Draft draft dRaFt"));
+    let pages=[current];
+    let mut request=intent("draft","brief");
+    request.preserve_case=true;
+    let plan=plan(&mut rt,&pages,&request).unwrap();
+    assert!(plan.preserve_case && plan.can_apply);
+    assert_eq!(plan.selected_count,8);
+    assert_eq!(plan.native_edits[0].edit.replacement,"brief Brief BRIEF brief");
+    assert_eq!(plan.overlay_edits[0].text.as_deref(),Some("BRIEF Brief brief brief"));
+    let saved=rt.preview_workspace_replacement(&pages,&plan,&Default::default()).unwrap();
+    assert_eq!(saved.sources.len(),1);
+    assert!(rt.extract_text(&saved.sources[0].document.id,0).unwrap().contains("brief Brief BRIEF brief"));
+    assert_eq!(saved.overlays[0].text.as_deref(),Some("BRIEF Brief brief brief"));
+    let source=rt.document(&info.id).unwrap().bytes().unwrap();
+    assert_eq!(source.as_ref(),original.as_slice());
+    request.options.match_case=true;
+    assert!(rt.plan_workspace_replacement(&pages,&request,&Default::default()).is_err());
+}
+
+#[test]
+fn workspace_replacement_marks_exact_noops_in_pdf_and_added_text() {
+    let mut rt=runtime();
+    let info=rt.register_generated_document(fixture("draft dRaFt",1.),"Authored.pdf").unwrap();
+    let mut current=page(&info.id,"page",1.);
+    current.overlays.push(added("DRAFT dRaFt"));
+    let pages=[current];
+    let mut request=intent("draft","draft");
+    request.preserve_case=true;
+    let planned=plan(&mut rt,&pages,&request).unwrap();
+    assert!(planned.can_apply);
+    assert_eq!(planned.selected_count,4);
+    let rows=serde_json::to_value(&planned.pages[0].matches).unwrap();
+    let rows=rows.as_array().unwrap();
+    assert_eq!(rows.iter().map(|row|row.get("unchanged").and_then(|value|value.as_bool())).collect::<Vec<_>>(),
+        [Some(true),None,Some(true),None]);
+    assert_eq!(planned.native_edits[0].edit.replacement,"draft draft");
+    assert_eq!(planned.overlay_edits[0].text.as_deref(),Some("DRAFT draft"));
+
+    request.selected=Some(vec![WorkspaceReplacementSelection{page_id:"page".into(),match_index:0},
+        WorkspaceReplacementSelection{page_id:"page".into(),match_index:2}]);
+    let noops=plan(&mut rt,&pages,&request).unwrap();
+    assert!(!noops.can_apply && noops.blocked_count==0 && noops.affected_page_ids.is_empty());
+}
 
 #[test]
 fn workspace_whole_text_piece_removal_exports_its_verified_paragraph_range() {
@@ -48,6 +98,37 @@ fn workspace_replacement_exports_font_blocker_and_routed_spans_for_checked_match
         assert!(json["blocker"].as_str().unwrap().contains("U+03A9"));
         assert_eq!(json["paragraphSpans"],serde_json::json!([{ "objectIndex":0, "start":start, "end":start+5 }]));
     }
+}
+
+#[test]
+fn workspace_replacement_split_match_identity_survives_object_renumbering() {
+    let mut rt = runtime();
+    let request = intent("Alpha Beta", "New text");
+    let mut results = Vec::new();
+    for (heading, second_x, expected) in [
+        ("BT /F1 12 Tf 30 420 Td (Heading) Tj ET ", 62, vec![1, 2]),
+        ("", 62, vec![0, 1]),
+        ("", 65, vec![0, 1]),
+    ] {
+        let mut pdf = Document::load_mem(&fixture("Unused", 1.)).unwrap();
+        let id = pdf.get_pages()[&1];
+        let content = pdf.get_page_contents(id)[0];
+        let operators = format!("{heading}BT /F1 12 Tf 30 330 Td (Alpha ) Tj ET BT /F1 12 Tf {second_x} 330 Td (Beta) Tj ET");
+        pdf.get_object_mut(content).unwrap().as_stream_mut().unwrap()
+            .set_plain_content(operators.into_bytes());
+        let bytes = crate::pdf_output::save(&mut pdf).unwrap();
+        let info = rt.register_generated_document(bytes, "Split phrase.pdf").unwrap();
+        let pages = [page(&info.id, "page", 1.)];
+        let checked = plan(&mut rt, &pages, &request).unwrap();
+        let row = &checked.pages[0].matches[0];
+        assert!(!checked.can_apply);
+        assert_eq!(row.paragraph_spans.len(), 2);
+        let json = serde_json::to_value(row).unwrap();
+        assert_eq!(json["matchIdentity"]["objectIndices"], serde_json::json!(expected));
+        results.push(json["matchIdentity"]["key"].as_str().unwrap().to_owned());
+    }
+    assert_eq!(results[0], results[1]);
+    assert_ne!(results[1], results[2]);
 }
 
 #[test]

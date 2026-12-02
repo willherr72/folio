@@ -14,6 +14,64 @@ fn retain(name:&str,original:&Path,edited:&Path,restored:&Path){
         for (source,target) in [(original,"original.pdf"),(edited,"edited.pdf"),(restored,"restored.pdf")]{fs::copy(source,dir.join(target)).unwrap();}
     }
 }
+
+#[test]
+fn cff_literal_ligatures_keep_original_codes_and_refuse_conflicting_names() {
+    use lopdf::{Document, Stream};
+
+    let engine = engine();
+    let temp = tempfile::tempdir().unwrap();
+    for row in cases().into_iter().filter(|row| row["layout"] == "single") {
+        let name = row["name"].as_str().unwrap();
+        let original = fixtures().join(row["path"].as_str().unwrap());
+        let is_ffi = name.contains("-ffi-");
+        let sequence = if is_ffi { "<006600660069>" } else { "<00660069>" };
+        let literal = if is_ffi { "<FB03>" } else { "<FB01>" };
+        let wrong_literal = if is_ffi { "<FB01>" } else { "<FB03>" };
+        let conflicting = (!name.starts_with("cid-raw-")).then_some((wrong_literal, false));
+        for (mapping, admitted) in [(literal, true)].into_iter().chain(conflicting) {
+            let mut pdf = Document::load(&original).unwrap();
+            let page = pdf.get_pages()[&1];
+            let resources = pdf.get_dict_in_dict(pdf.get_dictionary(page).unwrap(), b"Resources").unwrap();
+            let fonts = pdf.get_dict_in_dict(resources, b"Font").unwrap();
+            let source = pdf.get_dict_in_dict(fonts, b"Source").unwrap();
+            let cmap = source.get(b"ToUnicode").unwrap().as_reference().unwrap();
+            let stream = pdf.get_object(cmap).unwrap().as_stream().unwrap();
+            let text = String::from_utf8(stream.get_plain_content().unwrap()).unwrap();
+            assert_eq!(text.matches(sequence).count(), 1);
+            let mut dictionary = stream.dict.clone();
+            dictionary.remove(b"Filter");
+            dictionary.remove(b"DecodeParms");
+            pdf.objects.insert(cmap, Stream::new(dictionary, text.replace(sequence, mapping).into_bytes()).into());
+            let input = temp.path().join(format!("{name}-{}.pdf", &mapping[1..5]));
+            pdf.save(&input).unwrap();
+
+            let source = engine.open_document(&input).unwrap();
+            let runs = engine.list_occurrence_text_runs(&source.id, 0).unwrap().runs;
+            assert_eq!(runs[0].supported, admitted, "{name} {mapping}: {runs:?}");
+            if admitted {
+                assert_eq!(runs[0].text, "Office");
+                let no_op = engine.replace_text_occurrence(
+                    &source.id, &[0], 0, runs[0].object_index, "Office", "Office", None,
+                ).unwrap().document;
+                assert_eq!(first_show(&engine.source_bytes(&no_op.id).unwrap()), first_show(&fs::read(&input).unwrap()));
+                engine.close_document(&no_op.id).unwrap();
+                let edited = engine.replace_text_occurrence(
+                    &source.id, &[0], 0, runs[0].object_index, "Office", "Ofice", None,
+                ).unwrap().document;
+                let output = temp.path().join(format!("{name}-edited.pdf"));
+                save(&engine, &edited, &output);
+                let reopened = engine.open_document(&output).unwrap();
+                let after = engine.list_occurrence_text_runs(&reopened.id, 0).unwrap().runs;
+                assert_eq!(after[0].text, "Ofice");
+                assert!(after[0].supported);
+                assert_eq!(after[1], runs[1]);
+                for id in [&reopened.id, &edited.id] { engine.close_document(id).unwrap(); }
+            }
+            engine.close_document(&source.id).unwrap();
+        }
+    }
+}
 #[test]
 fn cff_source_ligatures_original_font_noop_growth_delete_save_and_reedit(){
     let e=engine();let temp=tempfile::tempdir().unwrap();

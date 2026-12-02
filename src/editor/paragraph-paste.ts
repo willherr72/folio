@@ -2,8 +2,13 @@
 import type {StyledEditorRange} from "./styled-paragraph-editor";
 import {MAX_PARAGRAPH_TEXT_BYTES,normalizeParagraphLineBreaks} from "./styled-paragraph";
 
-export const MAX_SINGLE_LINE_LENGTH = 1000;
-export const SINGLE_LINE_LENGTH_ERROR = "Use at most 1,000 characters.";
+export const MAX_SINGLE_LINE_TEXT_BYTES = 4096;
+export const SINGLE_LINE_LENGTH_ERROR = "Use at most 4,096 UTF-8 bytes of replacement text.";
+const utf8=new TextEncoder();
+
+export function singleLineTextExceedsLimit(text:string):boolean {
+ return text.length>MAX_SINGLE_LINE_TEXT_BYTES||utf8.encode(text).length>MAX_SINGLE_LINE_TEXT_BYTES;
+}
 export function hasParagraphLineBreak(text:string):boolean {
  return /[\r\n\u2028\u2029]/.test(text);
 }
@@ -17,15 +22,15 @@ export function singleLinePasteExceedsLimit(
  input:Pick<HTMLInputElement,"value"|"selectionStart"|"selectionEnd">,
  clipboard:string,
 ):boolean {
- const selectedLength=(input.selectionEnd??0)-(input.selectionStart??0);
- return input.value.length-selectedLength+clipboard.length>MAX_SINGLE_LINE_LENGTH;
+ const start=input.selectionStart??0,end=input.selectionEnd??start;
+ if(input.value.length-(end-start)+clipboard.length>MAX_SINGLE_LINE_TEXT_BYTES)return true;
+ return singleLineTextExceedsLimit(input.value.slice(0,start)+clipboard+input.value.slice(end));
 }
 
 export interface ParagraphPaste {
  readonly replacement:string;
  readonly selection:StyledEditorRange;
 }
-const utf8=new TextEncoder();
 const graphemes=new Intl.Segmenter(undefined,{granularity:"grapheme"});
 const controls=/[\u0000-\u0009\u000b-\u001f\u007f-\u009f]/;
 const fail=(message:string):never=>{throw new Error(message);};

@@ -1,4 +1,4 @@
-import {nativeCommentPageHitBounds} from "../editor/native-comments";
+import {nativeCommentMoveLimits,nativeCommentPageHitBounds} from "../editor/native-comments";
 import {useLayoutEffect,useRef,useState,type PointerEvent} from "react";
 import {clientPointToPage,rectVisibleOnPage,screenArrowDelta,type Point} from "../editor/geometry";
 import {pageAllows} from "../editor/protection";
@@ -13,7 +13,6 @@ export interface NativeCommentLayerProps {
 }
 type Draft={note:NativeComment;position:Point;target:SVGGElement;pointer?:number;start?:Point;clientStart?:Point;moved:boolean};
 const hitBounds=(note:NativeComment,page:PagePlan,nativeRotation=false)=>nativeRotation?nativeCommentPageHitBounds(note,page):note.hitBounds??note.bounds;
-function limits(note:NativeComment,page:PagePlan,nativeRotation=false){const hit=hitBounds(note,page,nativeRotation),dx=hit.x-note.bounds.x,dy=hit.y-note.bounds.y;return {minX:Math.max(0,-dx),maxX:Math.min(page.width-note.bounds.width,page.width-hit.width-dx),minY:Math.max(0,-dy),maxY:Math.min(page.height-note.bounds.height,page.height-hit.height-dy)};}
 const instructions="Drag to move · Arrow keys adjust · Enter edits or applies a move · Esc cancels";
 export function NativeCommentLayer(props:NativeCommentLayerProps){
  const {page,notes,enabled,disabled,zoom,nativeRotation=false}=props;
@@ -21,13 +20,21 @@ export function NativeCommentLayer(props:NativeCommentLayerProps){
  const active=useRef<Draft|null>(null),alive=useRef(true),waiting=useRef(false);
  const targets=useRef(new Map<number,SVGGElement>()),restore=useRef<{source:string;index:number}|null>(null);
  const [draft,setDraft]=useState<Draft|null>(null),[selected,setSelected]=useState<number|null>(null),[pending,setPending]=useState(false);
- const movable=(note:NativeComment)=>{const range=limits(note,latest.current.page,latest.current.nativeRotation);return !note.reason&&pageAllows(latest.current.page,"annotate")&&!!latest.current.onMove&&range.minX<=range.maxX&&range.minY<=range.maxY;};
+ const moveReason=(note:NativeComment)=>{
+  const current=latest.current;
+  if(note.reason)return note.reason;
+  if(!pageAllows(current.page,"annotate")||!current.onMove)return "This PDF does not permit moving comments. Press Enter to read the comment.";
+  const range=nativeCommentMoveLimits(note,current.page,current.nativeRotation);
+  if(range.minX>range.maxX||range.minY>range.maxY)return current.page.crop?"The comment icon does not fit inside the visible crop. Press Enter to edit the comment.":"The comment icon does not fit inside the page. Press Enter to edit the comment.";
+  return null;
+ };
+ const movable=(note:NativeComment)=>!moveReason(note);
  const release=(value:Draft|null)=>{if(value?.pointer!==undefined)try{value.target.releasePointerCapture(value.pointer);}catch{/* Browser may already have released capture. */}};
  const cancel=()=>{const value=active.current;active.current=null;setDraft(null);release(value);};
- const clamp=(note:NativeComment,position:Point):Point=>{const range=limits(note,page,nativeRotation);return {x:Math.max(range.minX,Math.min(range.maxX,position.x)),y:Math.max(range.minY,Math.min(range.maxY,position.y))};};
+ const clamp=(note:NativeComment,position:Point):Point=>{const range=nativeCommentMoveLimits(note,page,nativeRotation);return {x:Math.max(range.minX,Math.min(range.maxX,position.x)),y:Math.max(range.minY,Math.min(range.maxY,position.y))};};
  const point=(event:PointerEvent<SVGGElement>):Point=>clientPointToPage(event.clientX,event.clientY,event.currentTarget.ownerSVGElement!.getBoundingClientRect(),page.width,page.height,page.rotation,page.crop);
  const available=()=>latest.current.enabled&&!latest.current.disabled&&!waiting.current;
- const select=(note:NativeComment)=>{setSelected(note.annotationIndex);props.onSelect();props.onStatus({text:movable(note)?instructions:note.reason??"This PDF does not permit moving comments. Press Enter to read the comment."});};
+ const select=(note:NativeComment)=>{setSelected(note.annotationIndex);props.onSelect();props.onStatus({text:moveReason(note)??instructions});};
  useLayoutEffect(()=>{cancel();setSelected(null);props.onStatus(null);},[page.id,page.sourceId,page.pageIndex,page.width,page.height,page.rotation,page.crop,zoom,enabled,nativeRotation]);
  useLayoutEffect(()=>{cancel();},[disabled]);
  useLayoutEffect(()=>{restore.current=null;},[page.id,page.pageIndex,page.rotation,zoom,enabled,nativeRotation]);

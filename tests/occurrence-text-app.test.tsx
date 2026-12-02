@@ -32,30 +32,60 @@ it("renders a native preview without history changes and adopts that exact sourc
  fireEvent.click(screen.getByRole("button",{name:"Apply changes"}));await waitFor(()=>expect(plans()[1].sourceId).toBe("edited"));expect(nativeAdapter.replaceTextOccurrence).toHaveBeenCalledOnce();expect(nativeAdapter.closeDocument).not.toHaveBeenCalledWith("edited");
  fireEvent.click(screen.getByRole("button",{name:"Undo"}));expect(plans()).toEqual(original);fireEvent.click(screen.getByRole("button",{name:"Redo"}));expect(plans()[1].sourceId).toBe("edited");
 });
-it("releases the preview source after render failure and after closing a pending render",async()=>{
- let finish!:(value:string)=>void,count=0;vi.spyOn(nativeAdapter as Required<typeof nativeAdapter>,"renderPagePlan").mockImplementation(plan=>plan.sourceId!=="edited"?Promise.resolve("data:image/png;base64,AA"):++count===1?Promise.reject(new Error("Renderer unavailable")):new Promise(resolve=>finish=resolve));
- await open();const original=plans();fireEvent.click(screen.getByRole("button",{name:"Choose text"}));fireEvent.change(await screen.findByRole("textbox",{name:"Replacement text"}),{target:{value:"New content"}});fireEvent.click(screen.getByRole("button",{name:"Preview on page"}));
- expect(await screen.findByRole("alert")).toHaveTextContent("Renderer unavailable");expect(nativeAdapter.closeDocument).toHaveBeenCalledWith("edited");expect(plans()).toEqual(original);
- vi.mocked(nativeAdapter.closeDocument).mockClear();fireEvent.click(screen.getByRole("button",{name:"Preview on page"}));await waitFor(()=>expect(count).toBe(2));fireEvent.click(screen.getByRole("button",{name:"Cancel"}));await act(async()=>finish("data:image/png;base64,AA"));await waitFor(()=>expect(nativeAdapter.closeDocument).toHaveBeenCalledWith("edited"));expect(plans()).toEqual(original);expect(screen.queryByRole("img",{name:"Rendered PDF page with replacement text"})).not.toBeInTheDocument();
+it("retries an initial render failure and applies the same checked source",async()=>{
+ let finish!:(url:string)=>void;
+ const raster=vi.fn().mockRejectedValueOnce(new Error("Renderer unavailable"))
+  .mockImplementationOnce(()=>new Promise(resolve=>finish=resolve));
+ vi.spyOn(nativeAdapter as Required<typeof nativeAdapter>,"renderPagePlan").mockImplementation((plan,width)=>
+  plan.sourceId==="edited"?raster(plan,width):Promise.resolve("data:image/png;base64,AA"));
+ await open();const original=plans();fireEvent.click(screen.getByRole("button",{name:"Choose text"}));
+ const draft=await screen.findByRole("textbox",{name:"Replacement text"});
+ fireEvent.change(draft,{target:{value:"New content"}});
+ fireEvent.click(screen.getByRole("button",{name:"Preview on page"}));
+ expect(await screen.findByText("Renderer unavailable")).toHaveAttribute("role","alert");
+ expect(draft).toHaveValue("New content");
+ expect(screen.getByRole("button",{name:"Apply changes"})).toBeDisabled();
+ expect(nativeAdapter.closeDocument).not.toHaveBeenCalledWith("edited");
+ expect(plans()).toEqual(original);
+ expect(screen.getByRole("button",{name:"Retry edited preview"})).toHaveAttribute("aria-keyshortcuts","Control+Enter");
+ expect(screen.getByRole("button",{name:"Preview on page"})).not.toHaveAttribute("aria-keyshortcuts");
+ fireEvent.keyDown(draft,{key:"Enter",ctrlKey:true});
+ await waitFor(()=>expect(raster).toHaveBeenCalledTimes(2));
+ fireEvent.keyDown(draft,{key:"Enter",ctrlKey:true});
+ expect(nativeAdapter.replaceTextOccurrence).toHaveBeenCalledOnce();
+ await act(async()=>finish("data:image/png;base64,AA"));
+ const image=await screen.findByRole("img",{name:"Rendered PDF page with replacement text"});
+ expect(screen.getByRole("button",{name:"Apply changes"})).toBeDisabled();
+ expect(raster.mock.calls).toHaveLength(2);
+ expect(raster.mock.calls[1]).toEqual(raster.mock.calls[0]);
+ fireEvent.load(image);
+ fireEvent.click(screen.getByRole("button",{name:"Apply changes"}));
+ await waitFor(()=>expect(plans()[1].sourceId).toBe("edited"));
+ expect(nativeAdapter.replaceTextOccurrence).toHaveBeenCalledOnce();
+ expect(nativeAdapter.closeDocument).not.toHaveBeenCalledWith("edited");
 });
-it("releases a cancelled preview after its edited image retry settles",async()=>{
+it.each([false,true])("releases a cancelled preview after its image retry settles (initial failure=%s)",async(initialFailure)=>{
  let finish!:(url:string)=>void;
  const revoke=vi.fn();vi.stubGlobal("URL",class extends URL{static revokeObjectURL=revoke;});
- const raster=vi.fn().mockResolvedValueOnce("blob:initial-preview").mockImplementationOnce(()=>new Promise(resolve=>finish=resolve));
+ const raster=vi.fn();
+ if(initialFailure)raster.mockRejectedValueOnce(new Error("Renderer unavailable"));
+ else raster.mockResolvedValueOnce("blob:initial-preview");
+ raster.mockImplementationOnce(()=>new Promise(resolve=>finish=resolve));
  vi.spyOn(nativeAdapter as Required<typeof nativeAdapter>,"renderPagePlan").mockImplementation((plan,width)=>
   plan.sourceId==="edited"?raster(plan,width):Promise.resolve("data:image/png;base64,AA"));
  await open();const original=plans();fireEvent.click(screen.getByRole("button",{name:"Choose text"}));
  fireEvent.change(await screen.findByRole("textbox",{name:"Replacement text"}),{target:{value:"New content"}});
  fireEvent.click(screen.getByRole("button",{name:"Preview on page"}));
- fireEvent.error(await screen.findByRole("img",{name:"Rendered PDF page with replacement text"}));
- fireEvent.click(screen.getByRole("button",{name:"Retry edited preview"}));
+ if(!initialFailure)fireEvent.error(await screen.findByRole("img",{name:"Rendered PDF page with replacement text"}));
+ fireEvent.click(await screen.findByRole("button",{name:"Retry edited preview"}));
  expect(raster).toHaveBeenCalledTimes(2);expect(raster.mock.calls[1]).toEqual(raster.mock.calls[0]);
  expect(nativeAdapter.replaceTextOccurrence).toHaveBeenCalledOnce();
  fireEvent.click(screen.getByRole("button",{name:"Cancel"}));
- expect(revoke.mock.calls).toEqual([["blob:initial-preview"]]);
+ const initialRevocations=initialFailure?[]:[["blob:initial-preview"]];
+ expect(revoke.mock.calls).toEqual(initialRevocations);
  expect(nativeAdapter.closeDocument).not.toHaveBeenCalledWith("edited");
  await act(async()=>finish("blob:retry-preview"));
- expect(revoke.mock.calls).toEqual([["blob:initial-preview"],["blob:retry-preview"]]);
+ expect(revoke.mock.calls).toEqual([...initialRevocations,["blob:retry-preview"]]);
  expect(vi.mocked(nativeAdapter.closeDocument).mock.calls.filter(([id])=>id==="edited")).toEqual([["edited"]]);
  expect(plans()).toEqual(original);
 });

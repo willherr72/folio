@@ -1,11 +1,18 @@
 import {expect,it} from "vitest";
-import {findParagraphMatches,nextParagraphMatch} from "../src/editor/paragraph-find";
+import {findParagraphMatches,nextParagraphMatch,preserveParagraphCase} from "../src/editor/paragraph-find";
 import {createStyledEditor,editStyledEditor,redoStyledEditor,styledEditorRequest,undoStyledEditor} from "../src/editor/styled-paragraph-editor";
 import {styledText} from "../src/editor/styled-paragraph";
 import {styledEditorFixture} from "./fixtures/styled-editor-data";
+import searchCases from "./fixtures/search/matching.json";
 
 const options={matchCase:false,wholeWords:false};
 const matches=(text:string,query:string,patch={})=>findParagraphMatches(text,query,{...options,...patch});
+it.each([
+ ["café","THÉ","thé"], ["CAFÉ","thé","THÉ"], ["Café","(THÉ VERT)","(Thé vert)"],
+ ["CaFé","ThÉ","ThÉ"], ["123","ThÉ","ThÉ"], ["DRAFT","straße","STRASSE"],
+])("carries case from %j to a literal replacement", (source,replacement,expected)=>{
+ expect(preserveParagraphCase(source,replacement)).toBe(expected);
+});
 function editor(text:string){const source=styledEditorFixture();return createStyledEditor({...source,text,runs:[{text,styleId:0}]});}
 function replace(state:ReturnType<typeof createStyledEditor>,query:string,text:string){return editStyledEditor(state,{type:"replace-many",expectedText:styledText(state.present.draft),ranges:matches(styledText(state.present.draft),query),text});}
 it("finds literal nonoverlapping text with case and hard-line options",()=>{
@@ -24,6 +31,13 @@ it("keeps Unicode word and grapheme boundaries with canonical matching",()=>{
  expect(matches("𐐀 𐐨", "𐐨")).toEqual([{start:0,end:2},{start:3,end:5}]);
  expect(matches("---", "-",{wholeWords:true})).toEqual([]);
 });
+const wholeWordCases=searchCases.flatMap(test=>test.options?.wholeWords&&test.text!==undefined?[{...test,text:test.text}]:[]);
+it.each(wholeWordCases)(
+ "uses the same whole-word boundaries as document Find: $name",({text,query,options,expected})=>{
+  const offsets=[0];
+  for(const scalar of text)offsets.push(offsets[offsets.length-1]+scalar.length);
+  expect(matches(text,query,options)).toEqual(expected.map(([start,end])=>({start:offsets[start],end:offsets[end]})));
+ });
 it("uses document case folding without relaxing literal spaces or edit boundaries",()=>{
  expect(matches("Café  au lait Cafe\u0301 au lait", "Café au lait")).toEqual([{start:14,end:27}]);
  expect(matches("X café Cafe\u0301", "Café",{matchCase:true})).toEqual([{start:7,end:12}]);
@@ -104,6 +118,19 @@ it("normalizes replacement breaks and admits exactly final capacity",()=>{
  expect(styledText(state.present.draft)).toBe("A A");expect(state.past).toHaveLength(0);
  expect(new TextEncoder().encode(styledText(replace(editor("A A"),"A","é".repeat(1023)+"\n").present.draft))).toHaveLength(4095);
  expect(new TextEncoder().encode(styledText(replace(editor("AA"),"AA","X".repeat(4096)).present.draft))).toHaveLength(4096);
+});
+it("uses each replacement's actual length for the caret and final UTF-8 byte limit",()=>{
+ const text="draft DRAFT";
+ const state=editor(text),ranges=matches(text,"draft");
+ const apply=(insert:string)=>editStyledEditor(state,{type:"replace-many",expectedText:text,ranges:ranges.map(range=>({
+  ...range,replacement:preserveParagraphCase(text.slice(range.start,range.end),insert),
+ })),text:insert});
+ const next=apply("ﬃ");
+ expect(styledText(next.present.draft)).toBe("ﬃ FFI");
+ expect(next.present.selection).toMatchObject({start:5,end:5});
+ expect(undoStyledEditor(next).present).toBe(state.present);
+ expect(()=>apply("ﬃ".repeat(683))).toThrow(/4096/);
+ expect(state.past).toHaveLength(0);
 });
 it("validates every batch range and stale text atomically",()=>{
  const state=editor("one two");

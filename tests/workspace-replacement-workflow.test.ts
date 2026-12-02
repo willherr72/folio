@@ -42,6 +42,32 @@ it('rejects a plan that omits a checked match and accepts a complete recheck',as
  await expect(value.flow.preview(complete)).resolves.toMatchObject({affectedPageIds:[pageId]});
  value.flow.dispose();
 });
+it.each([
+ ['valid split',{objectIndices:[0,2]},[0,2],null,true],
+ ['not an array',{objectIndices:'0,2'},[0,2],null,false],
+ ['two ownership forms',{objectIndex:0,objectIndices:[0,2]},[0,2],null,false],
+ ['another kind of match',{objectIndices:[0,2]},undefined,'added',false],
+ ['no verified spans',{objectIndices:[0,2]},undefined,null,false],
+ ['single owner',{objectIndices:[0]},[0],null,false],
+ ['unverified owner',{objectIndices:[0,3]},[0,2],null,false],
+ ['duplicate owner',{objectIndices:[0,0]},[0,2],null,false],
+ ['reordered owners',{objectIndices:[2,0]},[0,2],null,false],
+] as const)('validates split-match ownership in a checked plan (%s)',async(_label,ownership,indices,overlayId,valid)=>{
+ const value=setup();
+ await value.flow.begin();
+ const basePlan=value.adapter.planWorkspaceReplacement.getMockImplementation()!;
+ value.adapter.planWorkspaceReplacement.mockImplementationOnce(async(session,request)=>{
+  const plan=await basePlan(session,request);
+  const row={...plan.pages[0].matches[0],overlayId,matchIdentity:{key:'1'.repeat(64),...ownership},
+   ...(indices?{paragraphSpans:indices.map(objectIndex=>({objectIndex,start:0,end:2}))}:{})};
+  return {...plan,pages:[{...plan.pages[0],matches:[row]}]} as typeof plan;
+ });
+ const checked=value.flow.check(value.intent);
+ if(valid)await expect(checked).resolves.toMatchObject({pages:[{matches:[{matchIdentity:{objectIndices:[0,2]}}]}]});
+ else await expect(checked).rejects.toThrow('The replacement service returned an invalid result.');
+ expect(value.adapter.previewWorkspaceReplacement).not.toHaveBeenCalled();
+ value.flow.dispose();
+});
 it('releases a session whose Begin response arrives after disposal',async()=>{
  const value=setup(),pending=deferred<string>();value.adapter.beginWorkspaceReplacement.mockImplementationOnce(()=>pending.promise);
  const begin=value.flow.begin();value.flow.dispose();pending.resolve('late-session');await expect(begin).rejects.toThrow(/cancelled/);

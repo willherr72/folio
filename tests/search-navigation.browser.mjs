@@ -11,6 +11,34 @@ try {
     for (const rotation of [0, 90, 180, 270]) {
       await page.goto(`${origin}/?demo=1`);
       await expect(page.getByRole("tab", { name: "Folio welcome.pdf" })).toBeVisible();
+      if (zoom === 90 && rotation === 0) {
+        const glyphs = page.locator(".pdf-glyph-host [data-pdf-character]");
+        await expect(glyphs.first()).toBeAttached();
+        for (const entry of ["keyboard", "toolbar"]) {
+          await glyphs.evaluateAll(nodes => {
+            const text = nodes.map(node => node.textContent).join("");
+            const start = text.toLowerCase().indexOf("local");
+            if (start < 0) throw new Error("Demo Find phrase is missing");
+            const point = offset => {
+              for (const node of nodes) {
+                if (offset < node.textContent.length) return [node.firstChild, offset];
+                offset -= node.textContent.length;
+              }
+              throw new Error("Demo Find offset is missing");
+            };
+            const [first, from] = point(start), [last, through] = point(start + 4);
+            window.getSelection().setBaseAndExtent(first, from, last, through + 1);
+          });
+          if (entry === "keyboard") await page.keyboard.press("Control+f");
+          else await page.getByRole("button", { name: "Find", exact: true }).click();
+          const input = page.getByRole("searchbox");
+          await expect(input).toHaveValue(/^local$/i);
+          await expect(input).toBeFocused();
+          await expect(page.getByText("1 of 4", { exact: true })).toBeVisible();
+          await input.press("Escape");
+        }
+        console.log("Find opened with selected PDF text from the keyboard and toolbar.");
+      }
       for (let step = 0; step < rotation / 90; step++) await page.getByRole("button", { name: "Rotate", exact: true }).click();
       await page.keyboard.press("Control+f");
       await page.getByRole("searchbox", { name: "Find in document" }).fill("local");

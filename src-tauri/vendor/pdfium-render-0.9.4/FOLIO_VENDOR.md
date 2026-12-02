@@ -6,8 +6,8 @@ The upstream dual-license notice and published source files are retained.
 The archive contains a short LICENSE.md linking the MIT/Apache alternatives; Folio
 also includes the complete Apache-2.0 text from the Apache Software Foundation for
 distribution under that option, with its source and hash recorded in provenance.
-This is a local modification, not an upstream release or endorsement. Dependency
-versions, public API and enabled features are unchanged.
+Folio maintains these local modifications on the pinned dependency version and
+feature set.
 
 PDFium requires serialized calls. The upstream thread-safe wrapper guards most
 delegated calls, but omits the same guard on 192 other methods/configuration
@@ -25,6 +25,11 @@ comment to describe the per-call locking already used by the implementation.
 Callbacks must continue not to re-enter PDFium through this binding, as documented
 by upstream. Raw buffer lifetimes and access to the same native handle remain the
 caller's responsibility; serialization does not grant unrestricted shared handles.
+
+Folio also groups page characters by native text object for replacement planning.
+PDFium can render an RGBA8 preview directly into an initialized buffer owned by
+the returned image. The temporary PDFium bitmap borrows that buffer for rendering,
+then releases it for PNG encoding without copying the full page.
 
 The local .gitignore preserves all published files, including Cargo.lock and docs,
 so the maintained inventory can be verified exactly. Verify with

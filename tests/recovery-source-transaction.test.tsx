@@ -2,13 +2,39 @@ import {useState} from 'react';
 import {act,cleanup,renderHook,waitFor} from '@testing-library/react';
 import {afterEach,expect,it,vi} from 'vitest';
 import {nativeAdapter} from '../src/editor/adapter';
-import {createSession,removeSession,type Workspace} from '../src/editor/workspace';
+import {createSession,removeSession,type ScrollPosition,type Workspace} from '../src/editor/workspace';
 import {useWorkspaceRecovery} from '../src/editor/useWorkspaceRecovery';
 import {useWorkspaceSources} from '../src/editor/use-workspace-sources';
 import {recoveryApi} from '../src/editor/recovery';
 vi.mock('../src/editor/image-resources',()=>({drainImageAcquisitions:async()=>{}}));
 vi.mock('../src/components/PageView',()=>({clearRenderCache:vi.fn()}));
 afterEach(()=>{cleanup();vi.restoreAllMocks();});
+
+it('coalesces scroll changes before building the recovery snapshot',async()=>{
+ const tab=createSession({id:'reading',name:'Reading.pdf',pages:[{width:300,height:400}]},nativeAdapter,100);
+ const readWidth=vi.fn(()=>300);
+ Object.defineProperty(tab.history.present.pages[0],'width',{get:readWidth,enumerable:true});
+ const workspace:Workspace={tabs:[tab],activeId:tab.id};
+ const positions={current:new Map<string,ScrollPosition>()};
+ vi.spyOn(recoveryApi,'load').mockResolvedValue(null);
+ const save=vi.spyOn(recoveryApi,'save').mockResolvedValue(undefined);
+ const {result}=renderHook(()=>useWorkspaceRecovery(true,workspace,()=>{},positions));
+ await waitFor(()=>expect(result.current.ready).toBe(true));
+ const revision=result.current.sourceOwnership.revision;
+ for(let step=1;step<=20;step++){
+  act(()=>{
+   positions.current.set(tab.id,{top:step*10,left:0});
+   result.current.schedule();
+  });
+ }
+ expect(readWidth).not.toHaveBeenCalled();
+ expect(result.current.sourceOwnership.revision).toBe(revision);
+ expect(result.current.sourceOwnership.sourceIds()).toEqual(new Set(['reading']));
+ expect(save).not.toHaveBeenCalled();
+ await waitFor(()=>expect(save).toHaveBeenCalledOnce(),{timeout:3000});
+ expect(readWidth).toHaveBeenCalledOnce();
+ expect(save.mock.calls[0][0].tabs[0].scrollPosition).toEqual({top:200,left:0});
+});
 
 it.each(['checkpoint-first','cleanup-first'])('saves later edits after checkpoint adoption overlaps source cleanup: %s',async order=>{
  let finishClose!:()=>void,finishSave!:()=>void;

@@ -1,4 +1,4 @@
-import {cleanup,fireEvent,render,screen,waitFor} from "@testing-library/react";
+import {act,cleanup,fireEvent,render,screen,waitFor} from "@testing-library/react";
 import {afterEach,expect,it,vi} from "vitest";
 import {ExportImagesDialog} from "../src/components/ExportImagesDialog";
 import {imageExportApi} from "../src/editor/page-image-export";
@@ -36,4 +36,25 @@ it("keeps the modal open until cancellation completes and ignores repeat starts"
 it("disables output for invalid ranges or resolution limits",()=>{
  render(<ExportImagesDialog pages={pages} currentPageId="p0" onClose={vi.fn()} onComplete={vi.fn()} onBusyChange={vi.fn()}/>);
  fireEvent.change(screen.getByLabelText("Pages"),{target:{value:"range"}});fireEvent.change(screen.getByLabelText("Page range"),{target:{value:"4"}});expect(screen.getByRole("button",{name:"Choose folder and export…"})).toBeDisabled();expect(screen.getByRole("alert")).toHaveTextContent(/between 1 and 2/);
+});
+it("continues reporting progress and allows another cancellation when the first request fails",async()=>{
+ vi.spyOn(imageExportApi,"register").mockResolvedValue("job");
+ const cancel=vi.spyOn(imageExportApi,"cancel").mockRejectedValueOnce(Error("Connection lost")).mockResolvedValue(true);
+ const job=vi.spyOn(imageExportApi,"start");let finish!:(value:null)=>void;
+ job.mockImplementation(()=>new Promise(resolve=>{finish=resolve;}));
+ render(<ExportImagesDialog pages={pages} currentPageId="p0" onClose={vi.fn()} onComplete={vi.fn()} onBusyChange={vi.fn()}/>);
+ fireEvent.click(screen.getByRole("button",{name:"Choose folder and export…"}));
+ await waitFor(()=>expect(job).toHaveBeenCalledOnce());
+ const button=screen.getByRole("button",{name:"Cancel export"});
+ fireEvent.click(button);
+ expect(await screen.findByRole("alert")).toHaveTextContent("Connection lost");
+ expect(button).toBeEnabled();
+ act(()=>job.mock.calls[0][2]({jobId:"job",stage:"writing",completed:1,total:2}));
+ expect(screen.getByRole("status")).toHaveTextContent("1 of 2 pages exported");
+ fireEvent.click(button);
+ await waitFor(()=>expect(cancel).toHaveBeenCalledTimes(2));
+ expect(button).toBeDisabled();
+ expect(screen.queryByRole("alert")).toBeNull();
+ await act(async()=>finish(null));
+ expect(screen.getByRole("button",{name:"Choose folder and export…"})).toBeEnabled();
 });

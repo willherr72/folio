@@ -11,7 +11,19 @@ preview. Direct Apply remains available without requesting a preview. The separa
 are newer than the existing portable packages. Final review found no actionable
 defects; native/Unicode/input and packaging limits remain in the completion receipt.
 
-Folio supports visible, filled, top-level single-line text using the twelve Latin standard PDF fonts, plus positively verified embedded TrueType fonts. Current source builds also support representable accented Latin text in nominal Standard, WinAnsi and MacRoman standard-font resources. Each selected source operation must prove its exact encoding and advances; a familiar font name alone is insufficient. Current development source can reuse covered unshaped BMP Latin, Greek, Cyrillic, punctuation and symbols in embedded simple fonts and Type0 Identity-H CIDFontType2 fonts, only when their code, glyph and width mappings are unambiguous. Replacement text stays on one line. The desktop replacement field accepts at most 1,000 characters; native and CLI/MCP requests are bounded to 4096 UTF-8 bytes. Original font, size, color and baseline are retained by default. Page crop offsets and intrinsic quarter-turn rotations are supported.
+Folio supports visible, filled, top-level single-line text using the twelve Latin standard PDF fonts, plus positively verified embedded TrueType fonts. Current source builds also support representable accented Latin text in nominal Standard, WinAnsi and MacRoman standard-font resources. Each selected source operation must prove its exact encoding and advances; a familiar font name alone is insufficient. Current development source can reuse covered unshaped BMP Latin, Greek, Cyrillic, punctuation and symbols in embedded simple fonts and Type0 Identity-H CIDFontType2 fonts, only when their code, glyph and width mappings are unambiguous. Replacement text stays on one line. Desktop, CLI and MCP replacements share a 4,096 UTF-8 byte limit. The native preview checks whether the replacement fits the page. Original font, size, color and baseline are retained by default. Page crop offsets and intrinsic quarter-turn rotations are supported.
+
+When an eligible numeric entry and the following column share a text run, keep
+the original spaces between them. Folio can adjust the displayed gap to hold
+the following entry in place, including in tables without drawn rules. If the
+entry grows beyond that space, shorten it and preview again.
+Supported values include signed numbers, accounting parentheses, currency
+symbols and common currency codes, percentages, and durations such as `1:30`.
+Values such as `USD 9`, `9 %`, and `9 000` can keep their internal spaces when
+the column separator contains at least three spaces. The source font must
+encode each symbol. Keep the original spaces between columns.
+Current development builds also preserve nonbreaking spaces inside numeric
+values when the original standard font uses WinAnsi or MacRoman.
 
 Source development after portable 0.43 applies this shared unshaped repertoire to eligible individual runs, groups, uniform/styled paragraphs and reusable-object text, including paragraphs promoted from one shared invocation and saved re-editing. Explicit substitute fonts use their own proved glyph coverage. Standard-font encoding rules remain unchanged; unproved combining sequences, bidirectional controls and scripts needing shaping remain outside these existing-text paths. The historical 0.43 package predates this extension; selected 0.50 includes it. Native, desktop and CLI/MCP validation on authored fixtures has passed; broader producer and commercial-parity acceptance remains open.
 
@@ -48,7 +60,22 @@ slots and ambiguous source-byte roundtrips remain unsupported. The usable
 repertoire comes from the proved named base, with original encoding objects and
 all appearance/neighbor checks retained.
 
+In current source builds, **Edit text**, **Edit together**, and **Edit paragraph**
+can keep existing `fi` and `fl` ligatures in page text with a verified standard
+font using Standard or MacRoman encoding. Single-line and paragraph edits also
+support the selected copy of a reusable PDF object. The draft shows the letters
+normally. When those letters survive a same-font edit, Folio can keep the
+original glyph even when the text wraps to another line. Newly typed letters
+use individual glyphs.
+
+Page text and text inside reusable PDF objects can retain an explicit
+standard-font width table when its entries match the verified encoding and
+nominal font metrics. Same-font edits use characters covered by the declared
+table. Use a substitute font when the replacement needs a character outside
+that range.
+
 For an eligible run whose subset lacks a needed character, choose **Choose substitute font…**, preview an installed or imported font, choose **Apply font**, then **Apply changes**. This explicitly changes the font while retaining size, color and baseline. The substitute travels inside the changed source PDF, so export/reopen and recovery do not depend on an installed font or separate imported file. The dialog keeps your typed replacement when a glyph or layout check fails.
+When the picker opens from a missing-glyph error and finds exactly one supported installed source-name match, it previews that font automatically. Review the sample and choose **Apply font** to preview the edit on the PDF.
 
 Since v0.7.1, replacements can extend beyond the original run into available space while remaining within the visible page. Folio rejects new or expanded overlap with neighboring source text and graphics using conservative object bounds. Only a proven opaque, unstroked rectangular page fill painted behind the run is treated as a background. Images, forms and compound paths remain subject to conservative collision bounds, even when they cover the whole page. It does not reflow a paragraph or shrink the font to make an edit fit. Single-run and grouped edits also check saved link, annotation, and form-field rectangles. If one blocks a longer replacement, **Wrap in paragraph…** carries the draft into the paragraph editor. Check nearby unsaved overlays in the page preview before applying.
 
@@ -74,9 +101,13 @@ Current development builds preserve verified rectangular clipping, page transpar
 
 In current development builds, choose **Edit paragraphs**, then click outlined
 text to open the paragraph workspace directly. **Edit text** keeps the individual
-replacement workflow, including its **Edit paragraph…** action. Cancel returns
+replacement workflow, including its **Edit paragraph…** action. With either
+tool button focused, press **Down** to focus the current page’s text. Use the
+arrow keys to choose a piece and press **Enter** to open it. Cancel returns
 focus to the original text outline when you open a paragraph directly on the page.
-After Apply, press **Tab** once the text outlines reload to resume near the edit.
+After Apply, keyboard focus returns to the edited text once its outline reloads.
+Use **Up** or **Down** to move between lines on the displayed page.
+Use **Left** or **Right** to step through text pieces and press **Enter** to edit.
 Folio suggests
 adjacent pieces and supported wrapped lines, including mixed fonts, sizes, colors
 and verified source highlights. Review the selected text and piece count. Use
@@ -150,15 +181,37 @@ Missing characters in a PDF subset still require an explicit substitute font.
 When Folio can identify the exact missing character in the draft, **Choose font
 for unsupported character…** opens the picker for that character alone and
 checks a new paragraph preview after you choose a font.
+If the picker finds one supported installed source-name match, it previews that
+font on the selected character. Confirm it with **Apply font**, then review and
+apply the paragraph.
+During recovery, installed fonts that cover the entire sample appear first.
+Faces with missing characters remain visible with a reason. Selecting a face
+still checks the loaded font before showing its preview.
 If that character repeats in the same draft style, you can choose one font for
 the matching characters. The group changes in a single undoable step.
 If the next missing character can use a substitute already in the draft,
 **Use [font] for unsupported character** applies it to that character and
-checks a new preview.
-After a missing-glyph refusal, **Ctrl+Enter** in **Paragraph text** opens the
-font chooser for the identified character or matching characters in its style.
+checks a new preview. When the same character repeats in the affected style,
+**Use [font] for [number] matching characters** reuses the font for all those
+copies in one undoable step.
+If Folio identifies several missing characters in one style and exactly one
+substitute already in the draft covers them all, **Use [font] for [number]
+unsupported characters** reapplies it to the group and checks a new preview.
+You can also open the font picker for the group.
+When a substitute font in the current draft is missing several characters,
+Folio can offer the same group recovery before preview. The font change applies
+to the missing text in that style and the paragraph still needs a checked preview.
+After a missing-glyph refusal, **Ctrl+Enter** in **Paragraph text** reuses the
+compatible draft font when Folio offers one. Otherwise it opens the font
+chooser for the identified character or group in its style.
 This recovery also works when you reopen a paragraph with a previously embedded
 Folio substitute and type a character that font cannot encode.
+When a substitute already in the draft cannot display the selected character
+or replacement text, the recovery picker skips that font. A unique supported
+installed match for the source font can still be previewed and confirmed.
+For a staged multiline paste, **Ctrl+Enter** opens recovery with the full
+pasted draft. After confirming a font that covers it, **Ctrl+Enter** opens the
+paragraph preview. Canceling the picker keeps the staged paste.
 For a source font with ligatures, Folio can identify a character absent from the
 verified font mapping, including after a line break. A ligature that cannot be
 split into individually encoded pieces still requires reviewing the selection.
@@ -167,12 +220,20 @@ When a single-piece or grouped replacement hits this missing-glyph error, choose
 change only where you need it. Press **Ctrl+Enter** in the replacement field to
 open the same preview from the keyboard.
 If paragraph editing is unavailable, **Ctrl+Enter** opens the substitute font
-chooser when the PDF supports substitution. When the rejected character appears
-only once, **Select unsupported character** selects it for correction in the
-single-line draft.
-In **Edit together**, **Select unsupported character** also works on a checked
-group. If that group cannot open in the paragraph editor, **Ctrl+Enter** selects
-the uniquely identified character so you can correct it and preview again.
+chooser when the PDF supports substitution. **Select unsupported character**
+selects a single occurrence for correction. When the font check reports a
+character that repeats in the draft, **Select next occurrence** steps through
+its occurrences and wraps to the first one.
+Canceling input-method composition in **Edit existing text**, **Edit together**,
+or the paragraph editor keeps the checked page preview when the draft is
+unchanged. Apply and transfers into paragraph editing wait for composition to
+finish.
+In **Edit together**, **Choose substitute font…** previews a unique installed
+source-name match if it covers the replacement. Confirm the font to continue
+with the checked group and draft in the paragraph editor.
+Both selection actions also work in **Edit together**. If the paragraph editor
+is unavailable, **Ctrl+Enter** runs the available selection action so you can
+correct the draft and preview again.
 After a font or layout refusal, Apply and Preview become available again when
 you change the draft. Font substitution and paragraph recovery remain available
 for eligible text.
@@ -407,25 +468,28 @@ resource bounds and refusal without source mutation.
 Choose **Edit text**, click a piece, then choose **Edit together…**. Select 2–8
 consecutive pieces from the nearby-text list and choose **Check selection**.
 When the check succeeds, edit the combined **Replacement text** and apply.
-If a single-line replacement overlaps neighboring text, **Check with next text
-piece…** carries the draft into this workflow. Folio suggests a following piece
-only when it finds an eligible one on the same line. Review the selection and
-choose **Check selection**. **Ctrl+Enter** opens this recovery when paragraph
+If a single-line replacement overlaps neighboring text, **Check with nearby text
+piece…** carries the draft into this workflow. Folio looks for a close piece on
+the same line, checking the following piece first and then the preceding piece.
+Review the selection and choose **Check selection**. **Ctrl+Enter** opens this recovery when paragraph
 wrapping is unavailable or paragraph setup has failed.
-If the first check of the suggested group fails, **Wrap original draft in
-paragraph…** can preview the original replacement with the surrounding text
+If the first group check fails, **Wrap original draft in paragraph…** or
+**Ctrl+Enter** can preview your original replacement with the surrounding text
 when paragraph editing is available.
 To remove the checked pieces, clear **Replacement text** and choose **Review removal…**.
 Inspect the removal preview before applying, or choose **Back to Edit together**
 to return to the same checked pieces and draft. Undo restores the pieces together.
-If you change the selection, Folio keeps your draft when the removed pieces
-still match the original text. If the new selection cannot keep the draft,
+If you change the selection, Folio keeps your draft when it can verify that the
+removed pieces still match their original text. Repeated text can make a match
+ambiguous. If the new selection cannot keep the draft,
 cancel the adjustment to continue editing it or explicitly discard it. Preview
 the adjusted group before applying.
+If a recheck invalidates a preview you already reviewed, preview the checked
+group again before applying the draft.
 If a group check or line preview reports a layout problem, **Ctrl+Enter** can
 open the draft in the paragraph editor and start a preview. This also works
 from the single-line editor when it offers **Wrap in paragraph…**, and for
-staged multiline pastes and valid drafts beyond the single-line limit.
+staged multiline pastes.
 Pasted Unicode line and paragraph separators become visible line breaks in the
 paragraph draft.
 If Folio cannot verify that a line edit preserved the requested text or the

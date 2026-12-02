@@ -13,6 +13,9 @@ pub(crate) mod links;
 #[path = "reader_links.rs"]
 pub(crate) mod reader_links;
 
+#[path = "page_labels.rs"]
+pub(crate) mod page_labels;
+
 pub const MAX_BOOKMARKS: usize = 4000;
 const MAX_BYTES: usize = 4 * 1024 * 1024;
 const MAX_VALUES: usize = 100_000;
@@ -371,15 +374,26 @@ impl<'a> Import<'a> {
 pub fn read(bytes: &[u8]) -> EngineResult<Vec<DocumentBookmark>> {
     let doc = crate::request_parse::read(bytes,crate::request_parse::Policy::Strict64)
     .map_err(bad)?;
+    read_document(&doc)
+}
+
+pub(crate) fn read_open_metadata(bytes: &[u8], page_count: usize) -> (EngineResult<Vec<DocumentBookmark>>, Vec<Option<String>>) {
+    match crate::request_parse::read(bytes, crate::request_parse::Policy::Strict64) {
+        Ok(doc) => (read_document(&doc), page_labels::read(&doc, page_count).unwrap_or_default()),
+        Err(error) => (Err(bad(error)), Vec::new()),
+    }
+}
+
+fn read_document(doc: &Document) -> EngineResult<Vec<DocumentBookmark>> {
     let catalog = doc.catalog().map_err(bad)?;
-    let Some(root) = optional(&doc, catalog, b"Outlines")? else {
+    let Some(root) = optional(doc, catalog, b"Outlines")? else {
         return Ok(vec![]);
     };
-    let root = dict(&doc, root)?;
-    let Some(first) = optional(&doc, root, b"First")? else {
+    let root = dict(doc, root)?;
+    let Some(first) = optional(doc, root, b"First")? else {
         return Ok(vec![]);
     };
-    let mut import = Import::new(&doc)?;
+    let mut import = Import::new(doc)?;
     let mut result = vec![];
     import.outlines(first, 0, &mut HashSet::new(), &mut result)?;
     validate(&result, &import.pages.values().cloned().collect())?;

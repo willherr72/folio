@@ -131,6 +131,8 @@ mod composition_structure_merge;
 mod composition_io_tests;
 mod pdf_save;
 mod pdf_save_commands;
+mod pdf_open_batch;
+mod pdf_save_name;
 pub use pdf_save::{PdfSaveControl, PdfSaveProgress};
 mod page_image_export;
 mod text_export;

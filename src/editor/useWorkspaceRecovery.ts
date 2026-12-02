@@ -43,13 +43,13 @@ export function useWorkspaceRecovery(desktop:boolean,workspace:Workspace,setWork
   queue.current=next;
   return()=>{next.dispose();if(queue.current===next)queue.current=null;void next.settled().then(()=>{sourceQueues.current.delete(next);changed();});};
  },[ready,enabled]);
- const schedule=useCallback(()=>queue.current?.schedule(snapshotWorkspace(transaction.current??latest.current,positions.current)),[positions]);
+ const schedule=useCallback(()=>queue.current?.scheduleWorkspace(transaction.current??latest.current,positions.current),[positions]);
  useEffect(()=>{if(ready)schedule();},[workspace,ready,schedule]);
  const checkpoint=useCallback(async(next:Workspace)=>{
   transaction.current=next;
   try{await queue.current?.flush(snapshotWorkspace(next,positions.current));}
-  catch(error){transaction.current=null;queue.current?.schedule(snapshotWorkspace(latest.current,positions.current));throw error;}
- },[positions]);
+  catch(error){transaction.current=null;schedule();throw error;}
+ },[positions,schedule]);
  const finishClose=useCallback(async()=>{await queue.current?.close();},[]);
  const sourceIds=useCallback(()=>new Set([...sourceQueues.current].flatMap(value=>[...value.sourceIds()])),[]);
  const restore=useCallback(async()=>{

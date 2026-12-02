@@ -35,3 +35,56 @@ it('applies cached geometry to simultaneous copies of the same source page',asyn
  expect(Array.from(view.container.querySelectorAll<HTMLElement>('[data-pdf-character]'),span=>span.style.transform)).toEqual(Array(2).fill(['rotate(90deg) scaleX(0.8)','rotate(90deg) scaleX(1)','rotate(90deg) scaleX(1.4)']).flat());
  expect(reads).toHaveBeenCalledTimes(3);expect(adapter.getPageText).toHaveBeenCalledTimes(1);
 });
+
+it('measures repeated glyphs at the same layout position once per text layer',async()=>{
+ const reads=vi.spyOn(HTMLElement.prototype,'offsetWidth','get').mockImplementation(function(this:HTMLElement){
+  return this.style.left==='21.5px'?11:10;
+ });
+ const adapter=engine();
+ adapter.getPageText.mockResolvedValueOnce({characters:[
+  {text:'A',x:20,y:30,width:8,height:12},
+  {text:'A',x:20,y:50,width:6,height:12},
+  {text:'A',x:21.5,y:70,width:11,height:12},
+  {text:'A',x:20,y:90,width:5,height:14},
+  {text:'B',x:20,y:110,width:7,height:12},
+ ]});
+ const view=render(surface(adapter));
+ await waitFor(()=>expect(view.container.querySelectorAll('[data-pdf-character]')).toHaveLength(5));
+ const transforms=Array.from(view.container.querySelectorAll<HTMLElement>('[data-pdf-character]'),span=>span.style.transform);
+ expect(transforms).toEqual(['rotate(0deg) scaleX(0.8)','rotate(0deg) scaleX(0.6)',
+  'rotate(0deg) scaleX(1)','rotate(0deg) scaleX(0.5)','rotate(0deg) scaleX(0.7)']);
+ expect(reads).toHaveBeenCalledTimes(4);
+});
+
+it('reads representative widths before mounting selectable glyphs',async()=>{
+ const mountedDuringMeasurement:number[]=[];
+ vi.spyOn(HTMLElement.prototype,'offsetWidth','get').mockImplementation(function(this:HTMLElement){
+  mountedDuringMeasurement.push(this.closest('.pdf-text-layer')?.querySelectorAll('[data-pdf-character]').length??-1);
+  return 10;
+ });
+ const view=render(surface(engine()));
+ await waitFor(()=>expect(view.container.querySelectorAll('[data-pdf-character]')).toHaveLength(3));
+ expect(mountedDuringMeasurement).toEqual([0,0,0]);
+ expect(view.container.querySelectorAll('[aria-hidden="true"]')).toHaveLength(0);
+});
+
+it('inserts the selectable layer atomically and preserves its nodes on unrelated page changes',async()=>{
+ const original=Element.prototype.replaceChildren,commits:number[]=[];
+ vi.spyOn(Element.prototype,'replaceChildren').mockImplementation(function(this:Element,...nodes:(Node|string)[]){
+  if(this.classList.contains('pdf-glyph-host')&&nodes[0] instanceof DocumentFragment){
+   commits.push(nodes[0].querySelectorAll('[data-pdf-character]').length);
+  }
+  original.apply(this,nodes);
+ });
+ vi.spyOn(HTMLElement.prototype,'offsetWidth','get').mockReturnValue(10);
+ const adapter=engine();
+ const view=render(surface(adapter));
+ await waitFor(()=>expect(view.container.querySelectorAll('[data-pdf-character]')).toHaveLength(3));
+ const first=view.container.querySelector('[data-pdf-character]');
+ expect(commits).toEqual([3]);
+ view.rerender(<svg><PdfTextLayer adapter={adapter} page={{...plan,overlays:[]}} pageNumber={7} selectable/></svg>);
+ expect(view.container.querySelector('[data-pdf-character]')).toBe(first);
+ expect(commits).toEqual([3]);
+ view.rerender(<svg><PdfTextLayer adapter={adapter} page={plan} pageNumber={7} selectable={false}/></svg>);
+ expect(view.container.querySelector('[data-pdf-character]')).toBeNull();
+});

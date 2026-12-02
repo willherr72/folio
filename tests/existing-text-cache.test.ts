@@ -17,6 +17,19 @@ it("shares pending inspection but isolates adapter identity, page, source and se
  const changed=vi.fn().mockResolvedValue({runs:[{...run,text:"Changed reader"}]});adapter.listTextRuns=changed;
  expect((await readExistingTextRuns(adapter,"source",0)).runs[0].text).toBe("Changed reader");expect(changed).toHaveBeenCalledTimes(1);
 });
+it("returns a warm inspection without waiting on another provider merge",async()=>{
+ const top=vi.fn().mockResolvedValue({runs:[run]});
+ const forms=vi.fn().mockResolvedValue({runs:[form]});
+ const adapter={...createDemoAdapter(),listTextRuns:top,listFormTextRuns:forms};
+ await readExistingTextRuns(adapter,"source",0);
+ let warm:TextRuns|undefined;
+ const request=readExistingTextRuns(adapter,"source",0).then(result=>{warm=result;});
+ await Promise.resolve();
+ expect(warm?.runs.map(item=>item.text)).toEqual(["Original","Nested"]);
+ await request;
+ expect(top).toHaveBeenCalledTimes(1);
+ expect(forms).toHaveBeenCalledTimes(1);
+});
 it("uses complete native routes and never falls back on a native refusal",async()=>{
  const legacy=vi.fn().mockResolvedValue({runs:[run]});const native=vi.fn().mockRejectedValue(new Error("native refused"));
  const adapter={...createDemoAdapter(),listTextRuns:legacy,listOccurrenceTextRuns:native,replaceTextOccurrence:vi.fn(),listOccurrenceFormTextRuns:vi.fn().mockResolvedValue({runs:[form]}),replaceFormTextOccurrence:vi.fn()};

@@ -12,7 +12,7 @@ import {imageBounds} from "../editor/image-geometry";
 import {useComposedPage} from "../editor/use-composed-page";
 import {pageAllows,toolAllowed} from "../editor/protection";
 import { subscribeShapedText, shapedTextRevision } from "../editor/shaped-text";
-import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import type { FolioAdapter } from "../editor/adapter";
 import { clientPointToPage, displayDimensions, pageVisibleRect, rectVisibleOnPage, pageTransform, placeInkPaths } from "../editor/geometry";
 import { textOverlayBounds, textOverlayTransform } from "../editor/text-overlay-geometry";
@@ -24,7 +24,8 @@ import { CommentIcon, HighlightMarks } from "./AnnotationPresentation";
 import type { AnnotationRect, EditableTextRun, EditorTool, InkPoint, Overlay, PagePlan } from "../editor/types";
 import { ExistingTextLayer } from "./ExistingTextLayer";
 import {clearExistingTextCache} from "../editor/existing-text-cache";
-import {pageImageCache} from "../editor/page-image-cache";
+import {pageImageCache,type PageImageLease} from "../editor/page-image-cache";
+import type {PageImagePriority} from "../editor/page-render-queue";
 import {CanvasFormLayer} from "./CanvasFormLayer";
 
 import { PdfTextLayer, clearPageTextCache } from "./PdfTextLayer";
@@ -38,23 +39,50 @@ export function clearRenderCache(sourceIds: string[]) {
   pageImageCache.clear(sourceIds);
 }
 
-export function usePageImage(adapter: FolioAdapter, page: Pick<PagePlan,"sourceId"|"pageIndex"|"width"|"height">, pixelWidth: number, enabled=true, revision=0) {
+const ZOOM_RASTER_SETTLE_MS = 100;
+
+export function usePageImage(adapter: FolioAdapter, page: Pick<PagePlan,"sourceId"|"pageIndex"|"width"|"height">, pixelWidth: number, enabled=true, revision=0, priority:PageImagePriority="selected") {
   const key = pageImageCache.key(adapter,page,pixelWidth);
-  const [state, setState] = useState<{ key: string; url?: string; error?: string }>({ key });
+  const {sourceId,pageIndex,width,height}=page;
+  const owner=useMemo(()=>({adapter,page:{sourceId,pageIndex,width,height},enabled,revision}),
+    [adapter,sourceId,pageIndex,width,height,enabled,revision]);
+  type Raster = {owner:typeof owner;key:string;url:string;lease:PageImageLease};
+  type Failure = {owner:typeof owner;key:string;message:string};
+  const [raster,setRaster] = useState<Raster>();
+  const [failure,setFailure] = useState<Failure>();
+  const [retryRevision,setRetryRevision] = useState(0);
+  const retry=()=>setRetryRevision(value=>value+1);
+  const currentPriority = useRef(priority);
+  const leaseRef = useRef<PageImageLease>();
+  currentPriority.current = priority;
   useEffect(() => {
-    if(!enabled)return;
+    if(!owner.enabled)return;
     let active = true;
-    setState({ key });
-    const lease=pageImageCache.acquire(adapter,page,pixelWidth);
-    lease.request.then((url) => active && setState({ key, url })).catch((error: unknown) => {
-      if (active) setState({ key, error: error instanceof Error ? error.message : String(error) });
+    setFailure(undefined);
+    const lease=pageImageCache.acquire(owner.adapter,owner.page,pixelWidth,currentPriority.current);
+    leaseRef.current = lease;
+    lease.request.then((url) => active && setRaster({owner,key,url,lease})).catch((error: unknown) => {
+      if(active)setFailure({owner,key,message:(error instanceof Error?error.message:String(error))||"The page render did not complete."});
     });
     return () => {
       active = false;
+      leaseRef.current = undefined;
       lease.release();
     };
-  }, [adapter, key, page.pageIndex, page.sourceId, pixelWidth, page.width, page.height,enabled,revision]);
-  return enabled&&state.key === key ? state : { key };
+  }, [owner,key,pixelWidth,retryRevision]);
+  useEffect(() => { leaseRef.current?.setPriority(priority); }, [priority]);
+  const visible=enabled&&raster?.owner===owner?raster:undefined;
+  // The committed SVG can keep using the prior resolution while the request
+  // lease changes. This second lease follows the image actually on screen.
+  useLayoutEffect(()=>visible?.lease.retainDisplayedImage(),[visible]);
+  const onImageError=()=>{
+    if(!visible)return;
+    pageImageCache.invalidate(visible.key,visible.url);
+    setRaster(previous=>previous===visible?undefined:previous);
+    if(visible.key===key)setFailure({owner,key,message:"The page image could not be displayed."});
+  };
+  const error=enabled&&visible?.key!==key&&failure?.owner===owner&&failure.key===key?failure.message:undefined;
+  return {key,url:visible?.url,error,loading:enabled&&visible?.key!==key&&!error,retry,onImageError};
 }
 
 function useNearViewport(ref: React.RefObject<HTMLDivElement | null>) {
@@ -94,6 +122,8 @@ interface PageViewProps {
   canvasImage?:CanvasImageView;
   canvasParagraph?:CanvasParagraphView;
   paragraphEditingActive?:boolean;
+  textEntryOrigin?:HTMLButtonElement;
+  editedParagraphBounds?:import("../editor/types").AnnotationRect;
   imageEditingActive?:boolean;
   formSelectedAnnotationIndex?:number;
   formDirty?:boolean;
@@ -114,6 +144,8 @@ interface PageViewProps {
   pageNumber: number;
   zoom: number;
   tool: EditorTool;
+  allowTextSelection?: boolean;
+  renderPriority?: PageImagePriority;
   onEditText?(run: EditableTextRun): void;
   onEditImage?(image:ExistingImage):void;
   selectedOverlayId: string | null;
@@ -162,8 +194,21 @@ export function PageView(props: PageViewProps) {
   const interactionOverlays=composite
     ? [...overlays.filter(overlay=>overlay.type!=="highlight"&&overlay.type!=="comment"),...overlays.filter(overlay=>overlay.type==="highlight"||overlay.type==="comment")]
     : overlays;
-  const pixelWidth=Math.min(2400, Math.max(600, Math.round(fullDimensions.width * zoom / 100 * devicePixelRatio)));
-  const original=usePageImage(adapter,page,pixelWidth,!composite);
+  const requestedWidth=Math.min(2400, Math.max(600, Math.round(fullDimensions.width * zoom / 100 * devicePixelRatio)));
+  const rasterFrame=useMemo(()=>({}),[adapter,page.sourceId,page.pageIndex,page.width,page.height,page.rotation,composite]);
+  const [settledRaster,setSettledRaster]=useState(()=>({frame:rasterFrame,width:requestedWidth}));
+  // Zoom changes SVG geometry immediately. Keep the last raster scale until
+  // the zoom input settles, and render a different source or orientation now.
+  const pixelWidth=settledRaster.frame===rasterFrame?settledRaster.width:requestedWidth;
+  useEffect(()=>{
+    if(settledRaster.frame!==rasterFrame){
+      setSettledRaster({frame:rasterFrame,width:requestedWidth});
+    }else if(settledRaster.width!==requestedWidth){
+      const timer=setTimeout(()=>setSettledRaster({frame:rasterFrame,width:requestedWidth}),ZOOM_RASTER_SETTLE_MS);
+      return ()=>clearTimeout(timer);
+    }
+  },[requestedWidth,rasterFrame,settledRaster]);
+  const original=usePageImage(adapter,page,pixelWidth,!composite,0,props.renderPriority);
   const composedOverlays=useMemo(()=>{
     if(!composite||(!pendingImage&&!previewPaths.length&&draft.length<2))return overlays;
     const next=pendingImage?[...overlays,pendingImage]:[...overlays];
@@ -174,8 +219,13 @@ export function PageView(props: PageViewProps) {
     return next;
   },[composite,overlays,pendingImage,previewPaths,draft,props.drawColor,props.drawWidth]);
   // The raster keeps the full source frame; the SVG viewBox performs cropping.
-  const composed=useComposedPage(adapter,{...page,crop:undefined,overlays:composedOverlays},pixelWidth,composite&&!props.canvasImage&&!props.canvasParagraph,nativeRotation);
+  const composed=useComposedPage(adapter,{...page,crop:undefined,overlays:composedOverlays},pixelWidth,composite&&!props.canvasImage&&!props.canvasParagraph,nativeRotation,"page",props.renderPriority);
+  const composedImage=composite&&!props.canvasImage&&!props.canvasParagraph?composed:undefined;
   const rendered=props.canvasParagraph?.raster??props.canvasImage?.raster??(composite?composed:original);
+  const onRasterError=props.canvasParagraph
+    ?props.canvasParagraph.showEdited?undefined:props.canvasParagraph.raster.onImageError
+    :props.canvasImage?.raster.onImageError??composedImage?.onImageError??original.onImageError;
+  const refiningRaster=!props.canvasParagraph&&!props.canvasImage&&pixelWidth!==requestedWidth;
   const linksAllowed=requestedTool==='select'&&tool==='select'&&!!props.onFollowPageLink&&!!props.linkDestinationPageNumber&&!props.interactionDisabled&&!props.formDirty&&!props.paragraphEditingActive&&!props.imageEditingActive&&!pendingSignature;
   const pageLinks=usePageLinks(adapter,page,linksAllowed);
   const linksActive=linksAllowed&&!!rendered.url&&!rendered.error;
@@ -337,7 +387,7 @@ export function PageView(props: PageViewProps) {
     props.onMoveOverlay(drag.id, 0, 0, "end");
   };
   return (
-    <div className={`page-stage${linkHover&&linksActive?' page-link-hover':''}`} aria-label={`Page ${pageNumber}`} aria-busy={props.canvasParagraph?props.canvasParagraph.raster.loading:props.canvasImage?props.canvasImage.raster.loading:composite?composed.loading:!original.url&&!original.error} style={{ width: cssWidth }}>
+    <div className={`page-stage${linkHover&&linksActive?' page-link-hover':''}`} aria-label={`Page ${pageNumber}`} aria-busy={rendered.loading||refiningRaster} style={{ width: cssWidth }}>
       <svg ref={svgRef} className="page-canvas" viewBox={`${dimensions.x} ${dimensions.y} ${dimensions.width} ${dimensions.height}`} style={{ cursor }}
         onPointerDownCapture={rememberLinkPointer} onPointerMoveCapture={trackLinkPointer} onPointerUpCapture={finishLinkPointer} onPointerCancelCapture={()=>{linkGesture.current=null;setLinkHover(false);}} onClick={followPointerLink}
         onPointerLeave={() => {setSignaturePoint(null);setLinkHover(false);if(linkGesture.current&&!linkGesture.current.up)linkGesture.current.moved=true;}} onPointerDown={handleBackground} onPointerMove={moveDrag} onPointerUp={(event) => finishPointer(event)} onPointerCancel={(event) => finishPointer(event, true)} onLostPointerCapture={(event) => finishPointer(event, true)}>
@@ -345,7 +395,8 @@ export function PageView(props: PageViewProps) {
           {!rendered.url && <rect width={page.width} height={page.height} fill="#fff" />}
           <image key={props.canvasImage?`image-edit-${props.canvasImage.raster.imageId}-${rendered.url}`:"page-raster"}
             href={props.canvasParagraph?.showEdited?undefined:rendered.url} width={rasterDimensions.width} height={rasterDimensions.height} transform={rasterTransform} preserveAspectRatio="none"
-            onLoad={props.canvasImage?.raster.onImageLoad} onError={props.canvasImage?.raster.onImageError}/>
+            onLoad={props.canvasImage?.raster.onImageLoad??composedImage?.onImageLoad}
+            onError={onRasterError}/>
           {/* Decode the edited raster in the canvas even while the original is selected. */}
           {props.canvasParagraph?.editedRaster&&<image key={`paragraph-edit-${props.canvasParagraph.sessionKey}`}
             href={props.canvasParagraph.editedRaster.url} width={rasterDimensions.width} height={rasterDimensions.height} preserveAspectRatio="none"
@@ -353,7 +404,7 @@ export function PageView(props: PageViewProps) {
           {!composite && page.overlays.map(overlay => overlay.type === "highlight" ? <HighlightMarks key={overlay.id} overlay={overlay} selected={overlay.id === selectedOverlayId} /> : null)}
           {!!props.searchMatches?.length && <g className="search-highlights" aria-hidden="true">{props.searchMatches.map((match) => match.rects.map((rect, index) =>
             <rect key={`${match.id}:${index}`} {...rect} className={`search-highlight${match.id === props.activeSearchMatchId ? " active" : ""}`} />))}</g>}
-          <PdfTextLayer adapter={adapter} page={page} pageNumber={pageNumber} selectable={(tool === "select" || tool === "highlight") && !pendingSignature && !props.interactionDisabled} highlighting={tool === "highlight"} onHighlight={props.onHighlight} />
+          <PdfTextLayer adapter={adapter} page={page} pageNumber={pageNumber} selectable={props.allowTextSelection!==false && (tool === "select" || tool === "highlight") && !pendingSignature && !props.interactionDisabled} highlighting={tool === "highlight"} onHighlight={props.onHighlight} />
           {!composite && previewPaths.length > 0 && <g className="signature-preview" aria-hidden="true">{previewPaths.map((path, index) => <polyline key={index} points={path.map((point) => `${point.x},${point.y}`).join(" ")} fill="none" stroke={props.drawColor ?? "#2D2A26"} strokeWidth={props.drawWidth ?? 2} strokeLinecap="round" strokeLinejoin="round" />)}</g>}
           {!composite && draft.length > 0 && <polyline className="draft-ink" points={draft.map((point) => `${point.x},${point.y}`).join(" ")} fill="none" stroke={props.drawColor ?? "#2D2A26"} strokeWidth={props.drawWidth ?? 2} strokeLinecap="round" strokeLinejoin="round" pointerEvents="none" />}
           <NativeCommentLayer nativeRotation={nativeRotation} page={page} notes={props.nativeComments??[]} zoom={zoom} enabled={tool==="select"&&!pendingSignature&&!pendingImage} disabled={!!props.interactionDisabled||!rendered.url}
@@ -386,7 +437,7 @@ export function PageView(props: PageViewProps) {
           {props.canvasParagraph&&<ParagraphCanvasControls view={props.canvasParagraph} page={page} zoom={zoom}/>}
           {props.canvasImage&&<ExistingImageEditingControls view={props.canvasImage} page={page} zoom={zoom}/>}
           {tool === "images" && !props.imageEditingActive && <ExistingImageLayer adapter={adapter} page={page} disabled={props.interactionDisabled} onEditImage={image=>{props.onActivate?.();props.onEditImage?.(image);}}/>}
-          {tool === "edit" && <ExistingTextLayer adapter={adapter} page={page} disabled={props.interactionDisabled} suspended={props.paragraphEditingActive} onEditText={run => { props.onActivate?.(); props.onEditText?.(run); }} />}
+          {tool === "edit" && <ExistingTextLayer adapter={adapter} page={page} disabled={props.interactionDisabled} suspended={props.paragraphEditingActive} textEntryOrigin={props.textEntryOrigin} editedParagraphBounds={props.editedParagraphBounds} onEditText={run => { props.onActivate?.(); props.onEditText?.(run); }} />}
           {linksActive&&<PageLinkLayer page={page} links={pageLinks.links} destinationPageNumber={props.linkDestinationPageNumber!} onFollow={props.onFollowPageLink!}/>}
         </g>
         {tool==="form"&&<CanvasFormLayer adapter={adapter} page={page} selectedAnnotationIndex={props.formSelectedAnnotationIndex} onAnchor={props.onFormAnchor} disabled={!!props.interactionDisabled||!rendered.url} dirty={!!props.formDirty} onSelect={field=>props.onSelectPageFormField?.(field)}/>}
@@ -394,7 +445,8 @@ export function PageView(props: PageViewProps) {
       {nativeStatus&&<div className={`native-comment-cue${nativeStatus.error?" error":""}`} role={nativeStatus.error?"alert":"status"}>{nativeStatus.text}</div>}
       {previewPaths.length > 0 && <div className="signature-placement-cue">Click to place · Esc to cancel</div>}
       {!rendered.url && !rendered.error && <div className="page-loading"><span /> Rendering page…</div>}
-      {rendered.error && <div className="page-error" role="alert">Couldn’t render this page<br/><small>{rendered.error}</small>{composite&&<button className="button" onClick={props.canvasParagraph?.raster.retry??props.canvasImage?.raster.retry??composed.retry}>Retry preview</button>}</div>}
+      {rendered.error && <div className="page-error" role="alert">Couldn’t render this page<br/><small>{rendered.error}</small>
+        {rendered.retry&&<button className="button" onClick={rendered.retry}>{composite?"Retry preview":"Retry page"}</button>}</div>}
     </div>
   );
 }
@@ -414,13 +466,23 @@ function ThumbnailImage({ adapter, page }: { adapter: FolioAdapter; page: PagePl
   const rasterDimensions=nativeRotation?fullDimensions:{width:page.width,height:page.height};
   const rasterTransform=nativeRotation?pageTransform(fullDimensions.width,fullDimensions.height,((360-page.rotation)%360) as import("../editor/types").Rotation):undefined;
   const composite=nativeRotation||page.overlays.some(overlay=>overlay.type==="image");
-  const original=usePageImage(adapter,page,240,!composite);
-  const composed=useComposedPage(adapter,{...page,crop:undefined},240,composite,nativeRotation);
+  const original=usePageImage(adapter,page,240,!composite,0,"thumbnail");
+  const composed=useComposedPage(adapter,{...page,crop:undefined},240,composite,nativeRotation,"page","thumbnail");
   const rendered=composite?composed:original;
+  const retryScope=useMemo(()=>({}),[adapter,page.id,page.sourceId,page.pageIndex,page.width,page.height,page.rotation,page.overlays]);
+  const retried=useRef<object>();
+  const {error,retry}=rendered;
+  useEffect(()=>{
+    if(!error||retried.current===retryScope)return;
+    retried.current=retryScope;
+    retry();
+  },[error,retry,retryScope]);
   const transform = useMemo(() => pageTransform(page.width, page.height, page.rotation), [page]);
   return <svg className="thumbnail-canvas" viewBox={`${dimensions.x} ${dimensions.y} ${dimensions.width} ${dimensions.height}`}>
+    {error&&<title>Preview unavailable</title>}
     <g transform={transform || undefined}>
-      {rendered.url ? <image href={rendered.url} width={rasterDimensions.width} height={rasterDimensions.height} transform={rasterTransform} /> : <rect width={page.width} height={page.height} fill="#fff" />}
+      {rendered.url ? <image href={rendered.url} width={rasterDimensions.width} height={rasterDimensions.height} transform={rasterTransform}
+        onError={rendered.onImageError} /> : <rect width={page.width} height={page.height} fill="#fff" />}
       {!composite && page.overlays.map((overlay) => overlay.type === "text"
         ? <TextOverlayPresentation key={overlay.id} overlay={overlay} />
         : overlay.type === "highlight" ? <HighlightMarks key={overlay.id} overlay={overlay} />

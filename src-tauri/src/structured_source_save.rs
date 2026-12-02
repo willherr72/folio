@@ -26,6 +26,7 @@ impl WorkerRuntime {
         bookmarks:&[crate::DocumentBookmark],
         discard_bookmarks:bool,
         preserve_metadata:bool,
+        page_labels:&[Option<&str>],
         monitor:Option<&crate::pdf_save::PdfSaveMonitor>,
     )->EngineResult<Vec<u8>> {
         let check=|stage,completed|monitor.map_or(Ok(()),|m|m.checkpoint(stage,completed));
@@ -191,6 +192,7 @@ impl WorkerRuntime {
             geometries.push(geometry);check("applying",index+1)?;
         }
         page_crop::apply(&mut document,&request.pages,&geometries)?;
+        crate::bookmarks::page_labels::write_output(&mut document,page_labels,&mut cancel_check)?;
         if has_drawings {document=crate::composition_projection::prune_final(document,&mut cancel_check)?;}
         crate::composition_graph::validate_retained(&document,&mut cancel_check)?;
         check("preparingFile",0)?;

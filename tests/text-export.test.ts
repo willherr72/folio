@@ -20,3 +20,19 @@ it('ignores foreign and late progress and releases registration after failure',a
  vi.spyOn(textExportApi,'start').mockImplementation(async(_id,_request,report)=>{report({jobId:'foreign',completed:1,total:3,stage:'extracting'});report({jobId:'ours',completed:1,total:3,stage:'extracting'});throw Error('Export failed');});
  await expect(startTextExport({pages,includeFormValues:false},progress).result).rejects.toThrow('Export failed');expect(progress).toHaveBeenCalledTimes(1);expect(cancel).toHaveBeenCalledWith('ours');
 });
+it('does not drop progress while cancellation is pending or after Windows declines it',async()=>{
+ vi.spyOn(textExportApi,'register').mockResolvedValue('ours');
+ let decline!:(accepted:boolean)=>void,finish!:(value:null)=>void;
+ const cancel=vi.spyOn(textExportApi,'cancel').mockImplementationOnce(()=>new Promise(resolve=>{decline=resolve;})).mockResolvedValue(false);
+ const start=vi.spyOn(textExportApi,'start').mockImplementation(()=>new Promise(resolve=>{finish=resolve;}));
+ const progress=vi.fn(),task=startTextExport({pages,includeFormValues:false},progress);
+ await Promise.resolve();
+ const retry=task.cancel(),repeat=task.cancel(),report=start.mock.calls[0][2];
+ expect(cancel).toHaveBeenCalledOnce();
+ report({jobId:'ours',completed:1,total:3,stage:'extracting'});
+ expect(progress).toHaveBeenCalledOnce();
+ decline(false);expect(await retry).toBe(false);expect(await repeat).toBe(false);
+ report({jobId:'ours',completed:2,total:3,stage:'extracting'});
+ expect(progress).toHaveBeenCalledTimes(2);
+ finish(null);await task.result;
+});

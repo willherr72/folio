@@ -16,6 +16,7 @@ export function OcrDialog({document,adapter,knownSourceIds,onAdopt,onClose}:{doc
  const workflow=useOcrWorkflow({adapter,knownSourceIds,onAdopt});
  const [mode,setMode]=useState<'current'|'all'|'range'>('current'),[range,setRange]=useState(''),[chosen,setChosen]=useState<OcrLanguage[]>(['eng']);
  const [selected,setSelected]=useState(0),[value,setValue]=useState(''),[uncertainOnly,setUncertainOnly]=useState(false),[listPage,setListPage]=useState(0);
+ const [wordFilter,setWordFilter]=useState('');
  const draft=workflow.drafts[workflow.active],words=useMemo(()=>draft?ocrWords(draft.page):[],[draft]);
  const cropPage=draft?.target.page;
  const cropBox=cropPage?.crop&&draft?(()=>{const full=displayDimensions(cropPage.width,cropPage.height,cropPage.rotation),rect=pageVisibleRect(cropPage);return {x:rect.x/full.width*draft.page.width,y:rect.y/full.height*draft.page.height,width:rect.width/full.width*draft.page.width,height:rect.height/full.height*draft.page.height};})():null;
@@ -25,9 +26,13 @@ export function OcrDialog({document,adapter,knownSourceIds,onAdopt,onClose}:{doc
  const wordDirty=editable&&value!==word.text;
  const uncertain=useMemo(()=>words.flatMap((word,i)=>word.confidence<80&&!excluded.has(i)&&!removed.has(i)?[i]:[]),[words,excluded,removed]);
  const uncertainSet=useMemo(()=>new Set(uncertain),[uncertain]);
- const visible=useMemo(()=>words.flatMap((word,i)=>!uncertainOnly||uncertainSet.has(i)?[{word,index:i}]:[]),[words,uncertainOnly,uncertainSet]);
+ const query=wordFilter.trim().normalize('NFC').toLocaleLowerCase();
+ const visible=useMemo(()=>words.flatMap((word,i)=>
+  (!uncertainOnly||uncertainSet.has(i))&&(!query||word.text.normalize('NFC').toLocaleLowerCase().includes(query))
+   ?[{word,index:i}]:[]),[words,query,uncertainOnly,uncertainSet]);
+ const visibleUncertain=useMemo(()=>query?visible.flatMap(({index})=>uncertainSet.has(index)?[index]:[]):uncertain,[query,visible,uncertainSet,uncertain]);
  const listPages=Math.max(1,Math.ceil(visible.length/50)),offset=Math.min(listPage,listPages-1)*50;
- useEffect(()=>{setSelected(uncertain[0]??words.findIndex((_,i)=>!excluded.has(i)));setListPage(0);},[workflow.active,workflow.drafts.length]);
+ useEffect(()=>{setSelected(uncertain[0]??words.findIndex((_,i)=>!excluded.has(i)));setListPage(0);},[workflow.active,workflow.recognitionRevision]);
  useEffect(()=>{setValue(word?.text??'');},[selected,word?.text]);
  const paths=useMemo(()=>{
   const result={existing:'',uncertain:'',accepted:'',removed:''};
@@ -41,12 +46,15 @@ export function OcrDialog({document,adapter,knownSourceIds,onAdopt,onClose}:{doc
   if(wordDirty||busy)return;setSelected(index);
   const position=visible.findIndex(item=>item.index===index);if(position>=0)setListPage(Math.floor(position/50));
  };
+ const saveCorrection=()=>{
+  if(!busy&&wordDirty)workflow.update(draft=>editOcrWord(draft,selected,value));
+ };
  const pickWord=(event:MouseEvent<SVGSVGElement>)=>{
   if(!draft||wordDirty||busy)return;const area=event.currentTarget.getBoundingClientRect();if(!area.width||!area.height)return;
   const x=(event.clientX-area.left)/area.width*draft.page.width,y=(event.clientY-area.top)/area.height*draft.page.height;
   let found=-1,size=Infinity;
   words.forEach((word,i)=>{const b=word.bounds;if(x>=b.x&&x<=b.x+b.width&&y>=b.y&&y<=b.y+b.height&&b.width*b.height<size){found=i;size=b.width*b.height;}});
-  if(found>=0){setUncertainOnly(false);setListPage(Math.floor(found/50));setSelected(found);}
+  if(found>=0){setWordFilter('');setUncertainOnly(false);setListPage(Math.floor(found/50));setSelected(found);}
  };
  return <Modal className="ocr-dialog" title="Recognize text" description="Make scans searchable and copyable. Recognition runs locally on your computer." onClose={close}>
   {workflow.stage==='setup'?<div className="ocr-setup">
@@ -70,7 +78,10 @@ export function OcrDialog({document,adapter,knownSourceIds,onAdopt,onClose}:{doc
       {cropBox&&<rect {...cropBox} fill="none" stroke="#2874b8" strokeWidth={2} strokeDasharray="6 4" vectorEffect="non-scaling-stroke" pointerEvents="none"/>}
       {Object.entries(paths).map(([kind,path])=><path key={kind} className={`ocr-box-${kind}`} d={path} vectorEffect="non-scaling-stroke"/>)}
       {word&&<path className="ocr-box-selected" d={rectangle(word.bounds)} vectorEffect="non-scaling-stroke"/>}
-     </svg></div>:<p role="status">{workflow.previewLoading?'Rendering scan…':'Preview unavailable.'}</p>}</div>
+     </svg></div>:workflow.previewError?<div>
+      <p role="alert" className="error-note">{workflow.previewError}</p>
+      <button className="button" disabled={busy||wordDirty} onClick={()=>void workflow.view(workflow.active)}>Retry scan preview</button>
+     </div>:<p role="status">{workflow.previewLoading?'Rendering scan…':'Preview unavailable.'}</p>}</div>
      <p className="ocr-legend">Amber: score below 80 · Blue: recognized · Gray: existing text · Dashed: removed</p>
      <button className="button" disabled={busy||wordDirty||workflow.previewLoading} onClick={()=>void workflow.recognizeAgain(chosen)}>Recognize this page again</button>
      <p className="ocr-detail">Recognizing again replaces this page’s review draft.</p>
@@ -78,18 +89,25 @@ export function OcrDialog({document,adapter,knownSourceIds,onAdopt,onClose}:{doc
     <div className="ocr-word-panel">
      <p>Corrections change searchable text. The scanned lettering stays unchanged.</p>
      <div className="ocr-word-summary"><span>{words.length} words · {excluded.size} already selectable · {uncertain.length} to review</span>
+      <label>Filter recognized words<input type="search" value={wordFilter} disabled={busy||wordDirty} onChange={event=>{setWordFilter(event.target.value);setListPage(0);}}/></label>
+      {!!query&&<p role="status">{visible.length} matching {visible.length===1?'word':'words'}</p>}
       <label className="ocr-check"><input type="checkbox" checked={uncertainOnly} disabled={busy||wordDirty} onChange={event=>{setUncertainOnly(event.target.checked);setListPage(0);}}/>Show only scores below 80</label>
-      <button className="button" disabled={busy||wordDirty||!uncertain.length} onClick={()=>select(uncertain.find(index=>index>selected)??uncertain[0])}>Next uncertain word</button>
+      <button className="button" disabled={busy||wordDirty||!visibleUncertain.length} onClick={()=>select(visibleUncertain.find(index=>index>selected)??visibleUncertain[0])}>Next uncertain word</button>
      </div>
      <div className="ocr-word-list" aria-label="Recognized words">{visible.slice(offset,offset+50).map(({word,index})=><button type="button" key={index} aria-pressed={index===selected} disabled={busy||wordDirty} className={excluded.has(index)?'existing':removed.has(index)?'removed':''} onClick={()=>select(index)}>
       <span>{word.text}</span><small>{excluded.has(index)?'Existing text':removed.has(index)?'Removed':`Score ${Math.round(word.confidence)}`}</small>
      </button>)}{!visible.length&&<p>{words.length?'No words match this filter.':'No text was recognized on this page.'}</p>}</div>
      {listPages>1&&<div className="ocr-list-pages"><button className="button" disabled={busy||wordDirty||listPage===0} onClick={()=>setListPage(p=>p-1)}>Previous words</button><span>{Math.min(listPage+1,listPages)} / {listPages}</span><button className="button" disabled={busy||wordDirty||listPage>=listPages-1} onClick={()=>setListPage(p=>p+1)}>More words</button></div>}
      {word&&<>
-      <label>Recognized text<input value={value} disabled={busy||!editable} onChange={event=>setValue(event.target.value)}/></label>
+      <label>Recognized text<input value={value} disabled={busy||!editable} onChange={event=>setValue(event.target.value)} aria-keyshortcuts="Enter"
+       onKeyDown={event=>{
+        if(event.key!=='Enter'||event.repeat||event.nativeEvent.isComposing||event.nativeEvent.keyCode===229
+          ||event.altKey||event.ctrlKey||event.metaKey||event.shiftKey)return;
+        event.preventDefault();saveCorrection();
+       }}/></label>
       {excluded.has(selected)?<p>This is existing selectable text and is excluded from OCR changes.</p>:<>
        <p>Recognition score: {Math.round(word.confidence)}. This score is a review aid, not a probability of correctness.</p>
-       <div className="ocr-word-actions"><button className="button" disabled={busy||!wordDirty} onClick={()=>workflow.update(draft=>editOcrWord(draft,selected,value))}>Save correction</button>
+       <div className="ocr-word-actions"><button className="button" disabled={busy||!wordDirty} onClick={saveCorrection}>Save correction</button>
         <button className="button" disabled={busy||!wordDirty} onClick={()=>setValue(word.text)}>Reset correction</button>
         <button className="button" disabled={busy||wordDirty} onClick={()=>workflow.update(draft=>removeOcrWord(draft,selected,!removed.has(selected)))}>{removed.has(selected)?'Restore word':'Remove word'}</button></div>
        {wordDirty&&<p>Save or reset this correction before choosing another word or applying.</p>}

@@ -115,6 +115,8 @@ export interface PagePlan {
   id: string;
   sourceId: string;
   pageIndex: number;
+  /** Embedded source label, retained with this page through arrangement. */
+  pageLabel?: string;
   width: number;
   height: number;
   rotation: Rotation;
@@ -128,6 +130,7 @@ export interface DocumentInfo {
   id: string;
   name: string;
   pages: Array<{ width: number; height: number; overlays?: Overlay[] }>;
+  pageLabels?: (string | null)[];
   bookmarks?:DocumentBookmark[];
   bookmarkError?:string;
 }
@@ -196,5 +199,7 @@ export interface EditNativeCommentRequest extends NativeCommentChanges {pageInde
 export interface DeleteNativeCommentRequest {pageIndex:number;annotationIndex:number;expectedText:string}
 export interface NativeCommentReply {text:string;author?:string}
 export interface NativeCommentDraft extends NativeCommentReply {subject?:string}
-export interface CreateNativeCommentRequest extends NativeCommentDraft {pageIndex:number;position:InkPoint;visibleBounds?:AnnotationRect}
+export interface NativeCommentPlacementRequest {pageIndex:number;rotation?:Rotation;visibleBounds?:AnnotationRect}
+export interface NativeCommentPositionRange {minX:number;minY:number;maxX:number;maxY:number}
+export interface CreateNativeCommentRequest extends NativeCommentDraft,NativeCommentPlacementRequest {position:InkPoint}
 export interface ReplyNativeCommentRequest extends NativeCommentReply, DeleteNativeCommentRequest {}

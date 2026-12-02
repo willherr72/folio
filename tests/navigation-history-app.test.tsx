@@ -1,6 +1,7 @@
-import {cleanup,fireEvent,render,screen,waitFor,act} from '@testing-library/react';
+import {cleanup,fireEvent,render,screen,waitFor,act,within} from '@testing-library/react';
 import {beforeEach,afterEach,it,expect,vi} from 'vitest';
 import {App} from '../src/App';
+import {PageJumpDialog} from '../src/components/PageJumpDialog';
 import {nativeAdapter} from '../src/editor/adapter';
 import {clearSearchTextCache} from '../src/editor/search';
 import {clearRenderCache} from '../src/components/PageView';
@@ -26,6 +27,30 @@ beforeEach(()=>{
 });
 afterEach(()=>{cleanup();clearSearchTextCache(['nav-source','nav-other']);clearRenderCache(['nav-source','nav-other']);vi.restoreAllMocks();});
 async function open(){render(<App initialDemo={false}/>);fireEvent.click(screen.getByRole('button',{name:'Open a PDF'}));await screen.findByRole('tab',{name:'Navigation.pdf'});}
+it.each([
+ {from:'continuous',to:'single',fromTop:1204,toTop:280,reset:false,defaultZoom:90},
+ {from:'single',to:'continuous',fromTop:280,toTop:1204,reset:false,defaultZoom:90},
+ {from:'single',to:'continuous',fromTop:280,toTop:1204,reset:true,defaultZoom:90},
+ {from:'single',to:'continuous',fromTop:280,toTop:1159.8,reset:true,defaultZoom:100},
+])('keeps the active reading position from $from to $to (reset: $reset, zoom: $defaultZoom)',async({from,to,fromTop,toTop,reset,defaultZoom})=>{
+ localStorage.setItem('folio.preferences.v1',JSON.stringify({viewMode:from,defaultZoom}));
+ await open();
+ fireEvent.click(screen.getByRole('button',{name:'Next page'}));
+ const host=screen.getByRole('main',{name:'Document'});
+ expect(screen.getByText('Page 2 of 3')).toBeInTheDocument();
+ host.scrollTop=fromTop;
+ fireEvent.click(screen.getByRole('button',{name:'Settings'}));
+ const settings=within(screen.getByRole('dialog',{name:'Settings'}));
+ if(reset)fireEvent.click(settings.getByRole('button',{name:'Reset defaults'}));
+ else fireEvent.change(settings.getByRole('combobox',{name:'Page view'}),{target:{value:to}});
+ fireEvent.click(settings.getByRole('button',{name:'Done'}));
+ expect(screen.getByRole('main',{name:'Document'})).toBe(host);
+ expect(screen.getByText('Page 2 of 3')).toBeInTheDocument();
+ expect(host.scrollTop).toBeCloseTo(toTop);
+ fireEvent.click(back());
+ expect(screen.getByText('Page 1 of 3')).toBeInTheDocument();
+ expect(back()).toBeDisabled();
+});
 it('returns after bookmark and page jumps with reading position/zoom, without editing undo or dirty changes',async()=>{
  await open();expect(back()).toBeDisabled();
  const host=screen.getByRole('main',{name:'Document'});host.scrollTop=280;fireEvent.scroll(host);
@@ -55,6 +80,143 @@ it('dismisses Find on return, and does not intercept typing or modal shortcuts',
  fireEvent.click(back());expect(screen.queryByRole('searchbox')).not.toBeInTheDocument();expect(screen.getByText('Page 2 of 3')).toBeInTheDocument();
  await act(async()=>{await new Promise(resolve=>setTimeout(resolve,250));});expect(screen.getByText('Page 2 of 3')).toBeInTheDocument();
  fireEvent.click(screen.getByRole('button',{name:'Go to page'}));expect(back()).toBeDisabled();fireEvent.keyDown(window,{key:'ArrowLeft',altKey:true});expect(screen.getByText('Page 2 of 3')).toBeInTheDocument();
+});
+it('opens Go to page from the keyboard and returns focus on cancel and submit',async()=>{
+ await open();
+ const origin=screen.getByRole('button',{name:'Go to page'});
+ origin.focus();fireEvent.click(origin);
+ const input=screen.getByRole('spinbutton',{name:'Page number'});
+ expect(input).toHaveFocus();
+ fireEvent.keyDown(input,{key:'Escape'});
+ await waitFor(()=>expect(origin).toHaveFocus());
+ expect(back()).toBeDisabled();
+ fireEvent.keyDown(origin,{key:'g',ctrlKey:true});
+ const dialog=screen.getByRole('dialog',{name:'Go to page'});
+ const pageNumber=screen.getByRole('spinbutton',{name:'Page number'});
+ expect(pageNumber).toHaveFocus();
+ fireEvent.change(pageNumber,{target:{value:'3'}});
+ fireEvent.submit(dialog.querySelector('form')!);
+ await waitFor(()=>expect(origin).toHaveFocus());
+ expect(origin).toHaveTextContent('Page 3 of 3');expect(back()).toBeEnabled();
+ fireEvent.keyDown(origin,{key:'ArrowLeft',altKey:true});
+ expect(origin).toHaveTextContent('Page 1 of 3');
+ expect(screen.getByRole('button',{name:'Undo'})).toBeDisabled();
+ expect(screen.queryByLabelText('Unsaved changes')).not.toBeInTheDocument();
+});
+it('leaves Ctrl+G alone in search, during composition, and in another modal',async()=>{
+ await open();
+ const origin=screen.getByRole('button',{name:'Go to page'});
+ fireEvent.keyDown(origin,{key:'g',ctrlKey:true,isComposing:true});
+ expect(screen.queryByRole('dialog',{name:'Go to page'})).not.toBeInTheDocument();
+ fireEvent.click(screen.getByRole('button',{name:'Find'}));
+ const search=screen.getByRole('searchbox');
+ fireEvent.keyDown(search,{key:'g',ctrlKey:true});
+ expect(search).toBeInTheDocument();
+ expect(screen.queryByRole('dialog',{name:'Go to page'})).not.toBeInTheDocument();
+ fireEvent.click(screen.getByRole('button',{name:'Settings'}));
+ fireEvent.keyDown(window,{key:'g',ctrlKey:true});
+ expect(screen.queryByRole('dialog',{name:'Go to page'})).not.toBeInTheDocument();
+});
+it('resolves page labels independently from physical numbers and offers repeated labels as choices',async()=>{
+ vi.mocked(nativeAdapter.openPdf).mockResolvedValue({id:'nav-source',name:'Navigation.pdf',
+  pages:Array.from({length:4},()=>({width:600,height:1000})),pageLabels:['i','1','Appendix','Appendix']});
+ await open();
+ const origin=screen.getByRole('button',{name:'Go to page'});
+ origin.focus();fireEvent.keyDown(origin,{key:'g',ctrlKey:true});
+ const dialog=screen.getByRole('dialog',{name:'Go to page'});
+ fireEvent.click(within(dialog).getByRole('checkbox',{name:'Go by page label'}));
+ const label=within(dialog).getByRole('textbox',{name:'Page label'});
+ expect(label).toHaveFocus();
+ fireEvent.change(label,{target:{value:'Appendix'}});fireEvent.click(within(dialog).getByRole('button',{name:'Go'}));
+ const matches=within(dialog).getByRole('group',{name:'Pages with this label'});
+ expect(within(matches).getByRole('button',{name:'Page 3'})).toHaveFocus();
+ expect(within(matches).getByRole('button',{name:'Page 4'})).toBeVisible();
+ expect(origin).toHaveTextContent('Page 1 of 4');
+ fireEvent.click(within(matches).getByRole('button',{name:'Page 4'}));
+ await waitFor(()=>expect(origin).toHaveFocus());
+ expect(origin).toHaveTextContent('Page 4 of 4');
+ fireEvent.keyDown(origin,{key:'ArrowLeft',altKey:true});
+ expect(origin).toHaveTextContent('Page 1 of 4');
+ fireEvent.keyDown(origin,{key:'g',ctrlKey:true});
+ const next=screen.getByRole('dialog',{name:'Go to page'});
+ fireEvent.click(within(next).getByRole('checkbox',{name:'Go by page label'}));
+ const nextLabel=within(next).getByRole('textbox',{name:'Page label'});
+ fireEvent.change(nextLabel,{target:{value:'1'}});fireEvent.click(within(next).getByRole('button',{name:'Go'}));
+ await waitFor(()=>expect(origin).toHaveFocus());
+ expect(origin).toHaveTextContent('Page 2 of 4');
+ fireEvent.keyDown(origin,{key:'g',ctrlKey:true});
+ const number=screen.getByRole('spinbutton',{name:'Page number'});
+ fireEvent.change(number,{target:{value:'1'}});fireEvent.click(screen.getByRole('button',{name:'Go'}));
+ expect(origin).toHaveTextContent('Page 1 of 4');
+ expect(screen.getByRole('button',{name:'Undo'})).toBeDisabled();
+});
+it.each([
+ ['Appendix',0],
+ ['Appendix ',1],
+ ['  ',2],
+] as const)('opens the exact embedded label %j before considering trimmed matches',(value,index)=>{
+ const onGo=vi.fn();
+ render(<PageJumpDialog current={3} total={4} labels={['Appendix','Appendix ','  ',undefined]} onGo={onGo} onClose={vi.fn()}/>);
+ fireEvent.click(screen.getByRole('checkbox',{name:'Go by page label'}));
+ fireEvent.change(screen.getByRole('textbox',{name:'Page label'}),{target:{value}});
+ fireEvent.click(screen.getByRole('button',{name:'Go'}));
+ expect(onGo.mock.calls).toEqual([[index]]);
+});
+it('offers all whitespace-tolerant matches when there is no exact label',()=>{
+ const onGo=vi.fn();
+ render(<PageJumpDialog current={0} total={3} labels={['Appendix','Appendix ','  ']} onGo={onGo} onClose={vi.fn()}/>);
+ fireEvent.click(screen.getByRole('checkbox',{name:'Go by page label'}));
+ const input=screen.getByRole('textbox',{name:'Page label'});
+ fireEvent.change(input,{target:{value:' Appendix '}});
+ fireEvent.click(screen.getByRole('button',{name:'Go'}));
+ const matches=within(screen.getByRole('group',{name:'Pages with this label'}));
+ expect(matches.getAllByRole('button',{name:/^Page \d+$/})).toHaveLength(2);
+ fireEvent.click(matches.getByRole('button',{name:'Page 2'}));
+ expect(onGo.mock.calls).toEqual([[1]]);
+ fireEvent.change(input,{target:{value:''}});
+ fireEvent.click(screen.getByRole('button',{name:'Go'}));
+ expect(screen.getByRole('alert')).toHaveTextContent('No page has that label.');
+});
+it('can reach later label matches without mounting the whole list',()=>{
+ const onGo=vi.fn();
+ render(<PageJumpDialog current={0} total={29} labels={Array(29).fill('Appendix')} onGo={onGo} onClose={vi.fn()}/>);
+ fireEvent.click(screen.getByRole('checkbox',{name:'Go by page label'}));
+ const label=screen.getByRole('textbox',{name:'Page label'});
+ fireEvent.click(screen.getByRole('button',{name:'Go'}));
+ const matches=within(screen.getByRole('group',{name:'Pages with this label'}));
+ expect(matches.getAllByRole('button',{name:/^Page \d+$/})).toHaveLength(12);
+ expect(matches.queryByRole('button',{name:'Page 29'})).not.toBeInTheDocument();
+ fireEvent.click(matches.getByRole('button',{name:'Next matches'}));
+ expect(matches.getByRole('button',{name:'Page 13'})).toHaveFocus();
+ fireEvent.click(matches.getByRole('button',{name:'Next matches'}));
+ fireEvent.click(matches.getByRole('button',{name:'Page 29'}));
+ expect(onGo).toHaveBeenCalledOnce();
+ expect(onGo).toHaveBeenCalledWith(28);
+ fireEvent.change(label,{target:{value:'Unknown'}});
+ expect(screen.queryByRole('group',{name:'Pages with this label'})).not.toBeInTheDocument();
+});
+it('shows the embedded label in navigation, thumbnails, and the reordered organizer',async()=>{
+ vi.mocked(nativeAdapter.openPdf).mockResolvedValue({id:'nav-source',name:'Navigation.pdf',
+  pages:Array.from({length:3},()=>({width:600,height:1000})),pageLabels:['iv','Chapter 1',null]});
+ await open();
+ const jump=screen.getByRole('button',{name:'Go to page'});
+ expect(jump).toHaveTextContent('Page 1 of 3');
+ expect(jump).toHaveAccessibleDescription('Page label: iv');
+ const thumbnails=screen.getByRole('group',{name:'Page thumbnails'});
+ const first=within(thumbnails).getByRole('button',{name:'Page 1 of 3'});
+ expect(first).toHaveAccessibleDescription('Page label: iv');
+ expect(within(first).getByText('iv')).toBeVisible();
+ await waitFor(()=>expect(within(thumbnails).getByRole('button',{name:'Page 3 of 3'})).not.toHaveAttribute('aria-describedby'));
+ fireEvent.click(screen.getByRole('button',{name:'Organize pages'}));
+ const organizer=within(screen.getByRole('dialog',{name:'Organize pages'}));
+ const second=organizer.getByRole('option',{name:'Page 2 of 3'});
+ expect(second).toHaveAccessibleDescription('Page label: Chapter 1');
+ expect(within(second).getByText('Chapter 1')).toBeVisible();
+ fireEvent.click(second);
+ fireEvent.click(organizer.getByRole('button',{name:'Move to start'}));
+ expect(organizer.getByRole('option',{name:'Page 1 of 3'})).toHaveAccessibleDescription('Page label: Chapter 1');
+ fireEvent.click(organizer.getByRole('button',{name:'Apply arrangement'}));
+ expect(within(thumbnails).getByRole('button',{name:'Page 1 of 3'})).toHaveAccessibleDescription('Page label: Chapter 1');
 });
 it('does not repeat an already followed search result after a modal or tab switch',async()=>{
  await open();fireEvent.click(screen.getByRole('button',{name:'Find'}));fireEvent.change(screen.getByRole('searchbox'),{target:{value:'Needle'}});await screen.findByText('1 of 3');

@@ -127,18 +127,28 @@ export class ParagraphReplacementCapacityError extends Error {
  constructor(){super("Use at most 4096 UTF-8 bytes for a paragraph.");}
 }
 
+export interface StyledReplacementRange {readonly start:number;readonly end:number;readonly replacement?:string}
+
 /** Compose final runs from original coordinates; no partially edited snapshot. */
-export function replaceStyledRanges(doc:StyledParagraph,ranges:readonly {start:number;end:number}[],text:string):StyledParagraph {
+export function replaceStyledRanges(doc:StyledParagraph,ranges:readonly StyledReplacementRange[],text:string):{draft:StyledParagraph;end:number} {
  if(ranges.length>MAX_PARAGRAPH_TEXT_BYTES)fail("Use at most 4096 paragraph matches.");
  let previous=0;const original=styledText(doc),edges=boundaries(original);
  for(const item of ranges){checkEndpoints(original,edges,item.start,item.end);if(item.start===item.end||item.start<previous)fail("Use ordered nonoverlapping paragraph matches.");previous=item.end;}
- if(text.length>MAX_PARAGRAPH_TEXT_BYTES*2)fail("Use at most 4096 UTF-8 bytes for a paragraph.");
- text=normalizeParagraphLineBreaks(text);checkText(text);
- if(/[\u0000-\u0009\u000b-\u001f\u007f-\u009f]/.test(text))fail("Use plain text and line breaks.");
- const changes=ranges.filter(item=>original.slice(item.start,item.end)!==text);
- if(!changes.length)return doc;
- const insertedBytes=encoder.encode(text).length;
- const finalBytes=encoder.encode(original).length+changes.reduce((sum,item)=>sum+insertedBytes-encoder.encode(original.slice(item.start,item.end)).length,0);
+ const checked=(input:string)=>{
+  if(input.length>MAX_PARAGRAPH_TEXT_BYTES*2)fail("Use at most 4096 UTF-8 bytes for a paragraph.");
+  const value=normalizeParagraphLineBreaks(input);checkText(value);
+  if(/[\u0000-\u0009\u000b-\u001f\u007f-\u009f]/.test(value))fail("Use plain text and line breaks.");
+  return {text:value,bytes:encoder.encode(value).length};
+ };
+ const shared=checked(text);
+ const changes=ranges.flatMap(item=>{
+  const insert=item.replacement===undefined?shared:checked(item.replacement);
+  const removed=original.slice(item.start,item.end);
+  return removed===insert.text?[]:[{...item,...insert,removedBytes:encoder.encode(removed).length}];
+ });
+ const lastEnd=ranges.at(-1)?.end??0;
+ if(!changes.length)return {draft:doc,end:lastEnd};
+ const finalBytes=encoder.encode(original).length+changes.reduce((sum,item)=>sum+item.bytes-item.removedBytes,0);
  if(finalBytes>MAX_PARAGRAPH_TEXT_BYTES)throw new ParagraphReplacementCapacityError();
  const runs:StyledRun[]=[];
  const append=(run:StyledRun)=>{if(!run.text)return;const last=runs.at(-1);if(last?.styleId===run.styleId)runs[runs.length-1]={text:last.text+run.text,styleId:run.styleId};else runs.push(run);};
@@ -147,6 +157,7 @@ export function replaceStyledRanges(doc:StyledParagraph,ranges:readonly {start:n
   while(consumed<to){const run=doc.runs[runIndex],end=runStart+run.text.length,limit=Math.min(end,to);if(copy)append({text:run.text.slice(consumed-runStart,limit-runStart),styleId:run.styleId});consumed=limit;if(consumed===end){runStart=end;runIndex++;}}
  };
  for(const [index,item]of changes.entries()){
+  const {text}=item;
   advance(item.start,true);
   const firstRun=doc.runs[runIndex];
   if(index===0)emptyStyle=firstRun.styleId;
@@ -167,7 +178,8 @@ export function replaceStyledRanges(doc:StyledParagraph,ranges:readonly {start:n
   advance(item.end,true);
  }
  advance(original.length,true);
- return createStyledParagraph(runs,doc.styleIds,emptyStyle);
+ const end=lastEnd+changes.reduce((sum,item)=>sum+item.text.length-(item.end-item.start),0);
+ return {draft:createStyledParagraph(runs,doc.styleIds,emptyStyle),end};
 }
 /** Nonempty selections change style. A caret's typing override belongs to the
  * editor; only a completely empty draft stores that style in its sole empty run. */

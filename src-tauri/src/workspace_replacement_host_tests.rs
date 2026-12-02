@@ -11,7 +11,7 @@ fn setup()->(tempfile::TempDir,PdfEngine,WorkspaceReplacementHost,PagePlan){
     let engine=PdfEngine::start_isolated_for_test(std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("resources/pdfium/pdfium.dll")).unwrap();let info=engine.open_document(path).unwrap();let host=WorkspaceReplacementHost::new(engine.clone());
     let page=PagePlan{id:"one".into(),source_id:info.id,page_index:0,width:400.,height:500.,rotation:0,crop:None,overlays:vec![]};(dir,engine,host,page)
 }
-fn intent()->WorkspaceReplacementIntent{WorkspaceReplacementIntent{query:"Alpha".into(),replacement:"New".into(),options:Default::default(),selected:None,scope_page_id:None,scope_page_ids:None}}
+fn intent()->WorkspaceReplacementIntent{WorkspaceReplacementIntent{query:"Alpha".into(),replacement:"New".into(),options:Default::default(),preserve_case:false,selected:None,scope_page_id:None,scope_page_ids:None}}
 fn pending(window:&ReplacementWindow,page:&PagePlan)->(String,WorkspaceReplacementPreview){let id=window.begin(vec![page.clone()]).unwrap();let plan=window.plan(&id,&intent()).unwrap();let preview=window.preview(&id,&plan.plan_id).unwrap();(id,preview)}
 
 #[test]

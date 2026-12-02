@@ -13,7 +13,9 @@ export function usePageWindow(hostRef:RefObject<HTMLElement>,options:Options){
  const clamp=useCallback((top:number,m:PageWindowMetrics)=>Math.max(0,Math.min(top,Math.ceil(latest.current.count/m.columns)*(m.itemHeight+m.gap)-m.gap+2*m.paddingTop-m.height)),[]);
  const reveal=useCallback((index:number)=>{
   const host=hostRef.current,m=metrics.current;if(!host||index<0||index>=latest.current.count)return;
-  const top=clamp(revealPage(index,m,pendingAnchor.current?.top??host.scrollTop),m);
+  const currentTop=pendingAnchor.current?.top??host.scrollTop;
+  const top=clamp(revealPage(index,m,currentTop),m);
+  if(top===currentTop)return;
   if(pendingAnchor.current){pendingAnchor.current={metrics:m,top};publish(m,top,true);}
   else{host.scrollTop=top;publish(m,host.scrollTop);}
  },[hostRef,clamp,publish]);

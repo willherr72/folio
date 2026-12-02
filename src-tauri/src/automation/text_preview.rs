@@ -52,7 +52,7 @@ pub(crate) fn valid_hash(value: &str) -> bool {
             .bytes()
             .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
 }
-fn valid_selection(value: &str) -> bool {
+pub(super) fn valid_selection(value: &str) -> bool {
     value.strip_prefix("text-v1-").is_some_and(valid_hash)
 }
 
@@ -214,6 +214,14 @@ impl PreviewManifest {
             font.validate()?;
         }
         match (self.version, &self.paragraph, &self.form) {
+            (10, None, None) => {
+                if !super::text_group_preview::valid_selection(&self.selection_id)
+                    || !super::text_group_preview::valid_payload(self.page, &self.replacement)
+                    || self.old_text.trim().is_empty()
+                {
+                    return Err(invalid("Invalid grouped text preview manifest."));
+                }
+            }
             (9,None,None)=>{
                 let action=self.comment_action.as_ref().ok_or_else(||invalid("Missing review action metadata."))?;
                 super::comment_inspection::validate_edit(self.page,&self.selection_id,&self.replacement)?;
@@ -427,6 +435,8 @@ pub(super) fn publish(
     let manifest = PreviewManifest {
         version: if description.comment_action.is_some() {9}else if comment_preview {8}else if description.image.is_some(){7}else if description.form.is_some() {3} else if description.paragraph.is_some() {
             if paragraph_preview::valid_nested_paragraph(&description.selection_id) {5} else {2}
+        } else if super::text_group_preview::valid_selection(&description.selection_id) {
+            10
         } else if nested_inspection::valid_selection(&description.selection_id) {
             4
         } else {
@@ -463,6 +473,7 @@ pub(super) fn publish(
         result["paragraph"] = json!(paragraph);
     }
     if let Some(font) = &manifest.substitute_font { result["substituteFont"] = json!(font); }
+    if manifest.version == 10 { result["selectionId"] = json!(manifest.selection_id); }
     manifest.add_comment_response(&mut result);
     if let Some(form)=&manifest.form {result.as_object_mut().unwrap().remove("oldText");result.as_object_mut().unwrap().remove("replacement");result["fieldId"]=json!(manifest.selection_id);result["form"]=json!(form);}
     if let Some(image)=&manifest.image{result.as_object_mut().unwrap().remove("oldText");result.as_object_mut().unwrap().remove("replacement");result["selectionId"]=json!(manifest.selection_id);result["image"]=json!(image);}

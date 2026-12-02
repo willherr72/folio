@@ -5,6 +5,7 @@ import type {EditableTextRun,PagePlan,StyledParagraphSelection,TextGroupPreview}
 import type {FolioAdapter} from "./adapter";
 import {paragraphEditorKind,supportsOccurrenceParagraph} from "./paragraph-transaction";
 import {normalizeSearchQuery} from "./search-matching";
+import {preserveParagraphCase} from "./paragraph-find";
 import type {ReplacementParagraphSpan,WorkspaceReplacementIntent} from "./workspace-replacement-transport";
 import {createStyledEditor,editStyledEditor,type StyledEditorRange,type StyledEditorState} from "./styled-paragraph-editor";
 import {diffParagraphText,MAX_PARAGRAPH_TEXT_BYTES,ParagraphReplacementCapacityError,snapStyledCaret,styledRangeStyle,type StyledRun} from "./styled-paragraph";
@@ -64,11 +65,16 @@ function isPartialHighlightRefusal(error:unknown):boolean {
  return /^(?:invalid request: )?Select all text covered by the highlight\.$/.test(message);
 }
 const utf8=new TextEncoder(),segmenter=new Intl.Segmenter(undefined,{granularity:"grapheme"});
-export function uniqueRefusedGrapheme(text: string, message: string | null | undefined) {
+export function graphemeAt(text:string,offset:number) {
+ return segmenter.segment(text).containing(offset);
+}
+export function refusedGraphemes(text: string, message: string | null | undefined): Intl.SegmentData[] {
  const character = textEditRefusedCharacter(message);
- if(!character)return undefined;
- const offset = text.indexOf(character);
- return offset >= 0 && offset === text.lastIndexOf(character) ? segmenter.segment(text).containing(offset) : undefined;
+ if(!character||!text.includes(character))return [];
+ return Array.from(segmenter.segment(text)).filter(grapheme=>grapheme.segment.includes(character));
+}
+export function nextRefusedGrapheme(occurrences: readonly Intl.SegmentData[], selectionEnd: number) {
+ return occurrences.find(grapheme=>grapheme.index+grapheme.segment.length>selectionEnd)??occurrences[0];
 }
 const edges=(s:string)=>new Set([0,s.length,...Array.from(segmenter.segment(s),p=>p.index)]);
 class ParagraphDraftCapacityError extends Error {
@@ -80,7 +86,6 @@ export function isBoundedParagraphText(text:unknown):text is string {
  return typeof text==="string"&&text.length<=MAX_PARAGRAPH_TEXT_BYTES&&utf8.encode(text).length<=MAX_PARAGRAPH_TEXT_BYTES;
 }
 export const PARAGRAPH_DRAFT_LENGTH_ERROR="Shorten the draft to fit within the 4,096-byte paragraph limit.";
-export const PARAGRAPH_ONLY_DRAFT_HINT="Use the paragraph editor to keep this draft beyond the single-line limit.";
 export function validateParagraphMapping(value:ParagraphDraftMapping,owner:MappingOwner):ParagraphDraftMapping {
  if(!value||value.sourceId!==owner.sourceId||value.pageIndex!==owner.pageIndex||value.anchorIndex!==owner.anchorIndex
   ||value.paragraphText!==owner.paragraphText||value.sourceText!==owner.sourceText
@@ -141,6 +146,9 @@ export function transferStyledDraft(selection:StyledParagraphSelection,mapping:P
  editor=editStyledEditor(editor,{type:"select",start:caret??snapStyledCaret(editor.present.draft,map.paragraphStart+targetOffset(input.start),"backward"),end:caret??snapStyledCaret(editor.present.draft,map.paragraphStart+targetOffset(input.end)),direction:input.direction});
  return Object.freeze({...editor,past:Object.freeze(changes.length||draft.font?[initial.present]:[]),future:Object.freeze([]),historyGroup:null});
 }
+function assertParagraphSetupCurrent(isCurrent?:()=>boolean):void {
+ if(isCurrent?.()===false)throw new Error("Paragraph setup was canceled. Your replacement is still available.");
+}
 async function mapGroupedParagraphDraft(adapter:FolioAdapter,owner:MappingOwner,grouped:GroupedParagraphSource,isCurrent?:()=>boolean):Promise<ParagraphDraftMapping>{
  const {group,runs}=grouped,indices=group.objectIndices;
  if(!adapter.mapParagraphDraft||!isBoundedParagraphText(group.text)||indices.length<2||indices.length>8||!indices.includes(owner.anchorIndex)
@@ -155,8 +163,9 @@ async function mapGroupedParagraphDraft(adapter:FolioAdapter,owner:MappingOwner,
  if(pieces.map(piece=>piece.text).join("")!==group.text||group.text!==owner.sourceText)fail();
  let offset=0,sourceStart=0,sourceEnd=0,paragraphOffset:number|undefined;
  for(const {id,text} of pieces){
-  if(isCurrent?.()===false)fail();
+  assertParagraphSetupCurrent(isCurrent);
   const value=await adapter.mapParagraphDraft!(owner.sourceId,owner.pageIndex,[...owner.objectIndices],owner.paragraphText,id,text,"styled");
+  assertParagraphSetupCurrent(isCurrent);
   const map=validateParagraphMapping(value,{...owner,anchorIndex:id,sourceText:text});
   const origin=map.paragraphStart-offset-map.sourceStart;
   if(paragraphOffset===undefined){paragraphOffset=origin;sourceStart=map.sourceStart;}
@@ -169,15 +178,18 @@ async function mapGroupedParagraphDraft(adapter:FolioAdapter,owner:MappingOwner,
 }
 export async function prepareParagraphDraft(adapter:FolioAdapter,sourceId:string,pageIndex:number,anchor:EditableTextRun,draft:ExistingTextDraft,fitContext?:ParagraphDraftFitContext,grouped?:GroupedParagraphSource):Promise<PreparedParagraphDraft>{
  const ownedFitContext=fitContext?ownParagraphFitContext(fitContext):undefined;
+ const isCurrent=ownedFitContext?.isCurrent;
+ assertParagraphSetupCurrent(isCurrent);
  if(draft.originalText!==(grouped?.group.text??anchor.sourceText??anchor.text))fail();
  const kind=paragraphEditorKind(adapter);
  if(kind!=="styled")throw new Error("Keeping a replacement requires the styled paragraph editor. Your replacement is still available.");
  const suggest=adapter.suggestOccurrenceStyledParagraph??adapter.suggestStyledParagraph;
  if(!suggest)fail();
  const transfer=async(checked:StyledParagraphSelection)=>{
+  assertParagraphSetupCurrent(isCurrent);
   const owner={sourceId,pageIndex,objectIndices:checked.objectIndices,anchorIndex:anchor.objectIndex,paragraphText:checked.text,sourceText:draft.originalText};
   let map:ParagraphDraftMapping;
-  if(grouped)map=await mapGroupedParagraphDraft(adapter,owner,grouped,ownedFitContext?.isCurrent);
+  if(grouped)map=await mapGroupedParagraphDraft(adapter,owner,grouped,isCurrent);
   else if(adapter.mapParagraphDraft){map=await adapter.mapParagraphDraft(sourceId,pageIndex,[...checked.objectIndices],checked.text,anchor.objectIndex,draft.originalText,kind);}
   else {
    if(checked.objectIndices.length!==1)fail();
@@ -185,14 +197,18 @@ export async function prepareParagraphDraft(adapter:FolioAdapter,sourceId:string
    if(draft.originalText.slice(start,end)!==checked.text)fail();
    map={...owner,sourceStart:start,sourceEnd:end,paragraphStart:0,paragraphEnd:checked.text.length};
   }
+  assertParagraphSetupCurrent(isCurrent);
   return transferStyledDraft(checked,validateParagraphMapping(map,owner),draft);
  };
  const inspect=adapter.inspectOccurrenceStyledParagraph??adapter.inspectStyledParagraph;
  const indices=grouped?.group.objectIndices??[anchor.objectIndex];
  const transferExact=async(requireHighlight=false)=>{
-  if(!inspect||ownedFitContext?.isCurrent?.()===false)fail();
-  const checked=structuredClone(await inspect(sourceId,pageIndex,[...indices]));
-  if(ownedFitContext?.isCurrent?.()===false||!hasExactParagraphMembership(checked,indices))fail();
+  assertParagraphSetupCurrent(isCurrent);
+  if(!inspect)fail();
+  const result=await inspect(sourceId,pageIndex,[...indices]);
+  assertParagraphSetupCurrent(isCurrent);
+  const checked=structuredClone(result);
+  if(!hasExactParagraphMembership(checked,indices))fail();
   createStyledEditor(checked);
   if(requireHighlight&&!checked.styles.some(style=>style.backgroundColor))fail();
   return transfer(checked);
@@ -201,10 +217,12 @@ export async function prepareParagraphDraft(adapter:FolioAdapter,sourceId:string
  // neighbors. A previously checked group can supply the missing membership.
  let suggestion:{selection:StyledParagraphSelection}|{exact:StyledEditorState};
  try{
-  suggestion={selection:structuredClone(await suggest(sourceId,pageIndex,anchor.objectIndex,anchor.text))};
+  const result=await suggest(sourceId,pageIndex,anchor.objectIndex,anchor.text);
+  assertParagraphSetupCurrent(isCurrent);
+  suggestion={selection:structuredClone(result)};
  }catch(error){
   if(!grouped||!isPartialHighlightRefusal(error)||
-   ownedFitContext?.isCurrent?.()===false)throw error;
+   isCurrent?.()===false)throw error;
   try{suggestion={exact:await transferExact(true)};}
   catch{throw error;}
  }
@@ -228,9 +246,11 @@ export async function prepareParagraphDraft(adapter:FolioAdapter,sourceId:string
    }
   }
  }
+ assertParagraphSetupCurrent(isCurrent);
  if(!ownedFitContext)return Object.freeze({kind,editor,selectionOnly,font:draft.font});
  const narrower=editor.original.objectIndices.length>indices.length?transferExact:undefined;
  const fitted=await fitDraftWithFallback(adapter,sourceId,pageIndex,editor,ownedFitContext,narrower);
+ assertParagraphSetupCurrent(isCurrent);
  return Object.freeze({kind,selectionOnly,...fitted,font:draft.font});
 }
 
@@ -273,7 +293,7 @@ function connectedMatchPieces(matches:readonly (readonly ReplacementParagraphSpa
  return [...pieces];
 }
 
-export async function prepareReplacementParagraph(adapter:FolioAdapter,page:PagePlan,matches:readonly (readonly ReplacementParagraphSpan[])[],intent:Pick<WorkspaceReplacementIntent,"query"|"replacement"|"options">,isCurrent:()=>boolean,scope?:"anchor-paragraph"):Promise<{anchor:EditableTextRun;draft:PreparedParagraphDraft}>{
+export async function prepareReplacementParagraph(adapter:FolioAdapter,page:PagePlan,matches:readonly (readonly ReplacementParagraphSpan[])[],intent:Pick<WorkspaceReplacementIntent,"query"|"replacement"|"options"|"preserveCase">,isCurrent:()=>boolean,scope?:"anchor-paragraph"):Promise<{anchor:EditableTextRun;draft:PreparedParagraphDraft}>{
  const reject=():never=>{throw new Error(matches.length===1
   ?"This match could not be mapped to one paragraph. Your replacement is still available."
   :"The selected matches could not be mapped to one paragraph. Your replacement is still available.");};
@@ -358,7 +378,8 @@ export async function prepareReplacementParagraph(adapter:FolioAdapter,page:Page
     end=map.paragraphStart+to-map.sourceStart;
    }
    if(start===undefined||normalizeSearchQuery(checked.text.slice(start,end),intent.options)!==query)return reject();
-   return {start,end};
+   const replacement=intent.preserveCase&&!intent.options.matchCase?preserveParagraphCase(checked.text.slice(start,end),intent.replacement):undefined;
+   return {start,end,replacement};
   });
   if(scoped)ranges.sort((a,b)=>a.start-b.start);
   const updated=editStyledEditor(original,{type:"replace-many",expectedText:checked.text,ranges,text:intent.replacement});

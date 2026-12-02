@@ -7,6 +7,26 @@ const runs: EditableTextRun[] = ["Hello ", "world", "!"].map((text, objectIndex)
 const preview: TextGroupPreview = {objectIndices:[0,1],text:"Hello world",fontName:"Helvetica",fontSize:12};
 const options=()=>({anchor:runs[0],runs,busy:false,error:null,onInspect:vi.fn().mockResolvedValue(preview),onApply:vi.fn(),onCancel:vi.fn()});
 afterEach(cleanup);
+it("cycles through whole graphemes when a grouped font refusal names a repeated character",async()=>{
+ const onPreview=vi.fn().mockRejectedValue(new Error("The embedded font has no verified glyph for U+1D434 (𝐴). Choose an explicit substitute font."));
+ render(<TextGroupDialog {...options()} onPreview={onPreview}/>);
+ fireEvent.click(screen.getByRole("checkbox",{name:"world"}));
+ fireEvent.click(screen.getByRole("button",{name:"Check selection"}));
+ const field=await screen.findByRole<HTMLInputElement>("textbox",{name:"Replacement text"});
+ fireEvent.change(field,{target:{value:"𝐴 and 𝐴\u0301"}});
+ fireEvent.keyDown(field,{key:"Enter",ctrlKey:true});
+ expect(await screen.findByRole("alert")).toHaveTextContent("U+1D434");
+ const next=screen.getByRole("button",{name:"Select next occurrence"});
+ field.setSelectionRange(0,0);
+ fireEvent.click(next);
+ expect([field.selectionStart,field.selectionEnd]).toEqual([0,2]);
+ fireEvent.keyDown(field,{key:"Enter",ctrlKey:true});
+ expect([field.selectionStart,field.selectionEnd]).toEqual([7,10]);
+ fireEvent.keyDown(field,{key:"Enter",ctrlKey:true});
+ expect([field.selectionStart,field.selectionEnd]).toEqual([0,2]);
+ expect(field).toHaveValue("𝐴 and 𝐴\u0301");
+ expect(onPreview).toHaveBeenCalledOnce();
+});
 it("selects a uniquely rejected grapheme by shortcut when the group cannot open as a paragraph", async () => {
  const props=options();
  const candidate={url:"data:image/png;base64,AA",apply:vi.fn(),release:vi.fn().mockResolvedValue(undefined)};
@@ -103,6 +123,22 @@ it("stops a keyboard check without losing the selected pieces or accepting a lat
  fireEvent.keyDown(check,{key:"Enter",ctrlKey:true});
  expect(await screen.findByRole("textbox",{name:"Replacement text"})).toHaveValue("Hello world");
  expect(props.onInspect).toHaveBeenCalledTimes(2);
+});
+it("returns focus from Stop preview to the grouped draft when rendering completes",async()=>{
+ const candidate={url:"data:image/png;base64,AA",apply:vi.fn(),release:vi.fn().mockResolvedValue(undefined)};
+ let finish!:(result:typeof candidate)=>void;
+ render(<TextGroupDialog {...options()} onPreview={()=>new Promise(resolve=>{finish=resolve;})}/>);
+ fireEvent.click(screen.getByRole("checkbox",{name:"world"}));
+ fireEvent.click(screen.getByRole("button",{name:"Check selection"}));
+ const field=await screen.findByRole<HTMLInputElement>("textbox",{name:"Replacement text"});
+ fireEvent.change(field,{target:{value:"Updated group"}});
+ field.setSelectionRange(2,8,"backward");
+ fireEvent.click(screen.getByRole("button",{name:"Preview on page"}));
+ screen.getByRole("button",{name:"Stop preview"}).focus();
+ await act(async()=>finish(candidate));
+ expect(screen.getByRole("img")).toBeInTheDocument();
+ expect(field).toHaveFocus();
+ expect([field.selectionStart,field.selectionEnd,field.selectionDirection]).toEqual([2,8,"backward"]);
 });
 it("stops a pending grouped page preview and retries with the same checked draft",async()=>{
  const props=options(),candidate={url:"data:image/png;base64,AA",apply:vi.fn(),release:vi.fn().mockResolvedValue(undefined)};
@@ -260,7 +296,8 @@ it("preserves the draft for paragraph preview after a recheck blocks line editin
  expect(props.onApply).not.toHaveBeenCalled();
 });
 it.each([false,true])("opens a long checked group as a paragraph (edited=%s)",async edited=>{
- const props=options(),onEditParagraph=vi.fn(),onPreview=vi.fn();
+ const props=options(),onEditParagraph=vi.fn();
+ const onPreview=vi.fn().mockRejectedValue(new Error("The replacement would extend outside the visible page."));
  const pieces=[{...runs[0],text:"First ".repeat(90)},{...runs[1],text:"second ".repeat(70)+"end"}];
  const group={...preview,text:pieces[0].text+pieces[1].text};
  props.onInspect.mockResolvedValue(group);
@@ -279,15 +316,19 @@ it.each([false,true])("opens a long checked group as a paragraph (edited=%s)",as
  expect(field).toHaveValue(replacement);
  expect(screen.queryByRole("alert")).not.toBeInTheDocument();
  field.setSelectionRange(538,545,"backward");
+ if(edited){
+  fireEvent.click(screen.getByRole("button",{name:"Preview on page"}));
+  expect(await screen.findByRole("alert")).toHaveTextContent("outside the visible page");
+ }
  expect(screen.getByRole("button",{name:"Preview on page"})).toBeDisabled();
  expect(screen.getByRole("button",{name:"Apply changes"})).toBeDisabled();
- const transfer=screen.getByRole("button",{name:edited?"Preview as paragraph…":"Edit as paragraph…"});
+ const transfer=screen.getByRole("button",{name:edited?"Wrap in paragraph…":"Edit as paragraph…"});
  expect(transfer).toBeEnabled();
  fireEvent.click(transfer);
  const transferred={originalText:group.text,replacement,selection:{start:538,end:545,direction:"backward"},font:null};
  if(edited)expect(onEditParagraph).toHaveBeenCalledWith(group,transferred,true);
  else expect(onEditParagraph).toHaveBeenCalledWith(group,transferred);
- expect(onPreview).not.toHaveBeenCalled();
+ expect(onPreview).toHaveBeenCalledTimes(edited?1:0);
  expect(props.onApply).not.toHaveBeenCalled();
 });
 it("resets the zoom when the selected group changes",async()=>{
@@ -343,8 +384,10 @@ it("keeps Original on automatic group refresh and opens Edited on manual preview
  fireEvent.click(screen.getByRole("button",{name:"Show original page"}));
  fireEvent.load(await screen.findByAltText("Original PDF page"));
  fireEvent.click(screen.getByRole("checkbox",{name:"Preview as you edit"}));
- expect(await edit("Updated pair",false)).toHaveAttribute("aria-hidden","true");
+ const updated=await edit("Updated pair",false);
+ expect(updated).not.toHaveAttribute("aria-hidden");
  fireEvent.load(await screen.findByAltText("Original PDF page"));
+ expect(updated).toHaveAttribute("aria-hidden","true");
  expect(renderOriginal).toHaveBeenCalledTimes(2);
  expect(await edit("Manually reviewed pair")).not.toHaveAttribute("aria-hidden");
  expect(renderOriginal).toHaveBeenCalledTimes(2);
@@ -354,6 +397,80 @@ it("keeps Original on automatic group refresh and opens Edited on manual preview
  fireEvent.click(screen.getByRole("button",{name:"Check selection"}));
  expect(await edit("Edited trio",false)).not.toHaveAttribute("aria-hidden");
  expect(renderOriginal).toHaveBeenCalledTimes(3);
+});
+it("retains a checked group preview when composition is canceled",async()=>{
+ const candidate={url:"data:image/png;base64,AA",apply:vi.fn(),release:vi.fn().mockResolvedValue(undefined)};
+ const props=options(),onPreview=vi.fn().mockResolvedValue(candidate);
+ render(<TextGroupDialog {...props} onPreview={onPreview}/>);
+ fireEvent.click(screen.getByRole("checkbox",{name:"world"}));
+ fireEvent.click(screen.getByRole("button",{name:"Check selection"}));
+ const input=await screen.findByRole("textbox",{name:"Replacement text"});
+ const apply=screen.getByRole("button",{name:"Apply changes"});
+ fireEvent.change(input,{target:{value:"Checked pair"}});
+ fireEvent.click(screen.getByRole("button",{name:"Preview on page"}));
+ const raster=await screen.findByAltText("Rendered PDF page with replacement text");
+ fireEvent.load(raster);
+ fireEvent.compositionStart(input);
+ fireEvent.change(input,{target:{value:"Checked pair仮"}});
+ expect(input).toHaveValue("Checked pair仮");
+ expect(apply).toBeDisabled();
+ expect(screen.getByAltText("Rendered PDF page with replacement text")).toBe(raster);
+ expect(candidate.release).not.toHaveBeenCalled();
+ fireEvent.change(input,{target:{value:"Checked pair"}});
+ fireEvent.compositionEnd(input);
+ expect(apply).toBeEnabled();
+ expect(screen.getByAltText("Rendered PDF page with replacement text")).toBe(raster);
+ expect(screen.getByRole("checkbox",{name:"world"})).toBeChecked();
+ expect(props.onInspect).toHaveBeenCalledOnce();
+ fireEvent.click(apply);
+ expect(candidate.apply).toHaveBeenCalledOnce();
+ expect(props.onApply).not.toHaveBeenCalled();
+});
+it("waits for composition to finish before transferring a staged multiline paste",async()=>{
+ const onEditParagraph=vi.fn();
+ render(<TextGroupDialog {...options()} onEditParagraph={onEditParagraph}/>);
+ fireEvent.click(screen.getByRole("checkbox",{name:"world"}));
+ fireEvent.click(screen.getByRole("button",{name:"Check selection"}));
+ const input=await screen.findByRole<HTMLInputElement>("textbox",{name:"Replacement text"});
+ input.setSelectionRange(0,input.value.length);
+ fireEvent.paste(input,{clipboardData:{getData:()=>"Line one\nLine two"}});
+ const paste=screen.getByRole("button",{name:"Paste as paragraph"});
+ expect(paste).toBeEnabled();
+ fireEvent.compositionStart(input);
+ fireEvent.change(input,{target:{value:"Edited 仮"}});
+ expect(paste).toBeDisabled();
+ fireEvent.click(paste);
+ expect(onEditParagraph).not.toHaveBeenCalled();
+ fireEvent.change(input,{target:{value:"Hello world"}});
+ fireEvent.compositionEnd(input);
+ expect(paste).toBeEnabled();
+ fireEvent.click(paste);
+ expect(onEditParagraph).toHaveBeenCalledWith(preview,expect.objectContaining({replacement:"Line one\nLine two"}),true);
+});
+it("keeps group membership and the draft intact during composition",async()=>{
+ const props=options();
+ render(<TextGroupDialog {...props}/>);
+ const piece=screen.getByRole("checkbox",{name:"world"});
+ fireEvent.click(piece);
+ fireEvent.click(screen.getByRole("button",{name:"Check selection"}));
+ const input=await screen.findByRole("textbox",{name:"Replacement text"});
+ const check=screen.getByRole("button",{name:"Check selection"});
+ fireEvent.compositionStart(input);
+ fireEvent.change(input,{target:{value:"Hello 仮"}});
+ expect(piece).toBeDisabled();
+ expect(check).toBeDisabled();
+ fireEvent.click(check);
+ expect(props.onInspect).toHaveBeenCalledOnce();
+ expect(piece).toBeChecked();
+ expect(input).toHaveValue("Hello 仮");
+ fireEvent.change(input,{target:{value:"Hello 確"}});
+ fireEvent.compositionEnd(input,{data:"確"});
+ expect(piece).toBeEnabled();
+ expect(check).toBeEnabled();
+ fireEvent.click(check);
+ await screen.findByRole("button",{name:"Check selection"});
+ expect(props.onInspect).toHaveBeenCalledTimes(2);
+ expect(input).toHaveValue("Hello 確");
 });
 it("keeps grouped Apply disabled for a broken preview and restores direct Apply after discarding it",async()=>{
  const props=options(),candidate={url:"data:image/png;base64,AA",apply:vi.fn(),release:vi.fn().mockResolvedValue(undefined)};
@@ -396,7 +513,7 @@ it("zooms to the checked group and compares it without rebuilding the candidate"
  fireEvent.click(screen.getByRole("button",{name:"Apply changes"}));
  expect(candidate.apply).toHaveBeenCalledOnce();expect(props.onApply).not.toHaveBeenCalled();
 });
-it.each([["first\r\nsecond","Keep first\nsecond"],["first\u2028second","Keep first\nsecond"],["x".repeat(1000),"Keep "+"x".repeat(1000)]])("stages a paragraph paste without changing the checked line",async(clipboard,replacement)=>{
+it.each([["first\r\nsecond","Keep first\nsecond"],["first\u2028second","Keep first\nsecond"]])("stages a paragraph paste without changing the checked line",async(clipboard,replacement)=>{
  const props=options(),onEditParagraph=vi.fn();
  const view=render(<TextGroupDialog {...props} onEditParagraph={onEditParagraph}/>);
  fireEvent.click(screen.getByRole("checkbox",{name:"world"}));
@@ -414,7 +531,7 @@ it.each([["first\r\nsecond","Keep first\nsecond"],["first\u2028second","Keep fir
  expect(props.onInspect).toHaveBeenCalledOnce();
  fireEvent.click(screen.getByRole("button",{name:"Cancel adjustment"}));
  expect(paste("z".repeat(4097))).toBe(false);
- expect(screen.getByRole("alert")).toHaveTextContent("too long");
+ expect(screen.getByRole("alert")).toHaveTextContent("4,096 UTF-8 bytes");
  fireEvent.keyDown(field,{key:"Enter",ctrlKey:true});
  expect(onEditParagraph).toHaveBeenCalledWith(preview,{
    originalText:preview.text,replacement,font:null,
@@ -430,19 +547,21 @@ it.each([["first\r\nsecond","Keep first\nsecond"],["first\u2028second","Keep fir
  expect(screen.getByRole("button",{name:"Apply changes"})).toBeEnabled();
  expect(props.onApply).not.toHaveBeenCalled();
 });
-it("starts a paragraph preview for a valid typed group draft beyond the line limit",async()=>{
- const props=options(),onEditParagraph=vi.fn(),onPreview=vi.fn();
+it("previews a grouped single-line draft beyond the former character limit",async()=>{
+ const props=options(),onEditParagraph=vi.fn();
+ const onPreview=vi.fn().mockResolvedValue({url:"data:image/png;base64,AA",apply:vi.fn(),release:vi.fn().mockResolvedValue(undefined)});
  render(<TextGroupDialog {...props} onPreview={onPreview} onEditParagraph={onEditParagraph}/>);
  fireEvent.click(screen.getByRole("checkbox",{name:"world"}));
  fireEvent.click(screen.getByRole("button",{name:"Check selection"}));
  const field=await screen.findByRole<HTMLInputElement>("textbox",{name:"Replacement text"});
- const replacement="x".repeat(1001);
+ const replacement="é".repeat(2048);
  fireEvent.change(field,{target:{value:replacement}});
  field.setSelectionRange(2,7,"backward");
- expect(screen.getByRole("button",{name:"Preview on page"})).toBeDisabled();
+ expect(screen.getByRole("button",{name:"Preview on page"})).toBeEnabled();
  fireEvent.keyDown(field,{key:"Enter",ctrlKey:true});
- expect(onEditParagraph).toHaveBeenCalledWith(preview,{originalText:preview.text,replacement,selection:{start:2,end:7,direction:"backward"},font:null},true);
- expect(onPreview).not.toHaveBeenCalled();
+ await screen.findByAltText("Rendered PDF page with replacement text");
+ expect(onEditParagraph).not.toHaveBeenCalled();
+ expect(onPreview).toHaveBeenCalledWith(preview,replacement,expect.any(AbortSignal));
  expect(props.onApply).not.toHaveBeenCalled();
 });
 it("rejects a paste that would silently truncate the checked group draft",async()=>{
@@ -452,11 +571,12 @@ it("rejects a paste that would silently truncate the checked group draft",async(
  const field=await screen.findByRole<HTMLInputElement>("textbox",{name:"Replacement text"});
  fireEvent.change(field,{target:{value:"Keep draft"}});
  field.setSelectionRange(5,10);
- const paste=(length:number)=>fireEvent.paste(field,{clipboardData:{getData:()=>"x".repeat(length)}});
- expect(paste(996)).toBe(false);
+ const paste=(text:string)=>fireEvent.paste(field,{clipboardData:{getData:()=>text}});
+ const fits="é".repeat(2045)+"a";
+ expect(paste(fits+"a")).toBe(false);
  expect(field).toHaveValue("Keep draft");
- expect(screen.getByRole("alert")).toHaveTextContent("1,000");
- expect(paste(995)).toBe(true);
+ expect(screen.getByRole("alert")).toHaveTextContent("4,096 UTF-8 bytes");
+ expect(paste(fits)).toBe(true);
  expect(screen.queryByRole("alert")).not.toBeInTheDocument();
 });
 it("keeps the reviewed group and selection when Escape discards a staged line break",async()=>{
@@ -576,7 +696,7 @@ it.each(["before","after"])("keeps the draft and caret when adding a checked pie
  expect(candidate.apply).not.toHaveBeenCalled();
  const apply=screen.getByRole("button",{name:"Apply changes"});
  expect(apply).toBeDisabled();
- expect(screen.getByText("Preview the adjusted group before applying.")).toBeVisible();
+ expect(screen.getByText("Preview the checked group before applying.")).toBeVisible();
  fireEvent.click(screen.getByRole("button",{name:"Preview on page"}));
  expect(onPreview).toHaveBeenLastCalledWith(expanded,expected,expect.any(AbortSignal));
  expect(apply).toBeDisabled();
@@ -636,6 +756,31 @@ it("offers a draft reset after a failed check hid the old group",async()=>{
  fireEvent.click(screen.getByRole("button",{name:"Discard draft and check selection"}));
  expect(await screen.findByRole("textbox",{name:"Replacement text"})).toHaveValue("world!");
 });
+it("offers to keep the old draft when repeated text makes a removal ambiguous",async()=>{
+ const props=options();
+ const repeated=runs.map((run,index)=>({...run,text:["same ","same ","tail"][index]}));
+ const original={...preview,objectIndices:[0,1,2],text:"same same tail"};
+ const smaller={...preview,objectIndices:[1,2],text:"same tail"};
+ props.onInspect.mockResolvedValueOnce(original).mockResolvedValueOnce(smaller);
+ render(<TextGroupDialog {...props} runs={repeated} anchor={repeated[1]}/>);
+ const first=screen.getAllByRole("checkbox",{name:/^same$/})[0];
+ fireEvent.click(first);
+ fireEvent.click(screen.getByRole("checkbox",{name:"tail"}));
+ const check=screen.getByRole("button",{name:"Check selection"});
+ fireEvent.click(check);
+ const field=await screen.findByRole<HTMLInputElement>("textbox",{name:"Replacement text"});
+ fireEvent.change(field,{target:{value:"same tail"}});
+ field.setSelectionRange(0,4,"backward");
+ fireEvent.click(first);
+ fireEvent.click(check);
+ expect(await screen.findByRole("alert")).toHaveTextContent("The new selection cannot keep this draft");
+ fireEvent.click(screen.getByRole("button",{name:"Cancel adjustment"}));
+ const restored=await screen.findByRole<HTMLInputElement>("textbox",{name:"Replacement text"});
+ expect(restored).toHaveValue("same tail");
+ expect([restored.selectionStart,restored.selectionEnd,restored.selectionDirection]).toEqual([0,4,"backward"]);
+ expect(first).toBeChecked();
+ expect(props.onApply).not.toHaveBeenCalled();
+});
 it("keeps the reviewed page and exact draft when a same-group recheck succeeds",async()=>{
  const props=options();
  const candidate={url:"data:image/png;base64,AA",apply:vi.fn(),release:vi.fn().mockResolvedValue(undefined)};
@@ -666,7 +811,9 @@ it("keeps the reviewed page and exact draft when a same-group recheck succeeds",
 it.each(["failed check","different metrics"])("discards the old reviewed page after %s",async scenario=>{
  const props=options();
  const candidate={url:"data:image/png;base64,AA",apply:vi.fn(),release:vi.fn().mockResolvedValue(undefined)};
- render(<TextGroupDialog {...props} onPreview={vi.fn().mockResolvedValue(candidate)}/>);
+ const refreshed={url:"data:image/png;base64,BB",apply:vi.fn(),release:vi.fn().mockResolvedValue(undefined)};
+ const onPreview=vi.fn().mockResolvedValueOnce(candidate).mockResolvedValueOnce(refreshed);
+ render(<TextGroupDialog {...props} onPreview={onPreview}/>);
  fireEvent.click(screen.getByRole("checkbox",{name:"world"}));
  fireEvent.click(screen.getByRole("button",{name:"Check selection"}));
  fireEvent.change(await screen.findByRole("textbox",{name:"Replacement text"}),{target:{value:"Keep this group"}});
@@ -678,7 +825,25 @@ it.each(["failed check","different metrics"])("discards the old reviewed page af
  if(scenario==="failed check")expect(await screen.findByRole("alert")).toHaveTextContent("Try again");
  else expect(await screen.findByText("Helvetica · 14 pt")).toBeVisible();
  expect(image).not.toBeInTheDocument();expect(candidate.release).toHaveBeenCalledOnce();expect(candidate.apply).not.toHaveBeenCalled();
- if(scenario==="failed check")expect(screen.queryByRole("button",{name:"Apply changes"})).not.toBeInTheDocument();
+ if(scenario==="failed check"){
+  expect(screen.queryByRole("button",{name:"Apply changes"})).not.toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button",{name:"Check selection"}));
+ }
+ const field=await screen.findByRole("textbox",{name:"Replacement text"});
+ expect(field).toHaveValue("Keep this group");
+ const apply=screen.getByRole("button",{name:"Apply changes"});
+ expect(apply).toBeDisabled();
+ fireEvent.submit(field.closest("form")!);
+ expect(props.onApply).not.toHaveBeenCalled();
+ fireEvent.click(screen.getByRole("button",{name:"Preview on page"}));
+ const updated=await screen.findByAltText("Rendered PDF page with replacement text");
+ expect(apply).toBeDisabled();
+ fireEvent.load(updated);
+ expect(apply).toBeEnabled();
+ fireEvent.click(apply);
+ expect(refreshed.apply).toHaveBeenCalledOnce();
+ expect(candidate.apply).not.toHaveBeenCalled();
+ expect(props.onApply).not.toHaveBeenCalled();
 });
 it("ignores a delayed group check after Back even before unmount",async()=>{
  let resolve!:(value:TextGroupPreview)=>void;const props=options(),back=vi.fn();props.onInspect.mockImplementation(()=>new Promise(done=>resolve=done));

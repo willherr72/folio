@@ -59,6 +59,43 @@ fn render(rt: &mut WorkerRuntime, id: &str, page: usize) -> EngineResult<Vec<u8>
 }
 
 #[test]
+fn native_residency_identity_preview_reuses_the_open_handle() {
+    let mut runtime = runtime();
+    let mut pdf = Document::load_mem(&fixture()).unwrap();
+    let second = pdf.get_pages()[&2];
+    pdf.get_dictionary_mut(second).unwrap().remove(b"Annots");
+    let bytes = crate::pdf_output::save(&mut pdf).unwrap();
+    let path = std::env::temp_dir().join("folio-resident-preview.pdf");
+    let info = runtime.open_bytes(bytes, path.clone(), path, true, true, false, OpenSecurity::Authenticated(None)).unwrap();
+    let plan: PagePlan = serde_json::from_value(serde_json::json!({
+        "id": "page", "sourceId": info.id, "pageIndex": 0,
+        "width": 300, "height": 400, "rotation": 0, "overlays": []
+    })).unwrap();
+    let preview = runtime.prepare_read_page(plan.clone(), CompositionIntent::Preview, Arc::new(|| false)).unwrap();
+    assert_eq!(preview.resident_source_id.as_deref(), Some(info.id.as_str()));
+    let document = runtime.pdfium.load_pdf_from_reader(Cursor::new(preview.bytes), None).unwrap();
+    let page = document.pages().get(0).unwrap();
+    let expected = encode_raster_png(&page.render_image_with_config(&PdfRenderConfig::new()
+        .set_target_width(400).set_maximum_height(12_000).render_form_data(true)).unwrap()).unwrap();
+    assert_eq!(runtime.render_page_plan(plan.clone(), 400).unwrap(), expected);
+    runtime.documents.get_mut(&info.id).unwrap().document.evict();
+    assert_eq!(runtime.render_page_plan(plan.clone(), 400).unwrap(), expected);
+
+    let mut rotated = plan;
+    rotated.rotation = 90;
+    let preview = runtime.prepare_read_page(rotated, CompositionIntent::Preview, Arc::new(|| false)).unwrap();
+    assert!(preview.resident_source_id.is_none());
+
+    let imported = opened(&mut runtime);
+    let plan: PagePlan = serde_json::from_value(serde_json::json!({
+        "id": "page", "sourceId": imported.id, "pageIndex": 0,
+        "width": 300, "height": 400, "rotation": 0, "overlays": []
+    })).unwrap();
+    let preview = runtime.prepare_read_page(plan, CompositionIntent::Preview, Arc::new(|| false)).unwrap();
+    assert!(preview.resident_source_id.is_none(), "A native handle with removed annotations cannot stand in for the complete source");
+}
+
+#[test]
 fn native_residency_reloads_imported_popups_without_duplicates_and_keeps_geometry_and_text() {
     let mut rt=runtime();let info=opened(&mut rt);
     assert_eq!(info.pages[1].overlays.len(),1);

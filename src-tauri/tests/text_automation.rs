@@ -9,6 +9,161 @@ use std::{
 };
 #[path = "support/protected_fixture.rs"]
 mod protected_fixture;
+#[path = "support/group_text_automation.rs"]
+mod group_text_automation;
+
+#[test]
+fn grouped_preview_validates_ids_and_preserves_the_exact_saved_candidate() {
+    let dir = tempfile::tempdir().unwrap();
+    let input = dir.path().join("source.pdf");
+    let parent = dir.path().join("previews");
+    fs::create_dir(&parent).unwrap();
+    group_text_automation::fixture(&input);
+    let original = fs::read(&input).unwrap();
+    let inspected = ok(cli("inspect-text", &input, &["--page", "1"], None));
+    let runs = inspected["runs"].as_array().unwrap();
+    assert_eq!(runs.len(), 3);
+    let one = &runs[0]["selectionId"];
+    let two = &runs[1]["selectionId"];
+    let other = &runs[2]["selectionId"];
+    let inspect_group = |first: &Value, second: &Value| {
+        cli("inspect-text-group", &input, &["--page", "1", "--selection-id",
+            first.as_str().unwrap(), "--selection-id", second.as_str().unwrap()], None)
+    };
+    let group = ok(inspect_group(one, two));
+    assert_eq!(group["text"], "Office flow");
+    assert_eq!(group["selectionIds"], json!([one, two]));
+    assert_eq!(group["sourceFingerprint"], inspected["sourceFingerprint"]);
+    assert_eq!(group["lineEditable"], true);
+    refused(inspect_group(two, one));
+    refused(inspect_group(one, other));
+    assert!(fs::read_dir(&parent).unwrap().next().is_none());
+    assert_eq!(fs::read(&input).unwrap(), original);
+    let request = dir.path().join("edit.json");
+    let preview = |selection_ids: Value, replacement: &str| {
+        fs::write(&request, json!({"page":1,"selectionIds":selection_ids,"replacement":replacement}).to_string()).unwrap();
+        cli("preview-text-group", &input, &["--request", request.to_str().unwrap(), "--out-dir", parent.to_str().unwrap()], None)
+    };
+    for ids in [json!([one]), json!([one,one]), json!([two,one]), json!([one,other]),
+        json!([one,format!("text-v1-{}","0".repeat(64))])] {
+        refused(preview(ids, "Office new flow"));
+        assert_eq!(fs::read_dir(&parent).unwrap().count(), 0);
+    }
+    refused(preview(json!([one,two]), "Office new\nflow"));
+    assert_eq!(fs::read_dir(&parent).unwrap().count(), 0);
+    let noop = ok(preview(json!([one,two]), "Office flow"));
+    assert_eq!(fs::read(noop["candidate"].as_str().unwrap()).unwrap(), original);
+    let result = ok(preview(json!([one,two]), "Office new flow"));
+    assert_eq!(result["oldText"], "Office flow");
+    assert_eq!(result["sourceFingerprint"], inspected["sourceFingerprint"]);
+    let id = result["selectionId"].as_str().unwrap();
+    assert_eq!(group["selectionId"], id);
+    assert!(id.starts_with("group-text-v1-"));
+    assert_eq!(noop["selectionId"], id);
+    let output = dir.path().join("edited.pdf");
+    ok(cli("save-text-preview", Path::new(result["folder"].as_str().unwrap()),
+        &["--manifest-sha256", result["manifestSha256"].as_str().unwrap(), "--out", output.to_str().unwrap()], None));
+    assert_eq!(fs::read(&output).unwrap(), fs::read(result["candidate"].as_str().unwrap()).unwrap());
+    let reopened = ok(cli("inspect-text", &output, &["--page", "1"], None));
+    assert_eq!(reopened["runs"][0]["text"], "Office new flow");
+    assert_eq!(reopened["runs"][1]["bounds"], runs[2]["bounds"]);
+    let page2 = ok(cli("inspect-text", &output, &["--page", "2"], None));
+    assert_eq!(page2["runs"][0]["text"], "Other page");
+    let saved = Document::load(&output).unwrap();
+    let content = lopdf::content::Content::decode(&saved.get_page_content(saved.get_pages()[&1])).unwrap();
+    assert!(content.operations.iter().any(|op| op.operator == "Tj"
+        && op.operands[0].as_str().is_ok_and(|bytes| bytes == b"Of\xaece new \xafow")));
+    assert_eq!(fs::read(input).unwrap(), original);
+}
+#[test]
+fn mixed_font_group_returns_the_paragraph_recovery_reason() {
+    let folder = tempfile::tempdir().unwrap();
+    let input = folder.path().join("mixed.pdf");
+    group_text_automation::mixed_style_fixture(&input);
+    let inspected = ok(cli("inspect-text",&input,&["--page","1"],None));
+    let seed = inspected["runs"][0]["selectionId"].as_str().unwrap();
+    let other = inspected["runs"][1]["selectionId"].as_str().unwrap();
+    let request=folder.path().join("edit.json");
+    fs::write(&request,json!({"page":1,"selectionIds":[seed,other],"replacement":"Title Original this"}).to_string()).unwrap();
+    let parent=folder.path().join("previews");
+    fs::create_dir(&parent).unwrap();
+    for out in [
+        cli("inspect-text-group",&input,&["--page","1","--selection-id",seed,"--selection-id",other],None),
+        cli("preview-text-group",&input,&["--request",request.to_str().unwrap(),"--out-dir",parent.to_str().unwrap()],None),
+    ] {
+        assert!(!out.status.success() && out.stdout.is_empty());
+        let answer:Value=serde_json::from_slice(&out.stderr).unwrap();
+        assert_eq!(answer["error"]["code"],"invalid_request");
+        assert_eq!(answer["error"]["reason"],"text_group_style_mismatch");
+        assert!(answer["error"]["hint"].as_str().unwrap().contains("inspect-paragraph"));
+    }
+    assert!(fs::read_dir(&parent).unwrap().next().is_none());
+    let paragraph = ok(cli("inspect-paragraph",&input,&["--page","1","--selection-id",seed],None));
+    assert_eq!(paragraph["paragraph"]["text"],"Title Original");
+    assert_eq!(paragraph["paragraph"]["styles"].as_array().unwrap().len(),2);
+}
+
+#[test]
+fn single_line_collision_returns_the_paragraph_recovery_reason() {
+    let folder = tempfile::tempdir().unwrap();
+    let input = folder.path().join("mixed.pdf");
+    group_text_automation::mixed_style_fixture(&input);
+    let original = fs::read(&input).unwrap();
+    let parent = folder.path().join("previews");
+    fs::create_dir(&parent).unwrap();
+    let id = selection(&input, None);
+    let refused = preview(&input, &parent, &id, "Title this ", None);
+    assert!(!refused.status.success() && refused.stdout.is_empty());
+    let reply: Value = serde_json::from_slice(&refused.stderr).unwrap();
+    let error = &reply["error"];
+    assert_eq!(error["code"], "invalid_request");
+    assert!(error["message"].as_str().unwrap().contains("overlap neighboring text"), "{reply}");
+    assert_eq!(error["reason"], "text_neighbor_overlap");
+    assert!(error["hint"].as_str().unwrap().contains("inspect-paragraph"));
+    assert!(fs::read_dir(&parent).unwrap().all(|entry| !entry.unwrap().file_type().unwrap().is_dir()));
+    assert_eq!(fs::read(&input).unwrap(), original);
+}
+
+#[test]
+fn batch_collision_identifies_the_original_request_member() {
+    let dir = tempfile::tempdir().unwrap();
+    let input = dir.path().join("mixed.pdf");
+    let parent = dir.path().join("previews");
+    let request = dir.path().join("batch.json");
+    fs::create_dir(&parent).unwrap();
+    group_text_automation::mixed_style_fixture(&input);
+    let original = fs::read(&input).unwrap();
+    let first = ok(cli("inspect-text", &input, &["--page","1"], None));
+    let second = ok(cli("inspect-text", &input, &["--page","2"], None));
+    let edits = [
+        json!({"page":2,"selectionId":second["runs"][0]["selectionId"],"replacement":"Other edited page"}),
+        json!({"page":1,"selectionId":first["runs"][0]["selectionId"],"replacement":"Title this "}),
+        json!({"page":1,"selectionId":first["runs"][2]["selectionId"],"replacement":"Neighbor checked"}),
+    ];
+    let run = |items: &[Value]| {
+        fs::write(&request, json!({"version":1,"edits":items}).to_string()).unwrap();
+        cli("preview-text-batch", &input, &["--request",request.to_str().unwrap(),
+            "--out-dir",parent.to_str().unwrap()], None)
+    };
+    let refusal = run(&edits);
+    assert!(!refusal.status.success() && refusal.stdout.is_empty());
+    let result: Value = serde_json::from_slice(&refusal.stderr).unwrap();
+    let error = &result["error"];
+    assert_eq!(error["code"], "invalid_request");
+    assert_eq!(error["reason"], "text_neighbor_overlap", "{result}");
+    assert_eq!(error["editIndex"], 1, "{result}");
+    assert_eq!(error["page"], 1);
+    assert!(error["hint"].as_str().unwrap().contains("inspect-paragraph"));
+    assert!(fs::read_dir(&parent).unwrap().next().is_none());
+    let preview = ok(run(&[edits[0].clone(), edits[2].clone()]));
+    let saved = dir.path().join("Retried.pdf");
+    ok(save(&preview, &saved));
+    let first_after = ok(cli("inspect-text", &saved, &["--page","1"], None));
+    assert_eq!(first_after["runs"][0]["text"], first["runs"][0]["text"]);
+    assert_eq!(first_after["runs"][2]["text"], "Neighbor checked");
+    assert_eq!(fs::read(&input).unwrap(), original);
+}
+
 fn renderer() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("resources/pdfium/pdfium.dll")
 }

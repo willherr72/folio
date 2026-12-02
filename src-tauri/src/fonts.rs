@@ -362,6 +362,26 @@ pub struct InstalledFont {
     pub name: String,
     pub supported: bool,
     pub reason: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub covers_sample: Option<bool>,
+}
+
+fn unshaped_coverage(face: &ttf_parser::Face<'_>) -> Vec<[u32; 2]> {
+    let mut coverage: Vec<[u32; 2]> = Vec::new();
+    for code in 0x20..=0xab6f {
+        let Some(character) = char::from_u32(code) else { continue };
+        if !allowed_character(character)
+            || face.glyph_index(character)
+                .is_none_or(|glyph| glyph.0 == 0 || face.glyph_hor_advance(glyph).is_none())
+        {
+            continue;
+        }
+        match coverage.last_mut() {
+            Some(range) if range[1] + 1 == code => range[1] = code,
+            _ => coverage.push([code, code]),
+        }
+    }
+    coverage
 }
 
 #[derive(Debug)]
@@ -391,23 +411,7 @@ impl FontAsset {
                 .table(ttf_parser::Tag::from_bytes(b"cmap"))
                 .ok_or_else(|| invalid("Missing font cmap."))?,
         )?;
-        let mut coverage: Vec<[u32; 2]> = Vec::new();
-        for codepoint in 0x20..=0xab6f {
-            let Some(character) = char::from_u32(codepoint) else {
-                continue;
-            };
-            if !allowed_character(character)
-                || face
-                    .glyph_index(character)
-                    .is_none_or(|glyph| glyph.0 == 0 || face.glyph_hor_advance(glyph).is_none())
-            {
-                continue;
-            }
-            match coverage.last_mut() {
-                Some(range) if range[1] + 1 == codepoint => range[1] = codepoint,
-                _ => coverage.push([codepoint, codepoint]),
-            }
-        }
+        let coverage = unshaped_coverage(&face);
         if coverage.is_empty() && !shaping {
             return Err(invalid("This font has no supported Latin, Greek, Cyrillic, punctuation, or symbol characters."));
         }
@@ -526,6 +530,7 @@ pub(crate) struct FontRegistration {
 struct CatalogEntry {
     path: PathBuf,
     info: InstalledFont,
+    coverage: Vec<[u32; 2]>,
 }
 
 impl FontRegistry {
@@ -660,18 +665,42 @@ impl FontRegistry {
         Ok(())
     }
 
-    pub fn list_installed(&self) -> EngineResult<Vec<InstalledFont>> {
+    fn ensure_catalog(&self) -> EngineResult<()> {
         if self.lock()?.catalog.is_none() {
             let catalog = discover_fonts();
             self.lock()?.catalog.get_or_insert(catalog);
         }
+        Ok(())
+    }
+
+    pub fn list_installed(&self) -> EngineResult<Vec<InstalledFont>> {
+        self.list_installed_for_sample(None)
+    }
+
+    pub fn list_installed_for_sample(&self, sample: Option<&str>) -> EngineResult<Vec<InstalledFont>> {
+        if sample.is_some_and(|text| text.len() > 4096) {
+            return Err(invalid("Font coverage samples cannot exceed 4096 UTF-8 bytes."));
+        }
+        let required = sample.filter(|text| !text.is_empty()).map(|text| {
+            text.chars().filter(|&ch| ch != '\n').map(u32::from).collect::<BTreeSet<_>>()
+        });
+        self.ensure_catalog()?;
         let mut result: Vec<_> = self
             .lock()?
             .catalog
             .as_ref()
             .unwrap()
             .values()
-            .map(|entry| entry.info.clone())
+            .map(|entry| {
+                let mut info = entry.info.clone();
+                if info.supported {
+                    info.covers_sample = required.as_ref().map(|codes| codes.iter().all(|code| {
+                        let index = entry.coverage.partition_point(|range| range[1] < *code);
+                        entry.coverage.get(index).is_some_and(|range| range[0] <= *code)
+                    }));
+                }
+                info
+            })
             .collect();
         result.sort_by(|a, b| {
             a.name
@@ -683,7 +712,7 @@ impl FontRegistry {
     }
 
     pub fn load_installed(&self, id: &str) -> EngineResult<FontInfo> {
-        self.list_installed()?;
+        self.ensure_catalog()?;
         let path = self
             .lock()?
             .catalog
@@ -749,16 +778,21 @@ fn discover_fonts() -> BTreeMap<String, CatalogEntry> {
         .into_iter()
         .map(|path| {
             let id = format!("installed-{}", digest(path.to_string_lossy().as_bytes()));
-            let inspected = read_font(&path)
-                .and_then(|bytes| checked_face(&bytes).map(|face| display_name(&face)));
-            let (name, reason) = match inspected {
-                Ok(name) => (name, None),
+            let inspected = read_font(&path).and_then(|bytes| {
+                let face = checked_face(&bytes)?;
+                bounded_cmap_coverage(face.raw_face().table(ttf_parser::Tag::from_bytes(b"cmap"))
+                    .ok_or_else(|| invalid("Missing font cmap."))?)?;
+                Ok((display_name(&face), unshaped_coverage(&face)))
+            });
+            let (name, reason, coverage) = match inspected {
+                Ok((name, coverage)) => (name, None, coverage),
                 Err(error) => (
                     path.file_stem()
                         .unwrap_or_default()
                         .to_string_lossy()
                         .into_owned(),
                     Some(error.to_string()),
+                    Vec::new(),
                 ),
             };
             let info = InstalledFont {
@@ -766,8 +800,9 @@ fn discover_fonts() -> BTreeMap<String, CatalogEntry> {
                 name,
                 supported: reason.is_none(),
                 reason,
+                covers_sample: None,
             };
-            (id, CatalogEntry { path, info })
+            (id, CatalogEntry { path, info, coverage })
         })
         .collect()
 }

@@ -1,6 +1,8 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { FontPicker } from "../src/components/FontPicker";
+import { ExistingTextDialog } from "../src/components/ExistingTextDialog";
+import { TextGroupDialog } from "../src/components/TextGroupDialog";
 import { drainFontAcquisitions, fontApi, fontFamily, retainCustomFonts, releaseUnownedFont } from "../src/editor/custom-fonts";
 const id="b".repeat(64),info={id,name:"Local Serif",weight:400,italic:false,coverage:[[32,126]] as [number,number][]};
 const secondId="c".repeat(64),secondInfo={...info,id:secondId,name:"Local Sans",weight:700};
@@ -23,6 +25,58 @@ it("searches installed fonts and explains unsupported choices",async()=>{
   expect(screen.getByText("Embedding is restricted")).toBeVisible();
   fireEvent.change(screen.getByRole("searchbox",{name:"Search fonts"}),{target:{value:"local"}});
   expect(screen.queryByText("Restricted Font")).not.toBeInTheDocument();
+});
+it("offers installed faces that cover the complete recovery sample before loading any font",async()=>{
+  vi.mocked(fontApi.listInstalled).mockResolvedValue([
+    {id:"installed",name:"Local Serif",supported:true,coversSample:false},
+    {id:"second",name:"Local Sans",supported:true,coversSample:true},
+    {id:"blocked",name:"Restricted Font",supported:false,reason:"Embedding is restricted"},
+  ]);
+  vi.mocked(fontApi.loadInstalled).mockResolvedValue({...secondInfo,coverage:[[32,126],[0x1efc,0x1efd]]});
+  render(<FontPicker previewSourceMatch sourceFontName="Local Serif" text="ỼỽỼ" onChoose={vi.fn()} onClose={vi.fn()}/>);
+  const incomplete=await screen.findByRole("button",{name:"Local Serif"});
+  const covers=screen.getByRole("button",{name:"Local Sans"});
+  expect(fontApi.listInstalled).toHaveBeenCalledWith("ỼỽỼ");
+  expect(incomplete).toBeDisabled();
+  expect(incomplete).toHaveAccessibleDescription("Missing characters from the selected text");
+  expect(covers).toHaveAccessibleDescription("Covers the selected characters");
+  expect(within(screen.getByRole("list",{name:"Installed fonts"})).getAllByRole("button")[0]).toBe(covers);
+  expect(fontApi.loadInstalled).not.toHaveBeenCalled();
+  fireEvent.click(covers);
+  expect(await screen.findByRole("region",{name:"Font preview"})).toHaveTextContent("ỼỽỼ");
+  expect(fontApi.loadInstalled).toHaveBeenCalledWith("second");
+});
+it("checks the complete sample in the manual picker without selecting a source match",async()=>{
+  vi.mocked(fontApi.listInstalled).mockResolvedValue([
+    {id:"installed",name:"Local Serif",supported:true,coversSample:false},
+    {id:"second",name:"Local Sans",supported:true,coversSample:true},
+  ]);
+  render(<FontPicker sourceFontName="Local Sans" text="Hello Ω" onChoose={vi.fn()} onClose={vi.fn()}/>);
+  const unsupported=await screen.findByRole("button",{name:"Local Serif"});
+  expect(fontApi.listInstalled).toHaveBeenCalledWith("Hello Ω");
+  expect(unsupported).toBeDisabled();
+  expect(screen.getByRole("button",{name:"Local Sans"})).toBeEnabled();
+  expect(fontApi.loadInstalled).not.toHaveBeenCalled();
+  expect(screen.getByRole("button",{name:"Apply font"})).toBeDisabled();
+});
+it("refreshes the coverage when the text changes and ignores the old reply",async()=>{
+  const original=deferred<Awaited<ReturnType<typeof fontApi.listInstalled>>>();
+  vi.mocked(fontApi.listInstalled).mockReturnValueOnce(original.promise)
+    .mockResolvedValueOnce([{id:"installed",name:"Local Serif",supported:true,coversSample:true}]);
+  const props={onChoose:vi.fn(),onClose:vi.fn()};
+  const view=render(<FontPicker {...props} text="Hello Ω"/>);
+  view.rerender(<FontPicker {...props} text="Hello"/>);
+  const font=await screen.findByRole("button",{name:"Local Serif"});
+  expect(font).toBeEnabled();
+  expect(font).toHaveAccessibleDescription("Covers the selected characters");
+  await act(async()=>original.resolve([{id:"installed",name:"Local Serif",supported:true,coversSample:false}]));
+  expect(screen.getByRole("button",{name:"Local Serif"})).toBeEnabled();
+  expect(vi.mocked(fontApi.listInstalled).mock.calls).toEqual([["Hello Ω"],["Hello"]]);
+});
+it("keeps font discovery available when the sample exceeds the native UTF-8 limit",async()=>{
+  render(<FontPicker text={"Ω".repeat(2049)} onChoose={vi.fn()} onClose={vi.fn()}/>);
+  expect(await screen.findByRole("button",{name:"Local Serif"})).toBeEnabled();
+  expect(fontApi.listInstalled).toHaveBeenCalledWith(undefined);
 });
 it("previews current text in the loaded face and applies only on explicit confirmation",async()=>{
   const choose=vi.fn();render(<FontPicker text="Hello" onChoose={choose} onClose={vi.fn()}/>);
@@ -87,6 +141,164 @@ it("loads no font bytes just to show the installed catalog",async()=>{
   expect(fontApi.bytes).not.toHaveBeenCalled();
   expect(fontApi.loadInstalled).not.toHaveBeenCalled();
 });
+it.each(["cancel", "apply"])("previews the unique installed source match when recovering a missing glyph (%s)", async action => {
+  const onApply = vi.fn();
+  const candidate = {url:"data:image/png;base64,AA",apply:vi.fn(),release:vi.fn().mockResolvedValue(undefined)};
+  const onPreview = vi.fn()
+    .mockRejectedValueOnce(new Error("The embedded font has no verified glyph for U+0068 (h). Choose an explicit substitute font to use this character."))
+    .mockResolvedValue(candidate);
+  render(<ExistingTextDialog
+    run={{objectIndex:0,text:"Original text",fontName:"ABCDEF+LocalSerif",fontSize:12,
+      bounds:{x:20,y:30,width:100,height:12},supported:true,canSubstitute:true}}
+    busy={false} error={null} onApply={onApply} onCancel={vi.fn()} onPreview={onPreview}
+  />);
+  const draft = screen.getByRole("textbox", {name:"Replacement text"});
+  fireEvent.change(draft,{target:{value:"Original this text"}});
+  fireEvent.click(screen.getByRole("button",{name:"Preview on page"}));
+  await screen.findByRole("alert");
+  fireEvent.click(screen.getByRole("button",{name:"Choose substitute font…"}));
+  const picker = screen.getByRole("dialog",{name:"Choose a substitute font"});
+  expect(await within(picker).findByLabelText("Font preview")).toHaveTextContent("Original this text");
+  expect(fontApi.loadInstalled).toHaveBeenCalledOnce();
+  expect(fontApi.loadInstalled).toHaveBeenCalledWith("installed");
+  expect(within(picker).getByRole("button",{name:"Apply font"})).toBeEnabled();
+  expect(onApply).not.toHaveBeenCalled();
+  expect(onPreview).toHaveBeenCalledOnce();
+  fireEvent.click(within(picker).getByRole("button",{name:action === "apply" ? "Apply font" : "Cancel"}));
+  expect(draft).toHaveValue("Original this text");
+  expect(draft).toHaveFocus();
+  if (action === "cancel") {
+    await waitFor(()=>expect(fontApi.release).toHaveBeenCalledWith(id));
+    return;
+  }
+  fireEvent.load(await screen.findByRole("img",{name:"Rendered PDF page with replacement text"}));
+  expect(onPreview).toHaveBeenLastCalledWith("Original this text",id,expect.any(AbortSignal));
+  expect(onApply).not.toHaveBeenCalled();
+  expect(candidate.apply).not.toHaveBeenCalled();
+  const apply = screen.getByRole("button",{name:"Apply changes"});
+  expect(apply).toBeEnabled();
+  fireEvent.click(apply);
+  expect(candidate.apply).toHaveBeenCalledOnce();
+});
+
+it.each(["cancel","apply"])("recovers an incompatible draft font through the source match (%s)", async action => {
+  vi.mocked(fontApi.info).mockResolvedValue(secondInfo);
+  vi.mocked(fontApi.loadInstalled).mockImplementation(async fontId=>fontId==="second"?secondInfo:{...info,coverage:[[32,126],[233,233]]});
+  const candidate={url:"data:image/png;base64,AA",apply:vi.fn(),release:vi.fn().mockResolvedValue(undefined)};
+  const onPreview=vi.fn().mockResolvedValue(candidate);
+  render(<ExistingTextDialog
+    run={{objectIndex:0,text:"Original text",fontName:"ABCDEF+LocalSerif",fontSize:12,
+      bounds:{x:20,y:30,width:100,height:12},supported:true,canSubstitute:true}}
+    busy={false} error={null} onApply={vi.fn()} onCancel={vi.fn()} onPreview={onPreview}
+  />);
+  const draft=screen.getByRole("textbox",{name:"Replacement text"});
+  fireEvent.click(screen.getByRole("button",{name:"Choose substitute font…"}));
+  fireEvent.click(await screen.findByRole("button",{name:"Local Sans"}));
+  const preview=await screen.findByLabelText("Font preview");
+  expect(preview).toHaveTextContent("Original text");
+  fireEvent.click(screen.getByRole("button",{name:"Apply font"}));
+  fireEvent.change(draft,{target:{value:"Original café"}});
+  expect(screen.getByRole("alert")).toHaveTextContent("U+00E9");
+  const recovery=screen.getByRole("button",{name:"Choose substitute font…"});
+  expect(recovery).toHaveAttribute("aria-keyshortcuts","Control+Enter");
+  fireEvent.keyDown(draft,{key:"Enter",ctrlKey:true});
+  const picker=screen.getByRole("dialog",{name:"Choose a substitute font"});
+  expect(await within(picker).findByLabelText("Font preview")).toHaveTextContent("Original café");
+  expect(fontApi.loadInstalled).toHaveBeenLastCalledWith("installed");
+  expect(fontApi.info).not.toHaveBeenCalled();
+  expect(onPreview).not.toHaveBeenCalled();
+  fireEvent.click(within(picker).getByRole("button",{name:action==="apply"?"Apply font":"Cancel"}));
+  expect(draft).toHaveValue("Original café");
+  if(action==="cancel"){
+    expect(screen.getByRole("alert")).toHaveTextContent("U+00E9");
+    expect(onPreview).not.toHaveBeenCalled();
+    return;
+  }
+  const rendered=await screen.findByRole("img",{name:"Rendered PDF page with replacement text"});
+  expect(screen.getByRole("button",{name:"Apply changes"})).toBeDisabled();
+  fireEvent.load(rendered);
+  expect(onPreview).toHaveBeenCalledOnce();
+  expect(onPreview).toHaveBeenCalledWith("Original café",id,expect.any(AbortSignal));
+  expect(screen.getByRole("button",{name:"Apply changes"})).toBeEnabled();
+  expect(candidate.apply).not.toHaveBeenCalled();
+});
+
+it("previews the installed source match for a checked group and keeps the draft when canceled", async () => {
+  const runs=["One ","two"].map((text,objectIndex)=>({text,objectIndex,fontName:"ABCDEF+LocalSerif",
+    fontSize:12,bounds:{x:objectIndex*22,y:10,width:22,height:12},supported:true}));
+  const group={objectIndices:[0,1],text:"One two",fontName:"ABCDEF+LocalSerif",fontSize:12};
+  const onInspect=vi.fn().mockResolvedValue(group),onEditParagraph=vi.fn(),onApply=vi.fn();
+  const onPreview=vi.fn().mockRejectedValue(new Error("The embedded font has no verified glyph for U+0068 (h). Choose an explicit substitute font."));
+  render(<TextGroupDialog anchor={runs[0]} runs={runs} busy={false} error={null}
+    onInspect={onInspect} onApply={onApply} onPreview={onPreview} onEditParagraph={onEditParagraph} onCancel={vi.fn()}/>);
+  fireEvent.click(screen.getByRole("checkbox",{name:"two"}));
+  fireEvent.click(screen.getByRole("button",{name:"Check selection"}));
+  const field=await screen.findByRole<HTMLInputElement>("textbox",{name:"Replacement text"});
+  const replacement="One this two";
+  fireEvent.change(field,{target:{value:replacement}});
+  fireEvent.click(screen.getByRole("button",{name:"Preview on page"}));
+  await screen.findByRole("alert");
+  field.setSelectionRange(4,8,"backward");
+  const previewFont=async()=>{
+    fireEvent.click(screen.getByRole("button",{name:"Choose substitute font…"}));
+    const picker=screen.getByRole("dialog",{name:"Choose a substitute font"});
+    expect(await within(picker).findByLabelText("Font preview")).toHaveTextContent(replacement);
+    return picker;
+  };
+  let picker=await previewFont();
+  expect(fontApi.loadInstalled).toHaveBeenCalledOnce();
+  expect(fontApi.loadInstalled).toHaveBeenCalledWith("installed");
+  fireEvent.click(within(picker).getByRole("button",{name:"Cancel"}));
+  expect(field).toHaveValue(replacement);
+  expect(field).toHaveFocus();
+  expect([field.selectionStart,field.selectionEnd,field.selectionDirection]).toEqual([4,8,"backward"]);
+  expect(onEditParagraph).not.toHaveBeenCalled();
+  picker=await previewFont();
+  fireEvent.click(within(picker).getByRole("button",{name:"Apply font"}));
+  expect(onEditParagraph).toHaveBeenCalledWith(group,{
+    originalText:group.text,replacement,font:info,selection:{start:4,end:8,direction:"backward"},
+  },true);
+  expect(onInspect).toHaveBeenCalledOnce();
+  expect(onApply).not.toHaveBeenCalled();
+});
+
+it("lets a search take priority before the installed fonts arrive", async () => {
+  const catalog = deferred<Awaited<ReturnType<typeof fontApi.listInstalled>>>();
+  vi.mocked(fontApi.listInstalled).mockReturnValue(catalog.promise);
+  render(<FontPicker previewSourceMatch sourceFontName="Local Serif" text="Hello" onChoose={vi.fn()} onClose={vi.fn()}/>);
+  fireEvent.change(screen.getByRole("searchbox",{name:"Search fonts"}),{target:{value:"Other"}});
+  await act(async()=>catalog.resolve([
+    {id:"installed",name:"Local Serif",supported:true},
+    {id:"other",name:"Other",supported:true},
+  ]));
+  expect(screen.getByRole("button",{name:"Other"})).toBeVisible();
+  expect(fontApi.loadInstalled).not.toHaveBeenCalled();
+});
+
+it("leaves ambiguous installed source matches for the user to choose",async()=>{
+  vi.mocked(fontApi.listInstalled).mockResolvedValue([
+    {id:"one",name:"Local Serif",supported:true},
+    {id:"two",name:"Local-Serif",supported:true},
+  ]);
+  render(<FontPicker previewSourceMatch sourceFontName="Local Serif" text="Hello" onChoose={vi.fn()} onClose={vi.fn()}/>);
+  await screen.findByRole("button",{name:"Local-Serif"});
+  expect(fontApi.loadInstalled).not.toHaveBeenCalled();
+  expect(screen.getByRole("button",{name:"Apply font"})).toBeDisabled();
+});
+
+it("releases a suggested font that lacks coverage and allows another choice",async()=>{
+  vi.mocked(fontApi.loadInstalled).mockImplementation(async fontId =>
+    fontId === "installed" ? {...info,coverage:[[32,32]]} : secondInfo);
+  const choose = vi.fn();
+  render(<FontPicker previewSourceMatch sourceFontName="Local Serif" text="Hello" onChoose={choose} onClose={vi.fn()}/>);
+  expect(await screen.findByRole("alert")).toHaveTextContent("U+0048");
+  expect(screen.getByRole("button",{name:"Apply font"})).toBeDisabled();
+  await waitFor(()=>expect(fontApi.release).toHaveBeenCalledWith(id));
+  fireEvent.click(screen.getByRole("button",{name:"Local Sans"}));
+  expect(await screen.findByLabelText("Font preview")).toHaveTextContent("Hello");
+  expect(choose).not.toHaveBeenCalled();
+});
+
 it("shows the source face and promotes exact name matches without loading or applying one",async()=>{
   vi.mocked(fontApi.listInstalled).mockResolvedValue([
     {id:"other",name:"Aardvark Sans",supported:true},

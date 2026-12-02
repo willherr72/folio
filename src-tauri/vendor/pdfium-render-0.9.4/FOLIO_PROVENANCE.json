@@ -13,6 +13,16 @@
       "path": "src/bindings/thread_safe.rs",
       "upstreamSha256": "a4d8129956778d1d2672a985e400738485409db885e531ebbe903f5a12484650",
       "patchedSha256": "ddcd51820dd975d22bdac7e8d71b1bb7a46ba240671ea8b4a0c99ad614da89ad"
+    },
+    {
+      "path": "src/pdf/document/page/text.rs",
+      "upstreamSha256": "5c8c9a0a8ea746b61e94412ce32da1bfbc99de399c832381e192f57bea47ffa2",
+      "patchedSha256": "780f6cee0c0e17b4024eaa5a441219ae50ab27e6fc9c547af74d9f8e61214b2b"
+    },
+    {
+      "path": "src/pdf/document/page.rs",
+      "upstreamSha256": "daec4c99f59026c4a2f311e1e1892093e10c96d46c0712491e10982f6a1c63ec",
+      "patchedSha256": "24049fe08a0e9dcc711314cbd90dac35ebea78ad378829f011c736f4551ad659"
     }
   ],
   "addedFiles": [

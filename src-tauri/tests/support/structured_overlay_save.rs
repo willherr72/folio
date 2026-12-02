@@ -40,6 +40,85 @@ fn drawing_geometry(document:&Document,page:u32)->Vec<(String,Object,Option<Vec<
 }
 
 #[test]
+fn plain_save_keeps_imported_highlight_popups_after_editing_a_duplicate() {
+    let engine = engine();
+    let dir = tempfile::tempdir().unwrap();
+    for null_parent in [false, true] {
+        let input = dir.path().join(format!("plain-popup-{null_parent}.pdf"));
+        fixture(&input, false, "Plain");
+        let mut pdf = Document::load(&input).unwrap();
+        for (number, page) in pdf.get_pages() {
+            let text = format!("BT /F1 14 Tf 40 300 Td (Plain page {}) Tj ET", number - 1);
+            let content = pdf.add_object(Stream::new(dictionary! {}, text.into_bytes()));
+            pdf.get_dictionary_mut(page).unwrap().set("Contents", content);
+        }
+        let first = pdf.get_pages()[&1];
+        let popup = pdf.add_object(dictionary! {
+            "Type" => "Annot", "Subtype" => "Popup", "P" => first,
+            "Rect" => vec![210.into(), 275.into(), 292.into(), 330.into()],
+        });
+        if null_parent {
+            pdf.get_dictionary_mut(popup).unwrap().set("Parent", Object::Null);
+        }
+        let highlight = dictionary! {
+            "Type" => "Annot", "Subtype" => "Highlight", "P" => first, "Popup" => popup,
+            "Contents" => Object::string_literal("Keep this popup"),
+            "Rect" => vec![25.into(), 240.into(), 160.into(), 260.into()],
+            "QuadPoints" => vec![25.into(), 260.into(), 160.into(), 260.into(), 25.into(), 240.into(), 160.into(), 240.into()],
+            "C" => vec![1.into(), 1.into(), 0.into()], "F" => 4,
+        };
+        let owner = if null_parent { Object::Reference(pdf.add_object(highlight)) } else { highlight.into() };
+        pdf.get_dictionary_mut(first).unwrap().get_mut(b"Annots").unwrap().as_array_mut().unwrap()
+            .extend([owner, popup.into()]);
+        assert!(!pdf.catalog().unwrap().has(b"MarkInfo"));
+        pdf.save(&input).unwrap();
+        let input_bytes = fs::read(&input).unwrap();
+
+        let source = engine.open_document(&input).unwrap();
+        assert_eq!(source.pages[0].overlays.len(), 1);
+        let run = engine.list_occurrence_text_runs(&source.id, 0).unwrap().runs.into_iter()
+            .find(|run| run.text == "Plain page 0").unwrap();
+        let edited = engine.replace_text_occurrence(&source.id, &[0, 0, 1], 1,
+            run.object_index, &run.text, "Plain page zero", None).unwrap();
+        let pages = edited.page_indices.iter().enumerate().map(|(index, &page_index)| {
+            let page = &edited.document.pages[page_index];
+            PagePlan {id: format!("copy-{index}"), source_id: edited.document.id.clone(), page_index,
+                width: page.width, height: page.height, rotation: 0, crop: None,
+                overlays: page.overlays.clone()}
+        }).collect();
+        let plan = ExportRequest {flatten: false, pages};
+        let expected = engine.render_page_plan(plan.pages[0].clone(), 500).unwrap();
+        let output = dir.path().join(format!("saved-popup-{null_parent}.pdf"));
+        engine.export_pdf(plan, &output).unwrap();
+
+        let saved = Document::load(&output).unwrap();
+        let mut popup_ids = Vec::new();
+        for page in [1, 2] {
+            let page = saved.get_dictionary(saved.get_pages()[&page]).unwrap();
+            let annotations = saved.dereference(page.get(b"Annots").unwrap()).unwrap().1.as_array().unwrap();
+            let owner = annotations.iter().map(|value| saved.dereference(value).unwrap().1.as_dict().unwrap())
+                .find(|annot| annot.get(b"Subtype").unwrap().as_name().unwrap() == b"Highlight").unwrap();
+            let popup_id = owner.get(b"Popup").expect("Save lost the imported highlight's popup").as_reference().unwrap();
+            assert!(annotations.contains(&Object::Reference(popup_id)));
+            let popup = saved.get_dictionary(popup_id).unwrap();
+            assert_eq!(popup.get(b"Subtype").unwrap().as_name().unwrap(), b"Popup");
+            assert_eq!(popup.get(b"Parent").ok(), null_parent.then_some(&Object::Null));
+            popup_ids.push(popup_id);
+        }
+        assert_ne!(popup_ids[0], popup_ids[1]);
+        let reopened = engine.open_document(&output).unwrap();
+        let reread = request(&[&reopened]);
+        same_pixels(&engine.render_page_plan(reread.pages[0].clone(), 500).unwrap(),
+            &expected, "untouched duplicate highlight and popup");
+        for (index, text) in [(0, "Plain page 0"), (1, "Plain page zero")] {
+            assert!(engine.list_occurrence_text_runs(&reopened.id, index).unwrap().runs.iter().any(|run| run.text == text));
+        }
+        assert_eq!(fs::read(&input).unwrap(), input_bytes);
+        for id in [&reopened.id, &edited.document.id, &source.id] {engine.close_document(id).unwrap();}
+    }
+}
+
+#[test]
 fn structured_overlay_save_added_drawings_reopen_and_edit_only_one_copy(){run(false);}
 #[test]
 fn structured_overlay_save_flattened_drawings_keep_original_tags_and_notes(){run(true);}

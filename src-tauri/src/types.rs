@@ -40,6 +40,8 @@ pub struct DocumentInfo {
     pub id: String,
     pub name: String,
     pub pages: Vec<PageInfo>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub page_labels: Vec<Option<String>>,
     #[serde(default,skip_serializing_if="Vec::is_empty")]
     pub bookmarks:Vec<crate::DocumentBookmark>,
     #[serde(default,skip_serializing_if="Option::is_none")]

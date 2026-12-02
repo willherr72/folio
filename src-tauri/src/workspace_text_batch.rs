@@ -107,20 +107,22 @@ impl WorkerRuntime {
                     self.replace_text_occurrence_within(source,&order,selected,edit.object_path[0],&edit.expected_text,&edit.replacement,edit.font_id.as_deref(),crop)
                 }else{
                     self.replace_complete_form_text_occurrence_within(source,&order,selected,&edit.object_path,&edit.expected_text,&edit.replacement,edit.font_id.as_deref(),crop)
-                }.map_err(|error|match error{
-                    EngineError::InvalidRequest(reason)=>{
-                        let mut message=format!("Could not replace text on page {}. {reason}",index+1);
-                        match matches_for_edit(&page.id,&edit.object_path).as_slice() {
-                            []=>(),
-                            [index]=>message.push_str(&format!(" (Checked match {}.)",index+1)),
-                            indices=>{
-                                let positions=indices.iter().map(|index|(index+1).to_string()).collect::<Vec<_>>().join(", ");
-                                message.push_str(&format!(" (Checked matches {positions}.)"));
-                            }
+                }.map_err(|error|{
+                    let reason=match error{
+                        EngineError::InvalidRequest(reason)=>reason,
+                        EngineError::TextNeighborOverlap=>crate::engine::TEXT_NEIGHBOR_OVERLAP_MESSAGE.to_owned(),
+                        other=>return other,
+                    };
+                    let mut message=format!("Could not replace text on page {}. {reason}",index+1);
+                    match matches_for_edit(&page.id,&edit.object_path).as_slice() {
+                        []=>(),
+                        [index]=>message.push_str(&format!(" (Checked match {}.)",index+1)),
+                        indices=>{
+                            let positions=indices.iter().map(|index|(index+1).to_string()).collect::<Vec<_>>().join(", ");
+                            message.push_str(&format!(" (Checked matches {positions}.)"));
                         }
-                        EngineError::InvalidRequest(message)
-                    },
-                    other=>other,
+                    }
+                    EngineError::InvalidRequest(message)
                 })?;
                 if original_ids.contains(next.document.id.as_str())||staged.values().any(|c|c.document.id==next.document.id){return Err(invalid());}
                 if next.page_indices!=expected||next.document.pages.len()!=count+usize::from(duplicate){

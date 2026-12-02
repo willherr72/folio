@@ -1,4 +1,4 @@
-import {act,cleanup,fireEvent,render,screen,waitFor} from "@testing-library/react";
+import {act,cleanup,fireEvent,render,screen,waitFor,within} from "@testing-library/react";
 import {afterEach,beforeEach,expect,it,vi} from "vitest";
 import {App} from "../src/App";
 import {nativeAdapter} from "../src/editor/adapter";
@@ -35,4 +35,22 @@ it("shows native failures without changing the document or discarding the draft"
  vi.mocked(nativeAdapter.fillFormField!).mockRejectedValue(new Error("Field length exceeded"));await open();
  fireEvent.change(screen.getByRole("textbox",{name:/Full name/}),{target:{value:"Long name"}});fireEvent.click(screen.getByRole("button",{name:"Apply field"}));
  expect(await screen.findByRole("alert")).toHaveTextContent("Field length exceeded");expect(screen.getByRole("textbox",{name:/Full name/})).toHaveValue("Long name");expect(screen.getByTestId("sources")).toHaveTextContent("source,source");
+});
+it("keeps a form draft bound to its original field when using the page jump shortcut",async()=>{
+ await open();
+ const fieldInput=screen.getByRole("textbox",{name:/Full name/});
+ fireEvent.change(fieldInput,{target:{value:"New name"}});
+ fireEvent.keyDown(fieldInput,{key:"g",ctrlKey:true});
+ const jump=within(screen.getByRole("dialog",{name:"Go to page"}));
+ fireEvent.change(jump.getByRole("spinbutton",{name:"Page number"}),{target:{value:"2"}});
+ fireEvent.click(jump.getByRole("button",{name:"Go"}));
+ const go=screen.getByRole("button",{name:"Go to page"});
+ expect(go).toHaveTextContent("Page 2 of 2");
+ expect(screen.getByRole("textbox",{name:/Full name/})).toHaveValue("New name");
+ expect(nativeAdapter.fillFormField).not.toHaveBeenCalled();
+ fireEvent.click(screen.getByRole("button",{name:"Apply field"}));
+ await waitFor(()=>expect(screen.getByTestId("sources")).toHaveTextContent("filled,filled"));
+ expect(nativeAdapter.fillFormField).toHaveBeenCalledWith("source",{pageIndex:0,annotationIndex:2,
+  expectedValue:{kind:"text",text:"Original"},value:{kind:"text",text:"New name"}});
+ expect(go).toHaveTextContent("Page 2 of 2");
 });

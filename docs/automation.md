@@ -99,6 +99,10 @@ The original document and its bytes remain intact. A late failure publishes no
 partial candidate. Native placement, font, graph and collision checks still apply
 to every step and may refuse an uncertain edit.
 
+Single and batch text previews return `invalid_request` with reason
+`table_column_fit_unavailable` when growing a verified numeric entry would move
+the following column. Keep the original separators and shorten that entry.
+
 A batch accepts 1–64 unique selections across at most 32 pages, with nonempty
 replacements of at most 4,096 UTF-8 bytes each. Requests and version-6 manifests
 are capped at 512 KiB. Every affected page has before/after PNGs (32 MiB each);
@@ -168,6 +172,8 @@ links/bookmarks, tags, languages, metadata and editable overlays. Independent
 colliding form names receive native suffixes; repeated pages of one logical source
 share answers. Inspect the result to obtain current field names and source-bound
 selection IDs. Document metadata follows the first output source.
+Embedded page labels follow their pages, including duplicated pages. Unlabeled
+pages use their physical number in the output.
 
 Native preservation and permission checks remain active. Protected inputs must
 permit assembly for changed plans; their encryption is retained. Different
@@ -989,7 +995,11 @@ you want to keep. The file has exactly these fields:
 
 ```
 
-
+A single-line page-text preview that would cover neighboring text returns
+`invalid_request` with reason `text_neighbor_overlap`. No preview is created.
+For reflow, pass the same original selection ID to `inspect-paragraph` or
+`folio_inspect_paragraph`, review the suggested text and styles, then request
+a separate paragraph preview.
 
 Preview creates a new folder with `candidate.pdf`, `before.png`, `after.png` and
 
@@ -1124,6 +1134,47 @@ ID closes. Missing or incorrect credentials retain their normal errors; tools
 cannot accept password values.
 
 
+
+### Editing consecutive line fragments in development
+
+Use `preview-text-group` when a line is split across two to eight PDF text
+objects. Run `inspect-text` for that page and list the distinct `text-v1-…`
+selection IDs in source order. Check the group before drafting a replacement.
+
+```powershell
+.\folio-cli.exe inspect-text-group Report.pdf --page 1 --selection-id FIRST_ID --selection-id SECOND_ID
+```
+
+In MCP, call `folio_inspect_text_group` with `documentId`, `page` and
+`selectionIds`. Both interfaces return the exact combined `text`, font, and
+`lineEditable` status. If the source pieces are valid but cannot be joined for
+line editing, the result includes `lineEditRefusal`. Inspection creates no
+preview. `lineEditable: true` means the group can be edited together. A proposed
+replacement still has to pass the preview checks.
+
+If inspection or preview returns `error.reason` of `text_group_style_mismatch`
+or `text_group_merge_unavailable`, try `inspect-paragraph` or
+`folio_inspect_paragraph` with an original member's selection ID. A successful
+group inspection with `lineEditable: false` exposes the same merge reason in
+`lineEditRefusalReason`. Review the returned paragraph's text, styles, and
+membership before sending a paragraph preview.
+
+The replacement is the full text for the group,
+up to 4096 UTF-8 bytes on one line. Folio checks that the fragments can be joined
+with their original font and appearance before producing a preview.
+
+```json
+{"page":1,"selectionIds":["text-v1-<first inspected hash>","text-v1-<second inspected hash>"],"replacement":"Office new flow"}
+```
+
+```powershell
+.\folio-cli.exe preview-text-group "C:\Documents\Report.pdf" --request "C:\Edits\group.json" --out-dir "C:\Previews"
+```
+
+Use the returned bundle and manifest hash with `save-text-preview`. In MCP, call
+`folio_preview_text_group` with the same fields plus `documentId`, then use the
+returned `previewId` with the existing save, apply, or discard tools. Inspect the
+new document after applying a preview to obtain fresh selection IDs.
 
 ## Text inside reusable PDF objects
 
@@ -1453,6 +1504,11 @@ Preview requires that ID and the same intent, recomputes against the current
 input and uses the existing complete-source batch preview. Save/Apply/Discard
 operate on the entire candidate. After Apply, obtain a fresh plan for the new
 document ID. This removes the need to assemble individual inspected selections.
+
+For case-insensitive replacements, pass `"preserveCase": true` at the top level
+of the CLI request or MCP arguments. For example, replacing `draft` with
+`brief` changes `draft Draft DRAFT` to `brief Brief BRIEF`. Mixed-case matches
+use the entered spelling. Pass the same flag when previewing the returned plan.
 
 Planning requires copy and edit permission, including no-op intents. It changes
 no PDF. A selected blocker or exceeded limit cannot produce a partial Replace

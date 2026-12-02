@@ -13,6 +13,7 @@ pub(crate) mod paragraph_preview;
 pub(crate) mod paragraph_inspection;
 pub(crate) mod text_preview;
 pub(crate) mod text_batch_preview;
+pub(crate) mod text_group_preview;
 pub(crate) mod replacement;
 pub(crate) mod page_organization;
 pub(crate) mod composition;
@@ -41,8 +42,10 @@ pub enum Request {
     PreviewForm {input:PathBuf,request_file:PathBuf,parent:PathBuf},
     PreviewParagraph {input:PathBuf,request_file:PathBuf,parent:PathBuf},
     InspectParagraph {input:PathBuf,page:u32,selection_id:String},
+    InspectTextGroup {input:PathBuf,page:u32,selection_ids:Vec<String>},
     PreviewText {input:PathBuf,request_file:PathBuf,parent:PathBuf},
     PreviewTextBatch {input:PathBuf,request_file:PathBuf,parent:PathBuf},
+    PreviewTextGroup {input:PathBuf,request_file:PathBuf,parent:PathBuf},
     SaveTextPreview {input:PathBuf,manifest_hash:String,output:PathBuf},
     InspectText {
         input: PathBuf,
@@ -79,9 +82,11 @@ impl Request {
             Self::PreviewComment {..}=>"preview-comment",
             Self::PreviewForm {..}=>"preview-form",
             Self::InspectParagraph {..}=>"inspect-paragraph",
+            Self::InspectTextGroup {..}=>"inspect-text-group",
             Self::PreviewParagraph {..}=>"preview-paragraph",
             Self::PreviewText {..}=>"preview-text",
             Self::PreviewTextBatch {..}=>"preview-text-batch",
+            Self::PreviewTextGroup {..}=>"preview-text-group",
             Self::SaveTextPreview {..}=>"save-text-preview",
             Self::InspectText { .. } => "inspect-text",
             Self::Info { .. } => "info",
@@ -96,8 +101,9 @@ impl Request {
             Self::PlanReplacement{input,..}|Self::PreviewReplacement{input,..}=>input,
             Self::ExportPages {input,..}=>input,
             Self::InspectNestedText {input,..} | Self::InspectForms {input,..} | Self::PreviewForm {input,..} | Self::Info { input } | Self::Text { input, .. } | Self::Render { input, .. }
-            | Self::InspectText { input, .. } | Self::InspectParagraph {input,..} | Self::InspectComments {input,..} | Self::PreviewComment {input,..} => input,
-            Self::PreviewParagraph {input,..}|Self::PreviewTextBatch {input,..}|Self::PreviewText {input,..}|Self::SaveTextPreview {input,..}=>input,
+            | Self::InspectText { input, .. } | Self::InspectParagraph {input,..} | Self::InspectTextGroup {input,..}
+            | Self::InspectComments {input,..} | Self::PreviewComment {input,..} => input,
+            Self::PreviewParagraph {input,..}|Self::PreviewTextBatch {input,..}|Self::PreviewTextGroup {input,..}|Self::PreviewText {input,..}|Self::SaveTextPreview {input,..}=>input,
         }
     }
 }
@@ -172,7 +178,7 @@ pub(crate) fn execute_with_assets(
     let image_edit=if let Request::PreviewImage{request_file,..}=&request{Some(image_automation::ImageEdit::read(request_file)?)}else{None};
     // Keep the exact input (including ciphertext) for a validated no-op. Native
     // opening and eventual no-op publication use the same private snapshot.
-    let original = if matches!(&request, Request::PreviewImage{..} | Request::PreviewReplacement{..} | Request::PreviewText { .. } | Request::PreviewTextBatch {..} | Request::PreviewParagraph { .. } | Request::PreviewComment {..} | Request::ExportPages {..}) {
+    let original = if matches!(&request, Request::PreviewImage{..} | Request::PreviewReplacement{..} | Request::PreviewText { .. } | Request::PreviewTextBatch {..} | Request::PreviewTextGroup {..} | Request::PreviewParagraph { .. } | Request::PreviewComment {..} | Request::ExportPages {..}) {
         Some(original_snapshot::OriginalSnapshot::capture(request.input())?)
     } else {
         None
@@ -199,9 +205,11 @@ pub(crate) fn execute_with_assets(
         Request::PreviewComment {request_file,parent,..}=>comment_inspection::preview(engine,info,comment_inspection::CommentEdit::read(&request_file)?,&parent,password),
         Request::PreviewForm {request_file,parent,..}=>form_automation::preview(engine,info,form_automation::FormEdit::read(&request_file)?,&parent,password),
         Request::InspectParagraph {page,selection_id,..}=>paragraph_inspection::inspect(engine,info,page,&selection_id),
+        Request::InspectTextGroup {page,selection_ids,..}=>text_group_preview::inspect(engine,info,page,&selection_ids),
         Request::PreviewParagraph {request_file,parent,..}=>paragraph_preview::preview(engine,info,paragraph_preview::ParagraphEdit::read(&request_file)?,&parent,password,original.as_ref().ok_or_else(||invalid("Missing immutable preview input."))?,fonts),
         Request::PreviewText {request_file,parent,..}=>text_preview::preview(engine,info,text_preview::TextEdit::read(&request_file)?,&parent,password,original.as_ref().ok_or_else(||invalid("Missing immutable preview input."))?,fonts),
         Request::PreviewTextBatch {request_file,parent,..}=>text_batch_preview::preview(engine,info,text_batch_preview::BatchEdit::read(&request_file)?,&parent,password,original.as_ref().ok_or_else(||invalid("Missing immutable preview input."))?,fonts),
+        Request::PreviewTextGroup {request_file,parent,..}=>text_group_preview::preview(engine,info,text_group_preview::GroupEdit::read(&request_file)?,&parent,password,original.as_ref().ok_or_else(||invalid("Missing immutable preview input."))?),
         Request::SaveTextPreview {..}=>unreachable!(),
         Request::InspectText { page, offset, .. } => inspection::inspect(engine, info, page, offset),
         Request::Info { .. } => Ok(json!({"name":info.name,"pageCount":info.pages.len(),

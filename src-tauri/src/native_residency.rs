@@ -60,11 +60,21 @@ impl ResidentDocument {
 impl OpenDocument {
     pub(super) fn bytes(&self) -> EngineResult<Arc<[u8]>> { Ok(self.source_bytes.lease()?) }
     pub(super) fn source_bookmarks(&self) -> EngineResult<&Result<Vec<crate::DocumentBookmark>,String>> {
-        if self.bookmarks.get().is_none() {
-            let bytes = self.bytes()?;
-            let _ = self.bookmarks.set(crate::bookmarks::read(&bytes).map_err(|e|e.to_string()));
-        }
+        self.ensure_reading_metadata()?;
         Ok(self.bookmarks.get().expect("initialized source bookmarks"))
+    }
+    pub(super) fn source_page_labels(&self) -> EngineResult<&[Option<String>]> {
+        self.ensure_reading_metadata()?;
+        Ok(self.page_labels.get().expect("initialized source page labels"))
+    }
+    fn ensure_reading_metadata(&self) -> EngineResult<()> {
+        if self.bookmarks.get().is_none() || self.page_labels.get().is_none() {
+            let bytes = self.bytes()?;
+            let (bookmarks, labels) = crate::bookmarks::read_open_metadata(&bytes, self.document.page_count() as usize);
+            let _ = self.bookmarks.set(bookmarks.map_err(|e|e.to_string()));
+            let _ = self.page_labels.set(labels);
+        }
+        Ok(())
     }
     pub(super) fn pdf(&self) -> EngineResult<&PdfDocument<'static>> {
         self.document.get(&self.imported_annotations)

@@ -309,6 +309,9 @@ fn prepare_page(
                 .ok_or_else(|| invalid("A selected text piece is missing."))
         })
         .collect::<EngineResult<_>>()?;
+    if !mixed && selected.iter().any(|run| run.standard.is_some() && run.source_encoding.is_some()) {
+        return Err(invalid("Use the styled paragraph editor to preserve the original standard-font ligatures."));
+    }
     let first = selected[0];
     let size = first.font_size * first.matrix[0];
     let inline = if mixed { paragraph_selection::inline_baselines(&before, unit, Some(indices)) } else { HashMap::new() };
@@ -519,9 +522,10 @@ fn prepare_page(
                 }
                 // Standard fonts with explicit nonstandard widths are not covered
                 // by the built-in metrics; embedded widths have already been proven.
-                if !run.embedded && font.has(b"Widths") {
+                if !run.embedded && run.standard.is_none()
+                    && [b"Widths".as_slice(), b"FirstChar", b"LastChar"].iter().any(|key| font.has(key)) {
                     return Err(invalid(
-                        "Explicit widths on standard paragraph fonts are not supported.",
+                        "The explicit standard font widths could not be verified.",
                     ));
                 }
                 let values: Vec<&Object> = match (op.operator.as_str(), op.operands.as_slice()) {
@@ -533,12 +537,26 @@ fn prepare_page(
                 let mut distance = 0.0;
                 for value in values {
                     if let Ok(bytes) = value.as_str() {
-                        let text = decode(run, bytes)?;
-                        let bound=run.proof.as_ref().map(|proof|proof.bind(bytes)).transpose()?.flatten();
-                        let (nominal,count)=if let Some(bound)=bound {
-                            if bound.encoded().text()!=text{return Err(invalid("The paragraph operand glyphs changed."));}
-                            (bound.encoded().advance(),bound.encoded().atoms().len())
-                        }else{(advance(run,&text)?,text.chars().count())};
+                        let (text, nominal, count) = match (&run.standard, &run.source_encoding) {
+                            (Some(_), Some(source)) => {
+                                let bound = source.codebook().bind(bytes).map_err(invalid)?;
+                                let encoded = bound.encoded();
+                                (encoded.text().to_owned(), encoded.advance(), encoded.atoms().len())
+                            }
+                            _ => {
+                                let text = decode(run, bytes)?;
+                                let bound = run.proof.as_ref().map(|proof| proof.bind(bytes)).transpose()?.flatten();
+                                let (nominal, count) = if let Some(bound) = bound {
+                                    if bound.encoded().text() != text {
+                                        return Err(invalid("The paragraph operand glyphs changed."));
+                                    }
+                                    (bound.encoded().advance(), bound.encoded().atoms().len())
+                                } else {
+                                    (advance(run, &text)?, text.chars().count())
+                                };
+                                (text, nominal, count)
+                            }
+                        };
                         distance += nominal * raw_size + count as f32 * state.character;
                         if run.proof.as_ref().is_none_or(|p| p.single_byte()) {
                             distance +=
@@ -1382,12 +1400,14 @@ impl WorkerRuntime {
                 text_edit_restriction: OnceLock::new(),
                 form_admission:form_admission::Admission::default(),
                 bookmarks:OnceLock::new(),
+                page_labels:OnceLock::new(),
             },
         );
         Ok(DocumentInfo {
             id,
             name,
             pages: vec![page_size],
+            page_labels: vec![],
             bookmarks:vec![],bookmark_error:None,protection,
         })
     }

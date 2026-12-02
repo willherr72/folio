@@ -16,4 +16,25 @@ describe("pinned document-search case folding",()=>{
   expect(()=>normalizeSearchQuery("\ud800")).toThrow(/Unicode/i);
   expect([...searchCharacterRanges(["A"]," \ufeff\t\n")]).toEqual([]);
  });
+ it("keeps ASCII match offsets and glyph ranges identical to the general matcher",()=>{
+  function* glyphStream(parts: string[]){yield* parts;}
+  const samples=[
+   " \t alpha\v\f Beta\r\n alpha  \t", "x alpha y alpha's alpha'S", "a a aa\nB b\t B",
+   "\u0000alpha\u007f beta", "\t\r\n ", "  A", "a     B  ", "alpha and ALPHA's alpha",
+  ];
+  for(const sample of samples){
+   const glyphs=[...sample];
+   for(const query of ["alpha","ALPHA","alpha beta","B","a B","aa","\t","alpha's","\u0000a","é","\u0301"]){
+    for(const matchCase of [false,true])for(const wholeWords of [false,true]){
+     const options={matchCase,wholeWords};
+     expect([...searchCharacterRanges(glyphs,query,options)]).toEqual([...searchCharacterRanges(glyphStream(glyphs),query,options)]);
+    }
+   }
+  }
+  for(const glyphs of [["ff","i"],["e","\u0301","x"],["", "a"],["ß","A"]]){
+   for(const query of ["f","ff","é","\u0301","a","ss"]){
+    expect([...searchCharacterRanges(glyphs,query)]).toEqual([...searchCharacterRanges(glyphStream(glyphs),query)]);
+   }
+  }
+ });
 });

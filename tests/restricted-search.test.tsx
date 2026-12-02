@@ -23,6 +23,7 @@ it("reports result limits and ignores stale restricted results after a query cha
  const pages=[page];const hook=renderHook(({query})=>useDocumentSearch(api,pages,query,true),{initialProps:{query:"old"}});
  await waitFor(()=>expect(old).toBeTypeOf("function"));hook.rerender({query:"new"});
  await waitFor(()=>expect(hook.result.current.searching).toBe(false));expect(hook.result.current.error).toMatch(/limit|refine/i);
+ expect(hook.result.current.retryFailedPages).toBeUndefined();
  await act(async()=>old({matches:[],hasText:false,truncated:false}));expect(hook.result.current.matches).toHaveLength(1);
  expect(api.getPageText).not.toHaveBeenCalled();
 });

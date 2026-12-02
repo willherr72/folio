@@ -7,6 +7,7 @@ pub(super) struct ReadPage {
     pub bytes: Arc<[u8]>,
     pub page_index: usize,
     pub unit: f32,
+    pub resident_source_id: Option<String>,
 }
 
 #[cfg(test)]
@@ -70,7 +71,11 @@ impl WorkerRuntime {
         }
         if !imported && plan.overlays.is_empty() && plan.crop.is_none() && plan.rotation==0 {
             check()?;
-            return Ok(ReadPage{bytes:source.bytes()?,page_index,unit});
+            // A resident document can stand in for the raw bytes only if no
+            // annotations were removed anywhere in the open document.
+            let resident_source_id = (intent == CompositionIntent::Preview
+                && source.imported_annotations.is_empty()).then(|| plan.source_id.clone());
+            return Ok(ReadPage{bytes:source.bytes()?,page_index,unit,resident_source_id});
         }
         let geometry=page_geometry(&source.pdf()?.pages().get(page_index_i32(page_index)?)?)?;
         let mut graph=crate::composition_graph::CompositionGraph::new();
@@ -124,11 +129,11 @@ impl WorkerRuntime {
         crate::composition_graph::validate_retained(&document,&mut check)?;
         let bytes=crate::pdf_output::save_checked(&mut document,&mut check)?;
         check()?;
-        Ok(ReadPage{bytes:bytes.into(),page_index,unit})
+        Ok(ReadPage{bytes:bytes.into(),page_index,unit,resident_source_id:None})
     }
 
     fn composed_read_page(&mut self,request:ExportRequest,intent:CompositionIntent,unit:f32)->EngineResult<ReadPage>{
         let bytes=self.compose_pdf(request,Some(vec![]),intent)?;
-        Ok(ReadPage{bytes:bytes.into(),page_index:0,unit})
+        Ok(ReadPage{bytes:bytes.into(),page_index:0,unit,resident_source_id:None})
     }
 }

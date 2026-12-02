@@ -7,6 +7,7 @@ import {clearSearchTextCache} from "../src/editor/search";
 const size={width:300,height:400};
 const run={objectIndex:9,objectPath:[2,0,1],text:"one",fontName:"Helvetica",fontSize:18,bounds:{x:40,y:145,width:100,height:20},supported:true};
 vi.mock("../src/editor/useWorkspaceRecovery",()=>({useWorkspaceRecovery:()=>({ready:true,checkpoint:vi.fn().mockResolvedValue(undefined)})}));
+vi.mock("@tauri-apps/api/window",()=>({getCurrentWindow:()=>({onCloseRequested:async()=>()=>{}})}));
 vi.mock("../src/components/DocumentViewport",()=>({DocumentViewport:(props:any)=>{const raster=props.canvasParagraph?.editedRaster;return <div>{raster&&<img data-testid="edited-paragraph-raster" src={raster.url} onLoad={raster.onImageLoad} onError={raster.onImageError}/>}<output data-testid="plans">{JSON.stringify(props.pages)}</output><button onClick={()=>props.onEditText(props.selectedPageId,run)}>Choose text</button><button onClick={()=>{const page=props.pages.find((p:any)=>p.id!==props.selectedPageId);props.onSelectPage(page.id);props.onEditText(page.id,run);}}>Activate other page text</button></div>;} }));
 const selection=styledEditorFixture();
 const candidate=()=>({document:{id:"edited",name:"Edited.pdf",pages:[size,size,size]},pageIndices:[0,2,1]});
@@ -104,6 +105,31 @@ it("shows a direct nested preparation error without opening the single-text moda
  expect(plans()).toEqual(before);expect(screen.getByRole("button",{name:"Edit text"})).toBeEnabled();
 });
 
+it("retries a failed direct paragraph on the same native object and applies through the original occurrence",async()=>{
+ await open();const before=plans();
+ vi.mocked(nativeAdapter.listFormParagraphRuns!).mockRejectedValueOnce(new Error("Temporary paragraph preparation failure."));
+ fireEvent.click(screen.getByRole("button",{name:"Edit paragraphs"}));fireEvent.click(screen.getByRole("button",{name:"Choose text"}));
+ expect(await screen.findByRole("alert")).toHaveTextContent("Temporary paragraph preparation failure.");
+ expect(plans()).toEqual(before);
+ fireEvent.click(screen.getByRole("button",{name:"Retry opening paragraph"}));
+ expect(await screen.findByRole("textbox",{name:"Paragraph text"})).toHaveTextContent("one two");
+ expect(screen.queryByRole("alert")).toBeNull();
+ expect(vi.mocked(nativeAdapter.listFormParagraphRuns!).mock.calls).toEqual([
+  ["source",0,run.objectPath,run.text],["source",0,run.objectPath,run.text],
+ ]);
+ fireEvent.click(screen.getByRole("button",{name:"Preview paragraph"}));await apply();
+ expect(plans().map((page:any)=>page.sourceId)).toEqual(["edited","edited","edited"]);
+});
+
+it("clears a direct paragraph retry after a page change",async()=>{
+ await open();
+ vi.mocked(nativeAdapter.listFormParagraphRuns!).mockRejectedValueOnce(new Error("Temporary paragraph preparation failure."));
+ fireEvent.click(screen.getByRole("button",{name:"Edit paragraphs"}));fireEvent.click(screen.getByRole("button",{name:"Choose text"}));
+ expect(await screen.findByRole("button",{name:"Retry opening paragraph"})).toBeEnabled();
+ fireEvent.click(screen.getByRole("button",{name:/Page 3/}));
+ expect(screen.queryByRole("button",{name:"Retry opening paragraph"})).toBeNull();
+ expect(nativeAdapter.listFormParagraphRuns).toHaveBeenCalledOnce();
+});
 
 it("keeps direct nested preparation valid when the clicked page becomes selected",async()=>{
  await open();fireEvent.click(screen.getByRole("button",{name:"Edit paragraphs"}));

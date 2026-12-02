@@ -1,11 +1,13 @@
 import {useId,useRef,useState} from "react";
-import type {InkPoint,NativeCommentDraft} from "../editor/types";
+import type {InkPoint,NativeCommentDraft,NativeCommentPositionRange} from "../editor/types";
 import {commentSubjectError,validCommentSubject} from "../editor/native-comments";
 import {Modal,type ModalFocusOrigin} from "./Modal";
 import "./release-dialogs.css";
 
-export function NewNativeCommentDialog({position,pageNumber,focusOrigin,onPost,onClose}:{
+export function NewNativeCommentDialog({position,positionRange,isCropped,pageNumber,focusOrigin,onPost,onClose}:{
   position:InkPoint;
+  positionRange:NativeCommentPositionRange;
+  isCropped:boolean;
   pageNumber:number;
   focusOrigin?:ModalFocusOrigin|null;
   onPost(note:NativeCommentDraft,position:InkPoint):Promise<void>;
@@ -22,8 +24,10 @@ export function NewNativeCommentDialog({position,pageNumber,focusOrigin,onPost,o
   const pending=useRef(false);
   const textInput=useRef<HTMLTextAreaElement>(null);
   const point={x:Number(x),y:Number(y)};
+  const {minX,minY,maxX,maxY}=positionRange;
+  const validPosition=!!x.trim()&&!!y.trim()&&point.x>=minX&&point.x<=maxX&&point.y>=minY&&point.y<=maxY;
   const validSubject=validCommentSubject(subject);
-  const valid=validSubject&&!!text.trim()&&!!x.trim()&&!!y.trim()&&Number.isFinite(point.x)&&Number.isFinite(point.y)&&point.x>=0&&point.y>=0;
+  const valid=validSubject&&!!text.trim()&&validPosition;
   const close=()=>{if(!pending.current)onClose();};
   const post=async()=>{
     if(pending.current||!valid)return;
@@ -45,9 +49,10 @@ export function NewNativeCommentDialog({position,pageNumber,focusOrigin,onPost,o
       {!validSubject&&<p id={subjectErrorId} role="alert" className="error-note">{commentSubjectError}</p>}
       <label className="native-comment-text">Comment text<textarea ref={textInput} rows={6} value={text} onChange={event=>{setText(event.target.value);setError(null);}}/></label>
       <div className="native-comment-position">
-        <label>PDF page X (pt)<input type="number" step="any" min={0} value={x} onChange={event=>{setX(event.target.value);setError(null);}}/></label>
-        <label>PDF page Y (pt)<input type="number" step="any" min={0} value={y} onChange={event=>{setY(event.target.value);setError(null);}}/></label>
+        <label>PDF page X (pt)<input type="number" step="any" min={minX} max={maxX} value={x} onChange={event=>{setX(event.target.value);setError(null);}}/></label>
+        <label>PDF page Y (pt)<input type="number" step="any" min={minY} max={maxY} value={y} onChange={event=>{setY(event.target.value);setError(null);}}/></label>
       </div>
+      {!validPosition&&<p>Place the entire comment icon inside {isCropped?"the visible crop":"the page"}.</p>}
       {error&&<p role="alert" className="error-note">{error}</p>}
     </fieldset>
     <div className="dialog-actions">

@@ -49,6 +49,29 @@ fn never(_: usize, _: char) -> Result<Glyph> {
 }
 
 #[test]
+fn paragraph_occurrences_reports_distinct_missing_glyphs_in_the_same_style() {
+    let old = source(false, &[21]);
+    let error = resolve(
+        &[run("ffi\nΩ", 0), run("x", 1), run("Ж", 0)],
+        &[Some(old.clone()), Some(old)],
+        never,
+    ).unwrap_err();
+    match error {
+        ResolveError::MissingGlyph { position, character, additional } => {
+            assert_eq!((position, character), (5, 'Ω'));
+            assert_eq!(additional, vec![(7, 'Ж')]);
+        }
+        other => panic!("Expected verified missing glyphs, got {other:?}"),
+    }
+}
+
+#[test]
+fn paragraph_occurrences_does_not_report_ligature_members_as_missing() {
+    let result = resolve(&[run("ffi\nf", 0)], &[Some(source(false, &[21]))], never);
+    assert!(matches!(result, Err(ResolveError::Invalid(NO_COMPLETE_ENCODING))));
+}
+
+#[test]
 fn paragraph_occurrences_keep_different_encodings_of_identical_letters() {
     let old = source(true, &[21, 8, 8, 9]);
     let atoms = resolve(&[run("ffiffi", 0)], &[Some(old)], never).unwrap();

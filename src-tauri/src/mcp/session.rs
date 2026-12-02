@@ -75,7 +75,7 @@ impl Session {
                 Err(message) => protocol::tool_error(id, modern, "unknown_preview", message),
             });
         }
-        if matches!(&call, Call::PreviewImage{..} | Call::PreviewReplacement{..} | Call::PreviewText { .. } | Call::PreviewTextBatch {..} | Call::PreviewParagraph {..} | Call::PreviewForm {..} | Call::PreviewComment {..}) && !self.previews.has_room() {
+        if matches!(&call, Call::PreviewImage{..} | Call::PreviewReplacement{..} | Call::PreviewText { .. } | Call::PreviewTextBatch {..} | Call::PreviewTextGroup {..} | Call::PreviewParagraph {..} | Call::PreviewForm {..} | Call::PreviewComment {..}) && !self.previews.has_room() {
             return Some(protocol::tool_error(
                 id,
                 modern,

@@ -4,11 +4,12 @@ use super::source_glyphs::{BoundText, NO_COMPLETE_ENCODING};
 use std::sync::Arc;
 
 type Result<T> = std::result::Result<T, &'static str>;
+pub(super) const MAX_REPORTED_MISSING: usize = 64;
 
 #[derive(Debug)]
 pub(super) enum ResolveError {
     Invalid(&'static str),
-    MissingGlyph { position: usize, character: char },
+    MissingGlyph { position: usize, character: char, additional: Vec<(usize, char)> },
 }
 
 impl From<&'static str> for ResolveError {
@@ -131,16 +132,21 @@ pub(super) fn resolve(
                         if reason != NO_COMPLETE_ENCODING {
                             return ResolveError::Invalid(reason);
                         }
-                        let Some((offset, character)) = source.first_absent_character(&texts[group]) else {
+                        let absent = source.absent_characters(&texts[group]);
+                        let mut missing = slots.iter().enumerate().filter(|(_, slot)| {
+                            slot.group == group && absent.contains(&slot.ch)
+                        });
+                        let Some((index, first)) = missing.next() else {
                             return ResolveError::Invalid(reason);
                         };
-                        let index = slots.iter().position(|slot| {
-                            slot.group == group && slot.offset == offset && slot.ch == character
-                        });
-                        index.map_or(ResolveError::Invalid(reason), |index| ResolveError::MissingGlyph {
+                        let additional = missing.filter(|(_, slot)| {
+                            slot.style == first.style && crate::fonts::allowed_character(slot.ch)
+                        }).take(MAX_REPORTED_MISSING - 1).map(|(index, slot)| (index + 1, slot.ch)).collect();
+                        ResolveError::MissingGlyph {
                             position: index + 1,
-                            character,
-                        })
+                            character: first.ch,
+                            additional,
+                        }
                     })
                 })
                 .transpose()

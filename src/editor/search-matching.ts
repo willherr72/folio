@@ -5,6 +5,9 @@ export const DEFAULT_SEARCH_OPTIONS:Readonly<PageSearchOptions>=Object.freeze({m
 const folds=new Map(unicode.folds as [number,string][]);
 const decompositions=new Map(unicode.decompositions as [number,string][]);
 const combiningClasses=new Map(unicode.combiningClasses as [number,number][]);
+// U+FB00–U+FB06 are typographic Latin ligatures. Leave other compatibility
+// characters literal and keep the long s in the case-sensitive spelling.
+const latinLigatures=["ff","fi","fl","ffi","ffl","ſt","st"] as const;
 const pairKey=(left:number,right:number)=>left*0x110000+right;
 const starterPairs=new Set(unicode.starterPairs.map(([left,right])=>pairKey(left,right)));
 /** A single Unicode scalar's default case fold, without whitespace/query rules. */
@@ -29,9 +32,14 @@ function wordAt(value:string,offset:number):boolean {
  if(wordCode(cp))return true;
  return (cp===0x27||cp===0x2019)&&wordCode(value.codePointAt(previous(value,offset)))&&wordCode(value.codePointAt(offset+1));
 }
+/** Whole-word boundaries in the canonical spelling used for matching. */
+export function isWholeSearchMatch(value:string,start:number,end:number):boolean {
+ return wordAt(value,start)&&wordAt(value,previous(value,end))&&!wordAt(value,previous(value,start))&&!wordAt(value,end);
+}
 function decompose(scalar:string):string {
  const cp=scalar.codePointAt(0)!;
  if(cp<128)return scalar;
+ if(cp>=0xfb00&&cp<=0xfb06)return latinLigatures[cp-0xfb00];
  const syllable=cp-0xac00;
  if(syllable<0||syllable>=11172)return decompositions.get(cp)??scalar;
  const leading=0x1100+Math.floor(syllable/588);
@@ -108,8 +116,30 @@ function normalize(parts:Iterable<string>,matchCase:boolean,findMarks=false){
  return {value:pieces.join(""),glyphs,edges};
 }
 
+// Single ASCII code units each contribute one searchable code unit after
+// case folding. Collapsed whitespace still needs an original-glyph mapping.
+function normalizeAscii(parts:readonly string[],matchCase:boolean){
+ const glyphs=new Uint32Array(parts.length);
+ let value="",length=0,space=false;
+ for(let index=0;index<parts.length;index++){
+  const scalar=parts[index],code=scalar.charCodeAt(0);
+  if(code===32||(code>=9&&code<=13)){
+   if(!length||space)continue;
+   value+=" ";
+   space=true;
+  }else{
+   value+=!matchCase&&code>=65&&code<=90?String.fromCharCode(code+32):scalar;
+   space=false;
+  }
+  glyphs[length++]=index;
+ }
+ return {value:space?value.slice(0,-1):value,glyphs,edges:undefined};
+}
+
+export const MAX_SEARCH_QUERY_BYTES = 1024;
+
 export function normalizeSearchQuery(query:string,options:PageSearchOptions=DEFAULT_SEARCH_OPTIONS):string {
- if(query.length>1024||encoder.encode(query).length>1024)throw new Error("Search text is too long. Use at most 1,024 UTF-8 bytes.");
+ if(query.length>MAX_SEARCH_QUERY_BYTES||encoder.encode(query).length>MAX_SEARCH_QUERY_BYTES)throw new Error("Search text is too long. Use at most 1,024 UTF-8 bytes.");
  for(const scalar of query){const cp=scalar.codePointAt(0)!;if(cp>=0xd800&&cp<=0xdfff)throw new Error("Use well-formed Unicode search text.");}
  return normalize([query],options.matchCase).value;
 }
@@ -120,12 +150,13 @@ export function* searchCharacterRanges(parts:Iterable<string>,query:string,optio
  // Read-only Find can still locate directly encoded combining marks. It must
  // not expose a mark that exists only inside a decomposed source scalar.
  const findMarks=Array.from(needle).every(scalar=>combiningClasses.has(scalar.codePointAt(0)!));
- const text=normalize(parts,options.matchCase,findMarks);let from=0;
+ const ascii=Array.isArray(parts)&&parts.every(part=>part.length===1&&part.charCodeAt(0)<128);
+ const text=ascii?normalizeAscii(parts,options.matchCase):normalize(parts,options.matchCase,findMarks);
+ let from=0;
  while(from<text.value.length){
   const offset=text.value.indexOf(needle,from);if(offset<0)return;
   const end=offset+needle.length;
-  const accepted=text.edges.has(offset)&&text.edges.has(end)&&(!options.wholeWords||
-   (wordAt(text.value,offset)&&wordAt(text.value,previous(text.value,end))&&!wordAt(text.value,previous(text.value,offset))&&!wordAt(text.value,end)));
+  const accepted=(!text.edges||(text.edges.has(offset)&&text.edges.has(end)))&&(!options.wholeWords||isWholeSearchMatch(text.value,offset,end));
   if(accepted){yield {start:text.glyphs[offset],end:text.glyphs[end-1]+1,offset};from=end;}
   else from=offset+(text.value.codePointAt(offset)!>0xffff?2:1);
  }

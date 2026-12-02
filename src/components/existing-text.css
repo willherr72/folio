@@ -3,6 +3,8 @@
 .existing-text-run.unsupported {stroke:var(--muted, #746f68);stroke-dasharray:4 3;cursor:help;}
 .existing-text-run[aria-disabled="true"] {pointer-events:none;cursor:default;}
 .existing-text-cue {padding:9px 12px;border:1px solid var(--line);border-radius:6px;background:var(--panel, #f5f1e9);color:var(--ink, #2d2a26);font:12px/1.5 system-ui,sans-serif;}
+.existing-text-retry {margin-top:6px;pointer-events:auto;}
+.existing-text-retry[aria-disabled="true"] {opacity:.65;cursor:wait;}
 .modal-dialog.existing-text-dialog {width:min(560px, calc(100vw - 32px));display:flex;flex-direction:column;overflow:hidden;}
 .existing-text-dialog > .modal-heading {flex:0 0 auto;}
 .existing-text-dialog > form {display:flex;flex-direction:column;min-height:0;}

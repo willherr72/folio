@@ -56,6 +56,15 @@ describe("recovery",()=>{
   expect(snapshotWorkspace({tabs:[clean],activeId:clean.id},new Map()).tabs[0].dirty).toBe(false);
   expect(snapshotWorkspace(dirty.workspace,dirty.positions).tabs[0].dirty).toBe(true);
  });
+ it("round-trips the reading point with the layout used by the saved scroll position",()=>{
+  const tab=createSession(info,nativeAdapter,110);
+  const pageId=tab.history.present.pages[0].id;
+  const position={top:240,left:12,viewMode:"single" as const,location:{pageId,zoom:110,point:{x:88,y:212}}};
+  const snapshot=snapshotWorkspace(addSession(emptyWorkspace(),tab),new Map([[tab.id,position]]));
+  const restored=restoreWorkspace(JSON.parse(JSON.stringify(snapshot)),nativeAdapter);
+  expect(restored.positions.get(tab.id)).toEqual(position);
+  expect(restored.workspace.tabs[0].history.present.selectedPageId).toBe(pageId);
+ });
  it("serializes checkpoint writes and clears only after in-flight writes settle",async()=>{
   let finish!:()=>void; const order:string[]=[];
   const queue=new RecoveryQueue({save:async()=>{order.push("save");await new Promise<void>(resolve=>finish=resolve);order.push("saved");},clear:async()=>{order.push("clear");}},()=>{});

@@ -132,6 +132,24 @@ it('keeps Apply disabled when a disclosure image fails and releases every owned 
  const created=vi.mocked(URL.createObjectURL).mock.results.map(r=>r.value);
  expect(new Set(vi.mocked(URL.revokeObjectURL).mock.calls.map(c=>c[0]))).toEqual(new Set(created));
 });
+it('retries all three comparison images without discarding the content removal preview',async()=>{
+ const {adapter,props}=fixture();render(<TextRemovalDialog {...props}/>);await prepare();
+ fireEvent.click(screen.getByRole('checkbox',{name:/beyond/i}));
+ fireEvent.click(screen.getByRole('button',{name:'Previous page'}));await loadPage(true);
+ const apply=screen.getByRole('button',{name:'Apply removal'});
+ await waitFor(()=>expect(apply).toBeEnabled());
+ const broken=screen.getByAltText('Removal bounds and rendering influence');
+ fireEvent.error(broken);expect(apply).toBeDisabled();
+ fireEvent.click(await screen.findByRole('button',{name:'Retry page comparison'}));
+ const source=await screen.findByAltText('Current edited page'),candidate=await screen.findByAltText('Page after content removal');
+ const disclosure=await screen.findByAltText('Removal bounds and rendering influence');
+ expect(disclosure).not.toBe(broken);
+ fireEvent.load(broken);fireEvent.load(source);fireEvent.load(candidate);expect(apply).toBeDisabled();
+ fireEvent.load(disclosure);await waitFor(()=>expect(apply).toBeEnabled());
+ expect(adapter.previewSourceContentRemoval).toHaveBeenCalledTimes(1);
+ expect(adapter.discardTextRemovalPreview).not.toHaveBeenCalled();
+ expect(screen.getByText('2 of 64 selections')).toBeInTheDocument();
+});
 it('restores the add fields on Escape and closes the dialog only on a second Escape',async()=>{
  const {props}=fixture();render(<TextRemovalDialog {...props}/>);await loadPage();
  fireEvent.click(screen.getByRole('button',{name:'Add selection'}));

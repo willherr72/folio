@@ -27,6 +27,55 @@ fn execute(engine:&PdfEngine,request:Request,protected:bool)->serde_json::Value{
     automation::execute(engine,request,protected.then_some("reader")).unwrap()
 }
 #[test]
+fn replacement_automation_preserves_match_case_and_binds_it_to_the_preview() {
+    let engine=PdfEngine::start(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("resources/pdfium/pdfium.dll")).unwrap();
+    let temp=tempfile::tempdir().unwrap();
+    let input=temp.path().join("Input.pdf");
+    let intent=temp.path().join("Intent.json");
+    let previews=temp.path().join("Previews");
+    fs::create_dir(&previews).unwrap();
+    let mut pdf=Document::load_mem(&fixture()).unwrap();
+    let page=pdf.get_pages()[&1];
+    let stream=pdf.get_page_contents(page)[0];
+    let content=pdf.get_page_content(page);
+    let changed=String::from_utf8(content).unwrap().replace("Footer page 1 stays","draft Draft DRAFT dRaFt");
+    pdf.get_object_mut(stream).unwrap().as_stream_mut().unwrap().set_plain_content(changed.into_bytes());
+    pdf.save(&input).unwrap();
+    let bytes=fs::read(&input).unwrap();
+    let mut request=serde_json::json!({"version":1,"query":"draft","replacement":"brief","preserveCase":true});
+    fs::write(&intent,serde_json::to_vec(&request).unwrap()).unwrap();
+    let plan=execute(&engine,Request::PlanReplacement{input:input.clone(),request_file:intent.clone()},false);
+    assert_eq!(plan["preserveCase"],true);
+    assert_eq!(plan["canApply"],true);
+    assert_eq!(plan["matchCount"],4);
+    assert_eq!(plan["editCount"],1);
+
+    request["expectedPlanId"]=plan["planId"].clone();
+    request["preserveCase"]=false.into();
+    fs::write(&intent,serde_json::to_vec(&request).unwrap()).unwrap();
+    assert!(automation::execute(&engine,Request::PreviewReplacement{
+        input:input.clone(),request_file:intent.clone(),parent:previews.clone(),
+    },None).is_err());
+    assert_eq!(fs::read_dir(&previews).unwrap().count(),0);
+    request["preserveCase"]=true.into();
+    fs::write(&intent,serde_json::to_vec(&request).unwrap()).unwrap();
+    let preview=execute(&engine,Request::PreviewReplacement{input:input.clone(),request_file:intent,parent:previews},false);
+    let output=temp.path().join("Saved.pdf");
+    execute(&engine,Request::SaveTextPreview{
+        input:PathBuf::from(preview["folder"].as_str().unwrap()),
+        manifest_hash:preview["manifestSha256"].as_str().unwrap().into(),output:output.clone(),
+    },false);
+    let reopened=engine.open_document(&output).unwrap();
+    assert!(engine.extract_text(&reopened.id,0).unwrap().contains("brief Brief BRIEF brief"));
+    assert!(engine.extract_text(&reopened.id,1).unwrap().contains("Footer page 2 stays"));
+    assert_eq!(fs::read(input).unwrap(),bytes);
+    if let Some(root)=std::env::var_os("FOLIO_DOCUMENT_REPLACEMENT_OUTPUTS"){
+        let root=PathBuf::from(root);
+        fs::write(root.join("preserve-case.source.pdf"),bytes).unwrap();
+        fs::copy(output,root.join("preserve-case.saved.pdf")).unwrap();
+    }
+}
+#[test]
 fn replacement_automation_checks_original_font_before_creating_a_preview() {
     let engine=PdfEngine::start(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("resources/pdfium/pdfium.dll")).unwrap();
     let temp=tempfile::tempdir().unwrap();

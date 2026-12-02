@@ -161,14 +161,14 @@ pub(crate) fn read(path: &Path) -> EngineResult<Vec<u8>> {
 
 /// Only call after composition, authorization and any required encryption finish.
 pub(crate) fn publish(path: &Path, bytes: &[u8]) -> EngineResult<()> {
-    publish_impl(path, bytes, None, || {}, |_| {}).map(|_| ())
+    publish_impl(path, bytes, None, || {}, |_| {}, false).map(|_| ())
 }
 
-pub(crate) fn publish_controlled(path: &Path, bytes: &[u8], control: &crate::PageImageControl, committed: impl FnOnce()) -> EngineResult<bool> {
-    publish_impl(path, bytes, Some(control), committed, |_| {})
+pub(crate) fn publish_controlled(path: &Path, bytes: &[u8], control: &crate::PageImageControl, committed: impl FnOnce(), new_file_only: bool) -> EngineResult<bool> {
+    publish_impl(path, bytes, Some(control), committed, |_| {}, new_file_only)
 }
 
-fn publish_impl(path: &Path, bytes: &[u8], control: Option<&crate::PageImageControl>, committed: impl FnOnce(), mut chunk_written: impl FnMut(usize)) -> EngineResult<bool> {
+fn publish_impl(path: &Path, bytes: &[u8], control: Option<&crate::PageImageControl>, committed: impl FnOnce(), mut chunk_written: impl FnMut(usize), new_file_only: bool) -> EngineResult<bool> {
     if bytes.is_empty() || bytes.len() > LIMIT {
         return Err(EngineError::InvalidRequest(
             "PDF output must be between 1 byte and 512 MiB".into(),
@@ -209,12 +209,16 @@ fn publish_impl(path: &Path, bytes: &[u8], control: Option<&crate::PageImageCont
     // Persistent access failures still preserve the destination and return an
     // error; dropping PersistError also removes our unpublished temporary.
     for attempt in 0..=10 {
-        match temporary.persist(path) {
+        let published = if new_file_only { temporary.persist_noclobber(path) } else { temporary.persist(path) };
+        match published {
             Ok(_) => {
                 if let Some(control) = control { control.completed(); }
                 return Ok(true);
             },
             Err(error) => {
+                if new_file_only && error.error.kind() == io::ErrorKind::AlreadyExists {
+                    return Err(EngineError::InvalidRequest("Choose a new file. A PDF already exists at this destination.".into()));
+                }
                 let retry = cfg!(windows)
                     && matches!(error.error.raw_os_error(), Some(5 | 32 | 33))
                     && attempt < 10;
@@ -295,7 +299,7 @@ mod tests {
         std::fs::write(&path, b"original complete PDF").unwrap();
         let control = crate::PageImageControl::new();
         assert!(control.cancel());
-        assert!(!publish_controlled(&path, b"new complete PDF", &control, || panic!("cancelled publication cannot commit")).unwrap());
+        assert!(!publish_controlled(&path, b"new complete PDF", &control, || panic!("cancelled publication cannot commit"), false).unwrap());
         assert_eq!(std::fs::read(&path).unwrap(), b"original complete PDF");
         assert_eq!(std::fs::read_dir(directory.path()).unwrap().count(), 1);
     }
@@ -305,10 +309,27 @@ mod tests {
         let directory = tempfile::tempdir().unwrap();
         let path = directory.path().join("saved.pdf");
         let control = crate::PageImageControl::new();
-        assert!(publish_controlled(&path, b"new complete PDF", &control, || assert!(!control.cancel())).unwrap());
+        assert!(publish_controlled(&path, b"new complete PDF", &control, || assert!(!control.cancel()), false).unwrap());
         assert_eq!(std::fs::read(&path).unwrap(), b"new complete PDF");
         assert!(!control.cancel());
         assert_eq!(std::fs::read_dir(directory.path()).unwrap().count(), 1);
+    }
+
+    #[test]
+    fn new_file_only_save_refuses_a_destination_claimed_during_publication() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("saved.pdf");
+        let control = crate::PageImageControl::new();
+        let error = publish_controlled(&path, b"later PDF", &control, || {
+            std::fs::write(&path, b"earlier PDF").unwrap();
+        }, true).unwrap_err();
+        assert!(error.to_string().contains("Choose a new file"));
+        assert_eq!(std::fs::read(&path).unwrap(), b"earlier PDF");
+        assert_eq!(std::fs::read_dir(directory.path()).unwrap().count(), 1);
+        let control = crate::PageImageControl::new();
+        let other = directory.path().join("second.pdf");
+        assert!(publish_controlled(&other, b"later PDF", &control, || {}, true).unwrap());
+        assert_eq!(std::fs::read(&other).unwrap(), b"later PDF");
     }
 
     #[test]
@@ -324,7 +345,7 @@ mod tests {
             writes += 1;
             assert_eq!(written, 256 * 1024);
             assert!(control.cancel());
-        }).unwrap();
+        }, false).unwrap();
         assert!(!saved); assert_eq!(writes, 1);
         assert_eq!(std::fs::read(&path).unwrap(), b"original complete PDF");
         assert_eq!(std::fs::read(&unrelated).unwrap(), b"unrelated");

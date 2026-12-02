@@ -8,6 +8,7 @@ import {fontApi,flushFontReleases} from "../src/editor/custom-fonts";
 const size={width:300,height:400};
 const run={objectIndex:0,text:"Old",fontName:"Helvetica",fontSize:18,bounds:{x:40,y:145,width:100,height:20},supported:true};
 vi.mock("../src/editor/useWorkspaceRecovery",()=>({useWorkspaceRecovery:()=>({ready:true,checkpoint:vi.fn().mockResolvedValue(undefined)})}));
+vi.mock("@tauri-apps/api/window",()=>({getCurrentWindow:()=>({onCloseRequested:async()=>()=>{}})}));
 vi.mock("../src/components/DocumentViewport",()=>({DocumentViewport:(props:any)=>{
  const raster=props.canvasParagraph?.editedRaster;
  const page=props.pages.find((candidate:any)=>candidate.id===props.selectedPageId);
@@ -33,6 +34,46 @@ const plans=()=>JSON.parse(screen.getByTestId("plans").textContent!);
 async function open(){render(<App initialDemo={false}/>);fireEvent.click(screen.getByRole("button",{name:"Open a PDF"}));await screen.findByRole("tab",{name:"Shared.pdf"});fireEvent.click(screen.getByRole("button",{name:"Rotate"}));fireEvent.click(screen.getByRole("button",{name:"Duplicate"}));}
 async function enterDraft(){fireEvent.click(screen.getByRole("button",{name:"Choose text"}));fireEvent.click(screen.getByRole("button",{name:"Edit together…"}));fireEvent.click(await screen.findByRole("checkbox",{name:"words"}));fireEvent.click(screen.getByRole("button",{name:"Check selection"}));fireEvent.change(await screen.findByRole("textbox",{name:"Replacement text"}),{target:{value:"New text"}});}
 async function edit(){await enterDraft();fireEvent.click(screen.getByRole("button",{name:"Apply changes"}));}
+
+it("retries nearby text and transfers the original draft to the recovered selection",async()=>{
+ const list=vi.mocked(nativeAdapter.listOccurrenceTextRuns!);
+ list.mockRejectedValueOnce(new Error("Nearby text temporarily unavailable."));
+ await open();const before=plans();
+ fireEvent.click(screen.getByRole("button",{name:"Choose text"}));
+ fireEvent.change(screen.getByRole("textbox",{name:"Replacement text"}),{target:{value:"New"}});
+ fireEvent.click(screen.getByRole("button",{name:"Edit together…"}));
+ expect(await screen.findByRole("alert")).toHaveTextContent("Nearby text temporarily unavailable.");
+ expect(screen.getByRole("button",{name:"Check selection"})).toBeDisabled();
+ const retry=screen.getByRole("button",{name:"Retry finding nearby text"});
+ act(()=>retry.focus());
+ fireEvent.click(retry);
+ const piece=await screen.findByRole("checkbox",{name:"words"});
+ expect(screen.getByRole("group",{name:/Nearby text/})).toHaveFocus();
+ expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+ fireEvent.click(piece);
+ fireEvent.click(screen.getByRole("button",{name:"Check selection"}));
+ expect(await screen.findByRole("textbox",{name:"Replacement text"})).toHaveValue("New words");
+ expect(list.mock.calls).toEqual([["source",0],["source",0]]);
+ expect(plans()).toEqual(before);
+});
+
+it("ignores a nearby-text retry that finishes after returning to the original draft",async()=>{
+ let finish!: (value:{runs:typeof run[]})=>void;
+ vi.mocked(nativeAdapter.listOccurrenceTextRuns!)
+  .mockRejectedValueOnce(new Error("Nearby text temporarily unavailable."))
+  .mockImplementationOnce(()=>new Promise(resolve=>{finish=resolve;}));
+ await open();const before=plans();
+ fireEvent.click(screen.getByRole("button",{name:"Choose text"}));
+ fireEvent.change(screen.getByRole("textbox",{name:"Replacement text"}),{target:{value:"New"}});
+ fireEvent.click(screen.getByRole("button",{name:"Edit together…"}));
+ fireEvent.click(await screen.findByRole("button",{name:"Retry finding nearby text"}));
+ expect(screen.getByText("Loading nearby text…")).toHaveAttribute("role","status");
+ fireEvent.click(screen.getByRole("button",{name:"Back to Edit text"}));
+ await act(async()=>finish({runs:[run,{...run,objectIndex:1,text:" words"}]}));
+ expect(screen.queryByRole("dialog",{name:"Edit text together"})).not.toBeInTheDocument();
+ expect(screen.getByRole("textbox",{name:"Replacement text"})).toHaveValue("New");
+ expect(plans()).toEqual(before);
+});
 
 it("reviews the exact checked pieces for removal and restores the empty draft on return",async()=>{
  const adapter=nativeAdapter as Required<typeof nativeAdapter>;
@@ -236,10 +277,19 @@ it.each(["manual","unchanged","mismatch","reviewed mismatch","wrap mismatch","pr
  expect(plans()).toEqual(before);
 });
 
-it("renders the exact grouped replacement without changing history, then adopts it once",async()=>{
+it.each([false,true])("renders the exact grouped replacement, then adopts it once (retry=%s)",async(retry)=>{
  const renderPlan=vi.spyOn(nativeAdapter as Required<typeof nativeAdapter>,"renderPagePlan").mockResolvedValue("data:image/png;base64,AA");
  await open();const before=plans();await enterDraft();
+ if(retry)renderPlan.mockRejectedValueOnce(new Error("Grouped preview unavailable"));
  fireEvent.click(screen.getByRole("button",{name:"Preview on page"}));
+ if(retry){
+  expect(await screen.findByText("Grouped preview unavailable")).toHaveAttribute("role","alert");
+  expect(screen.getByRole("button",{name:"Apply changes"})).toBeDisabled();
+  const draft=screen.getByRole("textbox",{name:"Replacement text"});
+  expect(draft).toHaveValue("New text");
+  expect(nativeAdapter.closeDocument).not.toHaveBeenCalledWith("edited");
+  fireEvent.keyDown(draft,{key:"Enter",ctrlKey:true});
+ }
  fireEvent.load(await screen.findByRole("img",{name:"Rendered PDF page with replacement text"}));
  expect(renderPlan).toHaveBeenCalledWith(expect.objectContaining({id:before[1].id,sourceId:"edited",pageIndex:2,rotation:before[1].rotation,overlays:before[1].overlays}),1200);
  expect(plans()).toEqual(before);

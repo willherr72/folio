@@ -28,6 +28,7 @@ export function useOcrWorkflow(options:Options){
   const latest=useRef(options);latest.current=options;
   const [stage,setStage]=useState<Stage>('setup'),[drafts,setDrafts]=useState<OcrDraft[]>([]),[active,setActive]=useState(0);
   const [preview,setPreview]=useState<string|null>(null),[previewLoading,setPreviewLoading]=useState(false);
+  const [previewError,setPreviewError]=useState<string|null>(null),[recognitionRevision,setRecognitionRevision]=useState(0);
   const [error,setError]=useState<string|null>(null),[notice,setNotice]=useState<string|null>(null);
   const [progress,setProgress]=useState({page:0,total:0,fraction:0,message:''});
   const alive=useRef(true),pending=useRef(false),abort=useRef<AbortController|null>(null),previewGeneration=useRef(0),url=useRef<string|null>(null);
@@ -37,19 +38,22 @@ export function useOcrWorkflow(options:Options){
   useEffect(()=>{alive.current=true;return()=>{alive.current=false;abort.current?.abort();previewGeneration.current++;releasePreview();};},[]);
   function display(prepared:OcrPreparedPage){
     raster(prepared);const copy=new Uint8Array(prepared.png);
-    const next=URL.createObjectURL(new Blob([copy],{type:'image/png'}));releasePreview();url.current=next;setPreview(next);
+    const next=URL.createObjectURL(new Blob([copy],{type:'image/png'}));releasePreview();url.current=next;setPreview(next);setPreviewError(null);
   }
   function publish(drafts:OcrDraft[]){currentDrafts.current=drafts;setDrafts(drafts);}
   function assertActive(controller:AbortController){if(!alive.current||controller.signal.aborted)throw abortError();}
-  async function loadPreview(target:OcrTarget,index:number){
+  async function loadPreview(draft:OcrDraft,index:number){
     const generation=++previewGeneration.current,adapter=latest.current.adapter;
+    const page=draft.target.page;
     setActive(index);activeRef.current=index;setPreviewLoading(true);releasePreview();setPreview(null);
+    setPreviewError(null);
     try {
       if(!adapter.prepareOcrPage)throw new Error('PDF OCR is unavailable in this adapter.');
-      const prepared=await adapter.prepareOcrPage(target.page.sourceId,target.page.pageIndex,target.page.rotation);
+      const prepared=await adapter.prepareOcrPage(page.sourceId,page.pageIndex,page.rotation);
       if(!alive.current||generation!==previewGeneration.current)return;
+      if(prepared.width!==draft.page.width||prepared.height!==draft.page.height)throw new Error('The scan preview dimensions differ from the recognized page.');
       display(prepared);
-    }catch(error){if(alive.current&&generation===previewGeneration.current)setError(message(error));}
+    }catch(error){if(alive.current&&generation===previewGeneration.current)setPreviewError(message(error));}
     finally{if(alive.current&&generation===previewGeneration.current)setPreviewLoading(false);}
   }
   async function execute(targets:OcrTarget[],languages:OcrLanguage[],force:boolean,replaceIndex?:number){
@@ -61,12 +65,13 @@ export function useOcrWorkflow(options:Options){
     const controller=new AbortController();abort.current=controller;previewGeneration.current++;pending.current=true;
     setStage('recognizing');setError(null);setNotice(null);setPreviewLoading(false);
     let worker:OcrSession|undefined,index=0;
+    let confirmedPreview:OcrPreparedPage|undefined;
     try {
       const recognized:OcrDraft[]=[];
       for(const target of selected){
         assertActive(controller);setProgress({page:index+1,total:selected.length,fraction:0,message:'Preparing page…'});
         const prepared=await adapter.prepareOcrPage(target.page.sourceId,target.page.pageIndex,target.page.rotation);
-        assertActive(controller);const input=raster(prepared);display(prepared);
+        assertActive(controller);const input=raster(prepared);
         let result=prepared.owned;
         if(!result||force){
           if(!worker){
@@ -79,13 +84,16 @@ export function useOcrWorkflow(options:Options){
         }
         if(result.width!==prepared.width||result.height!==prepared.height)throw new Error('Recognized text dimensions differ from the page.');
         recognized.push(createOcrDraft(target,result,prepared.owned,prepared.exclusions,!!prepared.owned&&!force));validateJob(recognized);index++;
+        if(selected.length===1)confirmedPreview=prepared;
       }
       assertActive(controller);
       worker?.dispose();worker=undefined;
       const next=replaceIndex===undefined?recognized:prior.map((draft,i)=>i===replaceIndex?recognized[0]:draft);validateJob(next);
-      publish(next);const selectedIndex=replaceIndex??0;activeRef.current=selectedIndex;setActive(selectedIndex);setStage('review');
+      if(confirmedPreview)display(confirmedPreview);
+      publish(next);const selectedIndex=replaceIndex??0;activeRef.current=selectedIndex;setActive(selectedIndex);
+      setRecognitionRevision(revision=>revision+1);setStage('review');
       setNotice(next.every(draft=>!ocrWords(draft.page).length)?'No text was recognized.':null);
-      if(selected.length>1)await loadPreview(next[selectedIndex].target,selectedIndex);
+      if(!confirmedPreview)await loadPreview(next[selectedIndex],selectedIndex);
     }catch(error){
       if(alive.current){setStage(prior.length?'review':'setup');
         if(controller.signal.aborted)setNotice('Recognition canceled. Your PDF is unchanged.');else setError(message(error));
@@ -99,7 +107,10 @@ export function useOcrWorkflow(options:Options){
     const index=activeRef.current,draft=currentDrafts.current[index];return draft?execute([draft.target],languages,true,index):Promise.resolve();
   };
   async function view(index:number){
-    if(pending.current||!currentDrafts.current[index])return;setError(null);await loadPreview(currentDrafts.current[index].target,index);
+    const draft=currentDrafts.current[index];
+    if(pending.current||!draft)return;
+    if(index!==activeRef.current)setError(null);
+    await loadPreview(draft,index);
   }
   function update(change:(draft:OcrDraft)=>OcrDraft){
     if(pending.current)return;
@@ -119,7 +130,7 @@ export function useOcrWorkflow(options:Options){
     finally{pending.current=false;if(abort.current===controller)abort.current=null;if(alive.current)setStage('review');}
   }
   function cancel(){abort.current?.abort();previewGeneration.current++;}
-  function reset(){if(pending.current)return;previewGeneration.current++;publish([]);releasePreview();setPreview(null);setStage('setup');setError(null);setNotice(null);}
+  function reset(){if(pending.current)return;previewGeneration.current++;publish([]);releasePreview();setPreview(null);setPreviewError(null);setStage('setup');setError(null);setNotice(null);}
   const changed=useMemo(()=>drafts.filter(ocrDraftChanged).length,[drafts]);
-  return {stage,drafts,active,preview,previewLoading,error,notice,progress,changed,start,recognizeAgain,view,update,apply,cancel,reset};
+  return {stage,drafts,active,preview,previewLoading,previewError,recognitionRevision,error,notice,progress,changed,start,recognizeAgain,view,update,apply,cancel,reset};
 }

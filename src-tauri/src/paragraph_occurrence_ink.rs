@@ -6,6 +6,12 @@ use paragraph_highlight_geometry::Background;
 
 impl WorkerRuntime {
     pub(super) fn native_occurrence_ink(&self,p:&Prepared,styles:&[ResolvedStyle],atoms:&mut [MeasuredOccurrence],include_unmarked:bool)->EngineResult<()> {
+        let nominal_styles: HashSet<_> = atoms.iter().filter(|atom| atom.gid.is_some()
+            && styles[atom.style_id].source.standard.is_some() && styles[atom.style_id].substitute.is_none())
+            .map(|atom| atom.style_id).collect();
+        let measure_style = |id: usize, style: &ResolvedStyle| include_unmarked
+            || style.background_id.is_some() || nominal_styles.contains(&id);
+        if !styles.iter().enumerate().any(|(id, style)| measure_style(id,style)) {return Ok(());}
         let mut pdf=p.pdf.clone();let mut bound=styles.to_vec();
         styled_paragraph_publish::install_substitutes(&mut pdf,p.page_id,&p.resources,&mut bound)?;
         let template=styled_paragraph_native_metrics::metric_page_template(&pdf,p.page_id)?;
@@ -14,7 +20,7 @@ impl WorkerRuntime {
             .map_err(|_|invalid("Invalid occurrence metric fonts."))?.clone();
         let pages=pdf.new_object_id();let mut kids=vec![];let mut probes=vec![];let mut content_bytes=0usize;
         let mut direct_fonts = HashMap::new();
-        for (id,style) in bound.iter().enumerate().filter(|(_,s)|include_unmarked||s.background_id.is_some()) {
+        for (id,style) in bound.iter().enumerate().filter(|(id,s)|measure_style(*id,s)) {
             let mut seen=HashSet::new();let selected=atoms.iter().enumerate().filter(|(_,a)|a.style_id==id&&!a.text.chars().all(char::is_whitespace))
                 .filter(|(_,a)|seen.insert(a.encoded.clone())).map(|(i,_)|i).collect::<Vec<_>>();
             if selected.is_empty(){continue;}

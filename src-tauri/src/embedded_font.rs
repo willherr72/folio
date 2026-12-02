@@ -757,9 +757,20 @@ fn verify_domain(pdf: &Document, font: &Dictionary, bytes: &[u8], all_scalars: b
         } else if !all_scalars && cid && child.get(b"Subtype").and_then(Object::as_name).ok()==Some(b"CIDFontType2") {
             source_cmap(&unicode_bytes,2)?.into_iter().map(|(code,value)| {
                 let character=match value {
+                    SourceMapping::Scalar(c @ '\u{fb00}'..='\u{fb04}')=>{
+                        // PDFium exposes these Latin ligatures as letters.
+                        // Keep the original PDF code and require the font to
+                        // prove that it selects this exact ligature glyph.
+                        let mut text=String::new();
+                        unicode_normalization::char::decompose_compatible(c,|part|text.push(part));
+                        sequences.insert(code,(text,Some(c)));
+                        // Retain the established scalar checks for this CID.
+                        // The ordinary repertoire filter still excludes c.
+                        Some(c)
+                    },
                     SourceMapping::Scalar(c)=>Some(c),
                     SourceMapping::Sequence(text) if source_sequence(&text)=>{
-                        sequences.insert(code,text);None
+                        sequences.insert(code,(text,None));None
                     },
                     _=>None,
                 };
@@ -926,9 +937,9 @@ fn verify_domain(pdf: &Document, font: &Dictionary, bytes: &[u8], all_scalars: b
     // Count declarations before excluding absent/malformed physical glyphs.
     // An invalid duplicate must not grant its surviving alias reverse authority.
     let mut sequence_counts=BTreeMap::new();
-    for text in sequences.values() {*sequence_counts.entry(text.clone()).or_insert(0usize)+=1;}
+    for (text,_) in sequences.values() {*sequence_counts.entry(text.clone()).or_insert(0usize)+=1;}
     let mut sequence_symbols=Vec::new();
-    for (code,text) in sequences {
+    for (code,(text,literal)) in sequences {
         // The PDF CID map chooses the actual glyph. A multi-letter destination
         // has no single Unicode cmap lookup; never substitute its first letter.
         let gid=match &glyph_map {
@@ -937,6 +948,7 @@ fn verify_domain(pdf: &Document, font: &Dictionary, bytes: &[u8], all_scalars: b
             None=>code,
         };
         if gid==0 {continue;}
+        if literal.is_some_and(|c|face.glyph_index(c).map(|glyph|glyph.0)!=Some(gid)){continue;}
         // This entry was unavailable under the older scalar policy. Failure to
         // prove it must keep it unavailable, not revoke unrelated scalar codes.
         // Exact source decoding still refuses any run that uses that code.
@@ -955,7 +967,12 @@ fn verify_domain(pdf: &Document, font: &Dictionary, bytes: &[u8], all_scalars: b
     let mut ordinal=0;
     sequence_symbols.retain(|_|{let keep=intrinsic[ordinal];ordinal+=1;keep});
     let book=if sequence_symbols.is_empty() {None}else{
-        requires_source_operands=true;preserve_source_encoding=true;
+        // A literal ligature in a full font must not change admission for
+        // ordinary text. A sparse font may now encode these letters only as
+        // one glyph, so its expanded reader text still needs exact operands.
+        requires_source_operands |= sequence_symbols.iter().any(|symbol|
+            symbol.text.chars().any(|c|!characters.contains_key(&c)));
+        preserve_source_encoding=true;
         sequence_symbols.extend(characters.iter().map(|(ch,(code,gid,width))|super::source_glyphs::Symbol {
             code:*code,text:ch.to_string(),gid:*gid,width:*width,
         }));

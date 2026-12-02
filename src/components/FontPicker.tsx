@@ -19,10 +19,13 @@ interface FontPickerProps {
   description?: string;
   currentFontId?: string;
   sourceFontName?: string;
+  previewSourceMatch?: boolean;
   onChoose(info: FontInfo): void;
   onClose(): void;
 }
 type Choice = { kind: "installed"; font: InstalledFont } | { kind: "import" } | { kind: "current"; id: string };
+const sampleEncoder = new TextEncoder();
+const MAX_FONT_SAMPLE_BYTES = 4096;
 interface TemporaryFont { info: FontInfo; releaseLease(releaseIfUnowned?: boolean): Promise<void>; transferred?: boolean; release?: Promise<void> }
 function dispose(font: TemporaryFont | null) {
   if (!font || font.transferred) return Promise.resolve();
@@ -33,7 +36,7 @@ function styleName(info: FontInfo) {
   return `${weight}${info.italic ? " · Italic" : ""}`;
 }
 
-export function FontPicker({ text, textErrorMessage, shaping, area, fontSize = 24, title = "Choose a font", description = "Preview an installed font or import your own. The selected font is included when you save your PDF.", currentFontId, sourceFontName, onChoose, onClose }: FontPickerProps) {
+export function FontPicker({ text, textErrorMessage, shaping, area, fontSize = 24, title = "Choose a font", description = "Preview an installed font or import your own. The selected font is included when you save your PDF.", currentFontId, sourceFontName, previewSourceMatch = false, onChoose, onClose }: FontPickerProps) {
   const [fonts, setFonts] = useState<InstalledFont[] | null>(null);
   const [query, setQuery] = useState("");
   const [busy, setBusy] = useState(false);
@@ -47,6 +50,11 @@ export function FontPicker({ text, textErrorMessage, shaping, area, fontSize = 2
   const pending = useRef<(Choice & { version: number }) | null>(null);
   const previewFont = useRef<TemporaryFont | null>(null), loadingFont = useRef<TemporaryFont | null>(null);
   const searchRef = useRef<HTMLInputElement>(null), listRef = useRef<HTMLUListElement>(null);
+  const searched = useRef(false);
+  const catalogSample = useRef<string | undefined>(undefined);
+  const catalogOpened = useRef(false);
+  const initialText = useRef(text);
+  const openingVersion = useRef(0);
   const latestText = useRef(text);
   latestText.current = text;
   const latestTextError=useRef(textErrorMessage);latestTextError.current=textErrorMessage;
@@ -55,6 +63,13 @@ export function FontPicker({ text, textErrorMessage, shaping, area, fontSize = 2
   const latestArea = useRef(area);
   latestArea.current = area;
   const labelId = useId();
+  const sourceKey = sourceFontNameKey(sourceFontName);
+  const sampleText = area ? text.replace(/\r\n/g, "\n") : text;
+  const sample = !shaping && sampleText.length <= MAX_FONT_SAMPLE_BYTES && sampleText.trim()
+    && sampleEncoder.encode(sampleText).length <= MAX_FONT_SAMPLE_BYTES ? sampleText : undefined;
+  const coverage = (font: InstalledFont) => sample !== undefined && catalogSample.current === sample ? font.coversSample : undefined;
+  const selectable = (font: InstalledFont) => font.supported && coverage(font) !== false;
+  const matchesSource = (font:InstalledFont) => selectable(font) && !!sourceKey && sourceFontNameKey(font.name) === sourceKey;
 
   const discard = () => {
     const previous = previewFont.current;
@@ -135,18 +150,36 @@ export function FontPicker({ text, textErrorMessage, shaping, area, fontSize = 2
 
   useEffect(() => {
     active.current = true;
-    let cancelled = false;
-    void fontApi.listInstalled().then(value => { if (!cancelled) setFonts(value); }).catch(error => {
-      if (!cancelled) { setFonts([]); setCatalogError(error instanceof Error ? error.message : String(error)); }
-    });
+    openingVersion.current = version.current;
     return () => {
       active.current = false;
-      cancelled = true;
       version.current++;
       pending.current = null;
       discard();
     };
   }, []);
+  useEffect(() => {
+    let cancelled = false;
+    setFonts(null);
+    setCatalogError(null);
+    void fontApi.listInstalled(sample).then(value => {
+      if (cancelled) return;
+      const firstCatalog = !catalogOpened.current;
+      catalogOpened.current = true;
+      catalogSample.current = sample;
+      setFonts(value);
+      // The catalog can arrive after the user has started searching or
+      // importing a font. Only suggest a preview on an untouched picker.
+      if (firstCatalog && previewSourceMatch && text === initialText.current && latestText.current === text
+        && !currentFontId && !searched.current && version.current === openingVersion.current) {
+        const [match, otherMatch] = value.filter(matchesSource);
+        if (match && !otherMatch) choose({ kind:"installed", font:match });
+      }
+    }).catch(error => {
+      if (!cancelled) { setFonts([]); setCatalogError(error instanceof Error ? error.message : String(error)); }
+    });
+    return () => { cancelled = true; };
+  }, [sample]);
   useEffect(() => {
     if (currentFontId) choose({ kind: "current", id: currentFontId });
   }, [currentFontId]);
@@ -180,11 +213,10 @@ export function FontPicker({ text, textErrorMessage, shaping, area, fontSize = 2
       } else void dispose(owned);
     }
   };
-  const sourceKey = sourceFontNameKey(sourceFontName);
-  const matchesSource = (font:InstalledFont) => font.supported && !!sourceKey && sourceFontNameKey(font.name) === sourceKey;
   const filtered = fonts?.filter(font => font.name.toLocaleLowerCase().includes(query.trim().toLocaleLowerCase()));
-  const visible = filtered && [...filtered.filter(matchesSource), ...filtered.filter(font=>!matchesSource(font))];
-  const tabStop = visible?.find(font => font.supported && font.id === focusedId)?.id ?? visible?.find(font => font.supported)?.id;
+  const rank = (font: InstalledFont) => matchesSource(font) ? 0 : coverage(font) === true ? 1 : coverage(font) === false ? 3 : 2;
+  const visible = filtered?.sort((a, b) => rank(a) - rank(b));
+  const tabStop = visible?.find(font => selectable(font) && font.id === focusedId)?.id ?? visible?.find(selectable)?.id;
   const navigateFonts = (event: KeyboardEvent<HTMLUListElement>) => {
     if (!["ArrowDown", "ArrowUp", "Home", "End"].includes(event.key)) return;
     const buttons = Array.from(listRef.current?.querySelectorAll<HTMLButtonElement>("button:not(:disabled)") ?? []);
@@ -200,22 +232,36 @@ export function FontPicker({ text, textErrorMessage, shaping, area, fontSize = 2
     <div className="font-picker-body">
       {sourceFontName?.trim() && <p className="font-picker-source">Source PDF font: <strong>{sourceFontName}</strong>. Name matches appear first. Check the PDF preview before applying; appearance can differ.</p>}
       <label className="font-picker-search">Search fonts
-        <span><Search size={16} aria-hidden="true"/><input ref={searchRef} type="search" value={query} placeholder="Search installed fonts" onChange={event => setQuery(event.target.value)}/></span>
+        <span><Search size={16} aria-hidden="true"/><input ref={searchRef} type="search" value={query} placeholder="Search installed fonts" onChange={event => {
+          searched.current = true;
+          setQuery(event.target.value);
+        }}/></span>
       </label>
       <div className="font-picker-columns">
         <div className="font-picker-catalog">
           <div className="font-picker-section-heading"><h3 id={`${labelId}-list`}>Installed fonts</h3>{fonts && <span>{visible?.length} of {fonts.length}</span>}</div>
           <ul ref={listRef} className="font-picker-list" aria-labelledby={`${labelId}-list`} aria-busy={fonts === null} onKeyDown={navigateFonts}>
             {fonts === null ? <li className="font-picker-empty" role="status">Finding installed fonts…</li>
-              : visible?.length ? visible.map((font, index) => <li className="font-picker-item" key={font.id}>
-                <button type="button" disabled={!font.supported || applied} aria-pressed={selectedInstalledId === font.id}
-                  aria-describedby={!font.supported ? `${labelId}-reason-${index}` : matchesSource(font) ? `${labelId}-match-${index}` : undefined} tabIndex={font.id === tabStop ? 0 : -1}
+              : visible?.length ? visible.map((font, index) => {
+                const covers = coverage(font);
+                const reason = !font.supported ? font.reason ?? "This font format is not supported yet."
+                  : covers === false ? "Missing characters from the selected text"
+                  : covers === true ? "Covers the selected characters" : null;
+                const match = matchesSource(font);
+                const descriptionIds = [
+                  match ? `${labelId}-match-${index}` : null,
+                  reason ? `${labelId}-reason-${index}` : null,
+                ].filter(Boolean).join(" ") || undefined;
+                return <li className="font-picker-item" key={font.id}>
+                <button type="button" disabled={!selectable(font) || applied} aria-pressed={selectedInstalledId === font.id}
+                  aria-describedby={descriptionIds} tabIndex={font.id === tabStop ? 0 : -1}
                   onFocus={() => setFocusedId(font.id)} onClick={() => choose({ kind: "installed", font })}>
                   <span>{font.name}</span>{selectedInstalledId === font.id && <Check size={15} aria-hidden="true"/>}
                 </button>
-                {matchesSource(font) && <p id={`${labelId}-match-${index}`}>Source name match</p>}
-                {!font.supported && <p id={`${labelId}-reason-${index}`}>{font.reason ?? "This font format is not supported yet."}</p>}
-              </li>) : <li className="font-picker-empty">{catalogError ? "Installed fonts could not be loaded. You can still import a font file." : "No matching fonts. Try another name or import a font file."}</li>}
+                {match && <p id={`${labelId}-match-${index}`}>Source name match</p>}
+                {reason && <p id={`${labelId}-reason-${index}`}>{reason}</p>}
+              </li>;
+              }) : <li className="font-picker-empty">{catalogError ? "Installed fonts could not be loaded. You can still import a font file." : "No matching fonts. Try another name or import a font file."}</li>}
           </ul>
         </div>
         <div className="font-picker-preview-column">

@@ -1,6 +1,6 @@
 use super::*;
 use crate::engine::*;
-use lopdf::{dictionary,Document,Object,Stream};
+use lopdf::{content::Content,dictionary,Document,Object,Stream};
 use sha2::{Digest,Sha256};
 use std::fs;
 #[path="../tests/support/protected_fixture.rs"]
@@ -234,6 +234,73 @@ fn ligature_fixture()->Vec<u8>{
     crate::pdf_output::save(&mut pdf).unwrap()
 }
 #[test]
+fn case_sensitive_replacement_uses_the_original_literal_ligature_glyph(){
+    let bytes=unicode_fixture('\u{fb03}');
+    let mut rt=runtime();
+    let info=rt.register_generated_document(bytes.clone(),"Literal ligature.pdf").unwrap();
+    let options=PageSearchOptions{match_case:true,whole_words:false};
+    let letters=rt.search_page(&info.id,0,"ffi",options).unwrap();
+    let glyph=rt.search_page(&info.id,0,"ﬃ",options).unwrap();
+    assert_eq!(letters.matches.len(),1);
+    assert_eq!(letters.matches,glyph.matches);
+    assert!(rt.search_page(&info.id,0,"FFI",options).unwrap().matches.is_empty());
+    for query in ["ffi","ﬃ"] {
+        let plan=rt.plan_text_replacement_page_raw(&info.id,0,query,"C",options,None).unwrap();
+        assert_eq!(plan.matches.len(),1);
+        assert_eq!(plan.matches[0].rects,letters.matches[0]);
+        assert!(plan.can_apply,"{:?}",plan.matches);
+        assert_eq!(plan.edits.len(),1);
+        assert_eq!(plan.edits[0].expected_text,"AffiB");
+        assert_eq!(plan.edits[0].replacement,"ACB");
+        let changed=apply(&mut rt,&info.id,&plan.edits);
+        assert_eq!(rt.extract_text(&changed.document.id,0).unwrap().trim(),"ACB");
+        rt.discard_unpublished_source(&changed.document.id);
+    }
+    let keep=rt.plan_text_replacement_page_raw(&info.id,0,"B","C",options,None).unwrap();
+    assert!(keep.can_apply,"{:?}",keep.matches);
+    let changed=apply(&mut rt,&info.id,&keep.edits);
+    let saved=rt.document(&changed.document.id).unwrap().bytes().unwrap();
+    let pdf=Document::load_mem(&saved).unwrap();
+    let ligature_code=ttf_parser::Face::parse(include_bytes!("../../tests/fixtures/shaped-text/DejaVuSans.ttf"),0)
+        .unwrap().glyph_index('ﬃ').unwrap().0.to_be_bytes();
+    let page=*pdf.get_pages().values().next().unwrap();
+    let content=Content::decode_strict(&pdf.get_page_content_with_limit(page,1024*1024).unwrap()).unwrap();
+    assert!(content.operations.iter().filter(|op|op.operator=="Tj").any(|op|{
+        let encoded=op.operands[0].as_str().unwrap();
+        encoded.chunks_exact(2).any(|code|code==ligature_code)
+    }));
+    let mapping=format!("<{:04X}> <FB03>",u16::from_be_bytes(ligature_code));
+    assert!(pdf.objects.values().filter_map(|object|object.as_stream().ok()).any(|stream|{
+        stream.get_plain_content_with_limit(1024*1024)
+            .is_ok_and(|bytes|bytes.windows(mapping.len()).any(|piece|piece==mapping.as_bytes()))
+    }));
+    let reopened=rt.register_generated_document(saved.to_vec(),"Reopened.pdf").unwrap();
+    let plan=rt.plan_text_replacement_page_raw(&reopened.id,0,"ﬃ","B",options,None).unwrap();
+    assert!(plan.can_apply,"{:?}",plan.matches);
+    assert_eq!(plan.edits[0].replacement,"ABC");
+    assert_eq!(fingerprint(&rt.document(&info.id).unwrap().bytes().unwrap()),fingerprint(&bytes));
+}
+#[test]
+fn literal_ligature_mapping_cannot_borrow_an_unrelated_embedded_glyph(){
+    let mut pdf=Document::load_mem(&unicode_fixture('D')).unwrap();
+    let mapping=pdf.objects.values().find_map(|object|{
+        let font=object.as_dict().ok()?;
+        (font.get(b"Subtype").and_then(Object::as_name).ok()?==b"Type0")
+            .then(||font.get(b"ToUnicode").unwrap().as_reference().unwrap())
+    }).unwrap();
+    let stream=pdf.get_object_mut(mapping).unwrap().as_stream_mut().unwrap();
+    let text=String::from_utf8(stream.get_plain_content_with_limit(1024*1024).unwrap()).unwrap();
+    assert_eq!(text.matches("<0044>").count(),1);
+    stream.set_content(text.replace("<0044>","<FB03>").into_bytes());
+    let bytes=crate::pdf_output::save(&mut pdf).unwrap();
+    let mut rt=runtime();
+    let input=rt.register_generated_document(bytes.clone(),"Incorrect mapping.pdf").unwrap();
+    let plan=rt.plan_text_replacement_page_raw(&input.id,0,"ffi","C",PageSearchOptions::default(),None).unwrap();
+    assert_eq!(plan.matches.len(),1);
+    assert!(!plan.can_apply&&plan.edits.is_empty());
+    assert_eq!(fingerprint(&rt.document(&input.id).unwrap().bytes().unwrap()),fingerprint(&bytes));
+}
+#[test]
 fn native_replacement_planning_source_ligature_keeps_the_full_logical_match(){
     let bytes=ligature_fixture();let mut rt=runtime();let info=rt.register_generated_document(bytes.clone(),"Ligature.pdf").unwrap();
     let listed=rt.list_transaction_text_runs(&info.id,0,true).unwrap();assert_eq!(listed.runs[0].text,"AffiB");assert!(listed.runs[0].supported,"{:?}",listed.runs[0]);
@@ -261,11 +328,49 @@ fn review_replacement_planning_normalized_root_reader_is_actually_reconciled(){
     }
 }
 #[test]
-fn review_replacement_planning_copied_ligature_remains_visibly_unmappable(){
-    let mut pdf=Document::load_mem(&ligature_fixture()).unwrap();let page=*pdf.get_pages().values().next().unwrap();let previous=pdf.get_dictionary(page).unwrap().get(b"Contents").unwrap().clone();let face=ttf_parser::Face::parse(include_bytes!("../../tests/fixtures/shaped-text/DejaVuSans.ttf"),0).unwrap();let c=face.glyph_index('C').unwrap().0;
-    let extra=pdf.add_object(Stream::new(dictionary!{},format!("BT /F1 12 Tf 30 280 Td <{c:04X}{c:04X}> Tj ET").into_bytes()));let p=pdf.get_dictionary_mut(page).unwrap();p.set("Contents",vec![previous,Object::Reference(extra)]);p.set("Rotate",180);let bytes=crate::pdf_output::save(&mut pdf).unwrap();let mut rt=runtime();let info=rt.register_generated_document(bytes.clone(),"Copied ligature.pdf").unwrap();
-    {let page=rt.document(&info.id).unwrap().pdf().unwrap().pages().get(0).unwrap();assert!(crate::engine::simple_forward_text(&page,&page.text().unwrap()));}
-    let plan=rt.plan_text_replacement_page_raw(&info.id,0,"ffi","C",Default::default(),None).unwrap();assert!(!source::LAST_DIRECT.with(|v|v.get()));assert_eq!(plan.matches.len(),1);assert_eq!(plan.matches[0].blocker,Some(Blocker::Unmapped));assert!(plan.edits.is_empty());assert!(!plan.can_apply);assert_eq!(fingerprint(&rt.document(&info.id).unwrap().bytes().unwrap()),fingerprint(&bytes));
+fn replacement_planning_rotated_ligatures_bind_to_the_original_text() {
+    for fixture in [ligature_fixture(), unicode_fixture('\u{fb03}')] {
+        for rotation in [90, 180, 270] {
+            let mut pdf = Document::load_mem(&fixture).unwrap();
+            let page = *pdf.get_pages().values().next().unwrap();
+            let original = pdf.get_dictionary(page).unwrap().get(b"Contents").unwrap().clone();
+            let face = ttf_parser::Face::parse(include_bytes!("../../tests/fixtures/shaped-text/DejaVuSans.ttf"), 0).unwrap();
+            let c = face.glyph_index('C').unwrap().0;
+            let neighbor = pdf.add_object(Stream::new(dictionary! {},
+                format!("BT /F1 12 Tf 30 280 Td <{c:04X}{c:04X}> Tj ET").into_bytes()));
+            let dictionary = pdf.get_dictionary_mut(page).unwrap();
+            dictionary.set("Contents", vec![original, Object::Reference(neighbor)]);
+            dictionary.set("Rotate", rotation);
+            let bytes = crate::pdf_output::save(&mut pdf).unwrap();
+            let mut rt = runtime();
+            let info = rt.register_generated_document(bytes.clone(), "Rotated ligature.pdf").unwrap();
+            let options = PageSearchOptions { match_case: true, whole_words: false };
+            let found = rt.search_page(&info.id, 0, "ffi", options).unwrap();
+            let plan = rt.plan_text_replacement_page_raw(&info.id, 0, "ffi", "C", options, None).unwrap();
+            assert!(!source::LAST_DIRECT.with(|value| value.get()));
+            assert_eq!(plan.matches.len(), 1);
+            assert_eq!(plan.matches[0].rects, found.matches[0]);
+            if !plan.can_apply {
+                let native = rt.document(&info.id).unwrap().pdf().unwrap().pages().get(0).unwrap();
+                let geometry = crate::engine::page_geometry(&native).unwrap();
+                let native_text = native.text().unwrap();
+                let raw = crate::engine::reading_characters::read(&native_text, geometry, None).unwrap();
+                let copied = rt.read_page_text(&info.id, 0, None).unwrap();
+                println!("Native entries: {:?}", raw.iter().map(|entry| (&entry.character, entry.generated)).collect::<Vec<_>>());
+                println!("Copied entries: {:?}", copied.characters);
+            }
+            assert!(plan.can_apply, "rotation {rotation}: {:?}", plan.matches);
+            let range = plan.matches[0].source_range.as_ref().unwrap();
+            assert_eq!((range.object_path.as_slice(), range.start, range.end), (&[0][..], 1, 4));
+            assert_eq!(plan.edits[0].replacement, "ACB");
+            let changed = apply(&mut rt, &info.id, &plan.edits);
+            let saved = rt.document(&changed.document.id).unwrap().bytes().unwrap();
+            let reopened = rt.register_generated_document(saved.to_vec(), "Reopened.pdf").unwrap();
+            let text = rt.extract_text(&reopened.id, 0).unwrap();
+            assert!(text.contains("ACB") && text.contains("CC"));
+            assert_eq!(fingerprint(&rt.document(&info.id).unwrap().bytes().unwrap()), fingerprint(&bytes));
+        }
+    }
 }
 #[test]
 fn review_replacement_planning_coincident_shared_invocations_do_not_emit_an_edit(){

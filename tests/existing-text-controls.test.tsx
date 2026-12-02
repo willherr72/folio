@@ -70,7 +70,7 @@ describe("existing text hit targets", () => {
     const last={...run,objectIndex:7,text:"Last",bounds:{...run.bounds,y:80}};
     const outside={...run,objectIndex:5,text:"Cropped",bounds:{...run.bounds,y:130}};
     props.adapter.listTextRuns.mockResolvedValue({runs:[run,second,outside,last]});
-    const cropped={...page,crop:{x:0,y:0,width:200,height:100}};
+    const cropped={...page,rotation:0 as const,crop:{x:0,y:0,width:200,height:100}};
     const view=render(<PageView {...props} page={cropped}/>);
     const first=await view.findByRole("button",{name:"Edit text: Original"});
     const unsupported=view.getByRole("button",{name:"Inspect unsupported text: Unsupported"});
@@ -96,6 +96,54 @@ describe("existing text hit targets", () => {
     expect(first).toHaveFocus();
   });
 
+  it.each([false,true])("focuses page text when toolbar entry still owns focus (%s moved away)",async moveFocus=>{
+    const props=options();
+    let finish!:(result:TextRuns)=>void;
+    props.adapter.listTextRuns.mockImplementationOnce(()=>new Promise(resolve=>{finish=resolve;}));
+    function Entry(){
+      const [opener,setOpener]=useState<HTMLButtonElement>();
+      return <>
+        <button onClick={event=>setOpener(event.currentTarget)}>Text tool</button>
+        <button>Other control</button>
+        <PageView {...props} textEntryOrigin={opener}/>
+      </>;
+    }
+    const view=render(<Entry/>);
+    const toolbar=view.getByRole("button",{name:"Text tool"});
+    const other=view.getByRole("button",{name:"Other control"});
+    act(()=>toolbar.focus());
+    fireEvent.click(toolbar);
+    expect(toolbar).toHaveFocus();
+    if(moveFocus)act(()=>other.focus());
+    await waitFor(()=>expect(props.adapter.listTextRuns).toHaveBeenCalledTimes(1));
+    await act(async()=>finish({runs:[run]}));
+    expect(moveFocus?other:await view.findByRole("button",{name:"Edit text: Original"})).toHaveFocus();
+  });
+
+  it.each([0,90] as const)("uses displayed vertical positions when paint order differs (rotation %s)",async rotation=>{
+    const props=options();
+    const position=(vertical:number,horizontal:number)=>rotation===0
+      ? {x:horizontal,y:vertical,width:40,height:10}
+      : {x:vertical,y:horizontal,width:10,height:40};
+    const moved={...run,text:"Moved",bounds:position(140,30)};
+    const top={...run,objectIndex:8,text:"Top",bounds:position(30,30)};
+    const sameLine={...run,objectIndex:9,text:"Same line",bounds:position(143,80)};
+    const above={...run,objectIndex:4,text:"Above",bounds:position(100,30)};
+    const otherColumn={...run,objectIndex:10,text:"Other column",bounds:position(130,180)};
+    props.adapter.listTextRuns.mockResolvedValue({runs:[moved,top,sameLine,above,otherColumn]});
+    const view=render(<PageView {...props} page={{...page,rotation}}/>);
+    const target=await view.findByRole("button",{name:"Edit text: Moved"});
+    const aboveTarget=view.getByRole("button",{name:"Edit text: Above"});
+    act(()=>target.focus());
+    fireEvent.keyDown(target,{key:"ArrowDown"});
+    expect(target).toHaveFocus();
+    fireEvent.keyDown(target,{key:"ArrowUp"});
+    expect(aboveTarget).toHaveFocus();
+    fireEvent.keyDown(aboveTarget,{key:"ArrowDown"});
+    expect(target).toHaveFocus();
+    expect(target).toHaveAttribute("tabindex","0");
+  });
+
   it("returns focus to the exact SVG text piece after Cancel",async()=>{
     const props=options();
     const second={...run,objectIndex:4,text:"Second",bounds:{...run.bounds,y:60}};
@@ -117,7 +165,7 @@ describe("existing text hit targets", () => {
     expect(target).toHaveAttribute("tabindex","0");
   });
 
-  it("returns to the same page and the edited position after a source change",async()=>{
+  it("restores focus to the edited text control after a source change",async()=>{
     const props=options();
     const second={...run,objectIndex:4,text:"Second",bounds:{...run.bounds,y:60}};
     const changed={...second,objectIndex:14,text:"Edited"};
@@ -136,7 +184,7 @@ describe("existing text hit targets", () => {
     fireEvent.keyDown(target,{key:"Enter"});
     fireEvent.click(await view.findByRole("button",{name:"Apply changes"}));
     const updated=await view.findByRole("button",{name:"Edit text: Edited"});
-    expect(view.getByLabelText("Edited page")).toHaveFocus();
+    expect(updated).toHaveFocus();
     expect(updated).toHaveAttribute("tabindex","0");
     expect(view.getByRole("button",{name:"Edit text: Original"})).toHaveAttribute("tabindex","-1");
   });
@@ -166,6 +214,7 @@ describe("existing text hit targets", () => {
     expect(await view.findByRole("status")).toHaveTextContent(/No editable text.*scanned/i);
     props.adapter.listTextRuns.mockRejectedValue(new Error("Page extraction failed"));
     view.rerender(<PageView {...props} page={{ ...page, sourceId: "new-source" }} />);
-    await waitFor(() => expect(view.getByRole("status")).toHaveTextContent("Page extraction failed"));
+    expect(await view.findByRole("alert")).toHaveTextContent("Page extraction failed");
+    expect(view.getByRole("button",{name:"Retry finding text"})).toBeEnabled();
   });
 });

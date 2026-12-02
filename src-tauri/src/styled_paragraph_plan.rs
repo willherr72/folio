@@ -238,7 +238,7 @@ impl WorkerRuntime {
             &&(prepared.ink_vertical||!prepared.remembered||!same_attribution(&prepared,&request.runs,&styles));
         if prepared.native_ink&&occurrences.is_none(){self.native_highlight_metrics(&prepared,&request.runs,&styles,&mut metrics,prepared.ink_vertical)?;}
         if let Some(atoms)=&mut occurrences {
-            if !prepared.backgrounds.is_empty()||prepared.ink_vertical {self.native_occurrence_ink(&prepared,&styles,atoms,prepared.ink_vertical)?;}
+            self.native_occurrence_ink(&prepared,&styles,atoms,prepared.ink_vertical)?;
             paragraph_occurrence_ink::reserve(atoms,&styles,&prepared.backgrounds)?;
         }
         let ids=styles.iter().map(|s|s.background_id).collect::<Vec<_>>();
@@ -261,6 +261,18 @@ pub(super) fn paragraph_character_error(error:EngineError,position:usize,ch:char
         EngineError::InvalidRequest(reason)=>invalid(&format!("{reason} (Paragraph character {position}, U+{:04X}.)",ch as u32)),
         other=>other,
     }
+}
+
+pub(super) fn paragraph_glyph_error(error: EngineError, position: usize, ch: char, additional: &[(usize, char)]) -> EngineError {
+    let primary = paragraph_character_error(error, position, ch);
+    if !additional.iter().any(|(_, other)| *other != ch) {
+        return primary;
+    }
+    let EngineError::InvalidRequest(mut reason) = primary else { return primary };
+    let positions = additional.iter().map(|(position, ch)| format!("{position}/U+{:04X}", *ch as u32))
+        .collect::<Vec<_>>().join(", ");
+    reason.push_str(&format!(" (Additional paragraph glyphs: {positions}.)"));
+    invalid(&reason)
 }
 
 pub(super) fn measure_scalar_styles(
@@ -310,11 +322,19 @@ pub(super) fn measure_scalar_styles(
                 // CFF programs still need the ordinary native ink measurement.
                 if let Some(face)=ttf_parser::Face::parse(&bytes,0).ok().filter(|face|face.tables().glyf.is_some() && face.tables().hmtx.is_some() && face.tables().cff.is_none()) {
                 let scale=size/face.units_per_em() as f32;let proof=run.proof.as_ref().unwrap();let mut glyphs=HashMap::new();
-                for &(position,ch) in &characters {
+                for (index, &(position, ch)) in characters.iter().enumerate() {
                     if glyphs.contains_key(&ch){continue;}
-                    let glyph=proof.glyph(ch).ok_or_else(||paragraph_character_error(
-                        invalid("The saved paragraph font cannot encode this character. Choose a substitute font."),position,ch,
-                    ))?;
+                    let Some(glyph) = proof.glyph(ch) else {
+                        let error = invalid("The saved paragraph font cannot encode this character. Choose a substitute font.");
+                        if !crate::fonts::allowed_character(ch) {
+                            return Err(paragraph_character_error(error, position, ch));
+                        }
+                        let additional: Vec<_> = characters[index+1..].iter().copied()
+                            .filter(|&(_, next)| crate::fonts::allowed_character(next) && proof.glyph(next).is_none())
+                            .take(paragraph_occurrences::MAX_REPORTED_MISSING - 1)
+                            .collect();
+                        return Err(paragraph_glyph_error(error, position, ch, &additional));
+                    };
                     let ink=if ch==' ' {[0.;4]}else{face.glyph_bounding_box(ttf_parser::GlyphId(glyph)).map_or([0.;4],|b|[b.x_min as f32*scale,b.y_min as f32*scale,b.x_max as f32*scale,b.y_max as f32*scale])};
                     glyphs.insert(ch,GlyphMetric{advance:style.advance(ch)?,ink});
                 }
@@ -324,17 +344,35 @@ pub(super) fn measure_scalar_styles(
             let ascent=font.ascent(PdfPoints::new(size))?.value;
             let descent=-font.descent(PdfPoints::new(size))?.value;
             let mut glyphs=HashMap::new();
+            let mut missing: Vec<(usize, char, EngineError)> = Vec::new();
             for (position,ch) in characters {
                 if glyphs.contains_key(&ch){continue;}
                 let value=ch.to_string();
                 // Prove that the writer can encode this exact glyph using
                 // the bound source font; display metadata is not sufficient.
-                positioned_text::encoded(run,&value).map_err(|error|paragraph_character_error(error,position,ch))?;
+                if let Err(error) = positioned_text::encoded(run, &value) {
+                    let recoverable = crate::fonts::allowed_character(ch) && matches!(&error, EngineError::InvalidRequest(reason)
+                        if reason.starts_with("The embedded font has no verified glyph for ")
+                            || reason.starts_with("The standard font cannot encode this character.")
+                            || reason == "The standard font character is outside the supported Latin repertoire.");
+                    if !recoverable && missing.is_empty() {
+                        return Err(paragraph_character_error(error, position, ch));
+                    }
+                    if !recoverable || missing.len() == paragraph_occurrences::MAX_REPORTED_MISSING { break; }
+                    missing.push((position, ch, error));
+                    continue;
+                }
+                if !missing.is_empty() { continue; }
                 let width=advance(run,&value)?*size;
                 let probe=PdfPageTextObject::new(document,&value,token,PdfPoints::new(size))?;
                 let rect=probe.bounds()?;
                 let ink=if ch==' ' {[0.;4]}else{[rect.left().value,rect.bottom().value,rect.right().value,rect.top().value]};
                 glyphs.insert(ch,GlyphMetric{advance:width,ink});
+            }
+            let mut missing = missing.into_iter();
+            if let Some((position, ch, error)) = missing.next() {
+                let others: Vec<_> = missing.map(|(position, ch, _)| (position, ch)).collect();
+                return Err(paragraph_glyph_error(error, position, ch, &others));
             }
             metrics.push(StyleMetrics{baseline_offset:style.baseline_offset,em:size,ascent,descent,glyphs});
         }

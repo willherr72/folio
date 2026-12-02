@@ -7,7 +7,7 @@ function enabledMenuItems(menu:HTMLDivElement|null){
  return Array.from(menu?.querySelectorAll<HTMLButtonElement>('button:not([disabled])')??[]);
 }
 
-export function SaveCopyButton({disabled,demo,onSave,onExtract,onSplit,onExportImages,onExportText,onSecurity,onProperties,allowTextExport=true,allowImageExport=true,allowFlatten=true,allowExtract=true}:{disabled:boolean;demo:boolean;onSave(flatten:boolean):void;onExtract?():void;onSplit?():void;onExportImages?():void;onExportText?():void;onSecurity?():void;onProperties?():void;allowTextExport?:boolean;allowImageExport?:boolean;allowFlatten?:boolean;allowExtract?:boolean}){
+export function SaveCopyButton({disabled,demo,onSave,onSaveEditedCopies,onExtract,onSplit,onExportImages,onExportText,onSecurity,onProperties,allowTextExport=true,allowImageExport=true,allowFlatten=true,allowExtract=true}:{disabled:boolean;demo:boolean;onSave(flatten:boolean):void;onSaveEditedCopies?():void;onExtract?():void;onSplit?():void;onExportImages?():void;onExportText?():void;onSecurity?():void;onProperties?():void;allowTextExport?:boolean;allowImageExport?:boolean;allowFlatten?:boolean;allowExtract?:boolean}){
  const [entry,setEntry]=useState<"first"|"last"|null>(null);
  const open=entry!==null;
  const [position,setPosition]=useState({top:0,left:0});
@@ -57,6 +57,7 @@ export function SaveCopyButton({disabled,demo,onSave,onExtract,onSplit,onExportI
     }
   }}>
    <button role="menuitem" aria-label="Save editable PDF" onClick={()=>choose(false)}><strong>Save editable PDF</strong><span>Keep text, images, drawings, and signatures editable in Folio. No original files or sidecars needed.</span></button>
+   {onSaveEditedCopies&&<button role="menuitem" aria-label="Save edited copies…" onClick={()=>{close();onSaveEditedCopies();}}><strong>Save edited copies…</strong><span>Choose a destination for each edited PDF and keep its tab open.</span></button>}
    <button role="menuitem" aria-label="Flatten text, images, and ink" disabled={!allowFlatten} title={allowFlatten?undefined:"This PDF does not permit changing page content."} onClick={()=>choose(true)}><strong>Flatten text, images, and ink</strong><span>{allowFlatten?"Keep their appearance as page content without editing handles. Highlights and comments remain annotations.":"The PDF’s permissions do not allow flattening these annotations into page content."}</span></button>
    {onProperties&&<button role="menuitem" aria-label="Document properties…" onClick={()=>{close();onProperties();}}><strong>Document properties…</strong><span>Inspect and edit document information, or remove document properties.</span></button>}
    {onSecurity&&<button role="menuitem" aria-label="Security settings…" onClick={()=>{close();onSecurity();}}><strong>Security settings…</strong><span>Save a copy with new passwords and permissions, or remove password protection.</span></button>}

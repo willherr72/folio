@@ -24,6 +24,41 @@ pub(super) struct PlannedRunEdit {pub run_index:usize,pub object_path:Vec<usize>
 #[derive(Debug,PartialEq,Eq)]
 pub(super) struct PagePlan {pub matches:Vec<PlanMatch>,pub edits:Vec<PlannedRunEdit>,pub selected_count:usize,pub blocked_count:usize,pub batch_blocker:Option<Blocker>,pub can_apply:bool}
 
+pub(super) struct ReplacementText<'a> {
+    pub template: &'a str,
+    variants: Option<[String; 3]>,
+}
+
+fn cased(character: char) -> bool {
+    character.to_lowercase().ne(character.to_uppercase())
+}
+
+impl<'a> ReplacementText<'a> {
+    pub fn new(template: &'a str, preserve: bool) -> Self {
+        let variants = preserve.then(|| {
+            let upper = template.to_uppercase();
+            let lower = template.to_lowercase();
+            let mut initial = lower.clone();
+            if let Some((index, first)) = lower.char_indices().find(|(_, ch)| cased(*ch)) {
+                initial.replace_range(index..index + first.len_utf8(), &first.to_uppercase().collect::<String>());
+            }
+            [upper, lower, initial]
+        });
+        Self { template, variants }
+    }
+
+    pub(super) fn for_match(&self, source: &str) -> &str {
+        let Some([upper, lower, initial]) = &self.variants else { return self.template; };
+        let mut letters = source.chars().filter(|ch| cased(*ch));
+        let Some(first) = letters.next() else { return self.template; };
+        let is_upper = |ch: char| ch.to_uppercase().eq(std::iter::once(ch));
+        let is_lower = |ch: char| ch.to_lowercase().eq(std::iter::once(ch));
+        if is_upper(first) && letters.clone().all(is_upper) { return upper; }
+        if letters.all(is_lower) { return if is_upper(first) { initial } else if is_lower(first) { lower } else { self.template }; }
+        self.template
+    }
+}
+
 #[derive(Debug,Clone,Serialize,Deserialize)]
 #[serde(rename_all="camelCase",deny_unknown_fields)]
 pub struct TextReplacementSourceRange {pub object_path:Vec<usize>,pub start:usize,pub end:usize}
@@ -44,6 +79,8 @@ pub(super) struct ReplacementMatchIdentity {
     key:String,
     #[serde(skip_serializing_if="Option::is_none")]
     object_index:Option<usize>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    object_indices: Vec<usize>,
 }
 
 impl ReplacementMatchIdentity {
@@ -60,7 +97,26 @@ impl ReplacementMatchIdentity {
                 hash.update((if value==0. {0} else {value.to_bits()}).to_le_bytes());
             }
         }
-        Self{key:hash.finalize().iter().map(|byte|format!("{byte:02x}")).collect(),object_index}
+        Self{key:hash.finalize().iter().map(|byte|format!("{byte:02x}")).collect(),object_index,object_indices:Vec::new()}
+    }
+
+    pub(super) fn for_split_ranges(
+        parts: impl IntoIterator<Item = (usize, [u8; 32], Range<usize>)>,
+        rects: &[AnnotationRect],
+    ) -> Self {
+        let mut hash = Sha256::new();
+        let mut object_indices = Vec::new();
+        for (object_index, owner, range) in parts {
+            object_indices.push(object_index);
+            hash.update(owner);
+            hash.update((range.start as u64).to_le_bytes());
+            hash.update((range.end as u64).to_le_bytes());
+        }
+        let mut identity = Self::for_range(
+            b"Folio split root text\0", &hash.finalize(), 0, object_indices.len(), rects, None,
+        );
+        identity.object_indices = object_indices;
+        identity
     }
 }
 #[derive(Debug,Clone,Serialize)]
@@ -270,14 +326,14 @@ fn plan_page(characters:&[OwnedCharacter],runs:&[PlanningRun],query:&str,replace
     validate_request(query,replacement)?;
     validate_runs(runs)?;
     validate_characters(text.clone())?;
-    plan_page_matches(characters,runs,find_page_ranges(text,query,options)?,replacement,selected,|_|None)
+    plan_page_matches(characters,runs,find_page_ranges(text,query,options)?,&ReplacementText::new(replacement,false),selected,|_,_|None)
 }
 fn find_page_ranges<'a>(characters:impl IntoIterator<Item=&'a str>,query:&str,options:PageSearchOptions)->EngineResult<Vec<Range<usize>>>{
     let matches=SearchMatches::new(characters,query,options).take(1001).collect::<Vec<_>>();
     if matches.len()>1000{return Err(invalid());}
     Ok(matches)
 }
-fn plan_page_matches(characters:&[OwnedCharacter],runs:&[PlanningRun],ranges:Vec<Range<usize>>,replacement:&str,selected:Option<&[usize]>,mut missing_character:impl FnMut(usize)->Option<char>)->EngineResult<PagePlan>{
+fn plan_page_matches<'a>(characters:&[OwnedCharacter],runs:&[PlanningRun],ranges:Vec<Range<usize>>,replacement:&'a ReplacementText<'_>,selected:Option<&[usize]>,mut missing_character:impl FnMut(usize,&'a str)->Option<char>)->EngineResult<PagePlan>{
     let selected_set=selected.map(|indices|indices.iter().copied().collect::<HashSet<_>>());
     if selected.is_some_and(|indices|indices.len()>1000||selected_set.as_ref().unwrap().len()!=indices.len()||indices.iter().any(|index|*index>=ranges.len())){return Err(invalid());}
     let overlaps=ownership_overlap(characters,runs);let mut matches=Vec::with_capacity(ranges.len());
@@ -285,32 +341,34 @@ fn plan_page_matches(characters:&[OwnedCharacter],runs:&[PlanningRun],ranges:Vec
         let selected=selected_set.as_ref().is_none_or(|set|set.contains(&index));
         matches.push(map_match(range,characters,runs,&overlaps,selected));
     }
-    let mut grouped:BTreeMap<usize,Vec<usize>>=BTreeMap::new();
+    let mut grouped:BTreeMap<usize,Vec<(usize,&str)>>=BTreeMap::new();
     for (index,found) in matches.iter_mut().enumerate() {
         if !found.selected {continue;}
         let Some(source)=&found.source else {continue;};
-        if runs[source.run_index].text.get(source.start..source.end)==Some(replacement) {
+        let matched=runs[source.run_index].text.get(source.start..source.end).ok_or_else(invalid)?;
+        let insertion=replacement.for_match(matched);
+        if matched==insertion {
             // Exact no-ops require a verified source range, but no writable run.
             found.blocker=None;
         } else if found.blocker.is_none() {
             found.changes_source=true;
-            grouped.entry(source.run_index).or_default().push(index);
+            grouped.entry(source.run_index).or_default().push((index,insertion));
         }
     }
     let mut edits=Vec::new();let mut batch_blocker=None;let mut bytes=0usize;
     for(run_index,mut indices)in grouped {
-        indices.sort_unstable_by_key(|i|matches[*i].source.as_ref().unwrap().start);
+        indices.sort_unstable_by_key(|(i,_)|matches[*i].source.as_ref().unwrap().start);
         let run=&runs[run_index];let mut length=run.text.len();
-        for index in &indices{let source=matches[*index].source.as_ref().unwrap();length=length.checked_sub(source.end-source.start).and_then(|n|n.checked_add(replacement.len())).ok_or_else(invalid)?;}
-        if length>4096 {for index in indices{matches[index].blocker=Some(Blocker::ReplacementTooLong);}continue;}
+        for (index,insertion) in &indices{let source=matches[*index].source.as_ref().unwrap();length=length.checked_sub(source.end-source.start).and_then(|n|n.checked_add(insertion.len())).ok_or_else(invalid)?;}
+        if length>4096 {for (index,_) in indices{matches[index].blocker=Some(Blocker::ReplacementTooLong);}continue;}
         let mut final_text=String::with_capacity(length);let mut at=0;
-        for index in &indices{let source=matches[*index].source.as_ref().unwrap();final_text.push_str(&run.text[at..source.start]);final_text.push_str(replacement);at=source.end;}
+        for (index,insertion) in &indices{let source=matches[*index].source.as_ref().unwrap();final_text.push_str(&run.text[at..source.start]);final_text.push_str(insertion);at=source.end;}
         final_text.push_str(&run.text[at..]);
         if final_text==run.text {continue;}
-        if final_text.chars().any(|c|matches!(c,'\r'|'\n'|'\u{000b}'|'\u{000c}'|'\u{0085}'|'\u{2028}'|'\u{2029}')){for index in indices{matches[index].blocker=Some(Blocker::NeedsParagraphLayout);}continue;}
-        if final_text.trim().is_empty(){for index in indices{matches[index].blocker=Some(Blocker::NeedsRemoval);}continue;}
-        if let Some(character)=missing_character(run_index) {
-            for index in indices {
+        if final_text.chars().any(|c|matches!(c,'\r'|'\n'|'\u{000b}'|'\u{000c}'|'\u{0085}'|'\u{2028}'|'\u{2029}')){for (index,_) in indices{matches[index].blocker=Some(Blocker::NeedsParagraphLayout);}continue;}
+        if final_text.trim().is_empty(){for (index,_) in indices{matches[index].blocker=Some(Blocker::NeedsRemoval);}continue;}
+        if let Some(character)=indices.iter().find_map(|(_,insertion)|missing_character(run_index,insertion)) {
+            for (index,_) in indices {
                 matches[index].blocker=Some(Blocker::MissingFontCharacter);
                 matches[index].missing_character=Some(character);
             }

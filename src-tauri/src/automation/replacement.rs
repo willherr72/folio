@@ -12,6 +12,7 @@ pub(crate) struct ReplacementSelection{pub page:u32,pub match_index:usize}
 pub(crate) struct ReplacementRequest{
     pub version:u32,pub query:String,pub replacement:String,
     #[serde(default)]pub options:crate::PageSearchOptions,
+    #[serde(default)]pub preserve_case:bool,
     #[serde(default,skip_serializing_if="Option::is_none",deserialize_with="super::paragraph_preview::non_null")]
     pub pages:Option<Vec<u32>>,
     #[serde(default,skip_serializing_if="Option::is_none",deserialize_with="super::paragraph_preview::non_null")]
@@ -22,6 +23,7 @@ pub(crate) struct ReplacementRequest{
 impl ReplacementRequest{
     pub fn validate(&self,preview:bool)->EngineResult<()>{
         if self.version!=1||self.query.contains('\0'){return Err(invalid("Use a bounded version 1 replacement intent."));}
+        if self.preserve_case&&self.options.match_case{return Err(invalid("Preserve case requires case-insensitive matching."));}
         crate::engine::document_replacement_plan::validate(&self.query,&self.replacement,None)?;
         match(preview,self.expected_plan_id.as_deref()){
             (false,None)=>(),(true,Some(id))if id.strip_prefix("replacement-plan-v1-").is_some_and(super::text_preview::valid_hash)=>(),
@@ -53,10 +55,11 @@ pub(crate) fn check_response(value:&Value)->EngineResult<()>{
 fn native_plan(engine:&PdfEngine,info:&DocumentInfo,request:&ReplacementRequest)->EngineResult<TextReplacementDocumentPlan>{
     let selected=request.selected.as_ref().map(|rows|rows.iter().map(|s|TextReplacementSelection{page_index:s.page as usize-1,match_index:s.match_index}).collect::<Vec<_>>());
     let pages=request.pages.as_ref().map(|pages|pages.iter().map(|&page|page as usize-1).collect::<Vec<_>>());
-    engine.plan_text_replacement_document_in_pages(&info.id,&request.query,&request.replacement,request.options,selected.as_deref(),pages.as_deref(),Default::default())
+    engine.plan_text_replacement_document_with_case(&info.id,&request.query,&request.replacement,request.options,request.preserve_case,selected.as_deref(),pages.as_deref(),Default::default())
 }
-fn describe(plan:&TextReplacementDocumentPlan,scope:Option<&[u32]>)->EngineResult<Value>{
+fn describe(plan:&TextReplacementDocumentPlan,scope:Option<&[u32]>,preserve_case:bool)->EngineResult<Value>{
     let mut value=serde_json::to_value(plan).map_err(|_|invalid("Cannot encode replacement plan."))?;
+    if preserve_case{value["preserveCase"]=json!(true);}
     value.as_object_mut().unwrap().remove("sourceId");
     for page in value["pages"].as_array_mut().unwrap(){page.as_object_mut().unwrap().remove("sourceId");}
     if let Some(scope)=scope{
@@ -76,7 +79,7 @@ fn describe(plan:&TextReplacementDocumentPlan,scope:Option<&[u32]>)->EngineResul
     check_response(&value)?;Ok(value)
 }
 pub(super) fn plan(engine:&PdfEngine,info:&DocumentInfo,request:ReplacementRequest)->EngineResult<Value>{
-    request.validate(false)?;describe(&native_plan(engine,info,&request)?,request.pages.as_deref())
+    request.validate(false)?;describe(&native_plan(engine,info,&request)?,request.pages.as_deref(),request.preserve_case)
 }
 fn batch_request(engine:&PdfEngine,info:&DocumentInfo,plan:&TextReplacementDocumentPlan)->EngineResult<super::text_batch_preview::BatchEdit>{
     let hash=Sha256::digest(engine.source_bytes(&info.id)?.as_ref());
@@ -105,7 +108,7 @@ fn batch_request(engine:&PdfEngine,info:&DocumentInfo,plan:&TextReplacementDocum
     let result=super::text_batch_preview::BatchEdit{version:1,edits};result.validate()?;Ok(result)
 }
 pub(super) fn preview(engine:&PdfEngine,info:&DocumentInfo,request:ReplacementRequest,parent:&Path,password:Option<&str>,original:&super::original_snapshot::OriginalSnapshot,fonts:&super::font_inputs::FontInputs)->EngineResult<Value>{
-    request.validate(true)?;let plan=native_plan(engine,info,&request)?;let report=describe(&plan,request.pages.as_deref())?;
+    request.validate(true)?;let plan=native_plan(engine,info,&request)?;let report=describe(&plan,request.pages.as_deref(),request.preserve_case)?;
     if report["planId"].as_str()!=request.expected_plan_id.as_deref(){return Err(invalid("Replacement plan is stale; plan the current source and intent again."));}
     if !plan.can_apply||plan.edits.is_empty(){return Err(invalid("Replacement plan has no applicable changes; inspect its blockers or select an eligible subset."));}
     super::text_batch_preview::preview(engine,info,batch_request(engine,info,&plan)?,parent,password,original,fonts)

@@ -26,6 +26,7 @@ export interface FormFillEditorProps {
 export function FormFillEditor({page,adapter,pageNumber,onApply,onClose,preview=true,selectedAnnotationIndex,selectionRevision=0,onDraftChange,onSelectionChange,onLocate,onOverview,onBusyChange,onPosition,onTextAppearance,onFrameAppearance,onProperties,onRemove,onChoices,canvasAnchor=null}:FormFillEditorProps){
  const [fields,setFields]=useState<FormField[]>([]),[selected,setSelected]=useState(0),[draft,setDraft]=useState<FormFieldValue|null>(null);
  const [loading,setLoading]=useState(true),[busy,setBusy]=useState(false),[error,setError]=useState<string|null>(null),[notice,setNotice]=useState<string|null>(null);
+ const [propertiesComposing,setPropertiesComposing]=useState(false),[inlineComposing,setInlineComposing]=useState(false);
  const [fieldsOwner,setFieldsOwner]=useState<{adapter:FolioAdapter;sourceId:string;pageIndex:number}|null>(null);
  const valueControls=useRef<HTMLDivElement>(null),focusNext=useRef(false);
  const inlineControls=useRef<HTMLElement|null>(null),revealProperties=usePropertiesReveal();
@@ -58,58 +59,60 @@ export function FormFillEditor({page,adapter,pageNumber,onApply,onClose,preview=
  },[adapter,page.sourceId,page.pageIndex]);
  const field=fields[selected];
  const dirty=!!field&&!!draft&&JSON.stringify(initialDraft(field))!==JSON.stringify(draft);
+ const composing=propertiesComposing||inlineComposing;
+ const draftInUse=dirty||composing;
  const selectField=(index:number,focus=false)=>{
-  if(waiting||pending.current||busy||!fields[index]||(dirty&&index!==selected))return;
+  if(waiting||pending.current||busy||composing||!fields[index]||(dirty&&index!==selected))return;
   if(focus&&index===selected){focusValue();return;}
   selection.current=fields[index].annotationIndex;focusNext.current=focus;
   setSelected(index);setDraft(initialDraft(fields[index]));setError(null);setNotice(null);
   callbacks.current.onSelectionChange?.(fields[index]);
  };
- useLayoutEffect(()=>{callbacks.current.onDraftChange?.(!waiting&&dirty);},[waiting,dirty]);
+ useLayoutEffect(()=>{callbacks.current.onDraftChange?.(!waiting&&draftInUse);},[waiting,draftInUse]);
  useLayoutEffect(()=>{
   if(waiting||selectedAnnotationIndex===undefined)return;
   const index=fields.findIndex(field=>field.annotationIndex===selectedAnnotationIndex);
   if(index>=0)selectField(index,true);
  },[selectedAnnotationIndex,selectionRevision,waiting,fields]);
- const close=()=>{if(!pending.current)onClose();};
+ const close=()=>{if(!pending.current&&!composing)onClose();};
  const change=(value:FormFieldValue)=>{setDraft(value);setError(null);setNotice(null);};
  const apply=async()=>{
-  if(pending.current||waiting||!field||!draft||!dirty||field.reason)return;
+  if(pending.current||waiting||composing||!field||!draft||!dirty||field.reason)return;
   pending.current=true;onBusyChange?.(true);setBusy(true);setError(null);setNotice(null);
   try {await onApply(field,draft);if(alive.current)setNotice("Field applied. Shared fields update together. Save a copy when finished.");}
   catch(value){if(alive.current)setError(value instanceof Error?value.message:String(value));}
   finally {pending.current=false;if(alive.current){setBusy(false);onBusyChange?.(false);}}
  };
  const disabled=busy||waiting||!!field?.reason;
- const reset=()=>{if(!pending.current&&field){setDraft(initialDraft(field));setError(null);setNotice(null);}};
+ const reset=()=>{if(!pending.current&&!composing&&field){setDraft(initialDraft(field));setError(null);setNotice(null);}};
  const inline=!preview&&!waiting&&field&&draft&&selectionRevision>0&&dismissedRevision!==selectionRevision&&matchesFormAnchor(canvasAnchor,adapter,page,field);
  return <section className={`form-fill-editor${preview?"":" canvas-form-editor"}`} aria-label="Form editor">
   {!preview&&<><h3>Fill forms · page {pageNumber}</h3><p>Choose an outlined field on the document. Apply each change before saving.</p><p>Calculations and validation scripts are not run.</p></>}
   <div className="form-fill-body">
-   {preview&&<FormPagePreview adapter={adapter} page={page} fields={fields} selected={selected} waiting={waiting} busy={busy} dirty={dirty} onSelect={index=>selectField(index,true)}/>}
+   {preview&&<FormPagePreview adapter={adapter} page={page} fields={fields} selected={selected} waiting={waiting} busy={busy} dirty={draftInUse} onSelect={index=>selectField(index,true)}/>}
    <div className="form-fill-controls">
     {waiting?<p role="status">Loading fields…</p>:fields.length===0?(!error&&<p>No interactive form fields on this page. Use Add text for a flat form.</p>):<>
      <p>Click an outlined field on the page, or choose one from the list.</p>
-     <label>Field<select value={selected} disabled={busy||dirty} onChange={event=>selectField(Number(event.target.value))}>{fields.map((f,i)=><option key={f.annotationIndex} value={i}>{f.label||f.name||"Unnamed field"}{f.kind==="radio"?` — ${f.options[0]||`Option ${i+1}`}`:""}{f.reason?" (unavailable)":""}</option>)}</select></label>
+     <label>Field<select value={selected} disabled={busy||draftInUse} onChange={event=>selectField(Number(event.target.value))}>{fields.map((f,i)=><option key={f.annotationIndex} value={i}>{f.label||f.name||"Unnamed field"}{f.kind==="radio"?` — ${f.options[0]||`Option ${i+1}`}`:""}{f.reason?" (unavailable)":""}</option>)}</select></label>
      <div className="form-value-controls" ref={valueControls} tabIndex={-1}>
-     {draft&&<FormFieldValueEditor field={field} draft={draft} disabled={disabled} onChange={change}/>}
+     {draft&&<FormFieldValueEditor field={field} draft={draft} disabled={disabled} onChange={change} onPendingInput={setPropertiesComposing}/>}
      </div>
      {dirty&&<p>Apply or reset this draft before choosing another field.</p>}
-     <div className="form-fill-buttons"><button className="button" disabled={busy||!dirty} onClick={reset}>Reset draft</button><button className="button primary" disabled={disabled||!dirty} onClick={()=>void apply()}>Apply field</button></div>
-     {onPosition&&<button className="button" disabled={busy||waiting||dirty||!field.bounds||field.visible===false||field.noRotate||!['text','checkbox','radio','combo','list'].includes(field.kind)} onClick={()=>onPosition(field)}>Position and size…</button>}
-     {onProperties&&<button className="button" disabled={busy||waiting||dirty||!['text','checkbox','radio','combo','list'].includes(field.kind)} onClick={()=>onProperties(field)}>Field properties…</button>}
-     {onRemove&&<button className="button" disabled={busy||waiting||dirty||!['text','checkbox','radio','combo','list'].includes(field.kind)} onClick={()=>onRemove(field)}>Remove field…</button>}
-     {onChoices&&['combo','list'].includes(field.kind)&&<button className="button" disabled={busy||waiting||dirty} onClick={()=>onChoices(field)}>Edit choices…</button>}
-     {onTextAppearance&&field.kind==='text'&&<button className="button" disabled={busy||waiting||dirty||!field.bounds||field.visible===false||field.noRotate||field.password} onClick={()=>onTextAppearance(field)}>Text appearance…</button>}
-     {onFrameAppearance&&['text','checkbox','radio','combo','list'].includes(field.kind)&&<button className="button" disabled={busy||waiting||dirty||!field.bounds||field.visible===false||field.noRotate} onClick={()=>onFrameAppearance(field)}>Border and background…</button>}
+     <div className="form-fill-buttons"><button className="button" disabled={busy||composing||!dirty} onClick={reset}>Reset draft</button><button className="button primary" disabled={disabled||composing||!dirty} onClick={()=>void apply()}>Apply field</button></div>
+     {onPosition&&<button className="button" disabled={busy||waiting||draftInUse||!field.bounds||field.visible===false||field.noRotate||!['text','checkbox','radio','combo','list'].includes(field.kind)} onClick={()=>onPosition(field)}>Position and size…</button>}
+     {onProperties&&<button className="button" disabled={busy||waiting||draftInUse||!['text','checkbox','radio','combo','list'].includes(field.kind)} onClick={()=>onProperties(field)}>Field properties…</button>}
+     {onRemove&&<button className="button" disabled={busy||waiting||draftInUse||!['text','checkbox','radio','combo','list'].includes(field.kind)} onClick={()=>onRemove(field)}>Remove field…</button>}
+     {onChoices&&['combo','list'].includes(field.kind)&&<button className="button" disabled={busy||waiting||draftInUse} onClick={()=>onChoices(field)}>Edit choices…</button>}
+     {onTextAppearance&&field.kind==='text'&&<button className="button" disabled={busy||waiting||draftInUse||!field.bounds||field.visible===false||field.noRotate||field.password} onClick={()=>onTextAppearance(field)}>Text appearance…</button>}
+     {onFrameAppearance&&['text','checkbox','radio','combo','list'].includes(field.kind)&&<button className="button" disabled={busy||waiting||draftInUse||!field.bounds||field.visible===false||field.noRotate} onClick={()=>onFrameAppearance(field)}>Border and background…</button>}
     </>}
     {error&&<p className="error-note" role="alert">{error}</p>}
     {busy&&<p role="status">Updating field and appearances…</p>}
     {notice&&<p role="status">{notice}</p>}
    </div>
   </div>
-  {!preview&&<div className="form-fill-buttons">{onLocate&&<button className="button" disabled={busy||waiting||!field} onClick={onLocate}>Show selected field</button>}{onOverview&&<button className="button" disabled={busy||waiting||dirty} onClick={onOverview}>Full-page form overview</button>}</div>}
-  {inline&&<FormFieldPopover anchor={canvasAnchor!} field={field} draft={draft!} disabled={disabled} busy={busy} dirty={dirty} error={error} focusRevision={selectionRevision} handledFocus={handledInlineFocus} entryRef={inlineControls} onFocused={()=>{focusNext.current=false;}} onFocusFallback={focusProperties} onChange={change} onApply={()=>{handledInlineFocus.current=null;void apply();}} onReset={()=>{handledInlineFocus.current=null;reset();}} onDismiss={()=>{if(!pending.current){setDismissedRevision(selectionRevision);focusProperties();}}}/>}
-  <div className="dialog-actions"><button className="button" disabled={busy} onClick={close}>{dirty?"Discard draft and close":"Done"}</button></div>
+  {!preview&&<div className="form-fill-buttons">{onLocate&&<button className="button" disabled={busy||waiting||!field} onClick={onLocate}>Show selected field</button>}{onOverview&&<button className="button" disabled={busy||waiting||draftInUse} onClick={onOverview}>Full-page form overview</button>}</div>}
+  {inline&&<FormFieldPopover anchor={canvasAnchor!} field={field} draft={draft!} disabled={disabled} busy={busy} dirty={dirty} composing={composing} error={error} focusRevision={selectionRevision} handledFocus={handledInlineFocus} entryRef={inlineControls} onFocused={()=>{focusNext.current=false;}} onFocusFallback={focusProperties} onChange={change} onPendingInput={setInlineComposing} onApply={()=>{handledInlineFocus.current=null;void apply();}} onReset={()=>{handledInlineFocus.current=null;reset();}} onDismiss={()=>{if(!pending.current&&!composing){setDismissedRevision(selectionRevision);focusProperties();}}}/>}
+  <div className="dialog-actions"><button className="button" disabled={busy||composing} onClick={close}>{dirty?"Discard draft and close":"Done"}</button></div>
  </section>;
 }

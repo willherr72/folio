@@ -2,7 +2,6 @@
 //! surrounding-content preservation before changed text can be published.
 use super::*;
 
-const GROUP_MERGE_REFUSAL: &str = "These pieces cannot be joined without changing character positions or appearance.";
 
 struct PreparedGroup {
     preview: TextGroupPreview,
@@ -157,12 +156,23 @@ fn merge_source_members(
         ordinals.insert(ordinal);
     }
     let first = *ordinals.first().ok_or_else(|| invalid("The group is empty."))?;
-    let proof = runs[first].proof.as_ref()
-        .ok_or_else(|| invalid("The grouped source font has no exact proof."))?;
-    let matches = if let Some(bound) = proof.bind(&joined)? {
-        bound.encoded().text() == logical
+    let matches = if let Some(proof) = &runs[first].proof {
+        if let Some(bound) = proof.bind(&joined)? {
+            bound.encoded().text() == logical
+        } else {
+            proof.encode(logical)? == joined
+        }
+    } else if let Some(font) = &runs[first].standard {
+        if ordinals.iter().any(|&ordinal| runs[ordinal].standard.as_deref() != Some(font)) {
+            return Err(invalid("The grouped standard font has inconsistent source metrics."));
+        }
+        if let Some(bound) = font.bind_ligatures(&joined)? {
+            bound.encoded().text() == logical
+        } else {
+            font.encode(logical)? == joined
+        }
     } else {
-        proof.encode(logical)? == joined
+        return Err(invalid("The grouped source font has no exact proof."));
     };
     if !matches {
         return Err(invalid("The grouped source glyphs do not match its logical text."));
@@ -334,7 +344,7 @@ impl WorkerRuntime {
                 || run.mode != first.mode
                 || run.matrix[..4] != first.matrix[..4]
             {
-                return Err(invalid("Select pieces with the same PDF font resource, size, color, and text transform."));
+                return Err(EngineError::GroupStyleMismatch);
             }
             let mut member = String::new();
             for character in text_page.chars_for_object(text)?.iter() {
@@ -393,7 +403,12 @@ impl WorkerRuntime {
         drop(text_page);
         drop(first_object);
         drop(page);
-        let bytes: Arc<[u8]> = if before.iter().any(|r| indices.contains(&r.index) && (r.source_encoding.is_some() || r.direct_embedded)) {
+        let preserve_source_operands = before.iter().any(|run| {
+            indices.contains(&run.index)
+                && (run.source_encoding.is_some() || run.direct_embedded
+                    || run.standard.as_ref().is_some_and(|font| font.has_declared_widths()))
+        });
+        let bytes: Arc<[u8]> = if preserve_source_operands {
             merge_source_members(&baseline, &before, &members, &logical)?.into()
         } else {
             let mut page = copy.pages().get(0)?;
@@ -468,7 +483,7 @@ impl WorkerRuntime {
                 || !reader_separator && (glyphs_preserved
                     || !isolated_raster_change(&original, &before, indices, None, &original_raster, &candidate_raster)?)
             {
-                return Err(invalid(GROUP_MERGE_REFUSAL));
+                return Err(EngineError::GroupMergeUnavailable);
             }
         }
         drop(page);
@@ -478,7 +493,7 @@ impl WorkerRuntime {
         let merged = if merge_preserved {
             Some((bytes, selected.text.clone()))
         } else {
-            preview.line_edit_refusal = Some(GROUP_MERGE_REFUSAL.into());
+            preview.line_edit_refusal = Some(GROUP_MERGE_UNAVAILABLE_MESSAGE.into());
             None
         };
         Ok(PreparedGroup {
@@ -506,17 +521,18 @@ impl WorkerRuntime {
         expected_text: &str,
         replacement: &str,
     ) -> EngineResult<DocumentInfo> {
-        self.replace_text_group_within(source_id,page_index,indices,expected_text,replacement,None)
+        self.replace_text_group_checked(source_id,page_index,indices,Some(expected_text),replacement,None)
+            .map(|(document, _)| document)
     }
 
-    pub(in crate::engine) fn replace_text_group_within(
+    pub(in crate::engine) fn replace_text_group_checked(
         &mut self, source_id: &str, page_index: usize, indices: &[usize],
-        expected_text: &str, replacement: &str, crop: Option<&AnnotationRect>,
-    ) -> EngineResult<DocumentInfo> {
+        expected_text: Option<&str>, replacement: &str, crop: Option<&AnnotationRect>,
+    ) -> EngineResult<(DocumentInfo, String)> {
         let prepared = self.prepare_text_group(source_id, page_index, indices)?;
         let preview = prepared.preview;
-        let (merged, expected_merged_text) = prepared.merged.ok_or_else(|| invalid(GROUP_MERGE_REFUSAL))?;
-        if preview.text != expected_text {
+        let (merged, expected_merged_text) = prepared.merged.ok_or(EngineError::GroupMergeUnavailable)?;
+        if expected_text.is_some_and(|expected| preview.text != expected) {
             return Err(invalid(
                 "The text changed since it was selected. Check the selection again.",
             ));
@@ -582,23 +598,25 @@ impl WorkerRuntime {
                 text_edit_restriction: OnceLock::new(),
                 form_admission:form_admission::Admission::default(),
                 bookmarks: OnceLock::new(),
+                page_labels: OnceLock::new(),
             },
         );
         if unchanged {
-            return Ok(DocumentInfo {
+            return Ok((DocumentInfo {
                 id: temporary,
                 name,
                 pages,
+                page_labels: vec![],
                 bookmarks: vec![],
                 bookmark_error: None,
                 protection,
-            });
+            }, preview.text));
         }
         // No `?` between insertion and removal: even validation errors release
         // the private source. Only replace_text's final immutable source escapes.
         let result = self.replace_transaction_text(&temporary, 0, indices[0], &expected_merged_text, replacement, None, false, crop);
         self.documents.remove(&temporary);
-        result
+        result.map(|document| (document, preview.text))
     }
 }
 

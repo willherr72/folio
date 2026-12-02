@@ -182,6 +182,15 @@ fn installed_catalog_uses_bound_opaque_ids_and_loads_only_selected_fonts() {
         .unwrap();
     assert!(!entry.id.contains(':') && !entry.id.contains('\\'));
     assert!(registry.get(&entry.id).is_err());
+    assert!(catalog.iter().all(|entry| entry.covers_sample.is_none()));
+    for (sample, expected) in [("Ỽỽ\nỼ", true), ("Ỽ🙂", false)] {
+        let checked = registry.list_installed_for_sample(Some(sample)).unwrap();
+        let face = checked.iter().find(|face| face.id == entry.id).unwrap();
+        assert_eq!(face.covers_sample, Some(expected));
+        assert!(checked.iter().filter(|face| !face.supported).all(|face| face.covers_sample.is_none()));
+        assert!(registry.ids().unwrap().is_empty());
+    }
+    assert!(registry.list_installed_for_sample(Some(&"Ω".repeat(2049))).is_err());
     let info = registry.load_installed(&entry.id).unwrap();
     assert_eq!(info.name, "Arial");
     assert!(registry.get(&info.id).is_ok());

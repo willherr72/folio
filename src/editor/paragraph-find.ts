@@ -1,10 +1,9 @@
-import {canonicalSearchSpelling} from "./search-matching";
+import {canonicalSearchSpelling,isWholeSearchMatch} from "./search-matching";
 import {normalizeParagraphLineBreaks} from "./styled-paragraph";
 
 export interface ParagraphMatch {readonly start:number;readonly end:number}
 export interface ParagraphFindOptions {readonly matchCase:boolean;readonly wholeWords:boolean}
 const graphemes=new Intl.Segmenter(undefined,{granularity:"grapheme"});
-const words=new Intl.Segmenter(undefined,{granularity:"word"});
 const encoder=new TextEncoder();
 /** Literal draft text only; no regex/replacement expansion or HTML. */
 export function paragraphFindText(text:string):string {
@@ -14,6 +13,22 @@ export function paragraphFindText(text:string):string {
  if(/[\u0000-\u0009\u000b-\u001f\u007f-\u009f]/.test(text))throw new Error("Use plain text and line breaks.");
  for(const c of text){const cp=c.codePointAt(0)!;if(cp>=0xd800&&cp<=0xdfff)throw new Error("Use well-formed Unicode text.");}
  return text;
+}
+
+/** Mixed-case or uncased matches keep the replacement as entered. */
+export function preserveParagraphCase(match:string,replacement:string):string {
+ const isCased=(character:string)=>character.toLowerCase()!==character.toUpperCase();
+ const cased=Array.from(match).filter(isCased);
+ if(!cased.length)return replacement;
+ if(match===match.toUpperCase())return replacement.toUpperCase();
+ if(match===match.toLowerCase())return replacement.toLowerCase();
+ const [first,...rest]=cased;
+ if(first!==first.toUpperCase()||!rest.every(character=>character===character.toLowerCase()))return replacement;
+ const lowered=replacement.toLowerCase();
+ for(const {segment,index} of graphemes.segment(lowered)){
+  if(Array.from(segment).some(isCased))return lowered.slice(0,index)+segment.toUpperCase()+lowered.slice(index+segment.length);
+ }
+ return lowered;
 }
 export function findParagraphMatches(text:string,query:string,options:ParagraphFindOptions,from=0):readonly ParagraphMatch[]{
  query=paragraphFindText(query);if(!query)return Object.freeze([]);
@@ -31,9 +46,6 @@ export function findParagraphMatches(text:string,query:string,options:ParagraphF
  edges.set(length,text.length);
  if(from===text.length)offset=length;
  if(offset===undefined)throw new Error("Start searching at a paragraph character boundary.");
- const segments=options.wholeWords?Array.from(words.segment(text)):[];
- const starts=new Set(segments.filter(part=>part.isWordLike).map(part=>part.index));
- const ends=new Set(segments.filter(part=>part.isWordLike).map(part=>part.index+part.segment.length));
  const comparison=pieces.join(""),needle=canonicalSearchSpelling(query,options.matchCase);
  const matches:ParagraphMatch[]=[];
  while(offset<comparison.length){
@@ -41,7 +53,7 @@ export function findParagraphMatches(text:string,query:string,options:ParagraphF
   if(found<0)break;
   const normalizedEnd=found+needle.length;
   const start=edges.get(found),end=edges.get(normalizedEnd);
-  if(start!==undefined&&end!==undefined&&(!options.wholeWords||(starts.has(start)&&ends.has(end)))){
+  if(start!==undefined&&end!==undefined&&(!options.wholeWords||isWholeSearchMatch(comparison,found,normalizedEnd))){
    matches.push(Object.freeze({start,end}));offset=normalizedEnd;
   }else{
    // A rejected candidate can overlap a later valid match.

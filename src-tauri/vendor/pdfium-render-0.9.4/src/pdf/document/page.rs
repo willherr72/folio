@@ -50,6 +50,13 @@ use std::f32::consts::{FRAC_PI_2, PI};
 use std::marker::PhantomData;
 use std::os::raw::{c_double, c_int};
 
+#[cfg(feature = "image_025")]
+use image_025::{DynamicImage, RgbaImage};
+#[cfg(feature = "image_024")]
+use image_024::{DynamicImage, RgbaImage};
+#[cfg(feature = "image_023")]
+use image_023::{DynamicImage, RgbaImage};
+
 #[cfg(doc)]
 use crate::pdf::document::{PdfDocument, PdfPages};
 
@@ -582,6 +589,49 @@ impl<'a> PdfPage<'a> {
         self.render_into_bitmap_with_settings(&mut bitmap, settings)?;
 
         Ok(bitmap)
+    }
+
+    /// Renders this page into an owned image using the configured dimensions,
+    /// rotation, and rendering options. On native targets, PDFium draws RGBA8
+    /// directly into the returned image's pixel buffer when the configured format
+    /// and byte order permit it.
+    #[cfg(feature = "image_api")]
+    pub fn render_image_with_config(
+        &self,
+        config: &PdfRenderConfig,
+    ) -> Result<DynamicImage, PdfiumError> {
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let settings = config.apply_to_page(self);
+            if settings.format == PdfBitmapFormat::BGRA.as_pdfium() as c_int
+                && settings.is_reversed_byte_order_flag_set
+            {
+                let (width, height) = (settings.width, settings.height);
+                if width <= 0 || height <= 0 {
+                    return Err(PdfiumError::ImageSizeOutOfBounds);
+                }
+                let size = width
+                    .checked_mul(4)
+                    .and_then(|stride| stride.checked_mul(height))
+                    .ok_or(PdfiumError::ImageSizeOutOfBounds)? as usize;
+                // The image owns these bytes. PDFium only borrows the initialized
+                // buffer for the lifetime of the bitmap handle.
+                let mut pixels = Vec::new();
+                pixels
+                    .try_reserve_exact(size)
+                    .map_err(|_| PdfiumError::ImageError)?;
+                pixels.resize(size, 0);
+                {
+                    let mut bitmap =
+                        PdfBitmap::from_bytes(width, height, PdfBitmapFormat::BGRA, &mut pixels)?;
+                    self.render_into_bitmap_with_settings(&mut bitmap, settings)?;
+                }
+                return RgbaImage::from_raw(width as u32, height as u32, pixels)
+                    .map(DynamicImage::ImageRgba8)
+                    .ok_or(PdfiumError::ImageError);
+            }
+        }
+        self.render_with_config(config)?.as_image()
     }
 
     /// Renders this [PdfPage] into the given [PdfBitmap] using the given pixel dimensions

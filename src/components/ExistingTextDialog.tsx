@@ -1,13 +1,13 @@
 import { FontPicker } from "./FontPicker";
-import { customFontState, customTextError, holdCustomFont, type FontInfo } from "../editor/custom-fonts";
+import { customFontState, customTextProblem, holdCustomFont, type FontInfo } from "../editor/custom-fonts";
 import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import type { EditableTextRun, PagePlan } from "../editor/types";
 import {TextPageComparison,type TextPagePreview,type TextPreviewPosition} from "./TextPageComparison";
 import {usePreviewQueue} from "./usePreviewQueue";
 import {usePreviewCommitShortcuts} from "./usePreviewCommitShortcuts";
-import {isBoundedParagraphText,isTextEditFontRefusal,isTextEditLayoutRefusal,isTextEditNeighborRefusal,isTextEditPreservationRefusal,uniqueRefusedGrapheme,PARAGRAPH_DRAFT_LENGTH_ERROR,PARAGRAPH_ONLY_DRAFT_HINT,type ExistingTextDraft} from "../editor/paragraph-draft";
-import {MAX_PARAGRAPH_TEXT_BYTES} from "../editor/styled-paragraph";
-import {MAX_SINGLE_LINE_LENGTH,SINGLE_LINE_LENGTH_ERROR,hasParagraphLineBreak,isParagraphBreakShortcut,prepareParagraphPaste,singleLinePasteExceedsLimit,type ParagraphPaste} from "../editor/paragraph-paste";
+import {useComposingText} from "./useComposingText";
+import {graphemeAt,isBoundedParagraphText,isTextEditFontRefusal,isTextEditLayoutRefusal,isTextEditNeighborRefusal,isTextEditPreservationRefusal,nextRefusedGrapheme,refusedGraphemes,PARAGRAPH_DRAFT_LENGTH_ERROR,type ExistingTextDraft} from "../editor/paragraph-draft";
+import {MAX_SINGLE_LINE_TEXT_BYTES,SINGLE_LINE_LENGTH_ERROR,hasParagraphLineBreak,isParagraphBreakShortcut,prepareParagraphPaste,singleLinePasteExceedsLimit,singleLineTextExceedsLimit,type ParagraphPaste} from "../editor/paragraph-paste";
 import { Modal } from "./Modal";
 import "./existing-text.css";
 
@@ -23,7 +23,7 @@ interface ExistingTextDialogProps {
   onPreview?(replacement:string,fontId:string|undefined,signal:AbortSignal):Promise<TextPagePreview>;
   previewPage?: Pick<PagePlan,"width"|"height"|"rotation"|"crop">;
   onDraftChange?(): void;
-  onEditTogether?(draft:ExistingTextDraft,suggestNext?:boolean): void;
+  onEditTogether?(draft:ExistingTextDraft,suggestNeighbor?:boolean): void;
   onReviewRemoval?():void;
   suspended?: boolean;
   onEditParagraph?(draft:ExistingTextDraft,previewOnOpen?:boolean): void;
@@ -39,7 +39,7 @@ export function ExistingTextDialog({ run, busy, error, paragraphSetupError, onAp
   const [replacement, setReplacement] = useState(originalText);
   const [font, setFont] = useState<FontInfo | null>(null);
   const [pickerOpen, setPickerOpen] = useState(false);
-  const [needsFontPreview,setNeedsFontPreview]=useState(false);
+  const [requiresFontPreview,setRequiresFontPreview]=useState(false);
   const recoveringFont=useRef(false);
   const fontLease = useRef<(() => Promise<void>) | null>(null);
   const applying = useRef<Promise<void> | null>(null);
@@ -48,16 +48,22 @@ export function ExistingTextDialog({ run, busy, error, paragraphSetupError, onAp
   const previewController=useRef<AbortController|null>(null);
   const checkedPreview=useRef<{text:string;fontId?:string;candidate:TextPagePreview}|null>(null);
   const previewPosition=useRef<TextPreviewPosition>({zoomed:false});
-  const [previewUrl,setPreviewUrl]=useState<string|null>(null),[previewing,setPreviewing]=useState(false),[previewError,setPreviewError]=useState<string|null>(null);
+  const stopRenderButton=useRef<HTMLButtonElement>(null);
+  const [hasPreview,setHasPreview]=useState(false),[previewing,setPreviewing]=useState(false),[previewError,setPreviewError]=useState<string|null>(null);
   const [previewReady,setPreviewReady]=useState(false);
   const shortcuts=usePreviewCommitShortcuts(previewReady);
   const [pendingPreviews,setPendingPreviews]=useState(0);
-  const [composing,setComposing]=useState(false);
+  const composition=useComposingText(replacement,value=>{
+    if(draftReadOnly)return;
+    onCancelParagraphSetup?.();
+    resetPreview();setReplacement(value);setPasteError(null);setPendingInsertion(null);automaticPreview.queueDraft();onDraftChange?.();
+  });
+  const composing=composition.composing;
   const invalidatePreview=(update=true)=>{
     previewGeneration.current++;const previous=checkedPreview.current;checkedPreview.current=null;
     previewController.current?.abort();previewController.current=null;
     if(previous)void previous.candidate.release().catch(()=>{});
-    if(update){setPreviewUrl(null);setPreviewReady(false);setPreviewing(false);}
+    if(update){setHasPreview(false);setPreviewReady(false);setPreviewing(false);}
   };
   const resetPreview=()=>{invalidatePreview();setPreviewError(null);};
   useEffect(() => {
@@ -70,15 +76,15 @@ export function ExistingTextDialog({ run, busy, error, paragraphSetupError, onAp
   useLayoutEffect(()=>{
     if(!suspended)return;
     if(!previewReady)invalidatePreview();
-    automaticPreview.consume();setComposing(false);
+    automaticPreview.consume();composition.reset();
   },[suspended]);
   const chooseFont = (info: FontInfo) => {
     if(suspended||busy)return;
     const previous = fontLease.current;
     fontLease.current = holdCustomFont(info.id);
     resetPreview();setFont(info);setPickerOpen(false);onDraftChange?.();
-    if(onPreview&&!paragraphInsertion&&(recoveringFont.current||needsFontPreview)){
-      setNeedsFontPreview(true);
+    if(onPreview&&!paragraphInsertion&&(recoveringFont.current||requiresFontPreview)){
+      setRequiresFontPreview(true);
       automaticPreview.queue();
     }else automaticPreview.queueDraft();
     void previous?.();
@@ -86,7 +92,7 @@ export function ExistingTextDialog({ run, busy, error, paragraphSetupError, onAp
   const useOriginal = () => {
     if(suspended||busy)return;
     const previous = fontLease.current; fontLease.current = null;
-    resetPreview();setFont(null);setNeedsFontPreview(false);automaticPreview.consume();automaticPreview.queueDraft();onDraftChange?.();void previous?.();
+    resetPreview();setFont(null);setRequiresFontPreview(false);automaticPreview.consume();automaticPreview.queueDraft();onDraftChange?.();void previous?.();
   };
   const submit = () => {
     if (!canApply || applying.current) return;
@@ -119,13 +125,15 @@ export function ExistingTextDialog({ run, busy, error, paragraphSetupError, onAp
   }, [suspended, pickerOpen]);
   const activeText=paragraphInsertion?.prepared.replacement??replacement;
   const canTransferDraft=!!onEditParagraph&&supportsParagraphDraft;
+  const paragraphHandoffBlocked=busy||suspended||composing||paragraphSetupAtCapacity;
   const draftReadOnly=suspended||(busy&&!onCancelParagraphSetup);
   const paragraphDraftTooLong=canTransferDraft&&!isBoundedParagraphText(activeText);
-  const invalid = paragraphInsertion ? (font&&customTextError(font,activeText)?pastedFontError:null) : !replacement.trim() ? "Enter replacement text."
+  const invalidContent = paragraphInsertion ? null : !replacement.trim() ? "Enter replacement text."
     : /[\u0000-\u001f\u007f-\u009f\u2028\u2029]/.test(replacement) ? "Use a single line without control characters."
     : paragraphDraftTooLong ? PARAGRAPH_DRAFT_LENGTH_ERROR
-    : replacement.length > MAX_SINGLE_LINE_LENGTH ? SINGLE_LINE_LENGTH_ERROR : font ? customTextError(font, replacement) : null;
-  const paragraphOnly=canTransferDraft&&invalid===SINGLE_LINE_LENGTH_ERROR;
+    : !canTransferDraft && singleLineTextExceedsLimit(replacement) ? SINGLE_LINE_LENGTH_ERROR : null;
+  const fontProblem = !invalidContent && font ? customTextProblem(font, activeText) : null;
+  const invalid = invalidContent ?? (fontProblem ? paragraphInsertion ? pastedFontError : fontProblem.message : null);
   const changed = replacement !== originalText || !!font;
   const lineError=previewError ?? error;
   const fontRefused=isTextEditFontRefusal(lineError);
@@ -133,26 +141,31 @@ export function ExistingTextDialog({ run, busy, error, paragraphSetupError, onAp
   const preservationRefused=isTextEditPreservationRefusal(lineError);
   const canEdit = (run.supported || (!!canSubstitute && !!font)) && !busy && !previewing && !suspended && !pickerOpen && !composing && !paragraphInsertion && !invalid && changed;
   const canSubmitDraft = canEdit && !fontRefused && !layoutRefused && !preservationRefused;
-  const canApply = canSubmitDraft && (previewReady || (!needsFontPreview && !checkedPreview.current));
+  const canApply = canSubmitDraft && (previewReady || (!requiresFontPreview && !checkedPreview.current));
   const canPreview = canSubmitDraft && pendingPreviews < maxPendingPreviews;
-  const pendingEditedPreview=previewing||(!!previewUrl&&!previewReady);
+  const pendingEditedPreview=previewing||(hasPreview&&!previewReady);
   const offerRemoval=!!onReviewRemoval&&run.supported&&!paragraphInsertion&&replacement==="";
-  const message = pasteError ?? paragraphSetupError ?? lineError ?? (!offerRemoval && !paragraphOnly && (paragraphInsertion || replacement !== originalText) ? invalid : null);
+  const message = pasteError ?? paragraphSetupError ?? lineError ?? (!offerRemoval && (paragraphInsertion || changed) ? invalid : null);
   const paragraphRecovery = !paragraphInsertion && !invalid && changed
     ? layoutRefused && onEditParagraph ? "Wrap in paragraph…"
       : preservationRefused && canTransferDraft ? "Try in paragraph…" : null
     : null;
   const neighborRecovery=!!onEditTogether&&!run.objectPath&&!font&&!paragraphInsertion&&!invalid&&changed&&isTextEditNeighborRefusal(lineError);
   const neighborRecoveryShortcut=neighborRecovery&&(!paragraphRecovery||!!paragraphSetupError||paragraphSetupAtCapacity);
-  const previewTransferredParagraph=canTransferDraft&&(paragraphOnly&&changed||!!paragraphInsertion&&!invalid);
+  const previewTransferredParagraph=canTransferDraft&&!!paragraphInsertion&&!invalid;
   const originalFontRefused = !font && !paragraphInsertion && replacement !== originalText
     && fontRefused;
-  const offerSubstitute = !!canSubstitute && originalFontRefused;
+  const currentFontRefused = !!fontProblem;
+  const offerSubstitute = !!canSubstitute && (originalFontRefused || currentFontRefused);
   const offerCharacterFont = !!onEditParagraph && !invalid && originalFontRefused;
-  const substituteShortcut = offerSubstitute && !offerCharacterFont && !invalid;
-  const alternatePreviewShortcut = substituteShortcut || offerCharacterFont || paragraphRecovery || previewTransferredParagraph || neighborRecoveryShortcut;
-  const refusedGrapheme = originalFontRefused ? uniqueRefusedGrapheme(replacement, lineError) : undefined;
-  const recoveryReason=message!==lineError&&(paragraphRecovery||neighborRecovery||offerSubstitute||offerCharacterFont||refusedGrapheme)?lineError:null;
+  const substituteShortcut = offerSubstitute && !offerCharacterFont && (!invalid || currentFontRefused);
+  const localRefusal = !paragraphInsertion && fontProblem ? graphemeAt(replacement,fontProblem.start) : undefined;
+  const refusals = localRefusal ? [localRefusal] : originalFontRefused ? refusedGraphemes(replacement,lineError) : [];
+  const selectCharacterShortcut=refusals.length>0&&!substituteShortcut&&!offerCharacterFont;
+  const alternatePreviewShortcut = substituteShortcut || offerCharacterFont || paragraphRecovery || previewTransferredParagraph || neighborRecoveryShortcut || selectCharacterShortcut;
+  const retryPreviewShortcut = !alternatePreviewShortcut && canSubmitDraft && hasPreview && !previewReady && !!checkedPreview.current?.candidate.renderEdited;
+  const newPreviewShortcut = !alternatePreviewShortcut && !retryPreviewShortcut;
+  const recoveryReason=message!==lineError&&(paragraphRecovery||neighborRecovery||offerSubstitute||offerCharacterFont||refusals.length)?lineError:null;
   const cancel = () => {
     if(suspended||applying.current)return;
     if(onCancelParagraphSetup){
@@ -182,12 +195,15 @@ export function ExistingTextDialog({ run, busy, error, paragraphSetupError, onAp
     try{
       received=await onPreview(replacement,font?.id,controller.signal);
       if(!alive.current||token!==previewGeneration.current)return;
-      if(typeof received.url!=='string'||!received.url)throw new Error('The edited page could not be rendered.');
-      checkedPreview.current={text:replacement,fontId:font?.id,candidate:received};setPreviewUrl(received.url);received=undefined;
+      if((typeof received.url!=='string'||!received.url)&&!received.renderError)throw new Error('The edited page could not be rendered.');
+      checkedPreview.current={text:replacement,fontId:font?.id,candidate:received};setHasPreview(true);received=undefined;
       const input=inputRef.current,focused=document.activeElement;
       if(input&&!input.closest("[hidden]")&&(focused===shortcuts.previewButton.current||focused===input||focused===document.body))input.focus({preventScroll:true});
     }catch(cause){if(alive.current&&token===previewGeneration.current)setPreviewError(cause instanceof Error?cause.message:String(cause));}
     finally{
+      if(alive.current&&token===previewGeneration.current&&document.activeElement===stopRenderButton.current){
+        inputRef.current?.focus({preventScroll:true});
+      }
       try{await received?.release().catch(()=>{});await releaseFont?.();}
       finally{
         if(alive.current){
@@ -224,7 +240,7 @@ export function ExistingTextDialog({ run, busy, error, paragraphSetupError, onAp
     return Object.freeze({originalText,replacement:paste?.replacement??replacement,selection:paste?.selection??replacementSelection(),font:copied});
   };
   const editParagraph=(paste?:ParagraphPaste,previewOnOpen=false)=>{
-    if(busy||suspended||paragraphSetupAtCapacity||paragraphDraftTooLong)return;
+    if(paragraphHandoffBlocked||composition.isComposing()||paragraphDraftTooLong)return;
     automaticPreview.consume();
     setPasteError(null);
     returnSelection.current=replacementSelection();
@@ -270,16 +286,15 @@ export function ExistingTextDialog({ run, busy, error, paragraphSetupError, onAp
     }catch(cause){setPasteError(cause instanceof Error?cause.message:String(cause));}
   };
   // Keep the input and its native typing history attached while the picker has focus.
-  return <><Modal active={!suspended&&!pickerOpen} title="Edit existing text" onClose={cancel} onEscape={paragraphInsertion&&!busy?discardInsertion:pendingEditedPreview&&!busy?stopPreview:cancel} onKeyDown={shortcuts.onKeyDown} className={`existing-text-dialog${previewUrl?" has-page-preview":""}`} initialFocusRef={editable ? inputRef : undefined}>
+  return <><Modal active={!suspended&&!pickerOpen} title="Edit existing text" onClose={cancel} onEscape={paragraphInsertion&&!busy?discardInsertion:pendingEditedPreview&&!busy?stopPreview:cancel} onKeyDown={shortcuts.onKeyDown} className={`existing-text-dialog${hasPreview?" has-page-preview":""}`} initialFocusRef={editable ? inputRef : undefined}>
     <form aria-busy={busy||previewing} onSubmit={event => { event.preventDefault(); submit(); }}>
       <div className="existing-text-preview-body">
       <div className="existing-text-fields">
         <p className="existing-text-font">{run.fontDisplayName??run.fontName} · {Number(displayFontSize.toFixed(2))} pt</p>
         {run.objectPath && <p>Only this occurrence will change. Other copies of this text stay as they are.</p>}
         {editable ? <>
-          <label>Replacement text<input ref={inputRef} type="text" value={replacement} maxLength={canTransferDraft?MAX_PARAGRAPH_TEXT_BYTES:MAX_SINGLE_LINE_LENGTH} readOnly={draftReadOnly}
+          <label>Replacement text<input ref={inputRef} type="text" {...composition.input} maxLength={MAX_SINGLE_LINE_TEXT_BYTES} readOnly={draftReadOnly}
             aria-describedby={`${hintId}${paragraphInsertion?` ${pasteHintId}`:""}${message ? ` ${errorId}` : ""}`} aria-invalid={!!message}
-            onCompositionStart={()=>setComposing(true)} onCompositionEnd={()=>setComposing(false)}
             onKeyDown={event=>{
               if(composing||!isParagraphBreakShortcut(event.nativeEvent))return;
               event.preventDefault();
@@ -287,16 +302,11 @@ export function ExistingTextDialog({ run, busy, error, paragraphSetupError, onAp
                 stageParagraphInsertion(event.currentTarget,"\n",true);
               }
             }}
-            onChange={event => {
-              if(draftReadOnly)return;
-              onCancelParagraphSetup?.();
-              resetPreview();setReplacement(event.target.value);setPasteError(null);setPendingInsertion(null);automaticPreview.queueDraft();onDraftChange?.();
-            }}
             onPaste={event => {
               if(draftReadOnly){event.preventDefault();return;}
               const text=event.clipboardData.getData("text/plain");
               const input=event.currentTarget,tooLong=singleLinePasteExceedsLimit(input,text),lineBreak=hasParagraphLineBreak(text);
-              if(canTransferDraft&&(lineBreak||tooLong)){
+              if(canTransferDraft&&lineBreak){
                 event.preventDefault();
                 stageParagraphInsertion(input,text);
               }else if(lineBreak||/[\u0000-\u001f\u007f-\u009f]/.test(text)){event.preventDefault();setPasteError("Use a single line without control characters.");}
@@ -304,15 +314,12 @@ export function ExistingTextDialog({ run, busy, error, paragraphSetupError, onAp
               else if(text){resetPreview();setPendingInsertion(null);setPasteError(null);}
             }} />
           </label>
-          <p id={hintId}>{paragraphOnly?PARAGRAPH_ONLY_DRAFT_HINT
-            : <>Longer text can extend into available space at the same size and position. Folio checks page edges and nearby source text and graphics; the page does not reflow.{canTransferDraft&&" Press Shift+Enter to add a line break in the paragraph editor."}</>}</p>
+          <p id={hintId}>Longer text can extend into available space at the same size and position. Folio checks page edges and nearby source text and graphics; the page does not reflow.{canTransferDraft&&" Press Shift+Enter to add a line break in the paragraph editor."}</p>
         </> : <><p className="existing-text-original">{run.text}</p><p>{run.reason ?? "This text cannot be edited safely with its original font and layout."}</p></>}
         {paragraphInsertion&&<div>
           <p id={pasteHintId} role="status">{paragraphInsertion.lineBreak
             ? "The line break is ready to open in the paragraph editor."
-            : paragraphInsertion.prepared.replacement.includes("\n")
-            ? "The pasted text has line breaks. Use Paste as paragraph to keep them."
-            : "This paste exceeds the single-line limit. Use Paste as paragraph to keep the full text."}</p>
+            : "The pasted text has line breaks. Use Paste as paragraph to keep them."}</p>
           <button type="button" className="existing-text-original-button" disabled={busy} onClick={discardInsertion}>{paragraphInsertion.lineBreak?"Discard line break":"Discard paste"}</button>
         </div>}
         {canSubstitute&&!run.supported&&!font&&<>
@@ -335,39 +342,45 @@ export function ExistingTextDialog({ run, busy, error, paragraphSetupError, onAp
         {offerSubstitute && <div><button type="button" className="button" aria-describedby={errorId} disabled={busy||suspended}
           ref={substituteShortcut?shortcuts.previewButton:undefined} aria-keyshortcuts={substituteShortcut?"Control+Enter":undefined} title={substituteShortcut?"Ctrl+Enter":undefined}
           onClick={openFontPicker}>Choose substitute font…</button></div>}
-        {refusedGrapheme && <button type="button" className="button" aria-describedby={errorId} disabled={busy||suspended||composing} onClick={()=>{
-          inputRef.current?.focus({preventScroll:true});
-          inputRef.current?.setSelectionRange(refusedGrapheme.index,refusedGrapheme.index+refusedGrapheme.segment.length);
-        }}>Select unsupported character</button>}
-        {offerCharacterFont && <div><button ref={shortcuts.previewButton} aria-keyshortcuts="Control+Enter" title="Ctrl+Enter" type="button" className="button" aria-describedby={errorId} disabled={busy||suspended||paragraphSetupAtCapacity} onClick={()=>editParagraph(undefined,true)}>Change font for individual characters…</button></div>}
-        {paragraphRecovery && <div><button ref={neighborRecoveryShortcut?undefined:shortcuts.previewButton} aria-keyshortcuts={neighborRecoveryShortcut?undefined:"Control+Enter"} title={neighborRecoveryShortcut?undefined:"Ctrl+Enter"} type="button" className="button" aria-describedby={errorId} disabled={busy||suspended||composing||paragraphSetupAtCapacity} onClick={()=>editParagraph(undefined,true)}>{paragraphRecovery}</button></div>}
+        {refusals.length>0 && <button type="button" className="button" aria-describedby={errorId} disabled={busy||suspended||composing}
+          ref={selectCharacterShortcut?shortcuts.previewButton:undefined} aria-keyshortcuts={selectCharacterShortcut?"Control+Enter":undefined} title={selectCharacterShortcut?"Ctrl+Enter":undefined} onClick={()=>{
+          const field=inputRef.current;
+          const next=nextRefusedGrapheme(refusals,field?.selectionEnd??0);
+          if(!field||!next)return;
+          field.focus({preventScroll:true});
+          field.setSelectionRange(next.index,next.index+next.segment.length);
+        }}>{refusals.length===1?"Select unsupported character":"Select next occurrence"}</button>}
+        {offerCharacterFont && <div><button ref={shortcuts.previewButton} aria-keyshortcuts="Control+Enter" title="Ctrl+Enter" type="button" className="button" aria-describedby={errorId} disabled={paragraphHandoffBlocked} onClick={()=>editParagraph(undefined,true)}>Change font for individual characters…</button></div>}
+        {paragraphRecovery && <div><button ref={neighborRecoveryShortcut?undefined:shortcuts.previewButton} aria-keyshortcuts={neighborRecoveryShortcut?undefined:"Control+Enter"} title={neighborRecoveryShortcut?undefined:"Ctrl+Enter"} type="button" className="button" aria-describedby={errorId} disabled={paragraphHandoffBlocked} onClick={()=>editParagraph(undefined,true)}>{paragraphRecovery}</button></div>}
         {font&&onEditTogether&&!run.objectPath&&<p>Edit together keeps the original font. Use original font, or Edit paragraph to keep your chosen substitute.</p>}
-        {previewing&&!previewUrl&&<><p role="status">Rendering page preview… You can keep editing.</p>
-          <button type="button" className="button" disabled={busy} onClick={stopPreview}>Stop preview</button></>}
-        {needsFontPreview&&!previewing&&!previewUrl&&!message&&<p role="status">A page preview is required for this font change.</p>}
+        {previewing&&!hasPreview&&<><p role="status">Rendering page preview… You can keep editing.</p>
+          <button ref={stopRenderButton} type="button" className="button" disabled={busy} onClick={stopPreview}>Stop preview</button></>}
+        {requiresFontPreview&&!previewing&&!hasPreview&&!message&&<p role="status">A page preview is required for this font change.</p>}
         {canApply&&onPreview&&!canPreview&&<p role="status">Waiting for earlier previews to finish. You can still apply your changes.</p>}
         {onEditParagraph&&paragraphSetupAtCapacity&&!busy&&<p role="status">Waiting for earlier paragraph checks to finish.</p>}
       </div>
-      {previewUrl&&checkedPreview.current&&<TextPageComparison key={previewGeneration.current}
+      {hasPreview&&checkedPreview.current&&<TextPageComparison key={previewGeneration.current}
         candidate={checkedPreview.current.candidate} previewPage={previewPage} bounds={run.bounds} position={previewPosition} busy={busy||suspended}
         canLoadImage={pendingPreviews<maxPendingPreviews}
-        onEditedReady={ready=>{setPreviewReady(ready);if(ready)setNeedsFontPreview(false);}}
+        retryShortcut={retryPreviewShortcut?shortcuts.previewButton:undefined}
+        onEditedReady={setPreviewReady}
         onStopPreview={stopPreview}
-        onDiscardPreview={()=>{resetPreview();setNeedsFontPreview(false);inputRef.current?.focus({preventScroll:true});}}
+        onDiscardPreview={()=>{resetPreview();inputRef.current?.focus({preventScroll:true});}}
         onImagePendingChange={delta=>{if(alive.current)setPendingPreviews(count=>count+delta);}}/>}
       </div>
       <footer className="dialog-actions">
         {editable&&onPreview&&<label><input type="checkbox" checked={automaticPreview.automatic} disabled={busy||suspended} onChange={event=>automaticPreview.setAutomatic(event.target.checked)}/>Preview as you edit</label>}
-        {onPreview&&<button ref={alternatePreviewShortcut?undefined:shortcuts.previewButton} aria-keyshortcuts={alternatePreviewShortcut?undefined:"Control+Enter"} title={alternatePreviewShortcut?undefined:"Ctrl+Enter"} type="button" className="button" disabled={!canPreview} onClick={()=>void requestPreview(true)}>Preview on page</button>}
-        {onEditParagraph && !paragraphRecovery && !offerCharacterFont && <button ref={previewTransferredParagraph?shortcuts.previewButton:undefined} aria-keyshortcuts={previewTransferredParagraph?"Control+Enter":undefined} title={previewTransferredParagraph?"Ctrl+Enter":undefined} type="button" className="button" disabled={busy||paragraphSetupAtCapacity||paragraphDraftTooLong} onClick={()=>editParagraph(paragraphInsertion?.prepared,previewTransferredParagraph)}>{paragraphInsertion?.lineBreak?"Continue in paragraph…":paragraphInsertion?"Paste as paragraph":previewTransferredParagraph?"Preview as paragraph…":"Edit paragraph…"}</button>}
-        {onEditTogether && !run.objectPath && <button ref={neighborRecoveryShortcut?shortcuts.previewButton:undefined} aria-keyshortcuts={neighborRecoveryShortcut?"Control+Enter":undefined} title={neighborRecoveryShortcut?"Ctrl+Enter":undefined} aria-describedby={neighborRecovery?errorId:undefined} type="button" className="button" disabled={busy||suspended||composing||!!paragraphInsertion||!!font} onClick={editTogether}>{neighborRecovery?"Check with next text piece…":"Edit together…"}</button>}
+        {onPreview&&<button ref={newPreviewShortcut?shortcuts.previewButton:undefined} aria-keyshortcuts={newPreviewShortcut?"Control+Enter":undefined} title={newPreviewShortcut?"Ctrl+Enter":undefined} type="button" className="button" disabled={!canPreview} onClick={()=>void requestPreview(true)}>Preview on page</button>}
+        {onEditParagraph && !paragraphRecovery && !offerCharacterFont && <button ref={previewTransferredParagraph?shortcuts.previewButton:undefined} aria-keyshortcuts={previewTransferredParagraph?"Control+Enter":undefined} title={previewTransferredParagraph?"Ctrl+Enter":undefined} type="button" className="button" disabled={paragraphHandoffBlocked||paragraphDraftTooLong} onClick={()=>editParagraph(paragraphInsertion?.prepared,previewTransferredParagraph)}>{paragraphInsertion?.lineBreak?"Continue in paragraph…":paragraphInsertion?"Paste as paragraph":"Edit paragraph…"}</button>}
+        {onEditTogether && !run.objectPath && <button ref={neighborRecoveryShortcut?shortcuts.previewButton:undefined} aria-keyshortcuts={neighborRecoveryShortcut?"Control+Enter":undefined} title={neighborRecoveryShortcut?"Ctrl+Enter":undefined} aria-describedby={neighborRecovery?errorId:undefined} type="button" className="button" disabled={busy||suspended||composing||!!paragraphInsertion||!!font} onClick={editTogether}>{neighborRecovery?"Check with nearby text piece…":"Edit together…"}</button>}
         {offerRemoval&&<button type="button" className="button" disabled={busy||suspended||composing} onClick={reviewRemoval}>Review removal…</button>}
         <button type="button" className="button" disabled={busy&&!onCancelParagraphSetup} onClick={cancel}>{onCancelParagraphSetup?"Cancel paragraph setup":"Cancel"}</button>
         {editable && <button ref={shortcuts.applyButton} aria-keyshortcuts={onPreview?"Control+Shift+Enter":undefined} title={onPreview?"Ctrl+Shift+Enter after preview":undefined} type="submit" className="button primary" disabled={!canApply}>{busy ? "Applying…" : "Apply changes"}</button>}
       </footer>
     </form>
   </Modal>
-  {pickerOpen&&!suspended&&<FontPicker sourceFontName={run.fontDisplayName??run.fontName} text={activeText} textErrorMessage={paragraphInsertion?pastedFontError:undefined} currentFontId={font?.id}
+  {pickerOpen&&!suspended&&<FontPicker sourceFontName={run.fontDisplayName??run.fontName} text={activeText} textErrorMessage={paragraphInsertion?pastedFontError:undefined} currentFontId={currentFontRefused?undefined:font?.id}
+    previewSourceMatch={offerSubstitute&&(!invalid||currentFontRefused)}
     title="Choose a substitute font" description="Preview a font for this replacement. Your PDF changes only when you apply the text edit."
     onChoose={chooseFont} onClose={()=>setPickerOpen(false)}/>}
   </>;

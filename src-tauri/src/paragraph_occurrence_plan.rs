@@ -110,11 +110,22 @@ fn sources(
     p: &Prepared,
     styles: &[ResolvedStyle],
 ) -> EngineResult<Vec<Option<Arc<source_glyphs::BoundText>>>> {
+    enum Proof<'a> {
+        Embedded(&'a VerifiedFont, &'a Option<String>),
+        Nominal(&'a standard_font::StandardFont),
+    }
     struct Stream<'a> {
-        proof: &'a VerifiedFont,
-        program: &'a Option<String>,
+        proof: Proof<'a>,
         bytes: Vec<u8>,
     }
+    let nominal_runs: HashSet<_> = p.before.iter()
+        .filter(|r| r.standard.is_some() && r.source_encoding.is_some())
+        .map(|r| r.index)
+        .collect();
+    let nominal_resources: HashSet<_> = p.styles.iter()
+        .filter(|s| s.object_indices.iter().any(|id| nominal_runs.contains(id)))
+        .map(|s| &s.resource_id)
+        .collect();
     let mut streams = HashMap::<&ParagraphFontIdentity, Stream<'_>>::new();
     let ids = styles
         .iter()
@@ -129,10 +140,16 @@ fn sources(
                 .filter(|p| p.bind(&[]).is_ok_and(|b| b.is_some()))
             {
                 streams.entry(id).or_insert(Stream {
-                    proof,
-                    program: &style.source.program,
+                    proof: Proof::Embedded(proof, &style.source.program),
                     bytes: vec![],
                 });
+            } else if let Some(font) = style.source.standard.as_deref() {
+                if nominal_resources.contains(id) {
+                    streams.entry(id).or_insert(Stream {
+                        proof: Proof::Nominal(font),
+                        bytes: vec![],
+                    });
+                }
             }
         }
     }
@@ -148,7 +165,11 @@ fn sources(
             .find(|s| s.object_indices.contains(&run.index))
             .ok_or_else(|| invalid("Missing paragraph font ownership."))?;
         if let Some(stream) = streams.get_mut(&owner.resource_id) {
-            if run.proof.as_deref() != Some(stream.proof) || &run.program != stream.program {
+            let agrees = match stream.proof {
+                Proof::Embedded(font, program) => run.proof.as_deref() == Some(font) && &run.program == program,
+                Proof::Nominal(font) => run.standard.as_deref() == Some(font),
+            };
+            if !agrees {
                 return Err(invalid(
                     "A paragraph resource has inconsistent glyph proof.",
                 ));
@@ -168,10 +189,10 @@ fn sources(
     let books = streams
         .into_iter()
         .map(|(id, stream)| {
-            let book = stream
-                .proof
-                .bind(&stream.bytes)?
-                .ok_or_else(|| invalid("Missing source glyph codebook."))?;
+            let book = match stream.proof {
+                Proof::Embedded(font, _) => font.bind(&stream.bytes),
+                Proof::Nominal(font) => font.bind_ligatures(&stream.bytes),
+            }?.ok_or_else(|| invalid("Missing source glyph codebook."))?;
             Ok((id, book))
         })
         .collect::<EngineResult<HashMap<_, _>>>()?;
@@ -236,12 +257,13 @@ pub(super) fn measure(
     })
     .map_err(|error| match error {
         paragraph_occurrences::ResolveError::Invalid(reason) => invalid(reason),
-        paragraph_occurrences::ResolveError::MissingGlyph { position, character }
+        paragraph_occurrences::ResolveError::MissingGlyph { position, character, additional }
             if crate::fonts::allowed_character(character) => {
-            styled_paragraph_plan::paragraph_character_error(
+            styled_paragraph_plan::paragraph_glyph_error(
                 invalid("The source paragraph font has no verified glyph for this character. Choose a substitute font."),
                 position,
                 character,
+                &additional,
             )
         }
         paragraph_occurrences::ResolveError::MissingGlyph { .. } => invalid(source_glyphs::NO_COMPLETE_ENCODING),
@@ -265,7 +287,7 @@ pub(super) fn measure(
     for (id, style) in styles
         .iter()
         .enumerate()
-        .filter(|(id, _)| bindings[*id].is_some())
+        .filter(|(id, style)| bindings[*id].is_some() && style.source.standard.is_none())
     {
         let key = style
             .source
@@ -296,7 +318,11 @@ pub(super) fn measure(
     for atom in atoms {
         let style = &styles[atom.style];
         let (encoded, gid, metric) = if let Some(glyph) = atom.glyph {
-            let metric = if bindings[atom.style].is_some() {
+            let metric = if bindings[atom.style].is_some() && style.source.standard.is_some() {
+                // The nominal proof supplies a byte and its advance. Measure
+                // its ink from that byte in the native font resource.
+                GlyphMetric {advance: glyph.width / 1000. * style.size, ink: [0.;4]}
+            } else if bindings[atom.style].is_some() {
                 let gid=glyph.gid.ok_or_else(||invalid("Missing physical source glyph."))?;
                 let proof=style.source.proof.as_ref().ok_or_else(||invalid("Missing physical source font proof."))?;
                 let ink=if let Some(ink)=proof.source_glyph_ink(gid,style.size)? {

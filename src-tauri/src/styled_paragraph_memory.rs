@@ -211,7 +211,7 @@ impl WorkerRuntime {
         let (mut metrics,mut atoms)=if let Some(measured)=occurrence{(measured.metrics,Some(measured.atoms))}else{(styled_paragraph_plan::measure(&probes,&record.runs,&styles)?,None)};
         if record.native_ink&&atoms.is_none(){self.native_highlight_metrics(p,&record.runs,&styles,&mut metrics,record.ink_vertical.unwrap_or(false))?;}
         if let Some(atoms)=&mut atoms {
-            if !record.backgrounds.is_empty()||record.ink_vertical.unwrap_or(false){self.native_occurrence_ink(p,&styles,atoms,record.ink_vertical.unwrap_or(false))?;}
+            self.native_occurrence_ink(p,&styles,atoms,record.ink_vertical.unwrap_or(false))?;
             paragraph_occurrence_ink::reserve(atoms,&styles,&record.backgrounds)?;
         }
         let ids=styles.iter().map(|s|s.background_id).collect::<Vec<_>>();

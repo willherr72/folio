@@ -29,6 +29,7 @@ enum Kind {
     InspectText,
     InspectNestedText,
     InspectParagraph,
+    InspectTextGroup,
     InspectForms,
     InspectComments,
     InspectImages,
@@ -40,6 +41,7 @@ enum Kind {
     Preview,
     PreviewParagraph,
     PreviewBatch,
+    PreviewGroup,
     Save,
     Apply,
 }
@@ -145,6 +147,7 @@ impl Worker {
             Call::PreviewComment {document,..}=>(*document,Kind::PreviewComment),
             Call::Info { document } => (*document, Kind::Info),
             Call::InspectParagraph {document,..} => (*document,Kind::InspectParagraph),
+            Call::InspectTextGroup {document,..} => (*document,Kind::InspectTextGroup),
             Call::InspectNestedText {document,..}=>(*document,Kind::InspectNestedText),
             Call::InspectText { document, .. } => (*document, Kind::InspectText),
             Call::Text { document, .. } => (*document, Kind::Text),
@@ -152,6 +155,7 @@ impl Worker {
             Call::PreviewParagraph {document,..} => (*document,Kind::PreviewParagraph),
             Call::PreviewText { document, .. } => (*document, Kind::Preview),
             Call::PreviewTextBatch {document,..}=>(*document,Kind::PreviewBatch),
+            Call::PreviewTextGroup {document,..}=>(*document,Kind::PreviewGroup),
             Call::SavePreview { .. } => (0, Kind::Save),
             Call::ApplyPreview { .. } => (0, Kind::Apply),
             Call::List | Call::ListFonts | Call::ListImages | Call::DiscardPreview { .. } | Call::CloseDocument { .. } => {
@@ -201,7 +205,7 @@ impl Worker {
         };
         let directory = if matches!(
             kind,
-            Kind::PlanReplacement | Kind::PreviewReplacement | Kind::Info | Kind::InspectForms | Kind::InspectComments | Kind::PreviewForm | Kind::PreviewComment | Kind::InspectImages | Kind::PreviewImage | Kind::InspectText | Kind::InspectNestedText | Kind::InspectParagraph | Kind::Preview | Kind::PreviewBatch | Kind::PreviewParagraph | Kind::Apply | Kind::OrganizePages | Kind::MergeDocuments
+            Kind::PlanReplacement | Kind::PreviewReplacement | Kind::Info | Kind::InspectForms | Kind::InspectComments | Kind::PreviewForm | Kind::PreviewComment | Kind::InspectImages | Kind::PreviewImage | Kind::InspectText | Kind::InspectNestedText | Kind::InspectParagraph | Kind::InspectTextGroup | Kind::Preview | Kind::PreviewGroup | Kind::PreviewBatch | Kind::PreviewParagraph | Kind::Apply | Kind::OrganizePages | Kind::MergeDocuments
         ) {
             tempfile::tempdir()
         } else {
@@ -226,10 +230,12 @@ impl Worker {
             Kind::InspectText => "inspect-text",
             Kind::InspectNestedText => "inspect-nested-text",
             Kind::InspectParagraph => "inspect-paragraph",
+            Kind::InspectTextGroup => "inspect-text-group",
             Kind::Text => "text",
             Kind::Render => "render",
             Kind::Preview => "preview-text",
             Kind::PreviewBatch=>"preview-text-batch",
+            Kind::PreviewGroup=>"preview-text-group",
             Kind::PreviewParagraph => "preview-paragraph",
             Kind::Save | Kind::Apply => "save-text-preview",
         };
@@ -308,6 +314,12 @@ impl Worker {
                 std::fs::write(&request,bytes).map_err(|_|"Cannot store the batch request.")?;
                 command.arg("--request").arg(request).arg("--out-dir").arg(directory.path());
             }
+            Call::PreviewTextGroup {edit,..}=>{
+                let request=directory.path().join("edit.json");
+                let bytes=serde_json::to_vec(&edit).map_err(|_|"Cannot serialize the group request.")?;
+                std::fs::write(&request,bytes).map_err(|_|"Cannot store the group request.")?;
+                command.arg("--request").arg(request).arg("--out-dir").arg(directory.path());
+            }
             Call::PreviewText { edit, .. } => {
                 let request = directory.path().join("edit.json");
                 let bytes =
@@ -328,6 +340,12 @@ impl Worker {
             }
             Call::InspectParagraph {page,selection_id,..} => {
                 command.arg("--page").arg(page.to_string()).arg("--selection-id").arg(selection_id);
+            }
+            Call::InspectTextGroup {page,selection_ids,..} => {
+                command.arg("--page").arg(page.to_string());
+                for id in selection_ids {
+                    command.arg("--selection-id").arg(id);
+                }
             }
             Call::InspectText { page, offset, .. } | Call::InspectNestedText {page,offset,..} => {
                 command
@@ -493,8 +511,36 @@ impl Worker {
                 };
                 if !status.success() || value["ok"] != true {
                     let code = value["error"]["code"].as_str().unwrap_or("worker_failed");
+                    let reason = value["error"]["reason"].as_str().unwrap_or_default();
+                    if matches!(self.kind, Kind::InspectTextGroup | Kind::PreviewGroup) && code == "invalid_request" {
+                        if let Some(message) = crate::automation::text_group_preview::refusal_message(reason) {
+                            return Some(protocol::tool_result(self.id.clone(), self.modern, json!({
+                                "error": {
+                                    "code": code, "reason": reason, "message": message,
+                                    "hint": crate::automation::text_group_preview::MCP_PARAGRAPH_HINT
+                                }
+                            }), true));
+                        }
+                    }
+                    if matches!(self.kind, Kind::Preview | Kind::PreviewGroup | Kind::PreviewBatch) && code == "invalid_request"
+                        && reason == crate::engine::TABLE_COLUMN_FIT_REASON
+                    {
+                        return Some(protocol::tool_result(self.id.clone(), self.modern, json!({
+                            "error": { "code": code, "reason": reason, "message": crate::engine::TABLE_COLUMN_FIT_MESSAGE }
+                        }), true));
+                    }
+                    if matches!(self.kind, Kind::Preview) && code == "invalid_request"
+                        && reason == crate::engine::TEXT_NEIGHBOR_OVERLAP_REASON
+                    {
+                        return Some(protocol::tool_result(self.id.clone(), self.modern, json!({
+                            "error": {
+                                "code": code, "reason": reason,
+                                "message": crate::engine::TEXT_NEIGHBOR_OVERLAP_MESSAGE,
+                                "hint": crate::automation::text_group_preview::MCP_PARAGRAPH_HINT
+                            }
+                        }), true));
+                    }
                     if matches!(self.kind, Kind::PreviewParagraph) && code == "invalid_request" {
-                        let reason = value["error"]["reason"].as_str().unwrap_or_default();
                         let message = match reason {
                             ANNOTATION_OVERLAP_REASON => Some("The paragraph would overlap a saved annotation or form field. Adjust the area or retry with fit enabled."),
                             AREA_TOO_SMALL_REASON => Some("The text does not fit in the paragraph area. Enlarge the area, shorten the text, or retry with fit enabled."),
@@ -538,7 +584,7 @@ impl Worker {
                             }
                         }
                     }
-                    Kind::PreviewReplacement | Kind::Preview | Kind::PreviewBatch | Kind::PreviewParagraph | Kind::PreviewForm | Kind::PreviewComment | Kind::PreviewImage => {
+                    Kind::PreviewReplacement | Kind::Preview | Kind::PreviewGroup | Kind::PreviewBatch | Kind::PreviewParagraph | Kind::PreviewForm | Kind::PreviewComment | Kind::PreviewImage => {
                       let Some(protected)=result["protected"].as_bool()else{return Some(self.failure("worker_failed","Invalid preview protection status."))};
                       let credential=if protected{self.credential.clone()}else{None};
                       match previews.adopt_authenticated(self.directory.take().unwrap(), result,credential) {
@@ -563,7 +609,7 @@ impl Worker {
                             }
                         }
                     }
-                    Kind::PlanReplacement | Kind::Render | Kind::InspectText | Kind::InspectNestedText | Kind::InspectParagraph | Kind::InspectForms | Kind::InspectComments | Kind::InspectImages | Kind::Save | Kind::OrganizePages | Kind::ExportPages | Kind::MergeDocuments | Kind::ExportComposition => {}
+                    Kind::PlanReplacement | Kind::Render | Kind::InspectText | Kind::InspectNestedText | Kind::InspectParagraph | Kind::InspectTextGroup | Kind::InspectForms | Kind::InspectComments | Kind::InspectImages | Kind::Save | Kind::OrganizePages | Kind::ExportPages | Kind::MergeDocuments | Kind::ExportComposition => {}
                 }
                 if matches!(self.kind,Kind::InspectImages|Kind::PreviewImage){
                     return Some(match protocol::image_result(self.id.clone(),self.modern,result.clone()){

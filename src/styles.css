@@ -97,6 +97,10 @@ button:focus-visible, input:focus-visible, textarea:focus-visible, select:focus-
 .thumbnail-canvas { max-width: 99px; max-height: 121px; background: white; box-shadow: 0 2px 7px rgba(45, 38, 31, .16); }
 .thumbnail-item.selected .thumbnail-canvas { box-shadow: 0 0 0 2px var(--accent), 0 3px 8px rgba(45,38,31,.15); }
 .page-number { font-size: 10px; color: var(--muted); align-self: center; }
+.page-source-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.thumbnail-item:has(.thumbnail-label) .thumbnail-paper { height: 106px; }
+.thumbnail-item:has(.thumbnail-label) .thumbnail-canvas { max-height: 103px; }
+.thumbnail-label { grid-column: 1 / -1; text-align: center; line-height: 18px; font-size: 10px; color: var(--muted); }
 .drag-handle { position: absolute; left: 1px; top: 58px; color: var(--muted); opacity: 0; }
 .thumbnail-item:hover .drag-handle { opacity: 1; }
 .add-pages { flex: 0 0 39px; border: 0; border-top: 1px solid var(--line); background: var(--titlebar); font-size: 10.5px; display: flex; align-items: center; justify-content: center; gap: 6px; color: var(--muted); cursor: pointer; }
@@ -113,7 +117,7 @@ button:focus-visible, input:focus-visible, textarea:focus-visible, select:focus-
 .page-error small { max-width: 340px; color: #8b7a72; }
 .page-error .button { pointer-events: auto; }
 @keyframes spin { to { transform: rotate(360deg); } }
-.page-nav { position: fixed; bottom: 38px; left: calc(50% + 20px); transform: translateX(-50%); height: 30px; border: 1px solid var(--line); background: var(--toolbar); backdrop-filter: blur(8px); border-radius: 16px; display: flex; align-items: center; box-shadow: 0 3px 12px rgba(50,42,34,.1); z-index: 3; }
+.page-nav { position: fixed; bottom: 38px; left: calc(50% + 20px); transform: translateX(-50%); height: 30px; border: 1px solid var(--line); background: var(--toolbar); border-radius: 16px; display: flex; align-items: center; box-shadow: 0 3px 12px rgba(50,42,34,.1); z-index: 3; }
 .page-nav button { width: 32px; height: 100%; border: 0; background: transparent; display: grid; place-items: center; cursor: pointer; }
 .page-nav-divider { width: 1px; height: 16px; margin: 0 3px; background: var(--line); }
 .page-nav span { min-width: 86px; text-align: center; font-size: 10.5px; color: var(--muted); }
@@ -141,7 +145,10 @@ button:focus-visible, input:focus-visible, textarea:focus-visible, select:focus-
 .color-input code { font-family: inherit; font-size: 9px; color: var(--muted); }
 
 .statusbar { background: var(--titlebar); border-top: 1px solid var(--line); display: flex; align-items: center; gap: 17px; padding: 0 11px; color: var(--muted); font-size: 9px; }
+.statusbar .page-source-label { max-width: min(30vw, 24ch); }
 .status-error { color: var(--error); overflow: hidden; white-space: nowrap; text-overflow: ellipsis; max-width: 45vw; }
+.statusbar .retry-save { height: 24px; padding: 0 8px; font-size: 11px; flex-shrink: 0; }
+.statusbar .retry-save:focus-visible { outline-offset: -2px; }
 
 .modal-backdrop { position: fixed; inset: 0; z-index: 20; background: rgba(42, 37, 32, .42); display: grid; place-items: center; }
 .signature-dialog { width: 470px; background: var(--panel); border: 1px solid var(--line); border-radius: 12px; box-shadow: 0 24px 65px rgba(38,31,25,.3); overflow: hidden; }

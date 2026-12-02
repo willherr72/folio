@@ -3,7 +3,7 @@ import type {DocumentBookmark,PagePlan} from './types';
 import type {ProtectionChange} from './protected-copy';
 export type PdfSaveStage='choosingFile'|'preparing'|'checking'|'copying'|'preserving'|'applying'|'renderingEdits'|'preparingFile'|'securing'|'writing'|'finishing';
 export interface PdfSaveProgress{jobId:string;stage:PdfSaveStage;completed:number;total:number}
-export interface PdfSaveOptions{flatten?:boolean;bookmarks?:DocumentBookmark[];security?:ProtectionChange;metadata?:import('./document-properties').DocumentMetadataEdit}
+export interface PdfSaveOptions{flatten?:boolean;bookmarks?:DocumentBookmark[];security?:ProtectionChange;metadata?:import('./document-properties').DocumentMetadataEdit;newFileOnly?:boolean;documentName?:string}
 export interface PdfSaveRequest extends PdfSaveOptions{pages:PagePlan[]}
 export interface PdfSaveTask{result:Promise<string|null>;cancel():Promise<boolean>}
 export const pdfSaveApi={
@@ -11,7 +11,7 @@ export const pdfSaveApi={
  cancel:(jobId:string)=>invoke<boolean>('cancel_pdf_save',{jobId}),
  start:(jobId:string,request:PdfSaveRequest,onProgress:(event:PdfSaveProgress)=>void)=>{
   const progress=new Channel<PdfSaveProgress>();progress.onmessage=onProgress;
-  return invoke<string|null>('save_pdf',{jobId,request:{pages:request.pages,...(request.flatten?{flatten:true}:{})},...(request.bookmarks!==undefined?{bookmarks:request.bookmarks}:{}),...(request.security?{security:request.security}:{}),...(request.metadata!==undefined?{metadata:request.metadata}:{}),progress});
+  return invoke<string|null>('save_pdf',{jobId,request:{pages:request.pages,...(request.flatten?{flatten:true}:{})},...(request.bookmarks!==undefined?{bookmarks:request.bookmarks}:{}),...(request.security?{security:request.security}:{}),...(request.metadata!==undefined?{metadata:request.metadata}:{}),...(request.newFileOnly?{newFileOnly:true}:{}),...(request.documentName!==undefined?{documentName:request.documentName}:{}),progress});
  },
 };
 export function startPdfSave(pages:PagePlan[],options:PdfSaveOptions,onProgress:(event:PdfSaveProgress)=>void):PdfSaveTask{

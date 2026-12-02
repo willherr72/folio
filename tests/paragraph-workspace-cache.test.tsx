@@ -1,7 +1,7 @@
-import {act,cleanup,fireEvent,render,screen,waitFor} from "@testing-library/react";
+import {act,cleanup,fireEvent,render,screen,waitFor,within} from "@testing-library/react";
 import {afterEach,expect,it,vi} from "vitest";
 import {ParagraphWorkspace} from "../src/components/ParagraphWorkspace";
-import {clearRenderCache} from "../src/components/PageView";
+import {PageView,clearRenderCache} from "../src/components/PageView";
 import {createDemoAdapter,type FolioAdapter} from "../src/editor/adapter";
 import type {CanvasParagraphView} from "../src/editor/paragraph-canvas";
 import type {Overlay} from "../src/editor/types";
@@ -57,6 +57,26 @@ it("renders annotated originals through composition on every session",async()=>{
  expect(adapter.renderPage).not.toHaveBeenCalled();expect(adapter.renderPagePlan).toHaveBeenCalledTimes(2);
  expect(adapter.renderPagePlan.mock.calls.every(([plan])=>plan.overlays===marks)).toBe(true);
  expect(released.mock.calls.map(([url])=>url)).toEqual(["blob:composed-one","blob:composed-two"]);
+});
+
+it.each([false,true])("retries a paragraph original after a decode failure (composited: %s)",async(composed)=>{
+ revoke();
+ const adapter={...createDemoAdapter(),renderPage:vi.fn(),renderPagePlan:vi.fn()};
+ const raster=composed?adapter.renderPagePlan:adapter.renderPage;
+ raster.mockResolvedValueOnce("blob:broken-original").mockResolvedValueOnce("blob:restored-original");
+ const marks:Overlay[]=composed?[{type:"comment",id:"note",x:10,y:20,text:"Saved note",color:"#000000"}]:[];
+ const props=options(adapter,marks);
+ const page={id:props.canvas.pageId,sourceId:source,pageIndex:0,width:800,height:900,rotation:0 as const,overlays:marks};
+ const view=render(workspace({...props,canvas:{...props.canvas,renderCanvas:canvasParagraph=><PageView adapter={adapter}
+  page={page} pageNumber={1} zoom={100} tool="select" selectedOverlayId={null} pendingSignature={null} canvasParagraph={canvasParagraph}
+  onSelectOverlay={vi.fn()} onAddText={vi.fn()} onPlaceSignature={vi.fn()} onMoveOverlay={vi.fn()}/>}}));
+ await waitFor(()=>expect(view.container.querySelector("image")).toHaveAttribute("href","blob:broken-original"));
+ fireEvent.error(view.container.querySelector("image")!);
+ const panel=within(screen.getByRole("region",{name:"Edit paragraph"}));
+ fireEvent.click(await panel.findByRole("button",{name:"Retry preview"}));
+ await waitFor(()=>expect(view.container.querySelector("image")).toHaveAttribute("href","blob:restored-original"));
+ expect(raster.mock.calls).toHaveLength(2);
+ expect(raster.mock.calls[1]).toEqual(raster.mock.calls[0]);
 });
 
 it("uses the requested source and raster width after zoom or source changes",async()=>{

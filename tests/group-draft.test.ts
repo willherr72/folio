@@ -18,6 +18,15 @@ it('uses checked piece identities and refuses changed source when expanding a dr
  expect(()=>resizeGroupDraft(previous,runs,{...preview,text:'same another tail'})).toThrow(/could not be matched/);
  expect(resizeGroupDraft(previous,runs,{...preview,objectIndices:[0,1],text:'same same'})).toBeUndefined();
 });
+it.each([
+ {pieces:['same ','same ','tail'],replacement:'same tail',kept:[1,2],text:'same tail'},
+ {pieces:['head ','same ','same'],replacement:'head same',kept:[0,1],text:'head same '},
+ {pieces:['é ','é ','tail'],replacement:'é tail plus',kept:[1,2],text:'é tail'},
+])('preserves the draft when removing an ambiguous repeated edge from $pieces',({pieces,replacement,kept,text})=>{
+ const native=pieces.map((part,index)=>({...runs[index],text:part}));
+ const previous={indices:[0,1,2],text:pieces.join(''),draft:{...draft,replacement}};
+ expect(resizeGroupDraft(previous,native,{...preview,objectIndices:kept,text})).toBeUndefined();
+});
 it('uses actual source strings instead of reader-added separators without trimming the replacement',()=>{
  const pieces=[{...runs[0],text:'one ',sourceText:'one'},{...runs[1],text:' two ',sourceText:' two'}];
  const native={...preview,objectIndices:[0,1],text:'one two'};

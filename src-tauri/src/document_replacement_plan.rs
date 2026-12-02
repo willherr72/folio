@@ -48,6 +48,7 @@ pub(super) struct Request {
     pub source:String,pub query:String,pub replacement:String,pub options:PageSearchOptions,
     pub selected:Option<Vec<TextReplacementSelection>>,pub control:ReplacementPlanningControl,
     pub page_indices:Option<Vec<usize>>,
+    pub preserve_case:bool,
     pub reply:mpsc::Sender<EngineResult<TextReplacementDocumentPlan>>,
 }
 fn invalid()->EngineError{EngineError::InvalidRequest("Document replacement planning is invalid or exceeds its limits; no partial plan was returned.".into())}
@@ -69,19 +70,22 @@ impl PdfEngine {
         self.plan_text_replacement_document_in_pages(source_id,query,replacement,options,selected,None,control)
     }
     pub fn plan_text_replacement_document_in_pages(&self,source_id:&str,query:&str,replacement:&str,options:PageSearchOptions,selected:Option<&[TextReplacementSelection]>,page_indices:Option<&[usize]>,control:ReplacementPlanningControl)->EngineResult<TextReplacementDocumentPlan>{
+        self.plan_text_replacement_document_with_case(source_id,query,replacement,options,false,selected,page_indices,control)
+    }
+    pub(crate) fn plan_text_replacement_document_with_case(&self,source_id:&str,query:&str,replacement:&str,options:PageSearchOptions,preserve_case:bool,selected:Option<&[TextReplacementSelection]>,page_indices:Option<&[usize]>,control:ReplacementPlanningControl)->EngineResult<TextReplacementDocumentPlan>{
         validate(query,replacement,selected)?;control.check()?;
         if page_indices.is_some_and(|indices|indices.is_empty()||indices.len()>10000){return Err(invalid());}
         let(reply,receive)=mpsc::channel();
-        self.send(WorkerRequest::DocumentReplacementPlan(Request{source:source_id.into(),query:query.into(),replacement:replacement.into(),options,selected:selected.map(<[TextReplacementSelection]>::to_vec),page_indices:page_indices.map(<[usize]>::to_vec),control,reply}))?;
+        self.send(WorkerRequest::DocumentReplacementPlan(Request{source:source_id.into(),query:query.into(),replacement:replacement.into(),options,preserve_case,selected:selected.map(<[TextReplacementSelection]>::to_vec),page_indices:page_indices.map(<[usize]>::to_vec),control,reply}))?;
         receive.recv().map_err(|_|EngineError::WorkerStopped)?
     }
 }
 impl WorkerRuntime {
     pub(super) fn handle_document_replacement_plan(&mut self,request:Request){
-        let result=self.plan_text_replacement_document_raw(&request.source,&request.query,&request.replacement,request.options,request.selected.as_deref(),request.page_indices.as_deref(),&request.control);
+        let result=self.plan_text_replacement_document_raw(&request.source,&request.query,&request.replacement,request.options,request.preserve_case,request.selected.as_deref(),request.page_indices.as_deref(),&request.control);
         let _=request.reply.send(result);
     }
-    pub(super) fn plan_text_replacement_document_raw(&mut self,source:&str,query:&str,replacement:&str,options:PageSearchOptions,selected:Option<&[TextReplacementSelection]>,page_indices:Option<&[usize]>,control:&ReplacementPlanningControl)->EngineResult<TextReplacementDocumentPlan>{
+    pub(super) fn plan_text_replacement_document_raw(&mut self,source:&str,query:&str,replacement:&str,options:PageSearchOptions,preserve_case:bool,selected:Option<&[TextReplacementSelection]>,page_indices:Option<&[usize]>,control:&ReplacementPlanningControl)->EngineResult<TextReplacementDocumentPlan>{
         use super::physical_units::Scale;
         self.copying_document(source)?;
         let total=self.editing_document(source)?.document.page_count()as usize;
@@ -100,10 +104,11 @@ impl WorkerRuntime {
         let mut by_page=std::collections::BTreeMap::<usize,Vec<usize>>::new();
         if let Some(selected)=selected{for selection in selected{by_page.entry(selection.page_index).or_default().push(selection.match_index);}}
         let mut result=Accumulator::new(source,&fingerprint,total,&indices,query,replacement,options);
+        let replacement=super::replacement_plan::ReplacementText::new(replacement,preserve_case&&!options.match_case);
         for (offset,&index) in indices.iter().enumerate(){
             control.check()?;
             let chosen=selected.map(|_|by_page.get(&index).map_or(&[][..],Vec::as_slice));
-            let mut page=self.plan_text_replacement_page_raw(source,index,query,replacement,options,chosen)?;
+            let mut page=self.plan_text_replacement_page_with_selection(source,index,query,&replacement,options,None,false,|_|Ok(chosen.map(<[usize]>::to_vec)))?;
             if page.source_fingerprint!=fingerprint||page.source_id!=source||page.page_index!=index{return Err(invalid());}
             page.scale(self.source_page_unit(source,index)?)?;
             page.check_size()?;

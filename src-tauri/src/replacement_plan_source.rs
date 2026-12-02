@@ -4,6 +4,7 @@ use crate::engine::{page_geometry,reading_characters,PageText,PdfTextCharacter};
 use crate::engine::text_edit::ReplacementFont;
 use pdfium_render::prelude::*;
 use std::collections::HashMap;
+use std::ops::Range;
 
 struct Binding {run:PlanningRun,expected:String,bounds:AnnotationRect,reason:Option<String>}
 #[cfg(test)]
@@ -26,10 +27,86 @@ fn collect<'a>(object:PdfPageObject<'a>,path:Vec<usize>,lookup:&HashMap<Vec<usiz
 }
 
 #[derive(Hash,PartialEq,Eq)]
-struct CharacterKey {text:String,bounds:[u32;4]}
-fn key(character:&PdfTextCharacter)->Option<CharacterKey>{
+struct CharacterKey<'a> {text:&'a str,bounds:[u32;4]}
+fn key(character:&PdfTextCharacter)->Option<CharacterKey<'_>>{
     let bounds=[character.x,character.y,character.width,character.height];
-    bounds.iter().all(|v|v.is_finite()).then(||CharacterKey{text:character.text.clone(),bounds:bounds.map(|v|if v==0.{0}else{v.to_bits()})})
+    bounds.iter().all(|v|v.is_finite()).then(||CharacterKey{text:&character.text,bounds:bounds.map(|v|if v==0.{0}else{v.to_bits()})})
+}
+
+fn consecutive_character_spans<'a>(
+    characters: impl Iterator<Item = &'a PdfTextCharacter>,
+) -> HashMap<CharacterKey<'a>, Option<Range<usize>>> {
+    let mut spans = HashMap::new();
+    for (index, character) in characters.enumerate() {
+        let Some(key) = key(character) else { continue };
+        spans.entry(key).and_modify(|span: &mut Option<Range<usize>>| match span {
+            Some(span) if span.end == index => span.end += 1,
+            _ => *span = None,
+        }).or_insert(Some(index..index + 1));
+    }
+    spans
+}
+
+fn copied_character_sources<'a>(
+    original: impl Iterator<Item = &'a PdfTextCharacter>,
+    copied: &'a [PdfTextCharacter],
+    sources: &[Option<SourceRange>],
+) -> Vec<Option<SourceRange>> {
+    let original_spans = consecutive_character_spans(original);
+    let mut mapped = vec![None; copied.len()];
+    for (key, copied_span) in consecutive_character_spans(copied.iter()) {
+        let (Some(copied_span), Some(Some(original_span))) = (copied_span, original_spans.get(&key)) else {
+            continue;
+        };
+        if copied_span.len() != original_span.len() {
+            continue;
+        }
+        // PDFium can emit multiple consecutive letters for one physical box.
+        // Only transfer an exact sequence inside one already proved source
+        // operand. Shared boxes across operands or separated entries are ambiguous.
+        let source = &sources[original_span.clone()];
+        if source.len() > 1 && (key.text.chars().all(char::is_whitespace)
+            || key.bounds[2] == 0 || key.bounds[3] == 0
+            || !source.windows(2).all(|pair| {
+                matches!(pair, [Some(left), Some(right)] if left.run_index == right.run_index && left.end == right.start)
+            })) {
+            continue;
+        }
+        mapped[copied_span].clone_from_slice(source);
+    }
+    mapped
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn character(text: &str, x: f32) -> PdfTextCharacter {
+        PdfTextCharacter { text: text.into(), x, y: 1.0, width: 8.0, height: 12.0 }
+    }
+
+    fn source(run_index: usize, start: usize) -> Option<SourceRange> {
+        Some(SourceRange { run_index, start, end: start + 1 })
+    }
+
+    #[test]
+    fn copied_character_sources_require_consecutive_exact_keys_and_one_owned_run() {
+        let original = [character("f", 10.0), character("f", 10.0), character("i", 10.0)];
+        let contiguous = [source(0, 1), source(0, 2), source(0, 3)];
+        assert_eq!(copied_character_sources(original.iter(), &original, &contiguous), contiguous);
+
+        for unproved in [[source(0, 1), source(1, 0), source(0, 3)],
+                         [source(0, 1), source(0, 3), source(0, 4)],
+                         [source(0, 1), None, source(0, 3)]] {
+            assert_eq!(copied_character_sources(original.iter(), &original, &unproved),
+                       [None, None, unproved[2].clone()]);
+        }
+        let separated = [character("f", 10.0), character("i", 10.0), character("f", 10.0)];
+        assert_eq!(copied_character_sources(original.iter(), &separated, &contiguous), [None, source(0, 3), None]);
+        assert_eq!(copied_character_sources(separated.iter(), &original, &contiguous), [None, None, source(0, 2)]);
+        let shifted = [character("f", 10.0), character("f", 10.001), character("i", 10.0)];
+        assert_eq!(copied_character_sources(original.iter(), &shifted, &contiguous), [None, None, source(0, 3)]);
+    }
 }
 fn intersects(character:&PdfTextCharacter,bounds:&AnnotationRect)->bool {
     // This only distinguishes invocations already proved to share one actual
@@ -41,11 +118,11 @@ fn intersects(character:&PdfTextCharacter,bounds:&AnnotationRect)->bool {
 impl WorkerRuntime {
     pub(in crate::engine) fn plan_text_replacement_page_raw(&mut self,source:&str,page_index:usize,query:&str,replacement:&str,options:PageSearchOptions,selected:Option<&[usize]>)->EngineResult<TextReplacementPagePlan>{
         if selected.is_some_and(|s|s.len()>1000){return Err(invalid());}
-        self.plan_text_replacement_page_with_selection(source,page_index,query,replacement,options,None,false,|_|Ok(selected.map(<[usize]>::to_vec)))
+        self.plan_text_replacement_page_with_selection(source,page_index,query,&ReplacementText::new(replacement,false),options,None,false,|_|Ok(selected.map(<[usize]>::to_vec)))
     }
-    pub(in crate::engine) fn plan_text_replacement_page_with_selection(&mut self,source:&str,page_index:usize,query:&str,replacement:&str,options:PageSearchOptions,viewport:Option<(&AnnotationRect,f32)>,match_identities:bool,select:impl FnOnce(&[Vec<AnnotationRect>])->EngineResult<Option<Vec<usize>>>)->EngineResult<TextReplacementPagePlan>{
+    pub(in crate::engine) fn plan_text_replacement_page_with_selection(&mut self,source:&str,page_index:usize,query:&str,replacement:&ReplacementText<'_>,options:PageSearchOptions,viewport:Option<(&AnnotationRect,f32)>,match_identities:bool,select:impl FnOnce(&[Vec<AnnotationRect>])->EngineResult<Option<Vec<usize>>>)->EngineResult<TextReplacementPagePlan>{
         self.copying_document(source)?;self.editing_document(source)?;
-        validate_request(query,replacement)?;
+        validate_request(query,replacement.template)?;
         let _reuse=crate::request_parse::Scope::enter();
         #[cfg(test)]PAGE_READS.with(|reads|reads.set(reads.get()+1));
         // Form discovery can register a private projection, so finish it
@@ -67,7 +144,8 @@ impl WorkerRuntime {
         if ocr.is_none()&&text.len().max(0) as usize>CHARACTER_LIMIT {
             return Err(EngineError::InvalidRequest("This page exceeds the 250,000-character reading limit.".into()));
         }
-        let direct=ocr.is_none()&&(geometry.rotation==0||!crate::engine::simple_forward_text(&page,&text));
+        let copied_reader = ocr.is_none() && geometry.rotation != 0 && crate::engine::simple_forward_text(&page, &text);
+        let direct = ocr.is_none() && !copied_reader;
         let raw=reading_characters::read(&text,geometry,Some(CHARACTER_LIMIT))?;
         let canonical=match ocr {
             Some(text)=>text,
@@ -85,7 +163,7 @@ impl WorkerRuntime {
         let ranges=find_page_ranges(characters,query,options)?;
         let base=TextReplacementPagePlan{
             source_id:source.into(),source_fingerprint:fingerprint,page_index,width:size.width,height:size.height,
-            query:query.into(),replacement:replacement.into(),options,matches:vec![],edits:vec![],
+            query:query.into(),replacement:replacement.template.into(),options,matches:vec![],edits:vec![],
             selected_count:0,blocked_count:0,batch_blocker:None,can_apply:false,
         };
         if ranges.is_empty() {
@@ -165,10 +243,13 @@ impl WorkerRuntime {
         #[cfg(test)]LAST_DIRECT.with(|value|value.set(direct));
         let owned=if direct {
             canonical.characters.iter().zip(&sources).map(|(character,source)|OwnedCharacter{text:character.text.clone(),source:source.clone()}).collect::<Vec<_>>()
+        } else if copied_reader {
+            let reconciled = copied_character_sources(raw.iter().map(|entry| &entry.character), &canonical.characters, &sources);
+            canonical.characters.iter().zip(reconciled).map(|(character, source)| OwnedCharacter { text: character.text.clone(), source }).collect()
         }else{
-            // A copied reader needs exact, unique reconciliation with the
-            // already source-owned glyph; geometry alone grants no authority.
-            let mut raw_lookup:HashMap<CharacterKey,Option<usize>>=HashMap::new();
+            // The OCR reader may mix unrelated text into the canonical page.
+            // Only carry over uniquely located native entries in this path.
+            let mut raw_lookup:HashMap<CharacterKey<'_>,Option<usize>>=HashMap::new();
             for(index,entry)in raw.iter().enumerate(){if let Some(key)=key(&entry.character){raw_lookup.entry(key).and_modify(|value|*value=None).or_insert(Some(index));}}
             canonical.characters.iter().map(|character|{
                 let source=key(character).and_then(|key|raw_lookup.get(&key).copied().flatten()).and_then(|index|sources[index].clone());
@@ -179,11 +260,11 @@ impl WorkerRuntime {
         let rects=ranges.iter().map(|range|crate::engine::page_search::merge_rects(&canonical.characters[range.clone()],rotated)).collect::<Vec<_>>();
         let selected=select(&rects)?;
         let mut coverage=HashMap::new();
-        let planned=plan_page_matches(&owned,&runs,ranges,replacement,selected.as_deref(),|index|{
+        let planned=plan_page_matches(&owned,&runs,ranges,replacement,selected.as_deref(),|index,insertion|{
             let font=fonts.get(&runs[index].object_path)?;
-            *coverage.entry(font.key()).or_insert_with(||font.first_missing_character(replacement))
+            *coverage.entry((font.key(),insertion)).or_insert_with(||font.first_missing_character(insertion))
         })?;
-        let mut owner_digests=HashMap::new();
+        let mut owner_digests = HashMap::<usize, [u8; 32]>::new();
         let matches=planned.matches.into_iter().zip(rects).enumerate().map(|(index,(found,rects))|{
             let source_reason=if let Some(character)=found.missing_character {
                 Some(format!("The original font cannot encode U+{:04X} ({character}).",u32::from(character)))
@@ -192,11 +273,21 @@ impl WorkerRuntime {
             let match_identity=if match_identities&&editable_source&&!rects.is_empty(){
                 found.source.as_ref().map(|range|{
                     let run=&runs[range.run_index];
-                    let owner=owner_digests.entry(range.run_index).or_insert_with(||Sha256::digest(run.text.as_bytes()));
+                    let owner=owner_digests.entry(range.run_index).or_insert_with(||Sha256::digest(run.text.as_bytes()).into());
                     let root=(run.object_path.len()==1).then(||run.object_path[0]);
                     ReplacementMatchIdentity::for_range(if root.is_some(){b"Folio root text\0"}else{b"Folio form text\0"},owner,range.start,range.end,&rects,root)
                 })
-            }else{None};
+            } else if match_identities && !rects.is_empty() && found.paragraph_ranges.len() > 1 {
+                let parts = found.paragraph_ranges.iter().map(|range| {
+                    let run = &runs[range.run_index];
+                    let owner = *owner_digests.entry(range.run_index)
+                        .or_insert_with(|| Sha256::digest(run.text.as_bytes()).into());
+                    (run.object_path[0], owner, range.start..range.end)
+                });
+                Some(ReplacementMatchIdentity::for_split_ranges(parts, &rects))
+            } else {
+                None
+            };
             let ranges=if editable_source&&matches!(found.blocker,None|Some(Blocker::NeedsParagraphLayout|Blocker::NeedsRemoval|Blocker::MissingFontCharacter)){found.source.as_slice()}else{&found.paragraph_ranges};
             let paragraph_spans=ranges.iter().map(|range|{
                 let run=&runs[range.run_index];

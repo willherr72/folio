@@ -79,22 +79,53 @@ it("places comments in source coordinates and explains pages without embedded te
  view.rerender(<PageView {...options} tool="highlight" adapter={{ ...createDemoAdapter(), getPageText: async () => ({ characters: [] }) }} />);
  expect(await view.findByText(/No embedded text.*highlight/i)).toBeVisible();
 });
-it("retains traversed pages and commits glyphs loaded during a long cross-page gesture", async () => {
+it.each(["commit","cancel","read failure"])("handles a highlight across skipped pages (%s)", async outcome => {
  const pages = Array.from({ length: 8 }, (_, index) => ({ ...base, id: `long-${index}`, pageIndex: index }));
  vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
    const top = this.classList.contains("document-page") ? 38 + Number(this.dataset.pageId?.split("-")[1]) * 324 - (this.closest(".document-viewport")?.scrollTop ?? 0) : 0;
    return { x: 0, y: top, left: 0, top, right: 500, bottom: top + (this.classList.contains("document-page") ? 300 : 400), width: 500, height: this.classList.contains("document-page") ? 300 : 400, toJSON() {} };
  });
- const onHighlight = vi.fn(); const options = props();
- const view = render(<DocumentViewport {...options} pages={pages} selectedPageId={pages[0].id} onSelectPage={vi.fn()} onZoomChange={vi.fn()} viewMode="continuous" penColor="#ffff00" penWidth={2} interactionDisabled={false} navigationRequest={null} onDraw={vi.fn()} onHighlight={onHighlight} onAddText={vi.fn()} onAddComment={vi.fn()} onPlaceSignature={vi.fn()} onMoveOverlay={vi.fn()} onSelectOverlay={vi.fn()} onEditImage={undefined} onEditText={undefined} onAddTextArea={undefined} onResizeTextArea={undefined} />);
+ let resolveSkipped!:(value:{characters:typeof characters})=>void;
+ let rejectSkipped!:(error:Error)=>void;
+ const skipped=new Promise<{characters:typeof characters}>((resolve,reject)=>{resolveSkipped=resolve;rejectSkipped=reject;});
+ const getPageText=vi.fn(async (_source:string,index:number)=>index===2?skipped:{characters});
+ const onHighlight = vi.fn(), onHighlightError=vi.fn();
+ const viewport:React.ComponentProps<typeof DocumentViewport>={
+  adapter:{...createDemoAdapter(),getPageText,getPageReadingText:async()=>"A B\nC"},
+  pages,selectedPageId:pages[0].id,selectedOverlayId:null,pendingSignature:null,viewMode:"continuous",tool:"highlight",
+  zoom:100,penColor:"#ffff00",penWidth:2,interactionDisabled:false,navigationRequest:null,
+  onSelectPage:vi.fn(),onZoomChange:vi.fn(),onDraw:vi.fn(),onAddText:vi.fn(),onPlaceSignature:vi.fn(),
+  onMoveOverlay:vi.fn(),onSelectOverlay:vi.fn(),onHighlight,onHighlightError,
+ };
+ const view = render(<DocumentViewport {...viewport}/>);
  await waitFor(() => expect(view.getByLabelText("Page 1 text").textContent).toBe("A B\nC"));
  const start = view.getByLabelText("Page 1 text"); fireEvent.pointerDown(start, { button: 0 });
  const host = view.getByRole("main", { name: "Document" }); host.scrollTop = 1658; fireEvent.scroll(host);
  expect(view.queryByLabelText("Page 2 text")).not.toBeNull();
  await waitFor(() => expect(view.getByLabelText("Page 6 text").textContent).toBe("A B\nC"));
- const end = view.getByLabelText("Page 6 text"); const range = document.createRange(); range.setStart(start.firstChild!.firstChild!, 0); range.setEnd(end.lastChild!.firstChild!, 1); window.getSelection()!.addRange(range);
+ const end = view.getByLabelText("Page 6 text");
+ const range = document.createRange();
+ range.setStart(start.querySelector('[data-pdf-character="0"]')!.firstChild!, 1);
+ range.setEnd(end.querySelector('[data-pdf-character="0"]')!.firstChild!, 1);
+ window.getSelection()!.addRange(range);
  fireEvent.pointerUp(end);
- expect(onHighlight.mock.calls.map(call => call[0])).toEqual(pages.slice(0, 6).map(page => page.id));
+ expect(onHighlight).not.toHaveBeenCalled();
+ await waitFor(()=>expect(getPageText).toHaveBeenCalledWith(base.sourceId,2));
+ if(outcome==="cancel")view.rerender(<DocumentViewport {...viewport} tool="select"/>);
+ if(outcome==="read failure")await act(async()=>rejectSkipped(new Error("Skipped page unavailable")));
+ else await act(async()=>resolveSkipped({characters}));
+ if(outcome!=="commit"){
+  expect(onHighlight).not.toHaveBeenCalled();
+  if(outcome==="read failure")expect(onHighlightError).toHaveBeenCalledWith(expect.stringContaining("Skipped page unavailable"));
+  else expect(onHighlightError).not.toHaveBeenCalled();
+  return;
+ }
+ await waitFor(()=>expect(onHighlight).toHaveBeenCalledTimes(1));
+ const changes=onHighlight.mock.calls[0][0];
+ expect(changes.map(({pageId}:{pageId:string})=>pageId)).toEqual(pages.slice(0, 6).map(page => page.id));
+ expect(changes[0].rects).toEqual([characters[2],characters[4]].map(({text,...rect})=>rect));
+ expect(changes.at(-1).rects).toEqual([{x:20,y:30,width:10,height:15}]);
+ expect(onHighlightError).not.toHaveBeenCalled();
  await act(async () => { await new Promise(resolve => setTimeout(resolve, 0)); });
  expect(view.queryByLabelText("Page 1 text")).toBeNull();
 });

@@ -62,6 +62,60 @@ fn valid(r:[f32;4])->bool {
     r.iter().all(|v|v.is_finite()) && r[0]<=r[2] && r[1]<=r[3]
 }
 
+/// A table grid can be one path with hundreds of independent strokes. Refine
+/// its enclosing box only when every subpath is a single axis-aligned segment.
+pub(super) fn independent_rule_regions(
+    object: &PdfPageObject<'_>, geometry: PageGeometry,
+) -> EngineResult<Option<Vec<[f32; 4]>>> {
+    let Some(path) = object.as_path_object() else { return Ok(None); };
+    if !path.is_stroked()? || path.fill_mode()? != PdfPathFillMode::None {
+        return Ok(None);
+    }
+    let matrix = path.matrix()?;
+    let [a,b,c,d] = [matrix.a(),matrix.b(),matrix.c(),matrix.d()].map(f64::from);
+    let width = f64::from(path.stroke_width()?.value);
+    if ![a,b,c,d,width].iter().all(|v|v.is_finite()) || width < 0. || a*d-b*c == 0. {
+        return Ok(None);
+    }
+    let segments = path.segments().transform(matrix);
+    if !(2..=1025).contains(&segments.len()) { return Ok(None); }
+    let Some(fringe) = raster_fringe(geometry) else { return Ok(None); };
+    // Disconnected straight strokes have no corner miters. Reserve two
+    // raster pixels for hairlines and antialiasing and an enclosing cap box.
+    let px = width * a.hypot(c) + fringe / 3. + f64::from(EPSILON);
+    let py = width * b.hypot(d) + fringe / 3. + f64::from(EPSILON);
+    let mut regions = Vec::new();
+    let mut i = 0;
+    while i < segments.len() {
+        if i + 1 == segments.len() { return Ok(None); }
+        let start = segments.get(i)?;
+        let end = segments.get(i+1)?;
+        if start.segment_type() != PdfPathSegmentType::MoveTo || start.is_close()
+            || end.segment_type() != PdfPathSegmentType::LineTo {
+            return Ok(None);
+        }
+        let point = |(x, y): (PdfPoints, PdfPoints)| [f64::from(x.value), f64::from(y.value)];
+        let (p, q) = (point(start.point()), point(end.point()));
+        if !p.iter().chain(&q).all(|v|v.is_finite()) || ((p[0] == q[0]) == (p[1] == q[1])) {
+            return Ok(None);
+        }
+        i += 2;
+        if i < segments.len() && !end.is_close() {
+            let next = segments.get(i)?;
+            // PDFium may expose the closing leg of a two-point subpath.
+            if next.segment_type() == PdfPathSegmentType::LineTo && next.is_close()
+                && point(next.point()) == p {
+                i += 1;
+            }
+        }
+        let rect = [((p[0].min(q[0])-px) as f32).next_down(), ((p[1].min(q[1])-py) as f32).next_down(),
+            ((p[0].max(q[0])+px) as f32).next_up(), ((p[1].max(q[1])+py) as f32).next_up()];
+        if !valid(rect) { return Ok(None); }
+        regions.push(rect);
+    }
+    Ok(Some(regions))
+}
+
 fn raster_fringe(geometry:PageGeometry)->Option<f64> {
     let size=geometry.displayed_size(); let w=f64::from(size.width); let h=f64::from(size.height);
     if !w.is_finite() || !h.is_finite() || w<=0. || h<=0. { return None; }

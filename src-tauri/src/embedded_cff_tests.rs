@@ -322,11 +322,18 @@ fn cff_source_ligatures_keep_scalar_and_complete_form_proof_policies() {
 #[test]
 fn cff_source_ligatures_exclude_ambiguous_sequences_without_revoking_scalars() {
     for row in cff_ligature_cases()["cases"].as_array().unwrap().iter().filter(|r|r["layout"]=="single") {
-        let (mut pdf,font,bytes,encoded)=cff_ligature_resource(row);let id=font.get(b"ToUnicode").unwrap().as_reference().unwrap();
-        let stream=pdf.get_object_mut(id).unwrap().as_stream_mut().unwrap();let content=String::from_utf8(stream.content.clone()).unwrap();
+        let (mut pdf,font,bytes,encoded)=cff_ligature_resource(row);
+        let id=font.get(b"ToUnicode").unwrap().as_reference().unwrap();
+        let stream=pdf.get_object(id).unwrap().as_stream().unwrap();
+        let content=String::from_utf8(stream.content.clone()).unwrap();
         assert!(content.contains("<00660069>")&&content.contains("<006600660069>"));
-        stream.set_content(content.replace("<00660069>","<006600660069>").into_bytes());
-        let proof=verify(&pdf,&font,&bytes).unwrap();assert_eq!(proof.decode(&proof.encode("safe").unwrap()).unwrap(),"safe");assert!(proof.decode(&encoded).is_err());
+        for alias in ["<006600660069>", "<FB03>"] {
+            pdf.get_object_mut(id).unwrap().as_stream_mut().unwrap()
+                .set_content(content.replace("<00660069>",alias).into_bytes());
+            let proof=verify(&pdf,&font,&bytes).unwrap();
+            assert_eq!(proof.decode(&proof.encode("safe").unwrap()).unwrap(),"safe");
+            assert!(proof.decode(&encoded).is_err());
+        }
     }
 }
 
@@ -339,6 +346,17 @@ fn cff_source_ligatures_refuse_known_glyph_relabeling_and_keep_scalar_text() {
         let proof=verify(&pdf,&font,&bytes).unwrap();assert_eq!(proof.decode(&proof.encode("safe").unwrap()).unwrap(),"safe");assert!(proof.decode(&encoded).is_err());
     }
 }
+
+fn use_literal_ligature_map(pdf: &mut Document, font: &Dictionary, row: &serde_json::Value) {
+    let (sequence, literal) = if row["sequence"] == "fi" { ("<00660069>", "<FB01>") }
+        else { ("<006600660069>", "<FB03>") };
+    let cmap = font.get(b"ToUnicode").unwrap().as_reference().unwrap();
+    let stream = pdf.get_object_mut(cmap).unwrap().as_stream_mut().unwrap();
+    let content = String::from_utf8(stream.content.clone()).unwrap();
+    assert_eq!(content.matches(sequence).count(), 1);
+    stream.set_content(content.replace(sequence, literal).into_bytes());
+}
+
 #[test]
 fn cff_source_ligatures_bad_sequence_width_never_revokes_valid_scalar_codes() {
     for row in cff_ligature_cases()["cases"].as_array().unwrap().iter().filter(|r|r["layout"]=="single") {
@@ -353,6 +371,10 @@ fn cff_source_ligatures_bad_sequence_width_never_revokes_valid_scalar_codes() {
             font.get_mut(b"Widths").unwrap().as_array_mut().unwrap()[(code-first)as usize]=Object::Real(symbol["width"].as_f64().unwrap()as f32+10.);
         }
         let proof=verify(&pdf,&font,&bytes).unwrap();assert_eq!(proof.decode(&proof.encode("safe").unwrap()).unwrap(),"safe");assert!(proof.decode(&encoded).is_err());
+        use_literal_ligature_map(&mut pdf, &font, row);
+        let proof = verify(&pdf, &font, &bytes).unwrap();
+        assert_eq!(proof.decode(&proof.encode("safe").unwrap()).unwrap(), "safe");
+        assert!(proof.decode(&encoded).is_err(), "A literal map cannot bypass the width check");
     }
 }
 
@@ -365,8 +387,12 @@ fn cff_ligature_control(row:&serde_json::Value,kind:&str)->(Document,Dictionary,
 #[test]
 fn cff_source_ligatures_zero_ink_sequences_do_not_disable_real_scalar_spaces() {
     for row in cff_ligature_cases()["cases"].as_array().unwrap().iter().filter(|r|r["layout"]=="single") {
-        let (pdf,font,bytes,encoded)=cff_ligature_control(row,"empty");let proof=verify(&pdf,&font,&bytes).unwrap();
+        let (mut pdf,font,bytes,encoded)=cff_ligature_control(row,"empty");let proof=verify(&pdf,&font,&bytes).unwrap();
         assert_eq!(proof.decode(&proof.encode("safe safe").unwrap()).unwrap(),"safe safe");assert!(proof.decode(&encoded).is_err());
+        use_literal_ligature_map(&mut pdf, &font, row);
+        let proof = verify(&pdf, &font, &bytes).unwrap();
+        assert_eq!(proof.decode(&proof.encode("safe safe").unwrap()).unwrap(), "safe safe");
+        assert!(proof.decode(&encoded).is_err(), "A literal map cannot authorize an empty outline");
     }
 }
 #[test]

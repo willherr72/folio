@@ -1,5 +1,317 @@
 # Changelog
 
+## 0.74.0-dev.110 — Windows development candidate (2026-11-28)
+
+- Press Down on Edit text or Edit paragraphs to focus existing text on the current page.
+- Return focus to the new position when an applied paragraph edit moves the text.
+- Use Up and Down to move between lines in their displayed positions, including on rotated pages.
+
+## 0.74.0-dev.109 — Windows development candidate (2026-11-28)
+
+- Return keyboard focus to the edited text after applying a text or paragraph edit so the next edit can start from the keyboard.
+- Keep remaining matches checked after editing one part of a split match result, and preserve that selection when revising the replacement after a failed recheck.
+
+## 0.74.0-dev.108 — Windows development candidate (2026-11-28)
+
+- Include all verified checked matches in the paragraph opened after a replacement preview is refused.
+- Keep checked matches available for retry when an edited page cannot be rechecked.
+- Show the selected occurrence when opening Replace from Find, even deep in the results list.
+
+## 0.74.0-dev.107 — Windows development candidate (2026-11-27)
+
+- Preview checked matches together when the same paragraph includes both split and regular matches.
+- Include all verified checked matches in the paragraph when recovering a replacement that needs a substitute font.
+
+## 0.74.0-dev.106 — Windows development candidate (2026-11-27)
+
+- Keep untouched matches checked after a paragraph edit when a phrase spans several PDF text objects.
+
+## 0.74.0-dev.105 — Windows development candidate (2026-11-27)
+
+- Open the paragraph editor with Ctrl+Enter when a checked Find and Replace match spans multiple text pieces.
+
+## 0.74.0-dev.104 — Windows development candidate (2026-11-27)
+
+- Start font recovery from a specific Find and Replace match while keeping matches in other paragraphs selected.
+
+## 0.74.0-dev.103 — Windows development candidate (2026-11-27)
+
+- Open font-blocked Find and Replace matches from separate text pieces in one verified paragraph.
+
+## 0.74.0-dev.102 — Windows development candidate (2026-11-27)
+
+- Show the edited page after retrying a failed preview from the original-page view.
+
+## 0.74.0-dev.101 — Windows development candidate (2026-11-27)
+
+- Avoid an extra PNG buffer copy when displaying composed pages and print previews.
+
+## 0.74.0-dev.100 — Windows development candidate (2026-11-27)
+
+- Reuse the open PDF when rendering eligible text-edit previews, avoiding an extra document load.
+
+## 0.74.0-dev.99 — Windows development candidate (2026-11-27)
+
+- Reuse identical page previews during editing, Undo, and Redo. Open pages keep their previews when another document version closes.
+
+## 0.74.0-dev.98 — Windows development candidate (2026-11-27)
+
+- Render standard PDF previews into one pixel buffer to reduce temporary memory while preserving the rendered image.
+
+## 0.74.0-dev.97 — Windows development candidate (2026-11-27)
+
+- Fix Find and Replace for embedded-font ligatures on rotated PDF pages.
+
+## 0.74.0-dev.96 — Windows development candidate (2026-11-27)
+
+- Edit eligible PDF text containing literal Latin ligatures in raw CID-keyed CFF fonts. Keep the original embedded font or choose an explicit substitute.
+
+## 0.74.0-dev.95 — Windows development candidate (2026-11-27)
+
+- Keep the original appearance and attached popups of unchanged imported highlights when saving a copy after a text edit.
+
+## 0.74.0-dev.94 — Windows development candidate (2026-11-27)
+
+- Edit eligible existing PDF text containing CFF fi or ffi ligatures while retaining the original font.
+- Fix text edits on duplicated pages when a comment popup has an optional parent link.
+- Saving a copy can still drop popups attached to imported highlights and change their appearance.
+
+## 0.74.0-dev.93 — Windows development candidate (2026-11-27)
+
+- Find Latin ligatures by typing their letters or pasting the ligature with Match case enabled.
+- Replace eligible existing text containing embedded TrueType ligatures, or edit adjacent text while retaining the original glyph.
+
+## 0.74.0-dev.92 — Windows development candidate (2026-11-27)
+
+- If the first page preview fails in Edit text or Edit text together, retry the same checked edit.
+- Press Ctrl+Enter to retry a failed preview. Apply becomes available after the preview loads.
+
+## 0.74.0-dev.91 — Windows development candidate (2026-11-27)
+
+- Keep a rotated page visible if its zoom render fails, with Retry preview at the requested resolution.
+- Request a fresh raster after a source is cleared and release the old image once its last viewer leaves.
+- Reuse completed text inspections when returning to Edit text on a page.
+- Remove the unnecessary blur behind the opaque page toolbar.
+
+## 0.74.0-dev.90 — Windows development candidate (2026-11-27)
+
+- Use **Results by page** in Find to filter by page number or PDF label and jump to the first match on a page.
+- See how many pages Folio has checked, and browse available matches while the search runs. Navigation wraps when the search finishes.
+- Retry pages that could not be searched while keeping your current match selected.
+
+## 0.74.0-dev.89 — Windows development candidate (2026-11-27)
+
+- Select text on a page and press Ctrl+F or Ctrl+H to start Find or Replace with that phrase.
+- Press Ctrl+S while Find is focused to save an editable PDF copy and keep the query available.
+
+## 0.74.0-dev.88 — Windows development candidate (2026-11-27)
+
+- Open up to 16 PDFs by passing paths to Folio.exe. Skip protected files and continue past unreadable files.
+- See which installed fonts cover the replacement text when choosing a substitute font.
+- Replace the current Find match without changing identical matches elsewhere.
+- Filter OCR review by text and confidence, and keep accepted corrections when an OCR rerun fails.
+
+## 0.74.0-dev.87 — Windows development candidate (2026-11-27)
+
+- Retry finding nearby text in **Edit together** and keep the replacement you typed.
+- Reconnect **Find and Replace** after a session failure and recheck the same selected matches.
+- Retry a failed copy or flattened export in the original format.
+
+## 0.74.0-dev.86 — Windows development candidate (2026-11-27)
+
+- Retry opening a paragraph inside a reusable PDF object from the original selection.
+- See progress and cancel while Folio collects text across pages for Copy.
+
+## 0.74.0-dev.85 — Windows development candidate (2026-11-27)
+
+- Include skipped pages when a highlight or copied selection crosses a fast scroll jump.
+- Undo or redo a cross-page highlight in one step.
+- Keep a text selection active after you release the mouse so you can copy it even when its first page is offscreen.
+
+## 0.74.0-dev.84 — Windows development candidate (2026-11-27)
+
+- Save copies of edited PDFs from **Save options** and keep their tabs open. Retry after cancelling or encountering an error to save the remaining edits.
+- Retry a failed page text scan while keeping any editable outlines already found.
+- Retry styled paragraph suggestions and reload missing pieces in **Adjust selection** while keeping the draft and preview.
+
+## 0.74.0-dev.83 — Windows development candidate (2026-11-27)
+
+- Choose **Open PDFs…** to open up to 16 PDFs in separate tabs. Folio continues past unreadable files and reports them when the batch finishes.
+- Skip a password-protected PDF or cancel the remaining batch. Tabs that already opened stay open.
+
+## 0.74.0-dev.82 — Windows development candidate (2026-11-27)
+
+- Save edited PDF copies when closing a tab or quitting Folio. Cancelling a save keeps the remaining edits open.
+- Suggest names based on the source PDF for editable, flattened, and security copies.
+- Keep export progress visible after a failed cancellation request, and report when an export is finishing.
+- Retry removal comparison images while keeping the marked areas, and wait for the new images before enabling Apply.
+
+## 0.74.0-dev.81 — Windows development candidate (2026-11-27)
+
+- Keep foreground page renders responsive while the sidebar loads thumbnails.
+- Retry failed page and paragraph previews, and automatically retry a failed thumbnail once.
+- Keep the selected pages, print options, and preview open when the printer reports an error.
+
+## 0.74.0-dev.80 — Windows development candidate (2026-11-27)
+
+- Inspect and preview edits across consecutive PDF text fragments from the CLI or MCP.
+- Suggest a nearby fragment after a line-edit collision, including a preceding fragment on the same line.
+- Open a paragraph preview with Ctrl+Enter when the first group check refuses an edit. Your draft carries over.
+- Report group style and merge refusals to automation callers with a paragraph inspection hint.
+
+## 0.74.0-dev.79 — Windows development candidate (2026-11-26)
+
+- Keep the current reading position when switching page layouts on the active PDF.
+- Keep that position when resetting page layout and default zoom together.
+
+## 0.74.0-dev.78 — Windows development candidate (2026-11-26)
+
+- Keep your place when returning to a PDF tab after switching between Single Page and Continuous view.
+- Preserve the page and reading position in recovery snapshots.
+
+## 0.74.0-dev.77 — Windows development candidate (2026-11-26)
+
+- Preserve page labels when an edit changes only one copy of a duplicated page.
+- Open Go to page with Ctrl+G during form entry while retaining the draft in its original field.
+
+## 0.74.0-dev.76 — Windows development candidate (2026-11-26)
+
+- Keep provisional input method text in the active form input until it is committed. Disable Apply during composition in on-page entry and Properties.
+
+## 0.74.0-dev.75 — Windows development candidate (2026-11-26)
+
+- Keep checked matches that already contain the replacement when narrowing a large batch.
+- Explain immediately when only unchanged matches remain and keep Preview disabled.
+
+## 0.74.0-dev.74 — Windows development candidate (2026-11-26)
+
+- Use the same Whole words boundaries when editing a paragraph or searching the document.
+- Label checked matches that already contain the replacement and skip them in the preview.
+
+## 0.74.0-dev.73 — Windows development candidate (2026-11-26)
+
+- Wait for input method composition to finish before finding or replacing text inside a paragraph.
+
+## 0.74.0-dev.72 — Windows development candidate (2026-11-26)
+
+- Preserve lowercase, initial-capital, and uppercase spelling in paragraph and document Find and Replace.
+- Support the same Preserve case option in CLI and MCP replacement plans.
+
+## 0.74.0-dev.71 — Windows development candidate (2026-11-26)
+
+- Select whole unsupported characters when correcting a substitute-font line edit.
+- Try the original font for unsupported paragraph characters in one undoable change.
+
+## 0.74.0-dev.70 — Windows development candidate (2026-11-26)
+
+- Edit longer single lines and groups up to the native 4,096-byte limit.
+- Keep the chosen substitute font and require a fresh preview after correcting a draft or discarding a failed preview.
+
+## 0.74.0-dev.69 — Windows development candidate (2026-11-26)
+
+- Jump to an exact page label even when another label differs only by spaces.
+- Keep intentionally blank page labels when reorganizing or combining PDFs.
+
+## 0.74.0-dev.68 — Windows development candidate (2026-11-26)
+
+- Show embedded page labels in the status bar, thumbnails, and page organizer alongside physical numbers.
+- Choose the physical page to open when a label matches several pages.
+
+## 0.74.0-dev.67 — Windows development candidate (2026-11-26)
+
+- Open Go to page with Ctrl+G, type the page number directly, and return focus after Go or Cancel.
+- Jump by an embedded PDF page label when labels are available.
+- Keep embedded labels with their pages in reordered, duplicated, and combined PDF output.
+
+## 0.74.0-dev.66 — Windows development candidate (2026-11-26)
+
+- Recover several missing characters in a draft substitute font with one font confirmation before preview.
+- Show installed fonts that cover the complete recovery sample first and explain why other faces are unavailable.
+
+## 0.74.0-dev.65 — Windows development candidate (2026-11-26)
+
+- Reuse a font already in the paragraph when it is the only draft font that covers the entire missing-character group.
+- Recover distinct and repeated missing characters together when editing a previously saved paragraph.
+
+## 0.74.0-dev.64 — Windows development candidate (2026-11-26)
+
+- Offer one substitute font for multiple missing characters in a paragraph style when the original font uses ligatures.
+
+## 0.74.0-dev.63 — Windows development candidate (2026-11-26)
+
+- Confirm a substitute font once for distinct missing characters in the same paragraph style when Folio can verify their original font encoding.
+- Preview the affected characters together and keep the font change in one undo step.
+
+## 0.74.0-dev.62 — Windows development candidate (2026-11-26)
+
+- Keep new sticky-note icons upright on rotated pages and fully visible inside the crop.
+- Allow posting and moving sticky notes after a narrow cropped PDF is reopened.
+- Show an upright icon’s visible Left and Top coordinates when editing its position.
+
+## 0.74.0-dev.61 — Windows development candidate (2026-11-26)
+
+- Keep existing sticky notes inside the visible crop when dragging, using the keyboard, or entering coordinates.
+- Keep new sticky notes within the crop when placed near an edge. Validate positions before posting, including on rotated pages with fractional crop margins.
+- Explain when the crop is too small for the sticky-note icon.
+
+## 0.74.0-dev.60 — Windows development candidate (2026-11-26)
+
+- Keep checked previews when input-method composition is canceled without changing the draft, including in Find and Replace, line, grouped, and styled paragraph editing.
+- Pause Apply during composition and cancel any pending paragraph fit before it can change the draft.
+
+## 0.74.0-dev.59 — Windows development candidate (2026-11-26)
+
+- Use Ctrl+Enter to recover the first checked font-blocked group in the Find and Replace page filter.
+- Refresh an expired comparison from the keyboard while keeping the checked matches.
+- Leave keyboard input to the input method during modal text composition.
+
+## 0.74.0-dev.58 — Windows development candidate (2026-11-26)
+
+- Skip a draft font that cannot display the replacement in line and paragraph recovery.
+- Recover an incompatible font in a staged multiline paste without losing the text.
+- Preview a unique installed source-name match during grouped text recovery.
+
+## 0.74.0-dev.57 — Windows development candidate (2026-11-26)
+
+- Reuse a compatible draft font for repeated missing characters in the affected paragraph style, including with Ctrl+Enter.
+
+## 0.74.0-dev.56 — Windows development candidate (2026-11-26)
+
+- Preview a unique installed source-name match when changing the font for a missing character in a paragraph.
+
+## 0.74.0-dev.55 — Windows development candidate (2026-11-26)
+
+- Preview the unique installed source-name match when recovering from a missing glyph. The font and PDF edit still require confirmation.
+
+## 0.74.0-dev.54 — Windows development candidate (2026-11-26)
+
+- Correct measured rounding shifts so more cropped PDF table edits can save without changing the following column.
+
+## 0.74.0-dev.53 — Windows development candidate (2026-11-26)
+
+- Preserve copied separator spaces in more fitted numeric table edits while keeping neighboring columns in place.
+
+## 0.74.0-dev.52 — Windows development candidate (2026-11-26)
+
+- Preserve nonbreaking spaces in eligible WinAnsi and MacRoman PDF table values, including grouped digits and currency codes. Fitting edits keep the next column in place.
+
+## 0.74.0-dev.51 — Windows development candidate (2026-11-26)
+
+- Keep neighboring columns fixed when editing eligible signed numbers, accounting values, currencies, percentages, and durations.
+- Preserve spaces inside values such as USD 9, 9 %, and 9 000,5. Refuse values that would move the following column.
+- Preserve the literal separator in the verified one-digit widening cases across the twelve standard Latin PDF fonts.
+
+## 0.74.0-dev.50 — Windows development candidate (2026-11-26)
+
+- Edit later numeric entries in supported PDF table rows while retaining adjacent column positions.
+- Keep the original table separators and improve how external PDF readers extract spaces from compressed gaps.
+- Refuse numeric edits that would move the following entry, including in tables without drawn rules. CLI and MCP return the same reason for single and batch previews.
+
+## 0.74.0-dev.49 — Windows development candidate (2026-11-26)
+
+- Lengthen the first numeric entry in supported PDF table rows while keeping the later entries in place.
+- Fit and preview from paragraph position controls with Ctrl+Enter. CLI and MCP fit refusals explain how to supply an explicit edit area.
+
 ## 0.74.0-dev.48 — Windows development candidate (2026-11-26)
 
 - Reuse a compatible substitute already in a paragraph when the next unsupported character is flagged.

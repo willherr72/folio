@@ -16,6 +16,23 @@ function ConfirmationExample() {
 }
 
 describe("shared dialogs", () => {
+  it("focuses and wraps between available controls when retained panels are hidden", () => {
+    const initialFocus = { current: null as HTMLInputElement | null };
+    render(<Modal title="Adjust text selection" onClose={() => {}} initialFocusRef={initialFocus}>
+      <div hidden><input ref={initialFocus} aria-label="Retained replacement text" /></div>
+      <button>Check selection</button>
+      <button>Cancel adjustment</button>
+      <div ref={panel => panel?.setAttribute("inert", "")}><button>Retained preview</button></div>
+    </Modal>);
+    const first = screen.getByRole("button", { name: "Check selection" });
+    const last = screen.getByRole("button", { name: "Cancel adjustment" });
+    expect(first).toHaveFocus();
+    expect(fireEvent.keyDown(first, { key: "Tab", shiftKey: true })).toBe(false);
+    expect(last).toHaveFocus();
+    expect(fireEvent.keyDown(last, { key: "Tab" })).toBe(false);
+    expect(first).toHaveFocus();
+  });
+
   it("suspends a portal without removing its input or trapping background focus",()=>{
     const close=vi.fn();const content=(active:boolean)=><><button>Background</button><Modal title="Retained" active={active} onClose={close}><input aria-label="Retained draft"/></Modal></>;
     const view=render(content(true));const input=screen.getByRole("textbox");

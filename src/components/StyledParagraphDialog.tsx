@@ -29,13 +29,15 @@ interface Props {
  onApply(document:DocumentInfo,replacement?:PageContentReplacement,editedObjectIndices?:readonly number[]):boolean;onCancel():void;onBackToReplacement?():void;
  onApplyAndContinue?(document:DocumentInfo,replacement?:PageContentReplacement,editedObjectIndices?:readonly number[]):boolean;
  onReviewRemoval?(indices:readonly number[],runs:readonly EditableTextRun[]):void;
+ onAppliedMove?(sourceId:string,bounds:AnnotationRect):void;
  removalOpen?:boolean;
 }
-type Candidate=ParagraphPreview&{url:string;objectIndices:readonly number[]};
+type Candidate=ParagraphPreview&{url:string;objectIndices:readonly number[];bounds:AnnotationRect};
 type PreviewFit={bounds:AnnotationRect;mode:"automatic"|"explicit";notice?:string};
 const message=(error:unknown)=>error instanceof Error?error.message:String(error);
 const revoke=(url:string)=>{if(url.startsWith("blob:"))URL.revokeObjectURL(url);};
 const release=(value:Candidate|null)=>{if(value){revoke(value.url);void value.release();}};
+const graphemes=new Intl.Segmenter(undefined,{granularity:"grapheme"});
 
 /** Local numeric drafts allow clearing a field without committing NaN to history. */
 function NumberField({label,value,min,max,onChange,onValidity,resetKey,resetSignal=0,disabled=false}: {
@@ -51,7 +53,7 @@ function NumberField({label,value,min,max,onChange,onValidity,resetKey,resetSign
  }}/></label>;
 }
 
-export function StyledParagraphDialog({adapter:baseAdapter,occurrence,canvas,sourceId,pageIndex,pageWidth,pageHeight,crop,overlays=NO_PARAGRAPH_OVERLAYS,anchor,initialDraft,previewOnOpen,onApply,onCancel,onBackToReplacement,onApplyAndContinue,onReviewRemoval,removalOpen}:Props) {
+export function StyledParagraphDialog({adapter:baseAdapter,occurrence,canvas,sourceId,pageIndex,pageWidth,pageHeight,crop,overlays=NO_PARAGRAPH_OVERLAYS,anchor,initialDraft,previewOnOpen,onApply,onCancel,onBackToReplacement,onApplyAndContinue,onReviewRemoval,removalOpen,onAppliedMove}:Props) {
  const flight=useRef(false),[nativeBusy,setNativeBusy]=useState(false);
  const adapter=useMemo(()=>paragraphReadAdapter(baseAdapter,occurrence,"styled"),[baseAdapter,occurrence]);
  const fitHelpId=useId();
@@ -60,11 +62,14 @@ export function StyledParagraphDialog({adapter:baseAdapter,occurrence,canvas,sou
  const [runs,setRuns]=useState<EditableTextRun[]>([]),[selected,setSelected]=useState([anchor.objectIndex]);
  const [editor,setEditor]=useState<StyledEditorState|null>(null),[loading,setLoading]=useState(true),[adjusting,setAdjusting]=useState(false);
  const [operationWorking,setWorking]=useState(false),[dragging,setDragging]=useState(false),[error,setError]=useState<string|null>(null);
+ const [suggestionFailed,setSuggestionFailed]=useState(false);
+ const [piecesError,setPiecesError]=useState<string|null>(null),[findingPieces,setFindingPieces]=useState(false);
+ const piecesRetry=useRef<object|null>(null);
  const [fitNotice,setFitNotice]=useState<string|null>(null);
  const [fitRecovery,setFitRecovery]=useState<string|null>(null);
  const [provisionalInput,setProvisionalInput]=useState(false);
  const [automaticFit,setAutomaticFit]=useState(true),automaticFitEnabled=useRef(true);
- const [preview,setPreview]=useState<Candidate|null>(null),[picker,setPicker]=useState<{token:number;state:StyledEditorState;previewAfterChoice:boolean;matchingGraphemes?:boolean}|null>(null);
+ const [preview,setPreview]=useState<Candidate|null>(null),[picker,setPicker]=useState<{token:number;state:StyledEditorState;previewAfterChoice:boolean;matchingGraphemes?:boolean;recoveryRanges?:readonly {start:number;end:number}[];previewSourceMatch?:boolean}|null>(null);
  const [invalid,setInvalid]=useState<ReadonlySet<string>>(new Set());
  const [positionReset,setPositionReset]=useState(0);
  const [areaReset,setAreaReset]=useState(0);
@@ -108,23 +113,26 @@ export function StyledParagraphDialog({adapter:baseAdapter,occurrence,canvas,sou
  const install=(selection:StyledParagraphSelection)=>{
   const next=createStyledEditor(selection);
   canvasPreview.consume();
-  setProvisionalInput(false);invalidate();store(next);setSelected([...selection.objectIndices]);setInvalid(new Set());setAdjusting(false);setPicker(null);
+  setProvisionalInput(false);invalidate();store(next);setSelected([...selection.objectIndices]);setInvalid(new Set());setAdjusting(false);setPicker(null);setSuggestionFailed(false);
  };
  const notePendingInput=(active:boolean)=>{
   if(!alive.current)return;
   setProvisionalInput(active);
-  // Composition and uncancelable beforeinput have browser-owned text that is
-  // not committed yet. Cancel geometry adoption without changing editor value.
-  if(active)invalidate();
+  // Cancel pending fit work before it can change the composing editor. An
+  // already checked preview remains usable if the input leaves the draft intact.
+  if(active&&(pending.current||pendingFitPreview.current))invalidate();
  };
  const focusText=()=>requestAnimationFrame(()=>inputContainer.current?.querySelector<HTMLElement>('[role="textbox"]')?.focus());
+ const listPieces=async()=>adapter.listTextRuns!(sourceId,pageIndex);
+ const suggestParagraph=async()=>adapter.suggestStyledParagraph!(sourceId,pageIndex,anchor.objectIndex,anchor.text);
  useEffect(()=>{
   alive.current=true;let active=true;const token=++generation.current;
   pending.current=false;setProvisionalInput(false);automaticFitEnabled.current=true;setAutomaticFit(true);setWorking(false);setLoading(true);setRuns([]);setSelected([anchor.objectIndex]);store(null);setAdjusting(false);setPreview(null);setError(null);setFitNotice(null);setFitRecovery(null);setPicker(null);setInvalid(new Set());
+  setPiecesError(null);setFindingPieces(false);setSuggestionFailed(false);
   const prepared=initialDraft?.kind==="styled"?initialDraft:null;
-  void Promise.allSettled([adapter.listTextRuns!(sourceId,pageIndex),prepared?Promise.resolve(prepared.editor.original as StyledParagraphSelection):adapter.suggestStyledParagraph!(sourceId,pageIndex,anchor.objectIndex,anchor.text)]).then(([listed,suggested])=>{
+  void Promise.allSettled([listPieces(),prepared?Promise.resolve(prepared.editor.original as StyledParagraphSelection):suggestParagraph()]).then(([listed,suggested])=>{
    if(!active||token!==generation.current)return;
-   if(listed.status==="fulfilled")setRuns(listed.value.runs);else setError(message(listed.reason));
+   if(listed.status==="fulfilled")setRuns(listed.value.runs);else setPiecesError(message(listed.reason));
    if(suggested.status==="fulfilled"){
     try{
      if(prepared){
@@ -137,11 +145,28 @@ export function StyledParagraphDialog({adapter:baseAdapter,occurrence,canvas,sou
       if(previewOnOpen)canvasPreview.queue();
      }else install(suggested.value);
     }catch(error){setError(message(error));}
-   }else setError(message(suggested.reason));
+   }else{setSuggestionFailed(true);setError(message(suggested.reason));}
    setLoading(false);
   });
-  return ()=>{active=false;alive.current=false;generation.current++;pending.current=false;const owned=candidate.current;candidate.current=null;pendingFitPreview.current=null;transferredFit.current=null;release(owned);syncFonts(null);current.current=null;};
+  return ()=>{active=false;alive.current=false;generation.current++;pending.current=false;piecesRetry.current=null;const owned=candidate.current;candidate.current=null;pendingFitPreview.current=null;transferredFit.current=null;release(owned);syncFonts(null);current.current=null;};
  },[adapter,sourceId,pageIndex,pageWidth,pageHeight,anchor.objectIndex,anchor.text,initialDraft,previewOnOpen]);
+ const retryPieces=async(button:HTMLButtonElement)=>{
+  if(piecesRetry.current||working||dragging)return;
+  const request={};piecesRetry.current=request;setFindingPieces(true);
+  try{
+   const result=await listPieces();
+   if(piecesRetry.current!==request)return;
+   if(document.activeElement===button){
+    if(pieceGroup.current)pieceGroup.current.focus({preventScroll:true});
+    else focusText();
+   }
+   setRuns(result.runs);setPiecesError(null);
+  }catch(error){
+   if(piecesRetry.current===request)setPiecesError(message(error));
+  }finally{
+   if(piecesRetry.current===request){piecesRetry.current=null;setFindingPieces(false);}
+  }
+ };
  // A new overlay list invalidates a comparison rendered with the old overlays.
  const previousOverlays=useRef(overlays);
  useEffect(()=>{if(previousOverlays.current!==overlays){previousOverlays.current=overlays;if(current.current)invalidate();}},[overlays]);
@@ -150,12 +175,12 @@ export function StyledParagraphDialog({adapter:baseAdapter,occurrence,canvas,sou
  const beginAdjustment=()=>{if(!editor||pending.current||dragging)return;stop();setSelected([...editor.original.objectIndices]);setAdjusting(true);requestAnimationFrame(()=>pieceGroup.current?.focus());};
  const cancelAdjustment=()=>{if(!editor)return;stop();setSelected([...editor.original.objectIndices]);setAdjusting(false);focusText();};
  const toggle=(index:number)=>{if(!choosing||pending.current||dragging)return;if(selected.length>=MAX_PARAGRAPH_PIECES&&!selected.includes(index))return;stop();setSelected(old=>old.includes(index)?old.filter(id=>id!==index):[...old,index].sort((a,b)=>a-b));};
- const check=async()=>{
-  if(pending.current||dragging||!choosing||!selected.length)return;
-  if(editor&&JSON.stringify(selected)===JSON.stringify(editor.original.objectIndices)){cancelAdjustment();return;}
-  if(selected.length>MAX_PARAGRAPH_PIECES){setError(`Select at most ${MAX_PARAGRAPH_PIECES} pieces when changing the paragraph.`);return;}
+ const check=async(suggest=false)=>{
+  if(pending.current||working||dragging||!choosing||(suggest?!!editor||!suggestionFailed:!selected.length))return;
+  if(!suggest&&editor&&JSON.stringify(selected)===JSON.stringify(editor.original.objectIndices)){cancelAdjustment();return;}
+  if(!suggest&&selected.length>MAX_PARAGRAPH_PIECES){setError(`Select at most ${MAX_PARAGRAPH_PIECES} pieces when changing the paragraph.`);return;}
   stop();const token=generation.current;pending.current=true;setWorking(true);
-  try{const result=await adapter.inspectStyledParagraph!(sourceId,pageIndex,[...selected]);if(!alive.current||token!==generation.current)return;install(result);focusText();}
+  try{const result=await (suggest?suggestParagraph():adapter.inspectStyledParagraph!(sourceId,pageIndex,[...selected]));if(!alive.current||token!==generation.current)return;install(result);focusText();}
   catch(error){if(alive.current&&token===generation.current)setError(message(error));}
   finally{if(alive.current&&token===generation.current){pending.current=false;setWorking(false);}}
  };
@@ -195,14 +220,16 @@ export function StyledParagraphDialog({adapter:baseAdapter,occurrence,canvas,sou
  const fieldError=!choosing&&editor?(invalid.size?"Complete the numeric fields with values in their allowed range.":!dimensionsValid?"Keep the entire paragraph area inside the page.":!areaVisible?"Keep the entire paragraph area inside the visible crop.":null):null;
  // A retained draft is hidden during selection adjustment. Report failures of
  // the active operation there; restore draft validation when editing resumes.
- const feedbackError=error||(!choosing?fontError:null)||fieldError;
+ const additionalGlyphs=/ \(Additional paragraph glyphs: ((?:[0-9]{1,4}\/U\+[0-9A-F]{4,6})(?:, [0-9]{1,4}\/U\+[0-9A-F]{4,6}){0,62})\.\)$/.exec(error??"");
+ const primaryError=additionalGlyphs?error!.slice(0,additionalGlyphs.index):error;
+ const feedbackError=primaryError||(!choosing?fontError:null)||fieldError;
  const fitAndPreview=!!fitSeed&&(!areaVisible||fitRecovery!==null&&fitRecovery===feedbackError);
  const draftPosition=snapshot&&(snapshot.baselineAnchor??snapshot.bounds);
  const originalPosition=editor&&(editor.original.baselineAnchor??editor.original.bounds);
  const moved=!!draftPosition&&!!originalPosition&&(draftPosition.x!==originalPosition.x||draftPosition.y!==originalPosition.y);
  const showFitAndPreview=fitAndPreview||!!fitSeed&&moved&&!preview;
  const canAdjustFitPosition=canOfferFit&&(isParagraphFitUnavailable(feedbackError)||isParagraphFitUnavailable(fitNotice));
- const position=/ \(Paragraph character ([0-9]{1,4}), U\+([0-9A-F]{4,6})\.\)$/.exec(error??"");
+ const position=/ \(Paragraph character ([0-9]{1,4}), U\+([0-9A-F]{4,6})\.\)$/.exec(primaryError??"");
  const fontRefusal=!choosing&&(!!position||isTextEditFontRefusal(error)||(!error&&!!fontError));
  const refusedCharacter=fontRefusal?textEditRefusedCharacter(error):null;
  if(!unsupportedCharacter&&fontRefusal){
@@ -222,45 +249,109 @@ export function StyledParagraphDialog({adapter:baseAdapter,occurrence,canvas,sou
    start:snapStyledCaret(snapshot.draft,unsupportedCharacter.start,"backward"),
    end:snapStyledCaret(snapshot.draft,unsupportedCharacter.end),
  }:null;
+ const locallyRefusedRanges=(()=>{
+  if(!snapshot||!unsupportedRange||error||!fontError)return;
+  const {start,end}=unsupportedRange;
+  const style=styledRangeStyle(snapshot.draft,start,end);
+  const id=snapshot.styles.find(candidate=>candidate.id===style)?.fontId;
+  const info=id?fonts.current.get(id):undefined;
+  if(!info)return;
+  const ranges:{start:number;end:number}[]=[];
+  let runOffset=0;
+  for(const run of snapshot.draft.runs){
+   if(run.styleId===style){
+    for(const {segment,index} of graphemes.segment(run.text)){
+     if(!customTextProblem(info,segment))continue;
+     ranges.push({start:runOffset+index,end:runOffset+index+segment.length});
+     if(ranges.length===64)return ranges;
+    }
+   }
+   runOffset+=run.text.length;
+  }
+  return ranges.length?ranges:undefined;
+ })();
+ const recoveryRanges=(()=>{
+  if(!snapshot||!unsupportedRange)return;
+  const {start,end}=unsupportedRange;
+  if(locallyRefusedRanges){
+   const first=text.slice(start,end);
+   return locallyRefusedRanges.some(range=>text.slice(range.start,range.end)!==first)?locallyRefusedRanges:undefined;
+  }
+  const style=styledRangeStyle(snapshot.draft,start,end);
+  if(style===null)return;
+  if(!position||!additionalGlyphs)return;
+  const scalars=Array.from(text);
+  const offsets=[0];
+  for(const ch of scalars)offsets.push(offsets.at(-1)!+ch.length);
+  const first=Number(position[1])-1;
+  if(scalars[first]?.codePointAt(0)!==Number.parseInt(position[2],16)
+    ||offsets[first]!==start||offsets[first+1]!==end)return;
+  const ranges=[unsupportedRange];
+  for(const entry of additionalGlyphs[1].split(", ")){
+   const [index,code]=entry.split("/U+");
+   const i=Number(index)-1;
+   if(scalars[i]?.codePointAt(0)!==Number.parseInt(code,16))return;
+   const from=offsets[i],to=offsets[i+1];
+   if(from<ranges.at(-1)!.end||snapStyledCaret(snapshot.draft,from,"backward")!==from||snapStyledCaret(snapshot.draft,to)!==to
+     ||styledRangeStyle(snapshot.draft,from,to)!==style)return;
+   ranges.push({start:from,end:to});
+  }
+  return ranges;
+ })();
  const matchingCharacterCount=snapshot&&unsupportedRange
   ?matchingStyledGraphemes(snapshot.draft,unsupportedRange.start,unsupportedRange.end).length:0;
- const reusableFont=(()=>{
-  if(!snapshot||!unsupportedRange)return;
+ const hasMatchingCharacters=matchingCharacterCount>1;
+ const reusableFonts=(()=>{
+  if(!snapshot||!unsupportedRange)return [];
   const {start,end}=unsupportedRange;
   const currentStyle=styledRangeStyle(snapshot.draft,start,end);
   const currentFont=snapshot.styles.find(style=>style.id===currentStyle)?.fontId;
   const usedStyles=new Set(snapshot.draft.runs.map(run=>run.styleId));
   const usedFonts=new Set(snapshot.styles.filter(style=>usedStyles.has(style.id)).map(style=>style.fontId));
   const character=text.slice(start,end);
-  const compatible=[...usedFonts].flatMap(id=>{
+  return [...usedFonts].flatMap(id=>{
    const font=id&&id!==currentFont?fonts.current.get(id):undefined;
    return font&&!customTextProblem(font,character)?[font]:[];
   });
-  if(compatible.length===1)return compatible[0];
  })();
+ const reusableFont=reusableFonts.length===1?reusableFonts[0]:undefined;
+ const groupFonts=recoveryRanges?reusableFonts.filter(font=>recoveryRanges.every(({start,end})=>
+  !customTextProblem(font,text.slice(start,end)))):[];
+ const groupFont=groupFonts.length===1?groupFonts[0]:undefined;
+ const matchingRecoveryShortcut=!recoveryRanges&&hasMatchingCharacters;
+ const singleRecoveryShortcut=!recoveryRanges&&!hasMatchingCharacters;
  const fontRecoveryShortcut=fontRefusal&&!!unsupportedRange;
  const fitPreviewShortcut=fitAndPreview&&!fontRecoveryShortcut;
  const fontRecoveryBlocked=working||dragging||provisionalInput;
- const applyFontChoice=(state:StyledEditorState,info:FontInfo,previewAfterChoice:boolean,matchingGraphemes?:boolean)=>{
-  const next=editStyledEditor(state,{type:"format",patch:{fontId:info.id},matchingGraphemes});
-  fonts.current.set(info.id,info);change(next,"edit");setPicker(null);focusText();
+ const applyFontChoice=(state:StyledEditorState,info:FontInfo|null,previewAfterChoice:boolean,matchingGraphemes?:boolean,ranges?:readonly {start:number;end:number}[])=>{
+  const next=editStyledEditor(state,{type:"format",patch:{fontId:info?.id??null},matchingGraphemes,ranges});
+  if(info)fonts.current.set(info.id,info);
+  change(next,"edit");setPicker(null);focusText();
   if(previewAfterChoice)canvasPreview.queue();
  };
- const reuseUnsupportedFont=()=>{
-  if(!editor||!unsupportedRange||!reusableFont||fontRecoveryBlocked||picker||current.current!==editor)return;
-  try {
+ const tryOriginalFont=()=>{
+  if(!editor||!unsupportedRange||!locallyRefusedRanges||fontRecoveryBlocked||picker||current.current!==editor)return;
+  try{
    const selected=editStyledEditor(editor,{type:"select",...unsupportedRange});
-   applyFontChoice(selected,reusableFont,true);
+   applyFontChoice(selected,null,true,false,locallyRefusedRanges);
   }catch(error){setError(message(error));}
  };
- const recoverUnsupportedCharacter=(action:"select"|"choose"|"choose-matching")=>{
+ const reuseUnsupportedFont=(font:FontInfo|undefined,matchingGraphemes=false,ranges?:typeof recoveryRanges)=>{
+  if(!editor||!unsupportedRange||!font||fontRecoveryBlocked||picker||current.current!==editor)return;
+  try {
+   const selected=editStyledEditor(editor,{type:"select",...unsupportedRange});
+   applyFontChoice(selected,font,true,matchingGraphemes,ranges);
+  }catch(error){setError(message(error));}
+ };
+ const recoverUnsupportedCharacter=(action:"select"|"choose"|"choose-matching"|"choose-missing")=>{
   if(!editor||!unsupportedRange||fontRecoveryBlocked||picker)return;
   const next=editStyledEditor(editor,{type:"select",...unsupportedRange});
   change(next);
   if(action==="select")focusText();
   else {
    canvasPreview.consume();
-   setPicker({token:generation.current,state:next,previewAfterChoice:true,matchingGraphemes:action==="choose-matching"});
+   setPicker({token:generation.current,state:next,previewAfterChoice:true,matchingGraphemes:action==="choose-matching",
+    recoveryRanges:action==="choose-missing"?recoveryRanges:undefined,previewSourceMatch:true});
   }
  };
  const fitArea=async()=>{
@@ -331,7 +422,7 @@ export function StyledParagraphDialog({adapter:baseAdapter,occurrence,canvas,sou
    owned=await previewStyledParagraph(baseAdapter,occurrence,sourceId,pageIndex,request);if(!alive.current||token!==generation.current)return;
    checkingFrame=false;
    url=canvas?"":await renderParagraphPage(adapter,owned.document.id,owned.pageIndex,pageWidth,pageHeight,overlays);if(!alive.current||token!==generation.current)return;
-   const value={...owned,url,objectIndices:[...request.objectIndices]};
+   const value={...owned,url,objectIndices:[...request.objectIndices],bounds:request.bounds};
    if(proposedFit){
     // Canvas renders and decodes the candidate separately. Keep the proposal
     // outside history until that image is ready, including after a render retry.
@@ -365,7 +456,13 @@ export function StyledParagraphDialog({adapter:baseAdapter,occurrence,canvas,sou
   try{
    const accepted=onApplyAndContinue?commit(owned.document,owned.replacement,owned.objectIndices)
     :owned.replacement?commit(owned.document,owned.replacement):commit(owned.document);
-   if(accepted){revoke(owned.url);setPreview(null);return;}
+   if(accepted){
+    const original=editor?.original.bounds;
+    if(commit===onApply&&original&&(original.x!==owned.bounds.x||original.y!==owned.bounds.y)){
+      onAppliedMove?.(owned.document.id,owned.bounds);
+    }
+    revoke(owned.url);setPreview(null);return;
+   }
    if(alive.current){candidate.current=owned;setError("The page changed. Close this dialog and select the paragraph again.");}else release(owned);
   }
   catch(error){if(alive.current){candidate.current=owned;setError(message(error));}else release(owned);}
@@ -378,23 +475,36 @@ export function StyledParagraphDialog({adapter:baseAdapter,occurrence,canvas,sou
  let pickerView:React.ReactNode=null;
  if(picker&&editor){
   const {start,end}=picker.state.present.selection;
-  const description=picker.matchingGraphemes?"Choose one font for the matching characters in this style. Check the PDF preview before applying."
+  const draftText=styledText(picker.state.present.draft);
+  const sample=picker.recoveryRanges?picker.recoveryRanges.map(({start,end})=>draftText.slice(start,end)).join(""):draftText.slice(start,end);
+  const currentFontId=common(activeStyles.map(style=>style.fontId))??undefined;
+  const currentFont=currentFontId?fonts.current.get(currentFontId):undefined;
+  const currentFontRefused=picker.previewSourceMatch&&currentFont&&customTextProblem(currentFont,sample);
+  const description=picker.recoveryRanges?"Choose one font for the unsupported characters in this style. Check the PDF preview before applying."
+   :picker.matchingGraphemes?"Choose one font for the matching characters in this style. Check the PDF preview before applying."
    :start===end?"Choose a font for text you type next. Check the PDF preview after typing."
    :"Choose a font for the selected text. Check the PDF preview before applying.";
-  pickerView=<FontPicker sourceFontName={common(activeStyles.map(style=>editor.original.styles[style.sourceStyleId].fontDisplayName??editor.original.styles[style.sourceStyleId].fontName))??undefined} text={styledText(picker.state.present.draft).slice(start,end)} fontSize={common(sizes)??12} currentFontId={common(activeStyles.map(style=>style.fontId))??undefined} title="Choose a substitute font" description={description} onClose={()=>{setPicker(null);focusText();}} onChoose={info=>{
+  pickerView=<FontPicker sourceFontName={common(activeStyles.map(style=>editor.original.styles[style.sourceStyleId].fontDisplayName??editor.original.styles[style.sourceStyleId].fontName))??undefined} text={sample} fontSize={common(sizes)??12} currentFontId={currentFontRefused?undefined:currentFontId} previewSourceMatch={picker.previewSourceMatch} title="Choose a substitute font" description={description} onClose={()=>{setPicker(null);focusText();}} onChoose={info=>{
    if(!alive.current||picker.token!==generation.current||current.current!==picker.state)throw new Error("The paragraph changed. Choose the font again.");
-   applyFontChoice(picker.state,info,picker.previewAfterChoice,picker.matchingGraphemes);
+   applyFontChoice(picker.state,info,picker.previewAfterChoice,picker.matchingGraphemes,picker.recoveryRanges);
   }}/>;
  }
  const content=<>
   <div className="paragraph-body"><div className="existing-text-fields">
+   {piecesError!==null&&<div>
+     {findingPieces?<p role="status">Finding paragraph pieces…</p>:<p role="alert" className="existing-text-error">Couldn’t find paragraph pieces. {piecesError}</p>}
+     <button className="button" aria-disabled={findingPieces||undefined} disabled={working||dragging} onClick={event=>void retryPieces(event.currentTarget)}>Retry finding paragraph pieces</button>
+   </div>}
    {loading?<p role="status">Finding paragraph…</p>:choosing?<>
     <p>Select the pieces of one paragraph. Fonts, sizes, and colors can differ.</p>
     {editor&&<p>Checking a different selection replaces this draft. Cancel adjustment to keep your edits and preview.</p>}
     <fieldset ref={pieceGroup} tabIndex={-1} className="text-group-pieces"><legend>Paragraph pieces · {selected.length} selected</legend>
      {runs.map(run=><label key={run.objectIndex}><input type="checkbox" checked={selected.includes(run.objectIndex)} disabled={working||dragging||(selected.length>=MAX_PARAGRAPH_PIECES&&!selected.includes(run.objectIndex))} onChange={()=>toggle(run.objectIndex)}/><span>{run.text.trim()?run.text:`Whitespace piece ${run.objectIndex+1}`}</span></label>)}
     </fieldset>
-    <div className="paragraph-selection-actions"><button className="button" disabled={working||dragging||!selected.length} onClick={()=>void check()}>Check selection</button>{editor&&<button className="button" onClick={cancelAdjustment}>Cancel adjustment</button>}</div>
+    <div className="paragraph-selection-actions"><button className="button" disabled={working||dragging||!selected.length} onClick={()=>void check()}>Check selection</button>
+     {!editor&&suggestionFailed&&<button className="button" disabled={working||dragging} onClick={()=>void check(true)}>Retry paragraph suggestion</button>}
+     {editor&&<button className="button" onClick={cancelAdjustment}>Cancel adjustment</button>}
+    </div>
    </>:null}
    {editor&&snapshot&&<div key={editor.original.objectIndices.join(",")} className="paragraph-draft-fields" hidden={choosing}>
     <div className="paragraph-editor-heading"><p>{editor.original.objectIndices.length} paragraph pieces</p><button className="button" disabled={working||dragging} onClick={beginAdjustment}>Adjust selection</button></div>
@@ -430,9 +540,13 @@ export function StyledParagraphDialog({adapter:baseAdapter,occurrence,canvas,sou
     {canAdjustFitPosition&&<button className="button" disabled={working||dragging} onClick={()=>positionFields.current?.querySelector<HTMLInputElement>("input")?.focus()}>Adjust paragraph position</button>}
     {fontRefusal&&<div id={fontRecoveryHintId}>{unsupportedRange
      ? <div className="paragraph-selection-actions">
-      {reusableFont&&<button className="button" disabled={fontRecoveryBlocked} onClick={reuseUnsupportedFont}>Use {reusableFont.name} for unsupported character</button>}
-      <button ref={matchingCharacterCount<2?shortcuts.previewButton:undefined} aria-keyshortcuts={matchingCharacterCount<2?"Control+Enter":undefined} title={matchingCharacterCount<2?"Ctrl+Enter in paragraph text":undefined} className="button" disabled={fontRecoveryBlocked} onClick={()=>recoverUnsupportedCharacter("choose")}>Choose font for unsupported character…</button>
-      {matchingCharacterCount>1&&<button ref={shortcuts.previewButton} aria-keyshortcuts="Control+Enter" title="Ctrl+Enter in paragraph text" className="button" disabled={fontRecoveryBlocked} onClick={()=>recoverUnsupportedCharacter("choose-matching")}>Choose font for {matchingCharacterCount} matching characters…</button>}
+      {recoveryRanges&&groupFont&&<button ref={shortcuts.previewButton} aria-keyshortcuts="Control+Enter" title="Ctrl+Enter in paragraph text" className="button" disabled={fontRecoveryBlocked} onClick={()=>reuseUnsupportedFont(groupFont,false,recoveryRanges)}>Use {groupFont.name} for {recoveryRanges.length} unsupported characters</button>}
+      {recoveryRanges&&<button ref={groupFont?undefined:shortcuts.previewButton} aria-keyshortcuts={groupFont?undefined:"Control+Enter"} title={groupFont?undefined:"Ctrl+Enter in paragraph text"} className="button" disabled={fontRecoveryBlocked} onClick={()=>recoverUnsupportedCharacter("choose-missing")}>Choose font for {recoveryRanges.length} unsupported characters…</button>}
+      {!groupFont&&reusableFont&&hasMatchingCharacters&&<button ref={matchingRecoveryShortcut?shortcuts.previewButton:undefined} aria-keyshortcuts={matchingRecoveryShortcut?"Control+Enter":undefined} title={matchingRecoveryShortcut?"Ctrl+Enter in paragraph text":undefined} className="button" disabled={fontRecoveryBlocked} onClick={()=>reuseUnsupportedFont(reusableFont,true)}>Use {reusableFont.name} for {matchingCharacterCount} matching characters</button>}
+      {!groupFont&&reusableFont&&<button ref={singleRecoveryShortcut?shortcuts.previewButton:undefined} aria-keyshortcuts={singleRecoveryShortcut?"Control+Enter":undefined} title={singleRecoveryShortcut?"Ctrl+Enter in paragraph text":undefined} className="button" disabled={fontRecoveryBlocked} onClick={()=>reuseUnsupportedFont(reusableFont)}>Use {reusableFont.name} for unsupported character</button>}
+      <button ref={!reusableFont&&singleRecoveryShortcut?shortcuts.previewButton:undefined} aria-keyshortcuts={!reusableFont&&singleRecoveryShortcut?"Control+Enter":undefined} title={!reusableFont&&singleRecoveryShortcut?"Ctrl+Enter in paragraph text":undefined} className="button" disabled={fontRecoveryBlocked} onClick={()=>recoverUnsupportedCharacter("choose")}>Choose font for unsupported character…</button>
+      {hasMatchingCharacters&&<button ref={!reusableFont&&matchingRecoveryShortcut?shortcuts.previewButton:undefined} aria-keyshortcuts={!reusableFont&&matchingRecoveryShortcut?"Control+Enter":undefined} title={!reusableFont&&matchingRecoveryShortcut?"Ctrl+Enter in paragraph text":undefined} className="button" disabled={fontRecoveryBlocked} onClick={()=>recoverUnsupportedCharacter("choose-matching")}>Choose font for {matchingCharacterCount} matching characters…</button>}
+      {locallyRefusedRanges&&<button className="button" disabled={fontRecoveryBlocked} onClick={tryOriginalFont}>Try original font for {locallyRefusedRanges.length===1?"unsupported character":`${locallyRefusedRanges.length} unsupported characters`}</button>}
       <button className="button" disabled={fontRecoveryBlocked} onClick={()=>recoverUnsupportedCharacter("select")}>Select unsupported character</button>
      </div>
      : <p>Select the characters you want to change, then choose a substitute font.</p>}</div>}

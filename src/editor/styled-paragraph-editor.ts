@@ -1,6 +1,6 @@
 /** Immutable editing transactions. Native inspection/publication remains the
  * authority for fonts, geometry, source identity and PDF admission. */
-import {createStyledParagraph,matchingStyledGraphemes,normalizeParagraphLineBreaks,replaceStyledRange,replaceStyledRanges,snapStyledCaret,styledRangeStyle,styledText,type StyledParagraph,type StyledRun} from "./styled-paragraph";
+import {createStyledParagraph,matchingStyledGraphemes,normalizeParagraphLineBreaks,replaceStyledRange,replaceStyledRanges,snapStyledCaret,styledRangeStyle,styledText,type StyledParagraph,type StyledReplacementRange,type StyledRun} from "./styled-paragraph";
 import type {AnnotationRect,ParagraphBaselineAnchor,ParagraphAlignment,StyledParagraphLayoutRequest,StyledParagraphSelection,StyledParagraphStyleChange} from "./types";
 
 export interface StyledEditorRange {readonly start:number;readonly end:number;readonly direction:"forward"|"backward"}
@@ -23,8 +23,8 @@ export interface StyledEditorFormat {fontSize?:number|null;color?:string|null;fo
 export type StyledEditorTransaction=
  | {type:"select";start:number;end:number;direction?:"forward"|"backward"}
  | {type:"replace";text:string;start?:number;end?:number;styleId?:number;historyGroup?:string}
- | {type:"replace-many";expectedText:string;ranges:readonly {start:number;end:number}[];text:string}
- | {type:"format";patch:StyledEditorFormat;matchingGraphemes?:boolean}
+ | {type:"replace-many";expectedText:string;ranges:readonly StyledReplacementRange[];text:string}
+ | {type:"format";patch:StyledEditorFormat;matchingGraphemes?:boolean;ranges?:readonly Pick<StyledEditorRange,"start"|"end">[]}
  | {type:"area";bounds:AnnotationRect;intent?:"fit"|"move"|"resize"}
  | {type:"reset-position"}
  | {type:"reset-area"}
@@ -111,9 +111,8 @@ export function editStyledEditor(state:StyledEditorState,transaction:StyledEdito
  }
  if(transaction.type==="replace-many"){
   if(transaction.expectedText!==styledText(current.draft))fail("The paragraph changed. Find the text again.");
-  const draft=replaceStyledRanges(current.draft,transaction.ranges,transaction.text);if(draft===current.draft)return state;
-  const text=normalizeParagraphLineBreaks(transaction.text);const last=transaction.ranges.at(-1)!;
-  const offset=snapStyledCaret(draft,last.end+transaction.ranges.reduce((sum,item)=>sum+text.length-(item.end-item.start),0));
+  const {draft,end}=replaceStyledRanges(current.draft,transaction.ranges,transaction.text);if(draft===current.draft)return state;
+  const offset=snapStyledCaret(draft,end);
   return commit(state,snapshot({...current,selection:{start:offset,end:offset,direction:"forward"},typingStyleId:null},draft.runs,current.styles));
  }
  if(transaction.type==="reset-position"){
@@ -142,7 +141,7 @@ export function editStyledEditor(state:StyledEditorState,transaction:StyledEdito
   if(!Number.isSafeInteger(nextStyleId+1))fail("The paragraph style identifier limit was reached.");
   const created={...next,id:nextStyleId++};definitions.push(created);return created.id;
  };
- if(start===end){
+ if(start===end&&!transaction.ranges){
   if(transaction.matchingGraphemes)return state;
   const activeStyleId=current.typingStyleId??styledRangeStyle(current.draft,start,end)!;
   const id=derive(activeStyleId);
@@ -150,8 +149,16 @@ export function editStyledEditor(state:StyledEditorState,transaction:StyledEdito
   const runs=styledText(current.draft)?current.draft.runs:[{text:"",styleId:id}];
   return commit(state,snapshot({...current,typingStyleId:id},runs,definitions),nextStyleId);
  }
- const ranges=transaction.matchingGraphemes?matchingStyledGraphemes(current.draft,start,end):[{start,end}];
+ const ranges=transaction.ranges??(transaction.matchingGraphemes?matchingStyledGraphemes(current.draft,start,end):[{start,end}]);
  if(!ranges.length)return state;
+ if(transaction.ranges){
+  let previousEnd=0;
+  for(const {start,end} of ranges){
+   if(start<previousEnd||start>=end)fail("Select ordered paragraph ranges.");
+   styledRangeStyle(current.draft,start,end);
+   previousEnd=end;
+  }
+ }
  const runs:StyledRun[]=[];let offset=0,rangeIndex=0;
  for(const run of current.draft.runs){
   const limit=offset+run.text.length;let cursor=offset;

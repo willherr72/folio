@@ -3,24 +3,51 @@ import {afterEach,beforeEach,expect,it,vi} from "vitest";
 import {StyledParagraphDialog} from "../src/components/StyledParagraphDialog";
 import {fontApi,flushFontReleases,type FontInfo} from "../src/editor/custom-fonts";
 import type {FolioAdapter} from "../src/editor/adapter";
+import type {ParagraphCanvasPresentation} from "../src/editor/paragraph-canvas";
 import type {DocumentInfo,EditableTextRun,StyledParagraphSelection} from "../src/editor/types";
 import {styledEditorFixture} from "./fixtures/styled-editor-data";
 import {flushSync} from "react-dom";
 const font=vi.hoisted(()=>({id:"a".repeat(64),name:"Test Serif",weight:400,italic:false,coverage:[[32,255]]}));
 const symbolFont=vi.hoisted(()=>({id:"e".repeat(64),name:"Symbol Serif",weight:400,italic:false,coverage:[[32,255],[937,937],[0x1F642,0x1F642]]}));
-vi.mock("../src/components/FontPicker",()=>({FontPicker:({text,onChoose,onClose}:{text:string;onChoose:(f:FontInfo)=>void;onClose:()=>void})=><div><p data-testid="font-sample">{text}</p><button onClick={()=>onChoose(font as FontInfo)}>Choose test font</button><button onClick={()=>onChoose(symbolFont as FontInfo)}>Choose symbol font</button><button onClick={onClose}>Cancel font picker</button></div>}));
+vi.mock("../src/components/FontPicker",()=>({FontPicker:({text,currentFontId,sourceFontName,previewSourceMatch,onChoose,onClose}:{text:string;currentFontId?:string;sourceFontName?:string;previewSourceMatch?:boolean;onChoose:(f:FontInfo)=>void;onClose:()=>void})=><div><p data-testid="font-sample" data-current-font={currentFontId} data-source-font={sourceFontName} data-preview-source={String(!!previewSourceMatch)}>{text}</p><button onClick={()=>onChoose(font as FontInfo)}>Choose test font</button><button onClick={()=>onChoose(symbolFont as FontInfo)}>Choose symbol font</button><button onClick={onClose}>Cancel font picker</button></div>}));
 beforeEach(()=>{vi.spyOn(fontApi,"release").mockResolvedValue(undefined);vi.stubGlobal("URL",class extends URL {static revokeObjectURL=vi.fn();});});
 afterEach(async()=>{cleanup();await flushFontReleases();vi.restoreAllMocks();vi.unstubAllGlobals();});
 const selection=styledEditorFixture();
 const anchor:EditableTextRun={objectIndex:0,text:"one ",fontName:"Courier",fontSize:12,bounds:{x:20,y:30,width:30,height:12},supported:true};
 const candidate:DocumentInfo={id:"preview",name:"page.pdf",pages:[{width:400,height:500}]};
-function setup(overrides:Partial<FolioAdapter>={}){
+function setup(overrides:Partial<FolioAdapter>={},canvas?:ParagraphCanvasPresentation){
  const adapter:FolioAdapter={kind:"native",openPdf:vi.fn(),exportPdf:vi.fn(),engineStatus:vi.fn(),closeDocument:vi.fn().mockResolvedValue(undefined),listTextRuns:vi.fn().mockResolvedValue({runs:[anchor,{...anchor,objectIndex:1,text:"two"},{...anchor,objectIndex:2,text:"other"}]}),suggestStyledParagraph:vi.fn().mockResolvedValue(selection),inspectStyledParagraph:vi.fn().mockResolvedValue(selection),previewStyledParagraph:vi.fn().mockResolvedValue(candidate),renderPage:vi.fn().mockImplementation(id=>Promise.resolve(id==="source"?"data:image/png;base64,AA":"blob:"+id)),...overrides};
- const props={adapter,sourceId:"source",pageIndex:0,pageWidth:400,pageHeight:500,anchor,onApply:vi.fn().mockReturnValue(true),onCancel:vi.fn()};
+ const props={adapter,sourceId:"source",pageIndex:0,pageWidth:400,pageHeight:500,anchor,onApply:vi.fn().mockReturnValue(true),onCancel:vi.fn(),canvas};
  return {...render(<StyledParagraphDialog {...props}/>),adapter,props};
 }
 const click=(name:string)=>fireEvent.click(screen.getByRole("button",{name}));
 async function ready(){return screen.findByRole("textbox",{name:"Paragraph text"});}
+it("retries a failed paragraph suggestion in the current editor",async()=>{
+ const suggest=vi.fn().mockRejectedValueOnce(new Error("Suggestion interrupted")).mockResolvedValue(selection);
+ const h=setup({suggestStyledParagraph:suggest});
+ expect(await screen.findByRole("alert")).toHaveTextContent("Suggestion interrupted");
+ expect(screen.getByRole("checkbox",{name:"other"})).toBeVisible();
+ click("Retry paragraph suggestion");
+ expect(await ready()).toHaveTextContent("one two");
+ await waitFor(()=>expect(screen.getByRole("textbox",{name:"Paragraph text"})).toHaveFocus());
+ expect(suggest.mock.calls).toEqual([["source",0,anchor.objectIndex,anchor.text],["source",0,anchor.objectIndex,anchor.text]]);
+ expect(h.adapter.listTextRuns).toHaveBeenCalledTimes(1);
+ expect(screen.queryByRole("alert")).toBeNull();
+});
+it("recovers the piece list without restarting or replacing an edited paragraph",async()=>{
+ const list=vi.fn().mockRejectedValueOnce(new Error("Page text interrupted")).mockResolvedValue({runs:[anchor,{...anchor,objectIndex:1,text:"two"},{...anchor,objectIndex:2,text:"other"}]});
+ const h=setup({listTextRuns:list});
+ await ready();select(4,7);type("three");await preview();
+ click("Adjust selection");
+ expect(screen.getByRole("alert")).toHaveTextContent("Page text interrupted");
+ click("Retry finding paragraph pieces");
+ expect(await screen.findByRole("checkbox",{name:"other"})).toBeEnabled();
+ click("Cancel adjustment");
+ expect(await ready()).toHaveTextContent("one three");
+ expect(screen.getByRole("button",{name:"Apply paragraph"})).toBeEnabled();
+ expect(h.adapter.suggestStyledParagraph).toHaveBeenCalledTimes(1);
+ expect(h.adapter.closeDocument).not.toHaveBeenCalled();
+});
 it("keeps the current paragraph and its Find and Replace inputs while browsing fonts",async()=>{
  setup();
  const draft=await ready();
@@ -31,6 +58,7 @@ it("keeps the current paragraph and its Find and Replace inputs while browsing f
  fireEvent.change(replacement,{target:{value:"three"}});
  click("Choose substitute font…");
  expect(draft.isConnected).toBe(true);
+ expect(screen.getByTestId("font-sample")).toHaveAttribute("data-preview-source","false");
  click("Cancel font picker");
  expect(await ready()).toBe(draft);
  expect(screen.getByRole("textbox",{name:"Find in paragraph"})).toBe(find);
@@ -61,6 +89,90 @@ it("keeps a PDF candidate for Find navigation and invalidates it for one undoabl
  expect(screen.getByRole("button",{name:"Apply paragraph"})).toBeEnabled();expect(h.adapter.closeDocument).not.toHaveBeenCalled();expect(screen.getByRole("button",{name:"Undo"})).toBeDisabled();
  fireEvent.change(screen.getByRole("textbox",{name:"Replace with in paragraph"}),{target:{value:"new"}});click("Replace all");expect(await ready()).toHaveTextContent("one new");expect(screen.getByRole("button",{name:"Apply paragraph"})).toBeDisabled();expect(h.adapter.closeDocument).toHaveBeenCalledWith("preview");
  click("Undo");expect(await ready()).toHaveTextContent("one two");expect(screen.getByRole("button",{name:"Undo"})).toBeDisabled();click("Redo");await preview();expect(h.adapter.previewStyledParagraph).toHaveBeenLastCalledWith("source",0,expect.objectContaining({expectedText:"one two",runs:[{text:"one ",styleId:0},{text:"new",styleId:1}]}));
+});
+it("preserves match case and mixed styles in one paragraph Replace all",async()=>{
+ const original={...selection,text:"draft Draft DRAFT dRaFt",runs:[
+  {text:"draft Draft ",styleId:0},{text:"DRAFT dRaFt",styleId:1},
+ ]};
+ const h=setup({suggestStyledParagraph:vi.fn().mockResolvedValue(original)});
+ await ready();click("Find and replace…");
+ fireEvent.change(screen.getByRole("textbox",{name:"Find in paragraph"}),{target:{value:"draft"}});
+ fireEvent.change(screen.getByRole("textbox",{name:"Replace with in paragraph"}),{target:{value:"brief note"}});
+ const preserve=screen.getByRole("checkbox",{name:"Preserve case"});
+ fireEvent.click(preserve);
+ const matchCase=screen.getByRole("checkbox",{name:"Match case"});
+ fireEvent.click(matchCase);expect(preserve).toBeDisabled();
+ fireEvent.click(matchCase);expect(preserve).toBeChecked();
+ click("Replace all");
+ expect(await ready()).toHaveTextContent("brief note Brief note BRIEF NOTE brief note");
+ await preview();
+ expect(h.adapter.previewStyledParagraph).toHaveBeenLastCalledWith("source",0,expect.objectContaining({
+  expectedText:original.text,runs:[{text:"brief note Brief note ",styleId:0},{text:"BRIEF NOTE brief note",styleId:1}],
+ }));
+ click("Undo");
+ expect(await ready()).toHaveTextContent(original.text);
+ expect(screen.getByRole("button",{name:"Undo"})).toBeDisabled();
+});
+it("matches whole words inside domain names and keeps longer words unchanged",async()=>{
+ const text="example.com example.company com";
+ const original={...selection,text,runs:[{text,styleId:0}]};
+ const h=setup({suggestStyledParagraph:vi.fn().mockResolvedValue(original)});
+ const draft=await ready();
+ click("Find and replace…");
+ fireEvent.change(screen.getByRole("textbox",{name:"Find in paragraph"}),{target:{value:"com"}});
+ fireEvent.change(screen.getByRole("textbox",{name:"Replace with in paragraph"}),{target:{value:"org"}});
+ fireEvent.click(screen.getByRole("checkbox",{name:"Whole words"}));
+ click("Replace all");
+ const expected="example.org example.company org";
+ expect(draft).toHaveTextContent(expected);
+ await preview();
+ expect(h.adapter.previewStyledParagraph).toHaveBeenLastCalledWith("source",0,expect.objectContaining({
+  expectedText:text,runs:[{text:expected,styleId:0}],
+ }));
+});
+it.each(["modal","canvas"])("keeps provisional input method text out of paragraph matches and replacements (%s)",async mode=>{
+ const canvas=mode==="canvas"?{pageId:"p",sessionKey:"s",zoom:100,onLocate:vi.fn(),onModalChange:vi.fn(),renderCanvas:()=>null}:undefined;
+ const h=setup({},canvas);const draft=await ready();if(!canvas)await preview();click("Find and replace…");
+ const find=screen.getByRole("textbox",{name:"Find in paragraph"});
+ const replacement=screen.getByRole("textbox",{name:"Replace with in paragraph"});
+ fireEvent.change(find,{target:{value:"two"}});
+ click("Next match");
+ fireEvent.change(replacement,{target:{value:"new"}});
+
+ fireEvent.compositionStart(replacement);
+ fireEvent.change(replacement,{target:{value:"仮"}});
+ expect(replacement).toHaveValue("仮");
+ expect(screen.getByRole("button",{name:"Replace all"})).toBeDisabled();
+ expect(screen.getByRole("button",{name:"Replace"})).toBeDisabled();
+ fireEvent.keyDown(replacement,{key:"Enter",ctrlKey:true});
+ const workspaceShortcut=vi.fn();
+ window.addEventListener("keydown",workspaceShortcut);
+ try{
+  fireEvent.keyDown(replacement,{key:"Escape"});
+  expect(workspaceShortcut).not.toHaveBeenCalled();
+ }finally{window.removeEventListener("keydown",workspaceShortcut);}
+ expect(replacement).toBeVisible();
+ expect(draft).toHaveTextContent("one two");
+ expect(h.adapter.closeDocument).not.toHaveBeenCalled();
+ fireEvent.change(replacement,{target:{value:"new"}});
+ fireEvent.compositionEnd(replacement);
+ expect(screen.getByRole("button",{name:"Replace"})).toBeEnabled();
+
+ fireEvent.compositionStart(find);
+ fireEvent.change(find,{target:{value:"仮"}});
+ expect(find).toHaveValue("仮");
+ expect(screen.getByRole("button",{name:"Next match"})).toBeDisabled();
+ expect(screen.queryByText("No matches")).toBeNull();
+ fireEvent.change(find,{target:{value:"two"}});
+ fireEvent.compositionEnd(find);
+ expect(screen.getByRole("button",{name:"Next match"})).toBeEnabled();
+ fireEvent.compositionStart(replacement);
+ fireEvent.change(replacement,{target:{value:"確定"}});
+ fireEvent.compositionEnd(replacement);
+ fireEvent.keyDown(replacement,{key:"Enter",ctrlKey:true});
+ expect(draft).toHaveTextContent("one 確定");
+ click("Undo");
+ expect(draft).toHaveTextContent("one two");
 });
 it("closes Find before canceling a modal paragraph when Escape starts at a sibling field",async()=>{
  const h=setup();await ready();select(4,7);type("new");await preview();click("Find and replace…");const field=screen.getByRole("spinbutton",{name:"Font size (pt)"});field.focus();fireEvent.keyDown(field,{key:"Escape"});expect(h.props.onCancel).not.toHaveBeenCalled();expect(screen.queryByRole("textbox",{name:"Find in paragraph"})).toBeNull();expect(await ready()).toHaveTextContent("one new");expect(screen.getByRole("button",{name:"Apply paragraph"})).toBeEnabled();expect(h.adapter.closeDocument).not.toHaveBeenCalled();fireEvent.keyDown(await ready(),{key:"Escape"});expect(h.props.onCancel).toHaveBeenCalledTimes(1);
@@ -144,7 +256,9 @@ it.each([true,false])("offers an existing substitute only if it covers the next 
  await waitFor(()=>expect(screen.getByRole("alert")).toHaveTextContent("Paragraph character 8"));
  const reuse=screen.queryByRole("button",{name:/Use .* for unsupported character/});
  if(!coversNext){expect(reuse).not.toBeInTheDocument();expect(nativePreview).toHaveBeenCalledTimes(2);return;}
- expect(reuse).toBeEnabled();fireEvent.click(reuse!);
+ expect(reuse).toBeEnabled();
+ expect(reuse).toHaveAttribute("aria-keyshortcuts","Control+Enter");
+ fireEvent.keyDown(await ready(),{key:"Enter",ctrlKey:true});
  expect(screen.queryByTestId("font-sample")).not.toBeInTheDocument();
  await waitFor(()=>expect(screen.getByRole("button",{name:"Apply paragraph"})).toBeEnabled());
  expect(nativePreview).toHaveBeenCalledTimes(3);
@@ -153,12 +267,42 @@ it.each([true,false])("offers an existing substitute only if it covers the next 
  expect(h.props.onApply).not.toHaveBeenCalled();
 });
 
+it.each(["button","keyboard"])("reuses the draft font for matching characters in the refused style (%s)",async method=>{
+ const refusal="The embedded font has no verified glyph. (Paragraph character 10, U+1F642.)";
+ const nativePreview=vi.fn().mockRejectedValueOnce(new Error(refusal)).mockResolvedValue(candidate);
+ const {props}=setup({previewStyledParagraph:nativePreview});
+ await ready();
+ select(0,1);click("Choose substitute font…");click("Choose symbol font");
+ select(3);type("🙂");
+ select(9);type(" 🙂 x 🙂");
+ click("Preview paragraph");
+ await screen.findByRole("alert");
+ const reuse=screen.getByRole("button",{name:"Use Symbol Serif for 2 matching characters"});
+ expect(reuse).toHaveAttribute("aria-keyshortcuts","Control+Enter");
+ if(method==="keyboard")fireEvent.keyDown(await ready(),{key:"Enter",ctrlKey:true});
+ else fireEvent.click(reuse);
+ expect(screen.queryByTestId("font-sample")).not.toBeInTheDocument();
+ await waitFor(()=>expect(screen.getByRole("button",{name:"Apply paragraph"})).toBeEnabled());
+ expect(nativePreview).toHaveBeenCalledTimes(2);
+ const request=nativePreview.mock.lastCall![2];
+ expect(request.runs[1]).toEqual({text:"ne🙂 ",styleId:0});
+ const replaced=request.styleChanges.find((style:{sourceStyleId:number;fontId?:string})=>style.sourceStyleId===1&&style.fontId===symbolFont.id);
+ expect(request.runs.filter((run:{styleId:number})=>run.styleId===replaced.styleId).map((run:{text:string})=>run.text)).toEqual(["🙂","🙂"]);
+ expect(props.onApply).not.toHaveBeenCalled();
+ click("Undo");await preview();
+ expect(nativePreview.mock.lastCall![2]).toEqual(nativePreview.mock.calls[0][2]);
+});
+
 it("opens font recovery for the reported copy of a repeated character after a supplementary scalar",async()=>{
  const refusal="The standard font character is outside the supported Latin repertoire. (Paragraph character 11, U+03A9.)";
  const nativePreview=vi.fn().mockRejectedValueOnce(new Error(refusal)).mockResolvedValue(candidate);
  setup({previewStyledParagraph:nativePreview});await ready();select(7);type("🙂Ω Ω");
  click("Preview paragraph");await screen.findByRole("alert");
- click("Choose font for unsupported character…");expect(screen.getByTestId("font-sample")).toHaveTextContent(/^Ω$/u);
+ click("Choose font for unsupported character…");
+ const sample=screen.getByTestId("font-sample");
+ expect(sample).toHaveTextContent(/^Ω$/u);
+ expect(sample).toHaveAttribute("data-source-font","Helvetica-Bold");
+ expect(sample).toHaveAttribute("data-preview-source","true");
  click("Choose symbol font");await waitFor(()=>expect(screen.getByRole("button",{name:"Apply paragraph"})).toBeEnabled());
  const request=nativePreview.mock.lastCall![2];
  const style=request.styleChanges.find((change:{fontId?:string})=>change.fontId===symbolFont.id);
@@ -192,6 +336,59 @@ it.each(["button","keyboard"])("recovers repeated characters in the refused styl
  await preview();
  expect(nativePreview.mock.lastCall![2].styleChanges).toBeUndefined();
  expect(nativePreview.mock.lastCall![2].runs.map((run:{text:string})=>run.text).join("")).toBe("oneΩ two Ω x Ω");
+});
+
+it("recovers different missing glyphs in the same style with one choice",async()=>{
+ const refusal="The embedded font has no verified glyph for U+03A9 (Ω). Choose a substitute font. (Paragraph character 8, U+03A9.) (Additional paragraph glyphs: 10/U+1F642.)";
+ const nativePreview=vi.fn().mockRejectedValueOnce(new Error(refusal)).mockResolvedValue(candidate);
+ setup({previewStyledParagraph:nativePreview});
+ const field=await ready();select(7);type("Ωx🙂");
+ click("Preview paragraph");await screen.findByRole("alert");
+ fireEvent.keyDown(field,{key:"Enter",ctrlKey:true});
+ expect(screen.getByTestId("font-sample")).toHaveTextContent(/^Ω🙂$/u);
+ click("Choose symbol font");
+ await waitFor(()=>expect(screen.getByRole("button",{name:"Apply paragraph"})).toBeEnabled());
+ const request=nativePreview.mock.lastCall![2];
+ const style=request.styleChanges.find((change:{fontId?:string})=>change.fontId===symbolFont.id);
+ expect(request.runs.filter((run:{styleId:number})=>run.styleId===style.styleId).map((run:{text:string})=>run.text)).toEqual(["Ω","🙂"]);
+ expect(request.runs.map((run:{text:string})=>run.text).join("")).toBe("one twoΩx🙂");
+ click("Undo");await preview();expect(nativePreview.mock.lastCall![2].styleChanges).toBeUndefined();
+});
+
+it.each(["button","keyboard"])("reuses one draft font for the complete missing glyph group (%s)",async method=>{
+ const refusal="The embedded font has no verified glyph. (Paragraph character 8, U+03A9.) (Additional paragraph glyphs: 10/U+1F642.)";
+ const nativePreview=vi.fn().mockRejectedValueOnce(new Error(refusal)).mockResolvedValue(candidate);
+ const {props}=setup({previewStyledParagraph:nativePreview});
+ const field=await ready();select(0,1);click("Choose substitute font…");click("Choose symbol font");
+ select(7);type("Ωx🙂");
+ click("Preview paragraph");await screen.findByRole("alert");
+ const reuse=screen.getByRole("button",{name:"Use Symbol Serif for 2 unsupported characters"});
+ expect(reuse).toHaveAttribute("aria-keyshortcuts","Control+Enter");
+ if(method==="keyboard")fireEvent.keyDown(field,{key:"Enter",ctrlKey:true});
+ else fireEvent.click(reuse);
+ expect(screen.queryByTestId("font-sample")).not.toBeInTheDocument();
+ await waitFor(()=>expect(screen.getByRole("button",{name:"Apply paragraph"})).toBeEnabled());
+ const request=nativePreview.mock.lastCall![2];
+ const styles=new Set(request.styleChanges.filter((change:{fontId?:string})=>change.fontId===symbolFont.id).map((change:{styleId:number})=>change.styleId));
+ expect(request.runs.filter((run:{styleId:number})=>styles.has(run.styleId)).map((run:{text:string})=>run.text)).toEqual(["o","Ω","🙂"]);
+ expect(props.onApply).not.toHaveBeenCalled();
+ click("Undo");await preview();
+ const restored=nativePreview.mock.lastCall![2];
+ expect(restored.styleChanges).toHaveLength(1);
+ expect(restored.runs.at(-1).text).toBe("twoΩx🙂");
+});
+
+it("opens the group picker when a draft font covers only the first missing glyph",async()=>{
+ const refusal="The embedded font has no verified glyph. (Paragraph character 8, U+03A9.) (Additional paragraph glyphs: 10/U+0416.)";
+ const nativePreview=vi.fn().mockRejectedValueOnce(new Error(refusal));
+ setup({previewStyledParagraph:nativePreview});
+ const field=await ready();select(0,1);click("Choose substitute font…");click("Choose symbol font");
+ select(7);type("ΩxЖ");
+ click("Preview paragraph");await screen.findByRole("alert");
+ expect(screen.queryByRole("button",{name:"Use Symbol Serif for 2 unsupported characters"})).not.toBeInTheDocument();
+ fireEvent.keyDown(field,{key:"Enter",ctrlKey:true});
+ expect(screen.getByTestId("font-sample")).toHaveTextContent(/^ΩЖ$/u);
+ expect(nativePreview).toHaveBeenCalledOnce();
 });
 
 it("fits the complete current draft as one undoable area change and requires a new preview",async()=>{
@@ -259,6 +456,11 @@ it("selects the first unsupported grapheme in a substitute and previews a correc
  const {adapter}=setup();await ready();select(4,7);await choose();select(5);type("🙂");
  expect(screen.getByRole("alert")).toHaveTextContent("U+1F642");
  expect(screen.getByRole("button",{name:"Choose substitute font…"})).toBeDisabled();
+ click("Choose font for unsupported character…");
+ expect(screen.getByTestId("font-sample")).not.toHaveAttribute("data-current-font");
+ expect(screen.getByTestId("font-sample")).toHaveAttribute("data-preview-source","true");
+ click("Cancel font picker");
+ expect(screen.getByRole("alert")).toHaveTextContent("U+1F642");
  click("Select unsupported character");click("Choose substitute font…");
  expect(screen.getByTestId("font-sample")).toHaveTextContent(/^🙂$/u);
  click("Choose symbol font");
@@ -267,6 +469,67 @@ it("selects the first unsupported grapheme in a substitute and previews a correc
  const corrected=request.styleChanges!.find(style=>style.fontId===symbolFont.id)!;
  expect(request.runs.filter(run=>run.styleId===corrected.styleId)).toEqual([{styleId:corrected.styleId,text:"🙂"}]);
  expect(request.styleChanges!.some(style=>style.fontId===font.id)).toBe(true);
+});
+it("recovers different missing characters in a draft substitute before calling native preview",async()=>{
+ const {adapter}=setup();const field=await ready();
+ select(4,7);await choose();select(5);type("Ωx🙂Ω");
+ expect(screen.getByRole("button",{name:"Preview paragraph"})).toBeDisabled();
+ expect(adapter.previewStyledParagraph).not.toHaveBeenCalled();
+ const recover=screen.getByRole("button",{name:"Choose font for 3 unsupported characters…"});
+ expect(recover).toHaveAttribute("aria-keyshortcuts","Control+Enter");
+ fireEvent.keyDown(field,{key:"Enter",ctrlKey:true});
+ expect(screen.getByTestId("font-sample")).toHaveTextContent(/^Ω🙂Ω$/u);
+ click("Choose symbol font");
+ await waitFor(()=>expect(screen.getByRole("button",{name:"Apply paragraph"})).toBeEnabled());
+ const request=vi.mocked(adapter.previewStyledParagraph!).mock.lastCall![2];
+ const corrected=request.styleChanges!.find(style=>style.fontId===symbolFont.id)!;
+ expect(request.runs.filter(run=>run.styleId===corrected.styleId).map(run=>run.text)).toEqual(["Ω","🙂Ω"]);
+ const original=request.styleChanges!.find(style=>style.fontId===font.id)!;
+ expect(request.runs.filter(run=>run.styleId===original.styleId).map(run=>run.text)).toEqual(["t","x","wo"]);
+ click("Undo");
+ expect(await ready()).toHaveTextContent("one tΩx🙂Ωwo");
+ expect(screen.getByRole("button",{name:"Choose font for 3 unsupported characters…"})).toBeVisible();
+ expect(screen.getByRole("button",{name:"Apply paragraph"})).toBeDisabled();
+});
+it("tries the original font for every locally refused character in the style as one undo step",async()=>{
+ const {adapter,props}=setup();
+ await ready();
+ select(4,7);
+ fireEvent.change(screen.getByRole("spinbutton",{name:"Font size (pt)"}),{target:{value:"15"}});
+ await choose();
+ select(5);type("ΩxЖΩ");
+ const restore=screen.getByRole("button",{name:"Try original font for 3 unsupported characters"});
+ expect(restore).toBeEnabled();
+ fireEvent.click(restore);
+ await waitFor(()=>expect(screen.getByRole("button",{name:"Apply paragraph"})).toBeEnabled());
+ const request=vi.mocked(adapter.previewStyledParagraph!).mock.lastCall![2];
+ const substituted=request.styleChanges!.find(style=>style.fontId===font.id)!;
+ const restored=request.styleChanges!.find(style=>!style.fontId)!;
+ expect(restored).toEqual({styleId:restored.styleId,sourceStyleId:1,fontSize:15});
+ expect(substituted).toMatchObject({sourceStyleId:1,fontSize:15});
+ expect(request.runs.map(({styleId,text})=>[styleId,text])).toEqual([
+  [0,"one "],[substituted.styleId,"t"],[restored.styleId,"Ω"],[substituted.styleId,"x"],[restored.styleId,"ЖΩ"],[substituted.styleId,"wo"],
+ ]);
+ expect(props.onApply).not.toHaveBeenCalled();
+ click("Undo");
+ expect(await ready()).toHaveTextContent("one tΩxЖΩwo");
+ expect(screen.getByRole("button",{name:"Try original font for 3 unsupported characters"})).toBeEnabled();
+ expect(screen.getByRole("button",{name:"Apply paragraph"})).toBeDisabled();
+});
+it("keeps Apply disabled when the original font also refuses the recovered characters",async()=>{
+ const refusal="The standard font cannot encode this character. Choose an explicit substitute font for U+03A9.";
+ const nativePreview=vi.fn().mockRejectedValueOnce(new Error(refusal));
+ const {props}=setup({previewStyledParagraph:nativePreview});
+ await ready();
+ select(4,7);await choose();
+ select(5);type("Ω");
+ click("Try original font for unsupported character");
+ await waitFor(()=>expect(screen.getByRole("alert")).toHaveTextContent(refusal));
+ expect(screen.getByRole("button",{name:"Choose font for unsupported character…"})).toBeEnabled();
+ expect(screen.queryByRole("button",{name:"Try original font for unsupported character"})).toBeNull();
+ expect(screen.getByRole("button",{name:"Apply paragraph"})).toBeDisabled();
+ expect(props.onApply).not.toHaveBeenCalled();
+ expect(await ready()).toHaveTextContent("one tΩwo");
 });
 it("shows selection failures without hidden draft font warnings and restores them on cancel",async()=>{
  const h=setup({fitStyledParagraph:vi.fn(),inspectStyledParagraph:vi.fn().mockRejectedValue(new Error("Overlap."))});await ready();select(4,7);await choose();select(5);type("Ω");

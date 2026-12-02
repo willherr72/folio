@@ -15,6 +15,8 @@ type Fields=Record<keyof typeof labels,string>;
 type MarkGesture=Point&{id:number;original:AnnotationRect|null;resize:boolean};
 const fieldsFor=({x,y,width,height}:AnnotationRect):Fields=>({x:String(x),y:String(y),width:String(width),height:String(height)});
 const backLabels={replace:'Back to Replace','text-edit':'Back to Edit text','text-group':'Back to Edit together','text-paragraph':'Back to Edit paragraph'};
+type ComparisonImage='source'|'candidate'|'disclosure';
+type ImageReadiness=Partial<Record<ComparisonImage,{key:string;loaded:boolean}>>;
 
 export function TextRemovalDialog(props:TextRemovalDialogProps){
  const combined=props.request.mode==='content';
@@ -22,7 +24,7 @@ export function TextRemovalDialog(props:TextRemovalDialogProps){
  const flow=useRef<TextRemovalWorkflow|null>(null);
  const [workflow,setWorkflow]=useState<TextRemovalWorkflow|null>(null),[refresh,setRefresh]=useState(0);
  const [source,setSource]=useState<TextRemovalSource|null>(null),[preview,setPreview]=useState<RemovalPreview|null>(null);
- const [expansionAck,setExpansionAck]=useState(false),[disclosureLoaded,setDisclosureLoaded]=useState('');
+ const [expansionAck,setExpansionAck]=useState(false);
  const [reviewed,setReviewed]=useState<Set<string>>(()=>new Set());
  const [marks,setMarks]=useState<TextRemovalMark[]>(()=>[...(props.request.initialMarks??[])]);
  const [addFields,setAddFields]=useState<Fields>({x:'20',y:'40',width:'60',height:'20'});
@@ -39,30 +41,45 @@ export function TextRemovalDialog(props:TextRemovalDialogProps){
  const [pageInput,setPageInput]=useState(String(pageIndex+1));
  const [busy,setBusy]=useState<'prepare'|'preview'|'apply'|null>('prepare'),[error,setError]=useState<string|null>(null);
  const [closed,setClosed]=useState(false),[applied,setApplied]=useState(false),[ack,setAck]=useState(false),[expired,setExpired]=useState(false);
- const [sourceLoaded,setSourceLoaded]=useState(''),[candidateLoaded,setCandidateLoaded]=useState(''),[imageError,setImageError]=useState('');
+ const [rasterRevision,setRasterRevision]=useState(0);
+ const [images,setImages]=useState<ImageReadiness>({});
  const [mask,setMask]=useState<{key:string;ready:boolean;error?:string}>({key:'',ready:false});
  const gesture=useRef<MarkGesture|null>(null);
  const [drag,setDrag]=useState<AnnotationRect|null>(null);
  useEffect(()=>{
   let next:TextRemovalWorkflow;
   try{next=new TextRemovalWorkflow(props.request,{isCurrent:()=>latest.current.isCurrent(),isBorrowed:id=>latest.current.isBorrowed(id),onPreviewFailure:cause=>{if(flow.current===next){setPreview(null);setAck(false);setError(cause);}}});}catch(cause){setError(message(cause));setBusy(null);return;}
-  flow.current=next;setWorkflow(next);setSource(null);setPreview(null);setAck(false);setError(null);setBusy('prepare');setImageError('');
+  flow.current=next;setWorkflow(next);setSource(null);setPreview(null);setAck(false);setError(null);setBusy('prepare');setImages({});
   void next.prepare().then(value=>{if(flow.current===next){setSource(value);setBusy(null);}}).catch(cause=>{if(flow.current===next){setError(message(cause));setBusy(null);}});
   return()=>{if(flow.current===next)flow.current=null;next.dispose();};
  },[props.request,refresh]);
  useEffect(()=>{setExpired(false);if(!preview)return;const timer=setTimeout(()=>setExpired(true),preview.expiresInSeconds*1000);return()=>clearTimeout(timer);},[preview]);
  const dimensions=source?.document.pages[pageIndex]??{width:500,height:300};
- const legacyOriginal=useSourceRaster(props.request.adapter,combined?null:source?.document??null,pageIndex);
- const legacyResult=useSourceRaster(props.request.adapter,combined?null:preview?.candidate??null,pageIndex);
- const paired=useContentRemovalRaster(combined?workflow:null,combined?source:null,preview,pageIndex);
+ const legacyOriginal=useSourceRaster(props.request.adapter,combined?null:source?.document??null,pageIndex,rasterRevision);
+ const legacyResult=useSourceRaster(props.request.adapter,combined?null:preview?.candidate??null,pageIndex,rasterRevision);
+ const paired=useContentRemovalRaster(combined?workflow:null,combined?source:null,preview,pageIndex,rasterRevision);
  const viewStyle={aspectRatio:`${dimensions.width}/${dimensions.height}`,...(combined?{maxWidth:`${720*dimensions.width/dimensions.height}px`}:{})};
- const original=combined?{key:paired.source??`${paired.key}:source`,url:paired.source,error:paired.error,loading:paired.loading}:legacyOriginal;
- const result=combined?{key:paired.candidate??`${paired.key}:candidate`,url:paired.candidate,error:paired.error,loading:paired.loading}:legacyResult;
+ const original=combined?{key:paired.source,url:paired.source,error:paired.error,loading:paired.loading}:legacyOriginal;
+ const result=combined?{key:paired.candidate,url:paired.candidate,error:undefined,loading:!!preview&&paired.loading}:legacyResult;
  const maskKey=preview?`${preview.previewId}:${pageIndex}`:'';
  const maskReady=useCallback((ready:boolean,cause?:string)=>{setMask({key:maskKey,ready,error:cause});if(cause){flow.current?.invalidate();setPreview(null);setAck(false);setError(cause);}},[maskKey]);
- const sourceReady=!!original.url&&!original.loading&&!original.error&&sourceLoaded===original.key&&imageError!==original.key;
- const candidateReady=!!result.url&&!result.loading&&!result.error&&candidateLoaded===result.key&&imageError!==result.key;
- const disclosureReady=!!paired.disclosure&&disclosureLoaded===paired.disclosure&&imageError!==paired.disclosure;
+ const imageReady=(image:ComparisonImage,key?:string)=>!!key&&images[image]?.key===key&&images[image]?.loaded===true;
+ const imageFailed=(image:ComparisonImage,key?:string)=>!!key&&images[image]?.key===key&&images[image]?.loaded===false;
+ const sourceReady=imageReady('source',original.key);
+ const candidateReady=imageReady('candidate',result.key);
+ const disclosureReady=imageReady('disclosure',paired.disclosure);
+ const rasterError=original.error||result.error||(
+  imageFailed('source',original.key)?'The current page image could not be displayed.':
+  imageFailed('candidate',result.key)?'The removal preview image could not be displayed.':
+  imageFailed('disclosure',paired.disclosure)?'The removal bounds image could not be displayed.':null
+ );
+ const recordImage=(image:ComparisonImage,key:string,loaded:boolean)=>{
+  setImages(previous=>previous[image]?.key===key&&!previous[image]?.loaded?previous:{...previous,[image]:{key,loaded}});
+  if(!loaded&&maskKey)setReviewed(previous=>{
+   if(!previous.has(maskKey))return previous;
+   const next=new Set(previous);next.delete(maskKey);return next;
+  });
+ };
  useEffect(()=>{
   if(!workflow||!preview||!sourceReady||!candidateReady||!preview.pages.some(page=>page.pageIndex===pageIndex))return;
   if(combined){
@@ -83,7 +100,7 @@ export function TextRemovalDialog(props:TextRemovalDialogProps){
  const draft={x:Number(fields.x),y:Number(fields.y),width:Number(fields.width),height:Number(fields.height)};
  const validDraft=Object.values(fields).every(v=>v.trim()!=='')&&Object.values(draft).every(Number.isFinite)&&draft.x>=0&&draft.y>=0&&draft.width>0&&draft.height>0&&draft.x+draft.width<=dimensions.width&&draft.y+draft.height<=dimensions.height;
  const draftRect=editing!==null&&pageIndex===editingPage?(drag??(validDraft?draft:marks[editing].rect)):null;
- const invalidate=()=>{flow.current?.invalidate();setPreview(null);setAck(false);setError(null);setImageError('');};
+ const invalidate=()=>{flow.current?.invalidate();setPreview(null);setAck(false);setError(null);};
  const changeMarks=(next:TextRemovalMark[])=>{invalidate();setMarks(next);};
  const saveSelection=()=>{
   if(!fieldsReady||!validDraft||gesture.current)return;
@@ -99,7 +116,7 @@ export function TextRemovalDialog(props:TextRemovalDialogProps){
  };
  const clearGesture=()=>{gesture.current=null;setDrag(null);};
  const cancelAdjustment=()=>{clearGesture();setEditing(null);};
- const navigate=(index:number)=>{if(!locked&&source&&Number.isSafeInteger(index)&&index>=0&&index<source.document.pages.length){clearGesture();setPageIndex(index);setPageInput(String(index+1));setImageError('');}};
+ const navigate=(index:number)=>{if(!locked&&source&&Number.isSafeInteger(index)&&index>=0&&index<source.document.pages.length){clearGesture();setPageIndex(index);setPageInput(String(index+1));}};
  const showReviewPage=(index:number)=>{navigate(index);comparison.current?.focus();};
  const editSelection=(index:number)=>{
   const {pageIndex,rect}=marks[index];
@@ -151,7 +168,7 @@ export function TextRemovalDialog(props:TextRemovalDialogProps){
  };
  const preparePreview=async()=>{
   const current=flow.current;if(!current||locked||editing!==null||!sourceReady||!marks.length)return;
-  setBusy('preview');setError(null);setPreview(null);setAck(false);setImageError('');
+  setBusy('preview');setError(null);setPreview(null);setAck(false);
   try{
    const value=await current.preview(marks);
    if(flow.current!==current)return;
@@ -166,7 +183,7 @@ export function TextRemovalDialog(props:TextRemovalDialogProps){
  const expanded=contentPreview?.pages.some(p=>p.extendsBeyondMarks);
  const reviewReady=awaitingReview.length===0&&(contentPreview?disclosureReady:mask.key===maskKey&&mask.ready&&!mask.error);
  const canApply=!!preview&&!locked&&!drag&&editing===null&&!expired&&sourceReady&&candidateReady&&reviewReady&&(!expanded||expansionAck)&&(!preview.omittedMetadata.length||ack);
- const failedImage=(key:string)=>{setImageError(key);if(combined){setError('The page preview could not be displayed. Preview the selections again.');flow.current?.invalidate();setPreview(null);}};
+ const retryRaster=()=>{clearGesture();comparison.current?.focus();setRasterRevision(value=>value+1);};
  const apply=async()=>{
   const current=flow.current;if(!current||!preview||!canApply)return;setBusy('apply');setError(null);
   try{await current.apply(preview,(info,p)=>latest.current.onApply(info,p));if(flow.current===current)setApplied(true);}catch(cause){if(flow.current===current){setError(message(cause));setPreview(null);setAck(false);}}finally{if(flow.current===current)setBusy(null);}
@@ -184,8 +201,8 @@ export function TextRemovalDialog(props:TextRemovalDialogProps){
   {error&&<p role="alert" className="error-note">{error} Refresh the working copy if it has expired.</p>}
   <div ref={comparison} role="group" aria-label="Removal page comparison" tabIndex={-1} className="text-removal-views">
    <figure><figcaption>{editing===null?`Current page · drag to select ${combined?'content':'text'}`:'Current page · drag the selection to move it or drag its corner to resize'}</figcaption><div className="text-removal-page" style={viewStyle}>
-    {original.url&&<img key={original.key} src={original.url} alt="Current edited page" onLoad={()=>setSourceLoaded(original.key)} onError={()=>failedImage(original.key)}/>}
-    {combined?paired.disclosure&&<img key={paired.disclosure} className="text-removal-disclosure" src={paired.disclosure} alt="Removal bounds and rendering influence" onLoad={()=>setDisclosureLoaded(paired.disclosure!)} onError={()=>failedImage(paired.disclosure!)}/>:<TextRemovalGlyphMask key={maskKey} workflow={workflow} preview={preview&&!isContentRemoval(preview)?preview:null} pageIndex={pageIndex} width={dimensions.width} height={dimensions.height} onReady={maskReady}/>}
+    {original.key&&original.url&&<img key={original.key} src={original.url} alt="Current edited page" onLoad={()=>recordImage('source',original.key!,true)} onError={()=>recordImage('source',original.key!,false)}/>}
+    {combined?paired.disclosure&&<img key={paired.disclosure} className="text-removal-disclosure" src={paired.disclosure} alt="Removal bounds and rendering influence" onLoad={()=>recordImage('disclosure',paired.disclosure!,true)} onError={()=>recordImage('disclosure',paired.disclosure!,false)}/>:<TextRemovalGlyphMask key={maskKey} workflow={workflow} preview={preview&&!isContentRemoval(preview)?preview:null} pageIndex={pageIndex} width={dimensions.width} height={dimensions.height} onReady={maskReady}/>}
     <svg aria-label={combined?'Select content to remove':'Select text to remove'} viewBox={`0 0 ${dimensions.width} ${dimensions.height}`} onPointerDown={beginDrag} onPointerMove={moveDrag} onPointerUp={event=>finish(event)} onPointerCancel={event=>finish(event,true)} onLostPointerCapture={event=>finish(event,true)}>
      {marks.map((mark,index)=>mark.pageIndex===pageIndex&&editing!==index?<rect key={index} {...mark.rect} className="text-removal-mark"/>:null)}
      {draftRect&&<rect ref={draftMark} {...draftRect}
@@ -194,9 +211,10 @@ export function TextRemovalDialog(props:TextRemovalDialogProps){
       className="text-removal-resize" data-testid="removal-resize-handle" aria-hidden="true"/>}
      {drag&&editing===null&&<rect {...drag} className="text-removal-mark" strokeDasharray="4 3" data-testid="removal-drag"/>}
     </svg>
-   </div>{original.loading&&<p role="status">Rendering current page…</p>}{(original.error||imageError===original.key)&&<p role="alert">{original.error||'The current page image could not be displayed.'}</p>}</figure>
-   <figure><figcaption>After removal</figcaption>{preview?<div className="text-removal-page" style={viewStyle}>{result.url&&<img key={result.key} src={result.url} alt={combined?'Page after content removal':'Page after text removal'} onLoad={()=>setCandidateLoaded(result.key)} onError={()=>failedImage(result.key)}/>}</div>:<p>Add selections and preview the result.</p>}{result.loading&&<p role="status">Rendering removal preview…</p>}{(result.error||imageError===result.key&&!!result.key)&&<p role="alert">{result.error||'The removal preview image could not be displayed.'}</p>}</figure>
+   </div>{original.loading&&<p role="status">Rendering current page…</p>}</figure>
+   <figure><figcaption>After removal</figcaption>{preview?<div className="text-removal-page" style={viewStyle}>{result.key&&result.url&&<img key={result.key} src={result.url} alt={combined?'Page after content removal':'Page after text removal'} onLoad={()=>recordImage('candidate',result.key!,true)} onError={()=>recordImage('candidate',result.key!,false)}/>}</div>:<p>Add selections and preview the result.</p>}{result.loading&&<p role="status">Rendering removal preview…</p>}</figure>
   </div>
+  {rasterError&&<div><p role="alert" className="error-note">{rasterError}</p><button className="button" disabled={locked} onClick={retryRaster}>Retry page comparison</button></div>}
   <fieldset disabled={!fieldsReady}>
    <legend>{editingPage===null?'Add a selection in page points':`Adjust selection on page ${editingPage+1}`}</legend>
    <div className="text-removal-fields">{(Object.keys(labels) as (keyof Fields)[]).map(key=><label key={key}>{labels[key]}<input ref={key==='x'?firstField:undefined} type="number" min="0" step="any" readOnly={!!drag} value={fields[key]} onChange={event=>setFields({...fields,[key]:event.target.value})}/></label>)}

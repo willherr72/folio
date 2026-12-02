@@ -172,6 +172,17 @@ mod ocr_engine;
 pub type EngineResult<T> = Result<T, EngineError>;
 pub(crate) const MAX_SOURCE_BYTES: u64 = 512 * 1024 * 1024;
 
+pub(crate) const TEXT_NEIGHBOR_OVERLAP_REASON: &str = "text_neighbor_overlap";
+pub(crate) const TEXT_NEIGHBOR_OVERLAP_MESSAGE: &str =
+    "The replacement would overlap neighboring text. Editing existing text does not reflow the paragraph. Use paragraph editing to wrap the text, or shorten the replacement.";
+pub(crate) const TABLE_COLUMN_FIT_REASON: &str = "table_column_fit_unavailable";
+pub(crate) const TABLE_COLUMN_FIT_MESSAGE: &str =
+    "The replacement would move the following column. Shorten the entry to keep it in place.";
+pub(crate) const GROUP_STYLE_MISMATCH_MESSAGE: &str =
+    "Select pieces with the same PDF font resource, size, color, and text transform.";
+pub(crate) const GROUP_MERGE_UNAVAILABLE_MESSAGE: &str =
+    "These pieces cannot be joined without changing character positions or appearance.";
+
 #[derive(Debug, thiserror::Error)]
 pub enum EngineError {
     #[error(transparent)]
@@ -184,6 +195,14 @@ pub enum EngineError {
     WorkerStopped,
     #[error("invalid request: {0}")]
     InvalidRequest(String),
+    #[error("invalid request: {}", TABLE_COLUMN_FIT_MESSAGE)]
+    TableColumnFitUnavailable,
+    #[error("invalid request: {}", TEXT_NEIGHBOR_OVERLAP_MESSAGE)]
+    TextNeighborOverlap,
+    #[error("invalid request: {}", GROUP_STYLE_MISMATCH_MESSAGE)]
+    GroupStyleMismatch,
+    #[error("invalid request: {}", GROUP_MERGE_UNAVAILABLE_MESSAGE)]
+    GroupMergeUnavailable,
     #[error("invalid request: The paragraph would overlap a neighboring annotation or form field.")]
     ParagraphAnnotationOverlap,
     #[error("invalid request: {0}")]
@@ -237,15 +256,21 @@ impl PdfEngine {
         let (reply,receive)=mpsc::channel();self.send(WorkerRequest::ReplyNativeComment{source_id:source_id.into(),request,reply})?;
         self.document_in_points(receive.recv().map_err(|_|EngineError::WorkerStopped)?)
     }
-    pub(crate) fn create_native_comment(&self,source_id:&str,mut request:native_comments::CreateNativeCommentRequest)->EngineResult<DocumentInfo> {
-        request.position=self.in_raw(source_id,request.page_index,&request.position)?;
-        request.visible_bounds=self.in_raw(source_id,request.page_index,&request.visible_bounds)?;
+    pub(crate) fn create_native_comment(&self,source_id:&str,request:native_comments::CreateNativeCommentRequest)->EngineResult<DocumentInfo> {
         let (reply,receive)=mpsc::channel();self.send(WorkerRequest::CreateNativeComment{source_id:source_id.into(),request,reply})?;
         self.document_in_points(receive.recv().map_err(|_|EngineError::WorkerStopped)?)
     }
+    pub(crate) fn native_comment_position_range(&self,source_id:&str,request:native_comments::NativeCommentPlacementRequest)->EngineResult<Option<native_comments::NativeCommentPositionRange>> {
+        let (reply,receive)=mpsc::channel();
+        self.send(WorkerRequest::NativeCommentPositionRange{source_id:source_id.into(),request,reply})?;
+        receive.recv().map_err(|_|EngineError::WorkerStopped)?
+    }
     pub fn edit_native_comment(&self,source_id:&str,request:crate::EditNativeCommentRequest)->EngineResult<DocumentInfo> {
+        self.edit_native_comment_in_view(source_id,request,Default::default())
+    }
+    pub(crate) fn edit_native_comment_in_view(&self,source_id:&str,request:crate::EditNativeCommentRequest,viewport:native_comments::NativeCommentViewport)->EngineResult<DocumentInfo> {
         let mut request=request;request.position=self.in_raw(source_id,request.page_index,&request.position)?;
-        let (reply,receive)=mpsc::channel();self.send(WorkerRequest::EditNativeComment{source_id:source_id.into(),request,reply})?;
+        let (reply,receive)=mpsc::channel();self.send(WorkerRequest::EditNativeComment{source_id:source_id.into(),request,viewport,reply})?;
         self.document_in_points(receive.recv().map_err(|_|EngineError::WorkerStopped)?)
     }
 
@@ -670,13 +695,20 @@ impl PdfEngine {
         security:Option<crate::ProtectionChange>,metadata:Option<crate::DocumentMetadataEdit>,control:Arc<crate::PdfSaveControl>,
         progress:Arc<dyn Fn(crate::PdfSaveProgress)+Send+Sync>,
     )->EngineResult<bool>{
+        self.export_pdf_to_destination(request,bookmarks,destination,security,metadata,control,progress,false)
+    }
+    pub(crate) fn export_pdf_to_destination(
+        &self,request:ExportRequest,bookmarks:Option<Vec<crate::DocumentBookmark>>,destination:impl AsRef<Path>,
+        security:Option<crate::ProtectionChange>,metadata:Option<crate::DocumentMetadataEdit>,control:Arc<crate::PdfSaveControl>,
+        progress:Arc<dyn Fn(crate::PdfSaveProgress)+Send+Sync>,new_file_only:bool,
+    )->EngineResult<bool>{
         if let Some(metadata)=&metadata{metadata.validate()?;}
         if let Some(security)=&security{security.validate()?;}
         let monitor = crate::pdf_save::PdfSaveMonitor { control: control.clone(), total: request.pages.len(), report: progress };
         let result = (|| {
             let request = self.export_in_raw_checked(request, |done| monitor.checkpoint("preparing", done))?;
             let (reply, receive) = mpsc::channel();
-            self.send(WorkerRequest::ControlledExport { request, bookmarks, security, metadata, destination: destination.as_ref().to_path_buf(), monitor, reply })?;
+            self.send(WorkerRequest::ControlledExport { request, bookmarks, security, metadata, destination: destination.as_ref().to_path_buf(), monitor, new_file_only, reply })?;
             receive.recv().map_err(|_| EngineError::WorkerStopped)?
         })();
         if control.cancelled() { Ok(false) } else { result }
@@ -842,7 +874,8 @@ enum WorkerRequest {
     DeleteNativeComment {source_id:String,request:crate::DeleteNativeCommentRequest,reply:mpsc::Sender<EngineResult<DocumentInfo>>},
     ReplyNativeComment {source_id:String,request:crate::ReplyNativeCommentRequest,reply:mpsc::Sender<EngineResult<DocumentInfo>>},
     CreateNativeComment {source_id:String,request:native_comments::CreateNativeCommentRequest,reply:mpsc::Sender<EngineResult<DocumentInfo>>},
-    EditNativeComment {source_id:String,request:crate::EditNativeCommentRequest,reply:mpsc::Sender<EngineResult<DocumentInfo>>},
+    NativeCommentPositionRange {source_id:String,request:native_comments::NativeCommentPlacementRequest,reply:mpsc::Sender<EngineResult<Option<native_comments::NativeCommentPositionRange>>>},
+    EditNativeComment {source_id:String,request:crate::EditNativeCommentRequest,viewport:native_comments::NativeCommentViewport,reply:mpsc::Sender<EngineResult<DocumentInfo>>},
     ListFormFields {source_id:String,page_index:usize,reply:mpsc::Sender<EngineResult<Vec<crate::FormField>>>},
     FillFormField {source_id:String,request:crate::FillFormFieldRequest,reply:mpsc::Sender<EngineResult<DocumentInfo>>},
     InspectFormProperties {source_id:String,page_index:usize,annotation_index:usize,reply:mpsc::Sender<EngineResult<crate::FormProperties>>},
@@ -1003,6 +1036,7 @@ enum WorkerRequest {
         metadata:Option<crate::DocumentMetadataEdit>,
         destination: PathBuf,
         monitor: crate::pdf_save::PdfSaveMonitor,
+        new_file_only: bool,
         reply: mpsc::Sender<EngineResult<bool>>,
     },
     InspectDocumentProperties {source_id:String,reply:mpsc::Sender<EngineResult<crate::DocumentProperties>>},
@@ -1080,6 +1114,7 @@ struct OpenDocument {
     // separately on every request. New document versions start unvalidated.
     form_admission: form_admission::Admission,
     bookmarks:OnceLock<Result<Vec<crate::DocumentBookmark>,String>>,
+    page_labels: OnceLock<Vec<Option<String>>>,
 }
 
 struct WorkerRuntime {
@@ -1285,8 +1320,11 @@ impl WorkerRuntime {
                 WorkerRequest::CreateNativeComment{source_id,request,reply}=>{
                     let result=self.create_native_comment(&source_id,&request);self.reply_document(reply,result);
                 },
-                WorkerRequest::EditNativeComment{source_id,request,reply}=>{
-                    if let Err(mpsc::SendError(Ok(info)))=reply.send(self.edit_native_comment(&source_id,&request)){self.documents.remove(&info.id);}
+                WorkerRequest::NativeCommentPositionRange{source_id,request,reply}=>{
+                    let _=reply.send(self.native_comment_position_range(&source_id,&request));
+                },
+                WorkerRequest::EditNativeComment{source_id,request,viewport,reply}=>{
+                    if let Err(mpsc::SendError(Ok(info)))=reply.send(self.edit_native_comment(&source_id,&request,&viewport)){self.documents.remove(&info.id);}
                 },
                 WorkerRequest::ListFormFields{source_id,page_index,reply}=>{
                     let result=self.document(&source_id).and_then(|source| {
@@ -1594,13 +1632,13 @@ impl WorkerRuntime {
                     let _ = reply.send(self.close_document(&source_id));
                 }
                 WorkerRequest::InspectDocumentProperties{source_id,reply}=>{let _=reply.send(self.inspect_document_properties(&source_id));}
-                WorkerRequest::ControlledExport { request, bookmarks, security, metadata, destination, monitor, reply } => {
+                WorkerRequest::ControlledExport { request, bookmarks, security, metadata, destination, monitor, new_file_only, reply } => {
                     let result = (|| {
                         monitor.check_cancelled()?;
                         let destination = self.validated_destination(&destination)?;
                         let (bytes,_) = self.compose_pdf_with_route_options(request, bookmarks, CompositionIntent::Save, Some(&monitor),security.as_ref(),true,metadata.as_ref())?;
                         monitor.checkpoint("writing", 0)?;
-                        crate::pdf_output::publish_controlled(&destination, &bytes, &monitor.control, || monitor.emit("finishing", monitor.total))
+                        crate::pdf_output::publish_controlled(&destination, &bytes, &monitor.control, || monitor.emit("finishing", monitor.total), new_file_only)
                     })();
                     let _ = reply.send(result);
                 }
@@ -1732,10 +1770,10 @@ impl WorkerRuntime {
             unpublished_fonts:vec![],
             image_leases:None,
             original_path:path.clone(),path,document: native_residency::ResidentDocument::new(document, self.pdfium, retained.clone()),source_bytes:retained,for_printing:false,print_max_dpi:None,policy:None,
-            text_edit_restriction:OnceLock::new(),bookmarks:OnceLock::new(),
+            text_edit_restriction:OnceLock::new(),bookmarks:OnceLock::new(),page_labels:OnceLock::new(),
             form_admission:form_admission::Admission::default(),
         });
-        Ok(DocumentInfo {id,name:name.into(),pages,bookmarks:vec![],bookmark_error:None,protection:None})
+        Ok(DocumentInfo {id,name:name.into(),pages,page_labels:vec![],bookmarks:vec![],bookmark_error:None,protection:None})
     }
 
     fn open_document(
@@ -1901,7 +1939,11 @@ impl WorkerRuntime {
             .to_string();
         // PDFium can hide malformed outline roots. Inspect the original metadata
         // independently so saving never silently treats an unreadable tree as empty.
-        let bookmark_result={let _phase=crate::native_phase!("open.bookmarks");crate::bookmarks::read(&source_bytes).map_err(|e|e.to_string())};
+        let (bookmarks, page_labels) = {
+            let _phase=crate::native_phase!("open.bookmarks");
+            crate::bookmarks::read_open_metadata(&source_bytes, pages.len())
+        };
+        let bookmark_result = bookmarks.map_err(|e| e.to_string());
         let policy=match security {
             OpenSecurity::Authenticated(protection)=>protection.map(|p|SourcePolicy::new(p,&pages,&bookmark_result)),
             OpenSecurity::Restored(policy)=>policy,
@@ -1912,6 +1954,7 @@ impl WorkerRuntime {
             id: id.clone(),
             name,
             pages,
+            page_labels: page_labels.clone(),
             bookmarks:bookmark_result.as_ref().cloned().unwrap_or_default(),
             bookmark_error:bookmark_result.as_ref().err().cloned(),
         };
@@ -1947,6 +1990,7 @@ impl WorkerRuntime {
                 text_edit_restriction: OnceLock::new(),
                 form_admission:form_admission::Admission::default(),
                 bookmarks:OnceLock::from(bookmark_result),
+                page_labels:OnceLock::from(page_labels),
             },
         );
         Ok(info)
@@ -1973,16 +2017,20 @@ impl WorkerRuntime {
 
     fn render_page_plan(&mut self, plan:PagePlan, width:u32) -> EngineResult<Vec<u8>> {
         let view=self.prepare_read_page(plan,CompositionIntent::Preview,Arc::new(||false))?;
-        // Raw bytes retain annotations for the complete-page preview.
-        let document=self.pdfium.load_pdf_from_reader(Cursor::new(view.bytes),None)?;
+        let temporary;
+        let document = if let Some(source_id) = view.resident_source_id {
+            self.document(&source_id)?.pdf()?
+        } else {
+            // The complete-page view may carry annotations or geometry that
+            // differ from the editing handle.
+            temporary = self.pdfium.load_pdf_from_reader(Cursor::new(view.bytes), None)?;
+            &temporary
+        };
         let page=document.pages().get(page_index_i32(view.page_index)?)?;
         let target_width=page_crop::preview_width(page.width().value,page.height().value,width)?;
-        let bitmap=page.render_with_config(&PdfRenderConfig::new()
+        let image=page.render_image_with_config(&PdfRenderConfig::new()
             .set_target_width(target_width).set_maximum_height(12_000).render_form_data(true))?;
-        let mut png=Cursor::new(Vec::new());
-        bitmap.as_image()?.write_to(&mut png,ImageFormat::Png)
-            .map_err(|error|EngineError::Io(error.to_string()))?;
-        Ok(png.into_inner())
+        encode_raster_png(&image)
     }
 
     fn render_page(&self, source_id: &str, page_index: usize, width: u32) -> EngineResult<Vec<u8>> {
@@ -2014,13 +2062,8 @@ impl WorkerRuntime {
         } else {
             config.set_target_width(target_width as i32)
         };
-        let bitmap = page.render_with_config(&config)?;
-        let image = bitmap.as_image()?;
-        let mut png = Cursor::new(Vec::new());
-        image
-            .write_to(&mut png, ImageFormat::Png)
-            .map_err(|error| EngineError::Io(error.to_string()))?;
-        Ok(png.into_inner())
+        let image = page.render_image_with_config(&config)?;
+        encode_raster_png(&image)
     }
 
     fn extract_text(&self, source_id: &str, page_index: usize) -> EngineResult<String> {
@@ -2204,7 +2247,7 @@ impl WorkerRuntime {
                 // Reuse the exact owned APs for unchanged drawings, including
                 // after crop/rotation/unit conversions. Regenerating every AP
                 // from public coordinates can change the displayed pixels.
-                match self.structured_source_save(request,bookmarks,discard_bookmarks,false,monitor) {
+                match self.structured_source_save(request,bookmarks,discard_bookmarks,false,&[],monitor) {
                     Ok(bytes)=>return Ok(bytes),
                     Err(EngineError::InvalidRequest(_))=>{
                         // Display/print can still render graphs that Save does
@@ -2234,12 +2277,36 @@ impl WorkerRuntime {
         }
         if form_sources.len() == 1 { form_sources[0].enable_parse_reuse(); }
         let (graph_composition,imported_language)=if intent==CompositionIntent::Save {
-            complete_source_save::composition_route(&form_sources,||monitor.map_or(Ok(()),|m|m.check_cancelled()))?
+            let (mut requires_graph, language) = complete_source_save::composition_route(
+                &form_sources, || monitor.map_or(Ok(()), |m| m.check_cancelled()),
+            )?;
+            if !requires_graph {
+                // PDFium's background omits imported drawings and their popups.
+                // Repainting their editable drafts would lose the original links
+                // and appearance, even when all drafts are unchanged.
+                for (id, index) in &form_indices {
+                    if let Some(monitor) = monitor { monitor.check_cancelled()?; }
+                    let source = self.document(id)?;
+                    let popup_pages: HashSet<_> = source.imported_overlay_sources.owned_popup_pages().collect();
+                    if form_sources[*index].pages.iter().any(|(page, _)| popup_pages.contains(page)) {
+                        requires_graph = true;
+                        break;
+                    }
+                }
+            }
+            (requires_graph, language)
         }else{(false,None)};
+        let page_labels = if intent == CompositionIntent::Save {
+            request.pages.iter().map(|page| {
+                if let Some(monitor) = monitor { monitor.check_cancelled()?; }
+                Ok(self.document(&page.source_id)?.source_page_labels()?.get(page.page_index)
+                    .and_then(Option::as_deref))
+            }).collect::<EngineResult<Vec<_>>>()?
+        } else { Vec::new() };
         if graph_composition {
             // This route returns before any PDFium import or graph repair.
             // Unsupported graph operations remain errors, never a lossy fallback.
-            return self.structured_source_save(request, bookmarks, discard_bookmarks, preserve_metadata, monitor);
+            return self.structured_source_save(request, bookmarks, discard_bookmarks, preserve_metadata, &page_labels, monitor);
         }
         // Bound widget expansion before PDFium duplicates page objects.
         crate::acroforms::preflight(&form_sources)?;
@@ -2341,6 +2408,8 @@ impl WorkerRuntime {
                 &request.pages.iter().map(|p|p.id.clone()).collect::<Vec<_>>())?;
             changed = true;
         }
+        changed |= crate::bookmarks::page_labels::write_output(&mut document, &page_labels,
+            &mut || monitor.map_or(Ok(()), |m| m.check_cancelled()))?;
         changed |= page_crop::apply(&mut document, &request.pages, &geometries)?;
         if intent == CompositionIntent::Save && preserve_metadata {
             let leading=form_sources.first().ok_or_else(||EngineError::InvalidRequest("Missing metadata source".into()))?.document()?;
@@ -3252,6 +3321,13 @@ fn helvetica_supports(character: char) -> bool {
 
 fn finite_positive(value: f32) -> bool {
     value.is_finite() && value > 0.0
+}
+
+fn encode_raster_png(image: &image::DynamicImage) -> EngineResult<Vec<u8>> {
+    let mut png = Cursor::new(Vec::new());
+    image.write_to(&mut png, ImageFormat::Png)
+        .map_err(|error| EngineError::Io(error.to_string()))?;
+    Ok(png.into_inner())
 }
 
 fn page_index_i32(index: usize) -> EngineResult<i32> {

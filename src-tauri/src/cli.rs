@@ -30,8 +30,10 @@ folio-cli preview-form INPUT.pdf --request EDIT.json --out-dir EXISTING_DIR [opt
 folio-cli inspect-text INPUT.pdf --page N [--offset N] [options]\n\
 folio-cli inspect-nested-text INPUT.pdf --page N [--offset N] [options]\n\
 folio-cli inspect-paragraph INPUT.pdf --page N --selection-id TEXT_SELECTION [options]\n\
+folio-cli inspect-text-group INPUT.pdf --page N --selection-id FIRST --selection-id SECOND [options]\n\
 folio-cli preview-text INPUT.pdf --request EDIT.json --out-dir EXISTING_DIR [--font FONT ...] [options]\n\
 folio-cli preview-text-batch INPUT.pdf --request EDITS.json --out-dir EXISTING_DIR [--font FONT ...] [options]\n\
+folio-cli preview-text-group INPUT.pdf --request EDIT.json --out-dir EXISTING_DIR [options]\n\
 folio-cli preview-paragraph INPUT.pdf --request EDIT.json --out-dir EXISTING_DIR [--font FONT ...] [options]\n\
 folio-cli save-text-preview BUNDLE_DIR --manifest-sha256 HASH --out NEW.pdf [--engine PATH]\n\
 folio-cli text INPUT.pdf --out NEW.txt [--page N] [--include-form-values] [options]\n\
@@ -97,7 +99,7 @@ fn parse(args: Vec<OsString>) -> Result<Action, &'static str> {
     }
     if (args.len() == 1 && args[0] == "--help")
         || (args.len() == 2
-            && matches!(args[0].to_str(), Some("preview-image" | "images" | "inspect-images" | "plan-replacement" | "preview-replacement" | "fonts" | "info" | "export-pages" | "compose-pages" | "text" | "render" | "inspect-nested-text" | "inspect-text" | "inspect-paragraph" | "preview-text" | "preview-text-batch" | "preview-paragraph" | "preview-form" | "preview-comment" | "inspect-forms" | "inspect-comments" | "save-text-preview"))
+            && matches!(args[0].to_str(), Some("preview-image" | "images" | "inspect-images" | "plan-replacement" | "preview-replacement" | "fonts" | "info" | "export-pages" | "compose-pages" | "text" | "render" | "inspect-nested-text" | "inspect-text" | "inspect-paragraph" | "inspect-text-group" | "preview-text" | "preview-text-batch" | "preview-text-group" | "preview-paragraph" | "preview-form" | "preview-comment" | "inspect-forms" | "inspect-comments" | "save-text-preview"))
             && args[1] == "--help")
     {
         return Ok(Action::Help);
@@ -129,7 +131,7 @@ fn parse(args: Vec<OsString>) -> Result<Action, &'static str> {
         return Ok(Action::Fonts(paths));
     }
     if command=="compose-pages"{return parse_compose(&args);}
-    if !matches!(command, "preview-image" | "inspect-images" | "plan-replacement" | "preview-replacement" | "info" | "export-pages" | "text" | "render" | "inspect-nested-text" | "inspect-text" | "inspect-paragraph" | "preview-text" | "preview-text-batch" | "preview-paragraph" | "preview-form" | "preview-comment" | "inspect-forms" | "inspect-comments" | "save-text-preview") {
+    if !matches!(command, "preview-image" | "inspect-images" | "plan-replacement" | "preview-replacement" | "info" | "export-pages" | "text" | "render" | "inspect-nested-text" | "inspect-text" | "inspect-paragraph" | "inspect-text-group" | "preview-text" | "preview-text-batch" | "preview-text-group" | "preview-paragraph" | "preview-form" | "preview-comment" | "inspect-forms" | "inspect-comments" | "save-text-preview") {
         return Err("Unknown command. See --help.");
     }
     let input = args
@@ -140,13 +142,15 @@ fn parse(args: Vec<OsString>) -> Result<Action, &'static str> {
     let (mut password, mut include_form_values, mut dpi) = (false, false, 150);
     let mut offset = 0;
     let mut selection_id = None;
+    let mut group_ids = Vec::new();
     let (mut request_file,mut manifest_hash)=(None,None);
     let mut seen = HashSet::new();
     let mut fonts=Vec::new();let mut images=Vec::new();
     let mut i = 2;
     while i < args.len() {
         let flag = args[i].to_str().ok_or("Options must be valid UTF-8.")?;
-        if flag!="--font" && flag!="--image" && !seen.insert(flag) {
+        let repeated_group_selection = flag == "--selection-id" && command == "inspect-text-group";
+        if flag!="--font" && flag!="--image" && !repeated_group_selection && !seen.insert(flag) {
             return Err("An option was repeated.");
         }
         if flag == "--password-stdin" && command!="save-text-preview" {
@@ -163,11 +167,11 @@ fn parse(args: Vec<OsString>) -> Result<Action, &'static str> {
             || (flag=="--image" && command=="preview-image")
             || (flag=="--font" && matches!(command,"preview-text"|"preview-text-batch"|"preview-paragraph"))
             || (flag == "--out" && matches!(command,"text"|"save-text-preview"|"export-pages"))
-            || (flag == "--out-dir" && matches!(command,"preview-image"|"preview-replacement"|"render"|"preview-text"|"preview-text-batch"|"preview-paragraph"|"preview-form"|"preview-comment"))
-            || (flag == "--request" && matches!(command,"preview-image"|"plan-replacement"|"preview-replacement"|"preview-text"|"preview-text-batch"|"preview-paragraph"|"preview-form"|"preview-comment"|"export-pages"))
+            || (flag == "--out-dir" && matches!(command,"preview-image"|"preview-replacement"|"render"|"preview-text"|"preview-text-batch" | "preview-text-group"|"preview-paragraph"|"preview-form"|"preview-comment"))
+            || (flag == "--request" && matches!(command,"preview-image"|"plan-replacement"|"preview-replacement"|"preview-text"|"preview-text-batch" | "preview-text-group"|"preview-paragraph"|"preview-form"|"preview-comment"|"export-pages"))
             || (flag == "--manifest-sha256" && command=="save-text-preview")
-            || (flag == "--page" && matches!(command,"inspect-images"|"text"|"render"|"inspect-nested-text"|"inspect-text"|"inspect-paragraph"|"inspect-forms"|"inspect-comments"))
-            || (flag == "--selection-id" && command == "inspect-paragraph")
+            || (flag == "--page" && matches!(command,"inspect-images"|"text"|"render"|"inspect-nested-text"|"inspect-text"|"inspect-paragraph"|"inspect-text-group"|"inspect-forms"|"inspect-comments"))
+            || (flag == "--selection-id" && matches!(command,"inspect-paragraph"|"inspect-text-group"))
             || (flag == "--offset" && matches!(command,"inspect-images"|"inspect-text"|"inspect-nested-text"|"inspect-forms"|"inspect-comments"))
             || (flag == "--dpi" && command == "render"))
         {
@@ -190,6 +194,12 @@ fn parse(args: Vec<OsString>) -> Result<Action, &'static str> {
             "--manifest-sha256"=>{
                 let value=value.to_str().filter(|v|automation::text_preview::valid_hash(v)).ok_or("Provide a lowercase SHA256 preview manifest fingerprint.")?;
                 manifest_hash=Some(value.to_owned());
+            }
+            "--selection-id" if repeated_group_selection => {
+                if group_ids.len() == 8 {
+                    return Err("Supply at most eight group selections.");
+                }
+                group_ids.push(value.to_str().ok_or("Provide a page text selectionId.")?.to_owned());
             }
             "--selection-id" => {
                 selection_id=Some(value.to_str().filter(|v|automation::paragraph_inspection::valid_seed(v)).ok_or("Provide a text selectionId from inspect-text.")?.to_owned());
@@ -230,8 +240,12 @@ fn parse(args: Vec<OsString>) -> Result<Action, &'static str> {
         "preview-paragraph"=>Request::PreviewParagraph {input,request_file:request_file.ok_or("Paragraph preview requires --request EDIT.json.")?,parent:parent.ok_or("Paragraph preview requires --out-dir EXISTING_DIR.")?},
         "preview-text"=>Request::PreviewText {input,request_file:request_file.ok_or("Text preview requires --request EDIT.json.")?,parent:parent.ok_or("Text preview requires --out-dir EXISTING_DIR.")?},
         "preview-text-batch"=>Request::PreviewTextBatch {input,request_file:request_file.ok_or("Batch preview requires --request EDITS.json.")?,parent:parent.ok_or("Batch preview requires --out-dir EXISTING_DIR.")?},
+        "preview-text-group"=>Request::PreviewTextGroup {input,request_file:request_file.ok_or("Group preview requires --request EDIT.json.")?,parent:parent.ok_or("Group preview requires --out-dir EXISTING_DIR.")?},
         "save-text-preview"=>Request::SaveTextPreview {input,manifest_hash:manifest_hash.ok_or("Saving requires --manifest-sha256 from the preview result.")?,output:out.ok_or("Saving requires --out NEW.pdf.")?},
         "inspect-paragraph" => Request::InspectParagraph {input,page:page.ok_or("Paragraph inspection requires --page N.")?,selection_id:selection_id.ok_or("Paragraph inspection requires --selection-id.")?},
+        "inspect-text-group" => Request::InspectTextGroup {
+            input, page:page.ok_or("Group inspection requires --page N.")?, selection_ids:group_ids,
+        },
         "inspect-nested-text" => Request::InspectNestedText {input,page:page.ok_or("Nested text inspection requires --page N.")?,offset:offset as usize},
         "inspect-text" => Request::InspectText {
             input, page: page.ok_or("Text inspection requires --page N.")?, offset: offset as usize,
@@ -300,6 +314,10 @@ fn error_code(error: &EngineError) -> &'static str {
         EngineError::Initialization(_) => "engine_unavailable",
         EngineError::WorkerStopped => "engine_stopped",
         EngineError::InvalidRequest(_)
+        | EngineError::TableColumnFitUnavailable
+        | EngineError::TextNeighborOverlap
+        | EngineError::GroupStyleMismatch
+        | EngineError::GroupMergeUnavailable
         | EngineError::ParagraphAnnotationOverlap
         | EngineError::ParagraphAreaTooSmall(_)
         | EngineError::ParagraphContentOverlap(_)
@@ -322,6 +340,10 @@ fn report(error: &mut impl Write, code: &str, message: &str, status: i32, reason
         details["reason"] = json!(reason);
         if reason == automation::paragraph_preview::FIT_UNAVAILABLE_REASON {
             details["hint"] = json!(automation::paragraph_preview::FIT_UNAVAILABLE_HINT);
+        } else if reason == crate::engine::TEXT_NEIGHBOR_OVERLAP_REASON
+            || automation::text_group_preview::refusal_message(reason).is_some()
+        {
+            details["hint"] = json!(automation::text_group_preview::CLI_PARAGRAPH_HINT);
         }
     }
     let _ = writeln!(
@@ -432,6 +454,10 @@ pub fn run(
         Err(e) => {
             let message=match &e {EngineError::Initialization(_)=>"Cannot load PDFium. Supply --engine or package resources/pdfium beside the CLI.".to_string(),EngineError::Pdfium(_)=>"The PDF could not be processed.".to_string(),EngineError::Io(_)=>"The file operation failed. Check the paths and access permissions.".to_string(),_=>e.to_string()};
             let reason = match &e {
+                EngineError::TableColumnFitUnavailable => Some(crate::engine::TABLE_COLUMN_FIT_REASON),
+                EngineError::TextNeighborOverlap => Some(crate::engine::TEXT_NEIGHBOR_OVERLAP_REASON),
+                EngineError::GroupStyleMismatch => Some(automation::text_group_preview::STYLE_MISMATCH_REASON),
+                EngineError::GroupMergeUnavailable => Some(automation::text_group_preview::MERGE_UNAVAILABLE_REASON),
                 EngineError::ParagraphAnnotationOverlap => Some(automation::paragraph_preview::ANNOTATION_OVERLAP_REASON),
                 EngineError::ParagraphAreaTooSmall(_) => Some(automation::paragraph_preview::AREA_TOO_SMALL_REASON),
                 EngineError::ParagraphContentOverlap(_) => Some(automation::paragraph_preview::CONTENT_OVERLAP_REASON),

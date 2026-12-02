@@ -4,6 +4,7 @@ import type {StyledEditorRange} from './styled-paragraph-editor';
 import {MAX_PARAGRAPH_TEXT_BYTES} from './styled-paragraph';
 
 const fail=():never=>{throw new Error('Your replacement could not be matched to these pieces. Back to Edit text keeps your original draft.');};
+const graphemes=new Intl.Segmenter(undefined,{granularity:'grapheme'});
 
 /** Retain our own exact membership; native Apply still proves the source again. */
 export function ownGroupPreview(value:TextGroupPreview,indices:readonly number[]):TextGroupPreview {
@@ -33,6 +34,42 @@ function groupSourcePieces(runs:readonly EditableTextRun[],preview:{objectIndice
  return pieces;
 }
 
+/** A longest common subsequence may assign repeated text to different source pieces. */
+function removedTextIsUnambiguous(source:string,draft:string,prefixLength:number,suffixLength:number):boolean {
+ if(source===draft||(!prefixLength&&!suffixLength))return true;
+ if(source.length>MAX_PARAGRAPH_TEXT_BYTES||draft.length>MAX_PARAGRAPH_TEXT_BYTES)return false;
+ const before=Array.from(graphemes.segment(source));
+ const after=Array.from(graphemes.segment(draft));
+ const sourceSuffix=source.length-suffixLength;
+ const draftSuffix=draft.length-suffixLength;
+ const crosses=(index:number,length:number,boundary:number)=>index<boundary&&index+length>boundary;
+ if(before.some(({index,segment})=>crosses(index,segment.length,prefixLength)||crosses(index,segment.length,sourceSuffix))
+  ||after.some(({index,segment})=>crosses(index,segment.length,prefixLength)||crosses(index,segment.length,draftSuffix)))return false;
+
+ // Exact edge strings were checked by the caller. Permit alternate alignment
+ // of separators while requiring each removed letter or mark to stay put.
+ // Each cell stores twice the LCS length plus one if an equally long alignment
+ // can remove or displace protected source text. Only two rows are needed.
+ let next=new Uint16Array(after.length+1),row=new Uint16Array(after.length+1);
+ for(let i=before.length-1;i>=0;i--){
+  const {index,segment}=before[i];
+  const atPrefix=index<prefixLength,atSuffix=index>=sourceSuffix;
+  const protectedText=(atPrefix||atSuffix)&&!!segment.trim();
+  const expectedIndex=atPrefix?index:draftSuffix+(index-sourceSuffix);
+  row[after.length]=next[after.length]|Number(protectedText);
+  for(let j=after.length-1;j>=0;j--){
+   let best=Math.max(next[j]|Number(protectedText),row[j+1]);
+   if(segment===after[j].segment){
+    const displaced=protectedText&&after[j].index!==expectedIndex;
+    best=Math.max(best,(next[j+1]+2)|Number(displaced));
+   }
+   row[j]=best;
+  }
+  [row,next]=[next,row];
+ }
+ return (next[0]&1)===0;
+}
+
 /** Checked membership is consecutive. Trim only unchanged text at its removed edges. */
 export function resizeGroupDraft(previous:{indices:readonly number[];text:string;draft:GroupDraft},runs:readonly EditableTextRun[],preview:TextGroupPreview):GroupDraft|undefined {
  const oldFirst=previous.indices[0],newFirst=preview.objectIndices[0];
@@ -46,6 +83,7 @@ export function resizeGroupDraft(previous:{indices:readonly number[];text:string
  const {replacement:oldDraft,selection}=previous.draft;
  if(oldDraft.length<removedPrefix.length+removedSuffix.length
   ||!oldDraft.startsWith(removedPrefix)||!oldDraft.endsWith(removedSuffix))return;
+ if(!removedTextIsUnambiguous(previous.text,oldDraft,removedPrefix.length,removedSuffix.length))return;
  const kept=oldDraft.slice(removedPrefix.length,oldDraft.length-removedSuffix.length);
  const prefix=newPieces.slice(0,first-newFirst).join(''),suffix=newPieces.slice(end-newFirst).join('');
  const replacement=prefix+kept+suffix;
@@ -55,17 +93,30 @@ export function resizeGroupDraft(previous:{indices:readonly number[];text:string
 }
 
 /** Suggest a checkbox only. Native inspection decides whether the pieces can edit together. */
-export function followingGroupPiece(anchor:EditableTextRun,runs:readonly EditableTextRun[]):number|undefined {
- if(!anchor.supported||anchor.objectPath||anchor.objectIndex<0||!Number.isSafeInteger(anchor.objectIndex+1))return;
- const successors=runs.filter(run=>run.objectIndex===anchor.objectIndex+1);
- if(successors.length!==1)return;
- const next=successors[0],a=anchor.bounds,b=next.bounds,text=next.sourceText??next.text;
- if(!next.supported||next.objectPath||typeof text!=="string"||!text.trim()||!a||!b
-  ||next.fontName!==anchor.fontName||next.fontSize!==anchor.fontSize
-  ||![a.x,a.y,a.width,a.height,b.x,b.y,b.width,b.height].every(Number.isFinite)
-  ||a.width<=0||a.height<=0||b.width<=0||b.height<=0)return;
- const overlap=Math.min(a.y+a.height,b.y+b.height)-Math.max(a.y,b.y);
- if(b.x>=a.x+a.width/2&&overlap>=Math.min(a.height,b.height)*0.6)return next.objectIndex;
+export function neighboringGroupPiece(anchor:EditableTextRun,runs:readonly EditableTextRun[]):number|undefined {
+ const index=anchor.objectIndex;
+ const size=anchor.displayFontSize??anchor.fontSize;
+ if(!anchor.supported||anchor.objectPath||index<0||!Number.isSafeInteger(index+1)
+  ||!Number.isFinite(size)||size<=0||runs.filter(run=>run.objectIndex===index).length!==1)return;
+
+ // Growing a line normally reaches the following fragment. Only try the
+ // preceding fragment if the following one is unsuitable.
+ for(const offset of [1,-1]){
+  if(index+offset<0)continue;
+  const members=runs.filter(run=>run.objectIndex===index+offset);
+  if(members.length!==1)continue;
+  const member=members[0],text=member.sourceText??member.text;
+  if(!member.supported||member.objectPath||typeof text!=="string"||!text.trim()
+   ||member.fontName!==anchor.fontName||member.fontSize!==anchor.fontSize)continue;
+  const [left,right]=offset===1?[anchor.bounds,member.bounds]:[member.bounds,anchor.bounds];
+  if(!left||!right||![left.x,left.y,left.width,left.height,right.x,right.y,right.width,right.height].every(Number.isFinite)
+   ||left.width<=0||left.height<=0||right.width<=0||right.height<=0)continue;
+  const overlap=Math.min(left.y+left.height,right.y+right.height)-Math.max(left.y,right.y);
+  const advance=right.x-left.x;
+  // Small side bearings can leave a gap between ink boxes. A wider gap can
+  // separate columns, so leave those fragments for manual selection.
+  if(advance>=left.width/2&&advance-left.width<=size&&overlap>=Math.min(left.height,right.height)*0.6)return member.objectIndex;
+ }
 }
 
 /** Map by object identity and exact source strings, never by substring search. */

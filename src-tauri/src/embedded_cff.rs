@@ -154,24 +154,33 @@ pub(super) fn verify(pdf: &Document,font: &Dictionary,bytes: &[u8],all_scalars: 
         codes.iter().enumerate().filter(|(code,_)|widths.contains_key(&(*code as u16))).filter_map(|(code,gid)|gid.and_then(|id|glyphs.get(usize::from(id))).and_then(|g|g.name).and_then(glyph_character)
             .filter(|c|all_scalars || crate::fonts::allowed_character(*c)).map(|ch|(code as u16,SourceMapping::Scalar(ch)))).collect()
     } else {return Err(invalid("The composite CFF resource has no ToUnicode mapping."));};
-    // Count declared candidates before filtering physical evidence. An invalid
-    // alias must never make its duplicate become the chosen reverse mapping.
+    // PDFium exposes the Latin presentation ligatures as their constituent
+    // letters. Use that text for editing while retaining the single source code.
+    let (scalars, candidates): (Vec<_>, Vec<_>) = unicode.into_iter().filter_map(|(code, mapping)| {
+        let (character, text, literal) = match mapping {
+            SourceMapping::Scalar(ch) if all_scalars || crate::fonts::allowed_character(ch) =>
+                (Some(ch), ch.to_string(), None),
+            SourceMapping::Scalar(ch @ '\u{fb00}'..='\u{fb04}') => {
+                let mut text = String::new();
+                unicode_normalization::char::decompose_compatible(ch, |part| text.push(part));
+                (None, text, Some(ch))
+            }
+            SourceMapping::Sequence(text) if !all_scalars && source_sequence(&text) => (None, text, None),
+            _ => return None,
+        };
+        Some((code, character, text, literal))
+    }).partition(|(_, character, _, _)| character.is_some());
+
+    // Count both spellings of a sequence before physical validation. A failed
+    // declaration still makes the corresponding reverse mapping ambiguous.
     let mut sequence_counts=BTreeMap::new();
-    for mapping in unicode.values() {
-        if let SourceMapping::Sequence(text)=mapping {
-            *sequence_counts.entry(text.clone()).or_insert(0usize)+=1;
-        }
+    for (_, _, text, _) in &candidates {
+        *sequence_counts.entry(text.clone()).or_insert(0usize) += 1;
     }
     let mut characters=BTreeMap::new();let mut advances=HashMap::new();let mut sequences=Vec::new();
     // Preserve the existing scalar proof before spending its remaining work on
     // newly admitted sequences, regardless of source character-code order.
-    let (scalars,candidates):(Vec<_>,Vec<_>)=unicode.into_iter().partition(|(_,mapping)|!matches!(mapping,SourceMapping::Sequence(_)));
-    for (code,mapping) in scalars.into_iter().chain(candidates) {
-        let (character,text)=match mapping {
-            SourceMapping::Scalar(ch) if all_scalars || crate::fonts::allowed_character(ch)=>(Some(ch),ch.to_string()),
-            SourceMapping::Sequence(text) if !all_scalars && source_sequence(&text)=>(None,text),
-            _=>continue,
-        };
+    for (code, character, text, literal) in scalars.into_iter().chain(candidates) {
         // Failure of a newly considered sequence leaves that code unavailable.
         // The established scalar proof remains strict, as does exact decoding of
         // any source operand containing an excluded code.
@@ -184,7 +193,18 @@ pub(super) fn verify(pdf: &Document,font: &Dictionary,bytes: &[u8],all_scalars: 
             if m.sx<=0. || m.sy<=0. || m.kx!=0. || m.ky!=0. || m.tx!=0. || m.ty!=0. {
                 return Err(invalid("The CFF glyph matrix is not a supported horizontal font matrix."));
             }
-            if let (Some(face),Some(ch))=(&face,character) {
+            if let Some(ch) = literal {
+                let named = glyph.name.and_then(glyph_character);
+                // Raw CID-keyed CFF has no glyph names. Its explicit ToUnicode
+                // supplies the text just as for a multi-letter destination.
+                // The CID, charstring metrics and unique source code still
+                // have to agree before this glyph can be used.
+                let missing_name = face.is_none() && !keyed && named.is_none();
+                if named.is_some_and(|named| named != ch) || missing_name {
+                    return Err(invalid("The CFF glyph name does not verify the source ligature."));
+                }
+            }
+            if let (Some(face),Some(ch))=(&face,character.or(literal)) {
                 let maps=face.tables().cmap.ok_or_else(||invalid("The OpenType CFF character map is absent."))?;
                 if maps.subtables.len()>32 {return Err(invalid("The OpenType CFF program has too many character maps."));}
                 let mut proved=false;

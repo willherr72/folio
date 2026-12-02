@@ -34,6 +34,188 @@ fn engine() -> PdfEngine {
 }
 
 #[test]
+fn opens_nested_page_labels_and_keeps_numbered_pages_for_malformed_labels() {
+    let engine = engine();
+    let folder = tempfile::tempdir().unwrap();
+    for malformed in [false, true] {
+        let mut pdf = Document::load_mem(&fixture()).unwrap();
+        let intro = pdf.add_object(dictionary! {
+            "Nums" => vec![0.into(), dictionary!{"S"=>"r","St"=>4}.into()],
+        });
+        let body = pdf.add_object(dictionary! {
+            "Nums" => vec![
+                (if malformed {0} else {1}).into(), dictionary!{"S"=>"D","P"=>lopdf::text_string("Ω-")}.into(),
+                2.into(), dictionary!{"S"=>"A","St"=>27}.into(),
+            ],
+        });
+        let tree = pdf.add_object(dictionary! { "Kids" => vec![intro.into(), body.into()] });
+        let root = pdf.trailer.get(b"Root").unwrap().as_reference().unwrap();
+        pdf.get_dictionary_mut(root).unwrap().set("PageLabels", tree);
+        let path = folder.path().join(format!("labels-{malformed}.pdf"));
+        pdf.save(&path).unwrap();
+        let opened = engine.open_document(&path).unwrap();
+        assert_eq!(opened.pages.len(), 3);
+        assert_eq!(opened.bookmarks.len(), 3);
+        if malformed {
+            assert!(opened.page_labels.is_empty());
+        } else {
+            let expected = ["iv", "Ω-1", "AA"].map(|label| Some(label.to_owned()));
+            assert_eq!(opened.page_labels, expected);
+            let saved = folder.path().join("saved.pdf");
+            engine.export_pdf(ExportRequest {pages: plans(&opened.id), flatten: false}, &saved).unwrap();
+            let reopened = engine.open_document(&saved).unwrap();
+            assert_eq!(reopened.page_labels, expected);
+            engine.close_document(&reopened.id).unwrap();
+        }
+        engine.close_document(&opened.id).unwrap();
+    }
+}
+
+#[test]
+fn composition_keeps_page_labels_with_reordered_and_duplicate_sources() {
+    let engine = engine();
+    let folder = tempfile::tempdir().unwrap();
+    for structured in [false, true] {
+        let mut pdf = Document::load_mem(&fixture()).unwrap();
+        let root = pdf.trailer.get(b"Root").unwrap().as_reference().unwrap();
+        let labels = dictionary! {"Nums"=>vec![
+            0.into(), dictionary!{"S"=>"r"}.into(),
+            1.into(), dictionary!{"S"=>"D"}.into(),
+            2.into(), dictionary!{"P"=>lopdf::text_string("Ω Appendix ")}.into(),
+        ]};
+        let catalog = pdf.get_dictionary_mut(root).unwrap();
+        catalog.remove(b"Outlines");
+        catalog.remove(b"Names");
+        catalog.set("PageLabels", labels);
+        if structured { catalog.set("MarkInfo", dictionary!{"Marked"=>false}); }
+        let labeled_path = folder.path().join(format!("labeled-{structured}.pdf"));
+        pdf.save(&labeled_path).unwrap();
+        let labeled = engine.open_document(&labeled_path).unwrap();
+        let catalog = pdf.get_dictionary_mut(root).unwrap();
+        catalog.remove(b"PageLabels");
+        catalog.remove(b"MarkInfo");
+        let ordinary_path = folder.path().join(format!("ordinary-{structured}.pdf"));
+        pdf.save(&ordinary_path).unwrap();
+        let ordinary = engine.open_document(&ordinary_path).unwrap();
+        let from = plans(&labeled.id);
+        let mut duplicate = from[2].clone();
+        duplicate.id = "copy".into();
+        let mut unlabeled = plans(&ordinary.id)[0].clone();
+        unlabeled.id = "ordinary".into();
+        let output = folder.path().join(format!("composed-{structured}.pdf"));
+        engine.export_pdf(ExportRequest {
+            pages: vec![from[2].clone(),unlabeled,from[0].clone(),duplicate,from[1].clone()],
+            flatten: false,
+        }, &output).unwrap();
+        let saved = engine.open_document(&output).unwrap();
+        let expected = ["Ω Appendix ", "2", "i", "Ω Appendix ", "1"].map(|label| Some(label.to_owned()));
+        assert_eq!(saved.page_labels, expected);
+        for id in [&labeled.id,&ordinary.id,&saved.id] { engine.close_document(id).unwrap(); }
+    }
+}
+#[test]
+fn editing_a_duplicate_keeps_its_original_page_label_after_save() {
+    let engine = engine();
+    let folder = tempfile::tempdir().unwrap();
+    let mut pdf = Document::load_mem(&fixture()).unwrap();
+    let page_ids: Vec<_> = pdf.get_pages().into_values().collect();
+    let font = pdf.add_object(dictionary! {"Type"=>"Font","Subtype"=>"Type1","BaseFont"=>"Courier"});
+    for page_id in &page_ids {
+        let content = pdf.add_object(lopdf::Stream::new(dictionary! {},
+            b"BT /F 14 Tf 30 220 Td (Old heading) Tj ET".to_vec()));
+        let page = pdf.get_dictionary_mut(*page_id).unwrap();
+        page.set("Contents", content);
+        page.set("Resources", dictionary! {"Font"=>dictionary! {"F"=>font}});
+    }
+    let catalog = pdf.catalog_mut().unwrap();
+    catalog.remove(b"Outlines");
+    catalog.remove(b"Names");
+    catalog.set("PageLabels", dictionary! {"Nums"=>vec![
+        0.into(), dictionary! {"S"=>"r"}.into(),
+        1.into(), dictionary! {"P"=>lopdf::text_string("")}.into(),
+        2.into(), dictionary! {"P"=>lopdf::text_string("Main-"),"S"=>"D","St"=>5}.into(),
+    ]});
+    let path = folder.path().join("labeled.pdf");
+    pdf.save(&path).unwrap();
+    let source = engine.open_document(&path).unwrap();
+    assert_eq!(source.page_labels, ["i","","Main-5"].map(|label|Some(label.to_owned())));
+    for source_page in [0,1] {
+        let other_page = 1-source_page;
+        let run = engine.list_occurrence_text_runs(&source.id,source_page).unwrap().runs.remove(0);
+        let edit = engine.replace_text_occurrence(
+            &source.id, &[source_page,source_page,other_page,2], 1, run.object_index,
+            &run.text, "New heading", None,
+        ).unwrap();
+        assert_eq!(edit.page_indices,[source_page,3,other_page,2]);
+        let mut native_labels = source.page_labels.clone();
+        native_labels.push(native_labels[source_page].clone());
+        assert_eq!(edit.document.page_labels,native_labels);
+        let mut pages = plans(&source.id);
+        let mut copy = pages[source_page].clone();
+        copy.id = "copy".into();
+        let mut workspace = vec![pages[source_page].clone(),copy,pages[other_page].clone(),pages.pop().unwrap()];
+        for (page,index) in workspace.iter_mut().zip(&edit.page_indices) {
+            page.source_id = edit.document.id.clone();
+            page.page_index = *index;
+        }
+        let output = folder.path().join(format!("edited-copy-{source_page}.pdf"));
+        engine.export_pdf(ExportRequest {pages:workspace,flatten:false}, &output).unwrap();
+        let reopened = engine.open_document(&output).unwrap();
+        assert_eq!(reopened.page_labels,edit.page_indices.iter().map(|index|native_labels[*index].clone()).collect::<Vec<_>>());
+        for (index,heading) in ["Old heading","New heading","Old heading","Old heading"].into_iter().enumerate() {
+            assert_eq!(engine.extract_text(&reopened.id,index).unwrap().trim(),heading);
+        }
+        engine.close_document(&reopened.id).unwrap();
+        engine.close_document(&edit.document.id).unwrap();
+    }
+    engine.close_document(&source.id).unwrap();
+}
+
+#[test]
+fn composition_keeps_intentionally_blank_page_labels() {
+    let engine = engine();
+    let folder = tempfile::tempdir().unwrap();
+    for structured in [false, true] {
+        let mut pdf = Document::load_mem(&fixture()).unwrap();
+        let catalog = pdf.catalog_mut().unwrap();
+        catalog.remove(b"Outlines");
+        catalog.remove(b"Names");
+        let ordinary_path = folder.path().join(format!("unlabeled-{structured}.pdf"));
+        pdf.save(&ordinary_path).unwrap();
+        let ordinary = engine.open_document(&ordinary_path).unwrap();
+
+        let catalog = pdf.catalog_mut().unwrap();
+        catalog.set("PageLabels", dictionary! {"Nums"=>vec![
+            Object::Integer(0), dictionary! {}.into(),
+            Object::Integer(2), dictionary! {"P"=>lopdf::text_string("")}.into(),
+        ]});
+        if structured {
+            catalog.set("MarkInfo", dictionary! {"Marked"=>false});
+        }
+        let labeled_path = folder.path().join(format!("blank-labels-{structured}.pdf"));
+        pdf.save(&labeled_path).unwrap();
+        let labeled = engine.open_document(&labeled_path).unwrap();
+
+        let from = plans(&labeled.id);
+        let mut unlabeled = plans(&ordinary.id)[0].clone();
+        unlabeled.id = "ordinary".into();
+        let output = folder.path().join(format!("blank-labels-output-{structured}.pdf"));
+        engine.export_pdf(ExportRequest {
+            pages: vec![from[2].clone(), from[1].clone(), unlabeled, from[0].clone()],
+            flatten: false,
+        }, &output).unwrap();
+        let saved = engine.open_document(&output).unwrap();
+        assert_eq!(saved.page_labels, ["", "", "3", ""].map(|label| Some(label.to_owned())));
+        assert_eq!(labeled.page_labels, ["", "", ""].map(|label| Some(label.to_owned())));
+        assert!(ordinary.page_labels.is_empty());
+
+        for id in [&labeled.id, &ordinary.id, &saved.id] {
+            engine.close_document(id).unwrap();
+        }
+    }
+}
+
+#[test]
 fn malformed_outline_hidden_by_pdfium_requires_explicit_discard() {
     let mut doc = Document::load_mem(&fixture()).unwrap();
     let root = doc

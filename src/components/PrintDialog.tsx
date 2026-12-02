@@ -37,7 +37,7 @@ function PrintPagePreview({adapter,pages,numbers,enabled,pageId,onPageChange}:{a
  </section>;
 }
 
-export function PrintDialog({pages,currentPageId,active=true,adapter,onClose,onPrint}:{pages:PagePlan[];currentPageId:string|null;active?:boolean;adapter?:FolioAdapter;onClose():void;onPrint(pages:PagePlan[],options:PrintOptions):void}){
+export function PrintDialog({pages,currentPageId,active=true,adapter,jobError,onClose,onPrint}:{pages:PagePlan[];currentPageId:string|null;active?:boolean;adapter?:FolioAdapter;jobError?:string;onClose():void;onPrint(pages:PagePlan[],options:PrintOptions):void}){
  const [mode,setMode]=useState<"all"|"current"|"range">("all"),[range,setRange]=useState("");
  const [subset,setSubset]=useState<PrintPageSubset>("all"),[reverse,setReverse]=useState(false);
  const [showPreview,setShowPreview]=useState(false);
@@ -76,6 +76,7 @@ export function PrintDialog({pages,currentPageId,active=true,adapter,onClose,onP
  {adapter?.renderPrintPage&&<button type="button" className="button print-preview-toggle" disabled={!canPreview} aria-expanded={previewOpen} onClick={()=>setShowPreview(value=>!value)}>{previewOpen?"Hide preview":"Preview pages"}</button>}
  </div>
  {previewOpen&&adapter&&<PrintPagePreview adapter={adapter} pages={selected} numbers={pageNumbers} enabled={active} pageId={previewPageId} onPageChange={setPreviewPageId}/>}
+ {jobError&&<p className="error-note print-job-error" role="alert">{jobError}</p>}
  <div className="dialog-actions">
   <button className="button" onClick={onClose}>Cancel</button><button className="button primary" disabled={!!error} onClick={()=>onPrint(selected,{scale,orientation})}>Choose printer…</button>
  </div>

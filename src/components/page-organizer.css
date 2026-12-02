@@ -20,6 +20,9 @@
 .organizer-page.drop-before::before {left:-7px;}.organizer-page.drop-after::after {right:-7px;}
 .organizer-page-preview {height:124px;width:100%;display:block;pointer-events:none;}
 .organizer-page-number {font-size:12px;font-weight:600;}.organizer-page-rotation {font-size:11px;color:var(--muted);}
+.organizer-page-caption {display:flex;align-items:baseline;gap:6px;max-width:100%;}
+.organizer-page-number {flex-shrink:0;}
+.organizer-page-label {font-size:10px;color:var(--muted);}
 .organizer-feedback {padding:0 24px;font-size:12px;flex-shrink:0;max-height:90px;overflow:auto;}
 .page-organizer-dialog>.dialog-actions {flex-shrink:0;display:flex;gap:8px;padding:12px 24px 20px;flex-wrap:wrap;}
 .organizer-footer-spacer {flex:1;}

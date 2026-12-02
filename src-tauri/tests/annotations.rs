@@ -368,10 +368,10 @@ fn preserves_custom_highlight_and_native_comment_appearance_and_popup() {
     let info = serde_json::to_value(engine.open_document(&path).unwrap()).unwrap();
     let overlays = info["pages"][0]["overlays"].as_array().unwrap();
     assert!(overlays.is_empty(), "the highlight's extra black artwork cannot be reconstructed by an editable rectangle");
-    assert_eq!(
-        engine.list_native_comments(info["id"].as_str().unwrap()).unwrap()[0].color.as_deref().unwrap(),
-        "#ff8000"
-    );
+    let notes = engine.list_native_comments(info["id"].as_str().unwrap()).unwrap();
+    let color = |text| notes.iter().find(|note| note.text == text).unwrap().color.as_deref();
+    assert_eq!(color("Highlight note"), Some("#00ff00"));
+    assert_eq!(color("Review this paragraph"), Some("#ff8000"));
     let output = temp.path().join("deleted.pdf");
     engine
         .export_pdf(

@@ -43,11 +43,52 @@ it('does not apply IME Enter and retains the draft after a native failure',async
  fireEvent.keyDown(inline,{key:'Enter',isComposing:true});expect(props.onApply).not.toHaveBeenCalled();fireEvent.keyDown(inline,{key:'Enter'});await screen.findByRole('alert');
  expect(inline).toHaveValue('Retry');expect(screen.getByRole('button',{name:'Apply field on page'})).toBeEnabled();
 });
+it.each(['On page: Full name','Full name'])('keeps composition local to %s until the input method commits',async name=>{
+ const {props}=setup();
+ const inline=await screen.findByRole('textbox',{name:'On page: Full name'});
+ const properties=screen.getByRole('textbox',{name:'Full name'});
+ const active=name.startsWith('On page:')?inline:properties;
+ const other=active===inline?properties:inline;
+ fireEvent.change(active,{target:{value:'Draft'}});
+ fireEvent.compositionStart(active);
+ fireEvent.change(active,{target:{value:'仮の入力'}});
+ expect(active).toHaveValue('仮の入力');
+ expect(other).toHaveValue('Draft');
+ expect(screen.getByRole('button',{name:'Apply field on page'})).toBeDisabled();
+ expect(screen.getByRole('button',{name:'Apply field'})).toBeDisabled();
+ fireEvent.keyDown(active,{key:'Enter'});
+ fireEvent.keyDown(active,{key:'Escape'});
+ expect(props.onApply).not.toHaveBeenCalled();
+ expect(inline).toBeVisible();
+ fireEvent.change(active,{target:{value:'Draft'}});
+ fireEvent.compositionEnd(active);
+ expect(other).toHaveValue('Draft');
+ fireEvent.compositionStart(active);
+ fireEvent.change(active,{target:{value:'Committed name'}});
+ fireEvent.compositionEnd(active);
+ expect(other).toHaveValue('Committed name');
+ fireEvent.keyDown(inline,{key:'Enter'});
+ await waitFor(()=>expect(props.onApply).toHaveBeenCalledWith(field,{kind:'text',text:'Committed name'}));
+ expect(props.onApply).toHaveBeenCalledOnce();
+});
 it('hides with the target while retaining draft and does not steal focus when it returns',async()=>{
  setup();const inline=await screen.findByRole('textbox',{name:'On page: Full name'});fireEvent.change(inline,{target:{value:'Keep while scrolling'}});
  rect={...rect,top:-100,bottom:-75};fireEvent.scroll(window);await waitFor(()=>expect(screen.queryByRole('region',{name:'On-page form field'})).toBeNull());
  const properties=screen.getByRole('textbox',{name:'Full name'});expect(properties).toHaveValue('Keep while scrolling');expect(properties).toHaveFocus();properties.focus();rect={...rect,top:100,bottom:125};fireEvent.scroll(window);
  expect(await screen.findByRole('textbox',{name:'On page: Full name'})).toHaveValue('Keep while scrolling');expect(properties).toHaveFocus();
+});
+it('releases the composition lock if the on-page input scrolls away',async()=>{
+ const {props}=setup();
+ const inline=await screen.findByRole('textbox',{name:'On page: Full name'});
+ fireEvent.change(inline,{target:{value:'Retained draft'}});
+ fireEvent.compositionStart(inline);
+ fireEvent.change(inline,{target:{value:'仮の入力'}});
+ rect={...rect,top:-100,bottom:-75};
+ fireEvent.scroll(window);
+ await waitFor(()=>expect(screen.queryByRole('region',{name:'On-page form field'})).toBeNull());
+ expect(screen.getByRole('textbox',{name:'Full name'})).toHaveValue('Retained draft');
+ fireEvent.click(screen.getByRole('button',{name:'Apply field'}));
+ await waitFor(()=>expect(props.onApply).toHaveBeenCalledWith(field,{kind:'text',text:'Retained draft'}));
 });
 it('rejects an anchor from another occurrence and keeps password values masked',async()=>{
  const view=setup({...field,password:true});await screen.findByLabelText('On page: Full name');expect(screen.getByLabelText('On page: Full name')).toHaveAttribute('type','password');
@@ -55,6 +96,20 @@ it('rejects an anchor from another occurrence and keeps password values masked',
 });
 it('uses Ctrl+Enter for multiline values and preserves normal newlines',async()=>{
  const {props}=setup({...field,multiline:true});const inline=await screen.findByRole('textbox',{name:'On page: Full name'});fireEvent.change(inline,{target:{value:'One\nTwo'}});fireEvent.keyDown(inline,{key:'Enter'});expect(props.onApply).not.toHaveBeenCalled();fireEvent.keyDown(inline,{key:'Enter',ctrlKey:true});await waitFor(()=>expect(props.onApply).toHaveBeenCalledOnce());
+});
+it('passes Ctrl+G to document navigation except during composition',async()=>{
+ setup();
+ const inline=await screen.findByRole('textbox',{name:'On page: Full name'});
+ const navigate=vi.fn();
+ window.addEventListener('keydown',navigate);
+ try {
+  fireEvent.compositionStart(inline);
+  fireEvent.keyDown(inline,{key:'g',ctrlKey:true});
+  expect(navigate).not.toHaveBeenCalled();
+  fireEvent.compositionEnd(inline);
+  fireEvent.keyDown(inline,{key:'g',ctrlKey:true});
+  expect(navigate).toHaveBeenCalledOnce();
+ } finally {window.removeEventListener('keydown',navigate);}
 });
 it('does not reopen collapsed Properties merely because a portal input receives focus',async()=>{
  const adapter={...nativeAdapter,listFormFields:vi.fn().mockResolvedValue([field])};const anchor={...formAnchorIdentity(adapter,page,field),element};

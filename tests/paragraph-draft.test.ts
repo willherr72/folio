@@ -7,6 +7,25 @@ import {styledEditorFixture} from "./fixtures/styled-editor-data";
 const selected=()=>({...styledEditorFixture(),text:"one one",runs:[{text:"one ",styleId:0},{text:"one",styleId:1}]});
 const mapping=(change:Partial<ParagraphDraftMapping>={}):ParagraphDraftMapping=>({sourceId:"source",pageIndex:0,objectIndices:[0,1],anchorIndex:1,paragraphText:"one one",sourceText:"one",sourceStart:0,sourceEnd:3,paragraphStart:4,paragraphEnd:7,...change});
 const draft=(replacement:string,originalText="one"):ExistingTextDraft=>({originalText,replacement,selection:{start:replacement.length,end:replacement.length,direction:"forward"},font:null});
+it("carries Preserve case into a checked document replacement that needs paragraph layout",async()=>{
+ const text="Draft DRAFT";
+ const fixture=styledEditorFixture();
+ const checked={...fixture,text,objectIndices:[0],runs:[{text,styleId:0}],styles:[fixture.styles[0]]};
+ const run={objectIndex:0,text,fontName:"Courier",fontSize:12,bounds:fixture.bounds,supported:true};
+ const adapter:FolioAdapter={...createDemoAdapter(),listOccurrenceTextRuns:async()=>({runs:[run]}),
+  suggestOccurrenceStyledParagraph:async()=>checked,inspectOccurrenceStyledParagraph:async()=>checked,
+  previewStyledParagraphOccurrence:vi.fn(),mapParagraphDraft:async(sourceId,pageIndex,objectIndices,paragraphText,anchorIndex,sourceText)=>({
+   sourceId,pageIndex,objectIndices,paragraphText,anchorIndex,sourceText,
+   sourceStart:0,sourceEnd:text.length,paragraphStart:0,paragraphEnd:text.length,
+  }),
+ };
+ const page={id:"p",sourceId:"source",pageIndex:0,width:400,height:500,rotation:0 as const,overlays:[]};
+ const {draft:prepared}=await prepareReplacementParagraph(adapter,page,[[{objectIndex:0,start:0,end:5}],[{objectIndex:0,start:6,end:11}]],
+  {query:"draft",replacement:"brief note",options:{matchCase:false,wholeWords:true},preserveCase:true},()=>true);
+ expect(styledEditorRequest(prepared.editor)).toMatchObject({expectedText:text,runs:[{text:"Brief note BRIEF NOTE",styleId:0}]});
+ expect(prepared.editor.past).toHaveLength(1);
+ expect(adapter.previewStyledParagraphOccurrence).not.toHaveBeenCalled();
+});
 it.each([true,false])("handles removal of an entire mapped piece (retained paragraph text: %s)",async retainText=>{
  const fixture=selected();
  const text=retainText?"Keep obsolete":"obsolete";
@@ -322,7 +341,7 @@ it.each(["single","group","other membership","invalid styles","refused exact sel
  const promise=prepareParagraphDraft(adapter,"source",0,anchor,draft("one other words",exactText),
   {width:1000,height:1000,isCurrent:()=>active},grouped);
  if(mode==="other membership"||mode==="invalid styles"||mode==="refused exact selection"||mode==="canceled"){
-  await expect(promise).rejects.toThrow("4,096-byte");
+  await expect(promise).rejects.toThrow(mode==="canceled"?"setup was canceled":"4,096-byte");
   expect(map).toHaveBeenCalledOnce();
   if(mode==="canceled")expect(inspect).not.toHaveBeenCalled();
   else expect(inspect).toHaveBeenCalledOnce();

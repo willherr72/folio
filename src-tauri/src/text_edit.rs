@@ -405,6 +405,58 @@ fn same_run(a: &RunSnapshot, b: &RunSnapshot) -> bool {
     same_style(a, b) && a.text == b.text && close_values(&a.bounds, &b.bounds)
 }
 
+fn column_edit_bounds(original: &PdfPage<'_>, edited: &PdfPage<'_>, index: usize,
+    selected: &str, replacement: &str, column: &text_substitution::ColumnEdit,
+) -> EngineResult<([f32; 4], [f32; 4], Option<f64>)> {
+    let bad = || invalid("The replacement could not keep the neighboring columns in place.");
+    let ink = |c: &char| !text_substitution::ColumnEdit::FIELD_SPACES.contains(c);
+    let read = |page: &PdfPage<'_>, text: &str| -> EngineResult<Vec<Glyph>> {
+        let glyphs = text_paragraph::object_glyphs(page, index)?.into_iter()
+            .filter(|g| !matches!(g.text.as_str(), " " | "\u{a0}")).collect::<Vec<_>>();
+        if !glyphs.iter().flat_map(|g|g.text.chars()).eq(text.chars().filter(ink))
+            || glyphs.iter().any(|g| g.text.chars().count() != 1 || g.position.iter().any(|p| !p.is_finite())) {
+            return Err(bad());
+        }
+        Ok(glyphs)
+    };
+    let before = read(original, selected)?;
+    let after = read(edited, replacement)?;
+    let (prefix_before, rest_before) = before.split_at(column.first_glyph);
+    let (prefix_after, rest_after) = after.split_at(column.first_glyph);
+    let glyph_count = |field: &str| field.chars().filter(ink).count();
+    let (field_before, suffix_before) = rest_before.split_at(glyph_count(&selected[column.before.clone()]));
+    let (field_after, suffix_after) = rest_after.split_at(glyph_count(&replacement[column.after.clone()]));
+    let same_glyphs = |original: &[Glyph], edited: &[Glyph]| {
+        original.len() == edited.len() && original.iter().zip(edited)
+            .all(|(a,b)| a.text == b.text && close_values(&a.position, &b.position))
+    };
+    if !same_glyphs(prefix_before, prefix_after) || !same_glyphs(suffix_before, suffix_after) {
+        return Err(bad());
+    }
+    let bounds = |glyphs: &[Glyph]| glyphs.iter().fold(
+        [f32::INFINITY, f32::INFINITY, f32::NEG_INFINITY, f32::NEG_INFINITY],
+        |[l,b,r,t], g| [l.min(g.position[2]), b.min(g.position[3]), r.max(g.position[4]), t.max(g.position[5])],
+    );
+    let a = bounds(field_before);
+    let b = bounds(field_after);
+    if (!prefix_after.is_empty() && b[0] - EPSILON <= bounds(prefix_after)[2])
+        || (!suffix_after.is_empty() && b[2] + EPSILON >= bounds(suffix_after)[0]) {
+        return Err(bad());
+    }
+    let suffix_shift = if prefix_before.iter().zip(prefix_after)
+        .all(|(before, after)| before.position == after.position)
+        && suffix_before.iter().zip(suffix_after)
+            .all(|(before, after)| before.position[1] == after.position[1])
+    {
+        suffix_before.first().zip(suffix_after.first()).map(|(before, after)| {
+            f64::from(after.position[0]) - f64::from(before.position[0])
+        })
+    } else {
+        None
+    };
+    Ok((a, b, suffix_shift))
+}
+
 // Existing overlap is permitted only within the original intersection. Comparing
 // intersection edges also catches growth when two objects already overlap.
 fn adds_overlap(before: &[f32; 4], after: &[f32; 4], other: &[f32; 4]) -> bool {
@@ -1150,6 +1202,16 @@ impl WorkerRuntime {
         &mut self, source_id: &str, page_index: usize, object_index: usize,
         expected_text: &str, replacement: &str, font_id: Option<&str>, complete_source: bool, crop: Option<&AnnotationRect>,
     ) -> EngineResult<DocumentInfo> {
+        self.replace_transaction_text_with_gap_correction(
+            source_id, page_index, object_index, expected_text, replacement, font_id, complete_source, crop, None,
+        )
+    }
+
+    fn replace_transaction_text_with_gap_correction(
+        &mut self, source_id: &str, page_index: usize, object_index: usize,
+        expected_text: &str, replacement: &str, font_id: Option<&str>, complete_source: bool,
+        crop: Option<&AnnotationRect>, gap_correction: Option<f64>,
+    ) -> EngineResult<DocumentInfo> {
         let _phase=crate::native_phase!("isolated_edit.total");
         if let Some(reason) = self.source_text_edit_restriction(source_id)? {
             return Err(invalid(&reason));
@@ -1190,8 +1252,8 @@ impl WorkerRuntime {
         if let (Some(context),Some(plan))=(&mut context,&planned){context.bind_substitution(plan)?;}
         let admission = preflight_with_context(&baseline, &proofs, substitute.is_some()&&planned.is_none(), context.as_ref())?;
         let preserve_state = admission.preserve_state;
-        let preserve_encoding = selected.direct_embedded || (selected.standard.is_some()
-            && (!selected.text.is_ascii() || !replacement.is_ascii()))
+        let preserve_encoding = selected.direct_embedded || selected.standard.as_ref().is_some_and(|font|
+            font.has_declared_widths() || selected.source_encoding.is_some() || !selected.text.is_ascii() || !replacement.is_ascii())
             || selected.proof.as_ref().is_some_and(|proof| proof.preserve_source_encoding);
         // Native regeneration changes every Tj to TJ and renames font resources,
         // invalidating independently verified paragraph bindings elsewhere. In a
@@ -1204,7 +1266,28 @@ impl WorkerRuntime {
                 .any(|(key,limit)|page.get(key).ok().and_then(|v|v.as_str().ok()).is_some_and(|bytes|!bytes.is_empty()&&bytes.len()<=*limit))
         } else {false};
         let requires_stream = preserve_state || preserve_memory || preserve_encoding;
-        if complete_source && substitute.is_none() && (requires_stream || admission.font_in_nonpainting_block) {
+        let mut column_edit = None;
+        if complete_source && context.is_none() && substitute.is_none() && !selected.embedded
+            && replacement.contains("   ") {
+            let value = source_text::selected(&baseline, &before, object_index);
+            let source_run = source_edit_run(selected, value.as_deref());
+            if let Some(column) = text_substitution::ColumnEdit::find(&source_run.text, replacement) {
+                match text_substitution::Plan::prepare_original_with_column(
+                    &baseline, &source_run, &before, replacement, Some((&column, gap_correction.unwrap_or(0.))),
+                ) {
+                    Ok(plan) => {
+                        planned = Some(plan);
+                        column_edit = Some((column, source_run.text));
+                    }
+                    Err(EngineError::TableColumnFitUnavailable) => return Err(EngineError::TableColumnFitUnavailable),
+                    Err(_) => {}
+                }
+            }
+        }
+        if gap_correction.is_some() && column_edit.is_none() {
+            return Err(invalid("The replacement could not keep the neighboring columns in place."));
+        }
+        if complete_source && substitute.is_none() && planned.is_none() && (requires_stream || admission.font_in_nonpainting_block) {
             let source_value = source_text::selected(&baseline, &before, object_index);
             let source_run = source_edit_run(selected, source_value.as_deref());
             match text_substitution::Plan::prepare_original(&baseline, &source_run, &before, replacement) {
@@ -1311,6 +1394,10 @@ impl WorkerRuntime {
         if substitute.is_some() {
             self.prove_editable(&bytes, &after, object_index, planned_substitution)?;
         }
+        let (old_edit_bounds, new_edit_bounds, suffix_shift) = match &column_edit {
+            Some((column, original)) => column_edit_bounds(&copy.pages().get(0)?, &page, object_index, original, replacement, column)?,
+            None => (selected.bounds, changed.bounds, None),
+        };
         // The style check retains the font size and baseline. Width can grow
         // wherever the visible page has room without covering nearby content.
         let geometry = page_geometry(&page)?;
@@ -1328,8 +1415,8 @@ impl WorkerRuntime {
             if other.index == object_index {
                 continue;
             }
-            if adds_overlap(&selected.bounds, &changed.bounds, &other.bounds) {
-                return Err(invalid("The replacement would overlap neighboring text. Editing existing text does not reflow the paragraph. Use paragraph editing to wrap the text, or shorten the replacement."));
+            if adds_overlap(&old_edit_bounds, &new_edit_bounds, &other.bounds) {
+                return Err(EngineError::TextNeighborOverlap);
             }
         }
         for (index, object) in page.objects().iter().enumerate() {
@@ -1339,8 +1426,21 @@ impl WorkerRuntime {
             // Only a proven solid rectangle behind the selected run is exempt.
             // Page-covering bounds alone can hide interior artwork or holes.
             let background = index < object_index && solid_page_background(&object, geometry)?;
-            if !background && occupied_regions(&object, geometry)?.iter()
-                .any(|bounds| adds_overlap(&selected.bounds, &changed.bounds, bounds)) {
+            if background { continue; }
+            let rules = if column_edit.is_some() {
+                text_graphics::independent_rule_regions(&object, geometry)?
+            } else { None };
+            let overlaps = if let Some(rules) = rules {
+                // A bounding box that already crosses a rule still allows new
+                // glyph ink over that rule. Require both field bounds clear.
+                rules.iter().any(|r| [old_edit_bounds, new_edit_bounds].iter().any(|b| {
+                    b[0] < r[2] && r[0] < b[2] && b[1] < r[3] && r[1] < b[3]
+                }))
+            } else {
+                occupied_regions(&object, geometry)?.iter()
+                    .any(|r| adds_overlap(&old_edit_bounds, &new_edit_bounds, r))
+            };
+            if overlaps {
                 return Err(invalid(
                     "The replacement would overlap neighboring graphics.",
                 ));
@@ -1372,7 +1472,7 @@ impl WorkerRuntime {
         let size = geometry.displayed_size();
         let scale_x = original_raster.width() as f32 / size.width;
         let scale_y = original_raster.height() as f32 / size.height;
-        if adds_overlap(&selected.bounds, &changed.bounds, &changed.bounds) {
+        if adds_overlap(&old_edit_bounds, &new_edit_bounds, &new_edit_bounds) {
             // The complete-source page may contain link or widget rectangles
             // that aren't retained in the private text-edit projection.
             let source = self.editing_document(source_id)?;
@@ -1381,15 +1481,15 @@ impl WorkerRuntime {
             let pdf = crate::pdf_output::view(&bytes)?;
             let id = pdf.get_pages().into_values().nth(page_index)
                 .ok_or_else(|| invalid("The original page for the text edit could not be located."))?;
-            form_text::check_annotation_overlap(&pdf, id, &original, &selected.bounds, &changed.bounds, scale_x.min(scale_y))?;
+            form_text::check_annotation_overlap(&pdf, id, &original, &old_edit_bounds, &new_edit_bounds, scale_x.min(scale_y))?;
         }
         let p1 = geometry.pdf_to_displayed(
-            selected.bounds[0].min(changed.bounds[0]),
-            selected.bounds[1].min(changed.bounds[1]),
+            old_edit_bounds[0].min(new_edit_bounds[0]),
+            old_edit_bounds[1].min(new_edit_bounds[1]),
         );
         let p2 = geometry.pdf_to_displayed(
-            selected.bounds[2].max(changed.bounds[2]),
-            selected.bounds[3].max(changed.bounds[3]),
+            old_edit_bounds[2].max(new_edit_bounds[2]),
+            old_edit_bounds[3].max(new_edit_bounds[3]),
         );
         for (x, y, pixel) in original_raster.enumerate_pixels() {
             if pixel != changed_raster.get_pixel(x, y)
@@ -1398,6 +1498,22 @@ impl WorkerRuntime {
                     || (y as f32) < p1.y.min(p2.y) * scale_y - 3.0
                     || (y as f32) > p1.y.max(p2.y) * scale_y + 3.0)
             {
+                if let Some(shift) = suffix_shift.filter(|_| gap_correction.is_none()) {
+                    let em = f64::from(selected.font_size) * f64::from(selected.matrix[0]);
+                    let correction = shift * 1000. / em;
+                    // A rounding retry may adjust the final literal-space
+                    // advance by at most one hundred-thousandth of an em.
+                    // Verify the entire candidate again before publication.
+                    if correction != 0. && correction.abs() <= 0.01 {
+                        drop(page);
+                        drop(document);
+                        drop(copy);
+                        return self.replace_transaction_text_with_gap_correction(
+                            source_id, page_index, object_index, expected_text, replacement,
+                            font_id, complete_source, crop, Some(correction),
+                        );
+                    }
+                }
                 return Err(invalid(
                     "The replacement would change the appearance of surrounding page content.",
                 ));
@@ -1439,9 +1555,10 @@ impl WorkerRuntime {
                 text_edit_restriction: OnceLock::new(),
                 form_admission:form_admission::Admission::default(),
                 bookmarks:OnceLock::new(),
+                page_labels:OnceLock::new(),
             },
         );
-        Ok(DocumentInfo { id, name, pages,bookmarks:vec![],bookmark_error:None,protection })
+        Ok(DocumentInfo { id, name, pages,page_labels:vec![],bookmarks:vec![],bookmark_error:None,protection })
     }
 }
 

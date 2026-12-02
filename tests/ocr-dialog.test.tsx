@@ -43,6 +43,37 @@ it('reviews uncertain words, preserves existing text and applies corrections wit
  await waitFor(()=>expect(onAdopt).toHaveBeenCalledTimes(1));expect(onClose).toHaveBeenCalledTimes(1);
  const update=adapter.applyOcr.mock.calls[0][1][0];expect(update.page.blocks[0].paragraphs[0].lines[0].words.map((w:{text:string})=>w.text)).toEqual(['café']);
 });
+it('filters the review list by word text together with the confidence filter',async()=>{
+ setup();fireEvent.click(screen.getByRole('button',{name:'Start recognition'}));
+ const filter=await screen.findByRole('searchbox',{name:'Filter recognized words'});
+ fireEvent.change(filter,{target:{value:'  FINAL '}});
+ expect(screen.getByRole('button',{name:/final.*96/i})).toBeVisible();
+ expect(screen.queryByRole('button',{name:/cafe.*64/i})).not.toBeInTheDocument();
+ expect(screen.getByRole('button',{name:'Next uncertain word'})).toBeDisabled();
+ fireEvent.click(screen.getByLabelText('Show only scores below 80'));
+ expect(screen.getByText('No words match this filter.')).toBeVisible();
+ fireEvent.change(filter,{target:{value:'CAFE'}});
+ expect(screen.getByRole('button',{name:/cafe.*64/i})).toBeVisible();
+ expect(screen.queryByRole('button',{name:/final.*96/i})).not.toBeInTheDocument();
+ expect(screen.getByRole('button',{name:'Next uncertain word'})).toBeEnabled();
+});
+it('saves a correction with Enter after composition finishes and applies the exact text',async()=>{
+ const {adapter}=setup();fireEvent.click(screen.getByRole('button',{name:'Start recognition'}));
+ const input=await screen.findByLabelText('Recognized text');
+ await waitFor(()=>expect(input).toHaveValue('cafe'));
+ fireEvent.change(input,{target:{value:'café'}});
+ expect(screen.getByRole('searchbox',{name:'Filter recognized words'})).toBeDisabled();
+ fireEvent.keyDown(input,{key:'Enter',isComposing:true});
+ expect(screen.getByRole('button',{name:'Save correction'})).toBeEnabled();
+ expect(screen.getByRole('button',{name:'Apply searchable text'})).toBeDisabled();
+ fireEvent.keyDown(input,{key:'Enter'});
+ expect(screen.getByRole('button',{name:'Save correction'})).toBeDisabled();
+ expect(screen.getByRole('searchbox',{name:'Filter recognized words'})).toBeEnabled();
+ fireEvent.click(screen.getByRole('button',{name:'Apply searchable text'}));
+ await waitFor(()=>expect(adapter.applyOcr).toHaveBeenCalledOnce());
+ const update=adapter.applyOcr.mock.calls[0][1][0];
+ expect(update.page.blocks[0].paragraphs[0].lines[0].words.map((word:{text:string})=>word.text)).toEqual(['café','final']);
+});
 it('reviews an owned layer without recognizing and keeps Apply disabled until a correction',async()=>{
  setup(page);fireEvent.click(screen.getByRole('button',{name:'Start recognition'}));
  const input=await screen.findByLabelText('Recognized text');await waitFor(()=>expect(input).toHaveValue('cafe'));
@@ -76,6 +107,42 @@ it('locks multi-page review actions until the initial preview is ready, then sav
  expect(onClose).toHaveBeenCalledTimes(1);
  const update=adapter.applyOcr.mock.calls[0][1][0];
  expect(update.page.blocks[0].paragraphs[0].lines[0].words.map((word:{text:string})=>word.text)).toEqual(['Native','café','final']);
+});
+it('retries a failed scan preview without recognizing again or replacing corrections',async()=>{
+ const {adapter,prepared}=setup(page);
+ adapter.prepareOcrPage.mockResolvedValueOnce(prepared).mockResolvedValueOnce(prepared)
+  .mockRejectedValueOnce(new Error('Could not render this scan.'));
+ fireEvent.change(screen.getByRole('combobox',{name:'Pages'}),{target:{value:'all'}});
+ fireEvent.click(screen.getByRole('button',{name:'Start recognition'}));
+ expect(await screen.findByRole('alert')).toHaveTextContent('Could not render this scan.');
+ const input=screen.getByLabelText('Recognized text');
+ await waitFor(()=>{
+  expect(input).toBeEnabled();
+  expect(input).toHaveValue('cafe');
+ });
+ fireEvent.change(input,{target:{value:'café'}});
+ const save=screen.getByRole('button',{name:'Save correction'});
+ expect(save).toBeEnabled();
+ fireEvent.click(save);
+ const retry=screen.getByRole('button',{name:'Retry scan preview'});
+ await waitFor(()=>expect(retry).toBeEnabled());
+ expect(screen.getByRole('button',{name:/café.*64/i})).toHaveAttribute('aria-pressed','true');
+ fireEvent.click(retry);
+ await screen.findByRole('img',{name:'Scanned page preview'});
+ expect(input).toHaveValue('café');
+ expect(adapter.prepareOcrPage).toHaveBeenCalledTimes(4);
+ expect(adapter.prepareOcrPage).toHaveBeenLastCalledWith('source',0,0);
+ expect(startOcrSession).not.toHaveBeenCalled();
+});
+it('selects a word from the new results when rerunning OCR on the same page',async()=>{
+ setup(page);fireEvent.click(screen.getByRole('button',{name:'Start recognition'}));
+ const input=await screen.findByLabelText('Recognized text');
+ await waitFor(()=>expect(input).toHaveValue('cafe'));
+ const rerun=structuredClone(page);
+ rerun.blocks[0].paragraphs[0].lines[0].words=rerun.blocks[0].paragraphs[0].lines[0].words.slice(0,1);
+ vi.mocked(startOcrSession).mockResolvedValue({recognize:vi.fn().mockResolvedValue(rerun),dispose:vi.fn()});
+ fireEvent.click(screen.getByRole('button',{name:'Recognize this page again'}));
+ expect(await screen.findByLabelText('Recognized text')).toHaveValue('Native');
 });
 it('Escape cancels pending recognition and closes the dialog without native Apply',async()=>{
  let finish!:(value:OcrPage)=>void;const dispose=vi.fn();vi.mocked(startOcrSession).mockResolvedValue({recognize:vi.fn().mockImplementation(()=>new Promise(resolve=>{finish=resolve;})),dispose});

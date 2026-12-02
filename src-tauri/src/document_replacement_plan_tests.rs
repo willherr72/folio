@@ -17,7 +17,7 @@ fn fixture(pages:&[Vec<&str>],shared:bool)->Vec<u8>{
     pdf.objects.insert(parent,dictionary!{"Type"=>"Pages","Count"=>kids.len()as i64,"Kids"=>kids}.into());let root=pdf.add_object(dictionary!{"Type"=>"Catalog","Pages"=>parent});pdf.trailer.set("Root",root);crate::pdf_output::save(&mut pdf).unwrap()
 }
 fn runtime()->WorkerRuntime{WorkerRuntime::new(&PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("resources/pdfium/pdfium.dll"),Arc::new(FontRegistry::new())).unwrap()}
-fn plan(rt:&mut WorkerRuntime,id:&str,query:&str,replacement:&str,selected:Option<&[TextReplacementSelection]>)->EngineResult<TextReplacementDocumentPlan>{rt.plan_text_replacement_document_raw(id,query,replacement,Default::default(),selected,None,&Default::default())}
+fn plan(rt:&mut WorkerRuntime,id:&str,query:&str,replacement:&str,selected:Option<&[TextReplacementSelection]>)->EngineResult<TextReplacementDocumentPlan>{rt.plan_text_replacement_document_raw(id,query,replacement,Default::default(),false,selected,None,&Default::default())}
 
 #[test]
 fn document_replacement_planning_last_page_shared_and_physical_units_preserve_source(){
@@ -80,7 +80,7 @@ fn document_replacement_planning_global_native_byte_budget_across_pages(){
 fn document_replacement_planning_cross_object_late_match_and_success_progress(){
     let mut rt=runtime();let info=rt.register_generated_document(fixture(&[vec!["Alpha Beta"],vec!["Alpha","Beta"]],false),"Cross.pdf").unwrap();
     let(tx,rx)=mpsc::channel();let control=ReplacementPlanningControl::new(Some(tx));
-    let all=rt.plan_text_replacement_document_raw(&info.id,"Alpha Beta","Both",Default::default(),None,None,&control).unwrap();assert_eq!((all.match_count,all.blocked_count),(2,1));assert_eq!(all.pages[1].matches[0].blocker,Some(TextReplacementBlocker::CrossObject));assert!(all.edits.is_empty()&&all.pages.iter().all(|p|p.edits.is_empty()));
+    let all=rt.plan_text_replacement_document_raw(&info.id,"Alpha Beta","Both",Default::default(),false,None,None,&control).unwrap();assert_eq!((all.match_count,all.blocked_count),(2,1));assert_eq!(all.pages[1].matches[0].blocker,Some(TextReplacementBlocker::CrossObject));assert!(all.edits.is_empty()&&all.pages.iter().all(|p|p.edits.is_empty()));
     assert_eq!(rx.try_iter().map(|p|(p.completed,p.total)).collect::<Vec<_>>(),vec![(0,2),(1,2),(2,2)]);
     let subset=plan(&mut rt,&info.id,"Alpha Beta","Both",Some(&[TextReplacementSelection{page_index:0,match_index:0}])).unwrap();assert!(subset.can_apply);assert_eq!(subset.edits.len(),1);
 }

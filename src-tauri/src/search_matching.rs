@@ -2,7 +2,7 @@
 use super::PageSearchOptions;
 use serde::Deserialize;
 use std::{ops::Range,sync::OnceLock};
-use unicode_normalization::{char::{canonical_combining_class,decompose_canonical},UnicodeNormalization};
+use unicode_normalization::{char::{canonical_combining_class,decompose_canonical,decompose_compatible},UnicodeNormalization};
 
 #[derive(Deserialize)]
 #[serde(rename_all="camelCase")]
@@ -76,7 +76,7 @@ fn normalize<'a>(parts:impl IntoIterator<Item=&'a str>,match_case:bool,find_mark
                 continue;
             }
             let mut first_scalar=true;
-            decompose_canonical(c,|scalar|{
+            let mut append_scalar=|scalar|{
                 if first_scalar{
                     if !segment.is_empty()&&(find_marks||!combines_across(previous,scalar)){
                         append_segment(&mut result,&mut segment,&mut folded,first,last,match_case);
@@ -85,7 +85,13 @@ fn normalize<'a>(parts:impl IntoIterator<Item=&'a str>,match_case:bool,find_mark
                     first_scalar=false;
                 }
                 segment.push(scalar);previous=scalar;
-            });
+            };
+            match c {
+                // Full compatibility decomposition would also turn ſ into s.
+                '\u{fb05}'=>{append_scalar('ſ');append_scalar('t');}
+                '\u{fb00}'..='\u{fb04}'|'\u{fb06}'=>decompose_compatible(c,&mut append_scalar),
+                _=>decompose_canonical(c,&mut append_scalar),
+            }
             last=index;
         }
     }

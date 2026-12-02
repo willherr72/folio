@@ -44,6 +44,343 @@ fn export(engine: &PdfEngine, source: &DocumentInfo, path: &Path) {
 fn single_run(encoding: &str) {
     single_run_font(encoding,"Helvetica");
 }
+
+fn explicit_widths_fixture(input: &Path, alter: bool) -> Document {
+    fixture_font(input, "WinAnsiEncoding", "Courier");
+    let mut pdf = Document::load(input).unwrap();
+    let page = pdf.get_pages()[&1];
+    let font = pdf.get_dictionary(page).unwrap().get(b"Resources").unwrap().as_dict().unwrap()
+        .get(b"Font").unwrap().as_dict().unwrap().get(b"F1").unwrap().as_reference().unwrap();
+    let mut widths = vec![Object::Integer(600); 95];
+    if alter { widths[usize::from(b'A' - b' ')] = Object::Integer(601); }
+    let width_array = pdf.add_object(widths);
+    let font = pdf.get_dictionary_mut(font).unwrap();
+    font.set("FirstChar", 32);
+    font.set("LastChar", 126);
+    font.set("Widths", width_array);
+    let stream = pdf.get_page_contents(page)[0];
+    let mut content = Content::decode(&pdf.get_page_content(page)).unwrap();
+    content.operations[3].operands[0] = Object::string_literal(b"Old words".to_vec());
+    pdf.get_object_mut(stream).unwrap().as_stream_mut().unwrap().set_plain_content(content.encode().unwrap());
+    pdf
+}
+
+#[test]
+fn paragraph_reflow_preserves_verified_explicit_standard_widths() {
+    use folio_engine::{ParagraphAlignment, StyledParagraphLayoutRequest, StyledParagraphRun};
+    let e = engine();
+    let temp = tempfile::tempdir().unwrap();
+    for alter in [false, true] {
+        let input = temp.path().join(format!("widths-{alter}.pdf"));
+        explicit_widths_fixture(&input, alter).save(&input).unwrap();
+        let original = fs::read(&input).unwrap();
+        let source = e.open_document(&input).unwrap();
+        let checked = e.inspect_styled_paragraph(&source.id, 0, &[0]);
+        if alter {
+            assert!(checked.is_err(), "non-nominal width table was accepted");
+            continue;
+        }
+        let selected = checked.unwrap();
+        let line = e.replace_text_occurrence(&source.id, &[0], 0, 0, "Old words", "Old this words", None).unwrap();
+        let line_output = temp.path().join("line.pdf");
+        export(&e, &line.document, &line_output);
+        let line_pdf = Document::load(&line_output).unwrap();
+        let line_page = line_pdf.get_dictionary(line_pdf.get_pages()[&1]).unwrap();
+        let line_fonts = line_page.get_deref(b"Resources", &line_pdf).unwrap().as_dict().unwrap()
+            .get_deref(b"Font", &line_pdf).unwrap().as_dict().unwrap();
+        assert!(line_fonts.has(b"F1"), "single-line edit regenerated the font resource");
+        let line_reopened = e.open_document(&line_output).unwrap();
+        assert_eq!(e.list_occurrence_text_runs(&line_reopened.id, 0).unwrap().runs[0].text, "Old this words");
+        let mut bounds = selected.bounds;
+        bounds.width = 160.;
+        bounds.height = 58.;
+        let mut request = StyledParagraphLayoutRequest {
+            baseline_anchor: None, object_indices: selected.object_indices, expected_text: selected.text,
+            runs: vec![StyledParagraphRun {text:"Old th\u{ed}s words".into(), style_id:0}],
+            style_changes: vec![], bounds, alignment: ParagraphAlignment::Left, line_spacing: 1.2,
+        };
+        assert!(e.preview_styled_paragraph(&source.id, 0, &request).is_err(), "encoded a byte outside the declared width range");
+        request.runs[0].text = "Old this\nwords".into();
+        let edited = e.preview_styled_paragraph(&source.id, 0, &request).unwrap();
+        let output = temp.path().join("edited.pdf");
+        export(&e, &edited, &output);
+        let saved = Document::load(&output).unwrap();
+        let page = saved.get_pages()[&1];
+        let resources = saved.get_dictionary(page).unwrap().get_deref(b"Resources",&saved).unwrap().as_dict().unwrap();
+        let font = resources.get_deref(b"Font",&saved).unwrap().as_dict().unwrap()
+            .get_deref(b"F1",&saved).unwrap().as_dict().unwrap();
+        assert_eq!(font.get(b"FirstChar").unwrap().as_i64().unwrap(), 32);
+        assert_eq!(font.get(b"LastChar").unwrap().as_i64().unwrap(), 126);
+        assert_eq!(font.get_deref(b"Widths",&saved).unwrap().as_array().unwrap(), &vec![Object::Integer(600); 95]);
+        let reopened = e.open_document(&output).unwrap();
+        let runs = e.list_occurrence_text_runs(&reopened.id, 0).unwrap().runs;
+        let ids = runs.iter().filter(|run| run.text != "Neighbor safe").map(|run| run.object_index).collect::<Vec<_>>();
+        let saved_selection = e.inspect_styled_paragraph(&reopened.id, 0, &ids).unwrap();
+        assert_eq!(saved_selection.text, "Old this\nwords");
+        let replay = e.preview_styled_paragraph(&reopened.id, 0, &StyledParagraphLayoutRequest {
+            object_indices: saved_selection.object_indices, expected_text: saved_selection.text,
+            runs: saved_selection.runs, bounds: saved_selection.bounds,
+            alignment: saved_selection.alignment.unwrap(), line_spacing: saved_selection.line_spacing.unwrap(),
+            ..request
+        }).unwrap();
+        assert_eq!(e.render_page(&reopened.id, 0, 800).unwrap(), e.render_page(&replay.id, 0, 800).unwrap());
+        assert_eq!(fs::read(&input).unwrap(), original);
+        dump("explicit-widths", &input, &[("edited.pdf", &output)]);
+    }
+}
+
+#[test]
+fn shared_form_edits_isolate_verified_explicit_standard_widths() {
+    use folio_engine::{ParagraphAlignment, StyledParagraphLayoutRequest, StyledParagraphRun};
+    let e = engine();
+    let temp = tempfile::tempdir().unwrap();
+    for case in ["nominal", "indirect", "altered", "uncovered"] {
+        let input = temp.path().join(format!("shared-widths-{case}.pdf"));
+        let mut pdf = explicit_widths_fixture(&input, case == "altered");
+        let page = pdf.get_pages()[&1];
+        let resources = pdf.get_dictionary(page).unwrap().get(b"Resources").unwrap().clone();
+        if matches!(case, "uncovered" | "indirect") {
+            let font = resources.as_dict().unwrap().get(b"Font").unwrap().as_dict().unwrap()
+                .get(b"F1").unwrap().as_reference().unwrap();
+            if case == "indirect" {
+                for key in ["Subtype", "BaseFont", "Encoding", "FirstChar", "LastChar"] {
+                    let value = pdf.get_dictionary(font).unwrap().get(key.as_bytes()).unwrap().clone();
+                    let reference = pdf.add_object(value);
+                    pdf.get_dictionary_mut(font).unwrap().set(key, reference);
+                }
+            } else {
+                let widths = pdf.add_object(vec![Object::Integer(600); 87]);
+                let font = pdf.get_dictionary_mut(font).unwrap();
+                font.set("LastChar", 118);
+                font.set("Widths", widths);
+            }
+        }
+        let form = pdf.add_object(Stream::new(dictionary! {
+            "Type"=>"XObject", "Subtype"=>"Form", "BBox"=>vec![0.into(),0.into(),400.into(),400.into()],
+            "Resources"=>resources,
+        }, pdf.get_page_content(page)));
+        let root = pdf.add_object(Stream::new(dictionary!{}, b"q /Shared Do Q q 1 0 0 1 0 -85 cm /Shared Do Q".to_vec()));
+        let dictionary = pdf.get_dictionary_mut(page).unwrap();
+        dictionary.set("Resources", dictionary!{"XObject"=>dictionary!{"Shared"=>form}});
+        dictionary.set("Contents", root);
+        pdf.save(&input).unwrap();
+        let original = fs::read(&input).unwrap();
+        let source = e.open_document(&input).unwrap();
+        let listing = e.list_occurrence_form_text_runs(&source.id, 0).unwrap();
+        if matches!(case, "altered" | "uncovered") {
+            assert!(listing.runs.is_empty() && listing.reason.is_some(), "{case} width table was admitted");
+            continue;
+        }
+        assert!(listing.reason.is_none(), "{:?}", listing.reason);
+        let matches = listing.runs.iter().filter(|run| run.text == "Old words").collect::<Vec<_>>();
+        assert_eq!(matches.len(), 2);
+        let (first, second) = (matches[0], matches[1]);
+        assert!(first.supported && second.supported);
+        assert!(e.replace_form_text_occurrence(&source.id, &[0], 0, &first.object_path, &first.text, "Old caf\u{e9}", None).is_err());
+        let line = e.replace_form_text_occurrence(&source.id, &[0], 0, &first.object_path, &first.text, "Old this words", None).unwrap();
+        let line_output = temp.path().join(format!("shared-line-{case}.pdf"));
+        export(&e, &line.document, &line_output);
+        let reopened = e.open_document(&line_output).unwrap();
+        let lines = e.list_occurrence_form_text_runs(&reopened.id, 0).unwrap().runs;
+        assert!(lines.iter().any(|run| run.text == "Old this words" && run.supported));
+        assert!(lines.iter().any(|run| run.text == "Old words" && run.bounds == second.bounds));
+
+        let scope = e.list_form_paragraph_runs(&source.id, 0, &first.object_path, &first.text).unwrap();
+        let selection = e.inspect_form_styled_paragraph(&source.id, 0, &first.object_path, &[scope.anchor_index]).unwrap();
+        let mut request = StyledParagraphLayoutRequest {
+            baseline_anchor: None, object_indices: selection.object_indices, expected_text: selection.text,
+            runs: vec![StyledParagraphRun {text:"Old this\nwords".into(), style_id:0}],
+            style_changes: vec![], bounds:selection.bounds, alignment:ParagraphAlignment::Left, line_spacing:1.2,
+        };
+        request.bounds = e.fit_form_styled_paragraph(&source.id, 0, &first.object_path, &request).unwrap();
+        let paragraph = e.preview_form_styled_paragraph_occurrence(&source.id, &[0], 0, &first.object_path, &request).unwrap();
+        let paragraph_output = temp.path().join(format!("shared-paragraph-{case}.pdf"));
+        export(&e, &paragraph.document, &paragraph_output);
+        let reopened = e.open_document(&paragraph_output).unwrap();
+        let other = e.list_occurrence_form_text_runs(&reopened.id, 0).unwrap().runs;
+        assert!(other.iter().any(|run| run.text == "Old words" && run.bounds == second.bounds));
+        let runs = e.list_occurrence_text_runs(&reopened.id, 0).unwrap().runs;
+        let seed = runs.iter().find(|run| run.text == "Old this").unwrap();
+        assert_eq!(e.suggest_occurrence_styled_paragraph(&reopened.id, 0, seed.object_index, &seed.text).unwrap().text, "Old this\nwords");
+        assert_eq!(fs::read(&input).unwrap(), original);
+        let dump_name = if case == "indirect" { "indirect-form-widths" } else { "explicit-form-widths" };
+        dump(dump_name, &input, &[("line.pdf", &line_output), ("paragraph.pdf", &paragraph_output)]);
+    }
+}
+
+fn ligature_fixture(input: &Path, encoding: &str, fi: u8, fl: u8) -> Document {
+    fixture(input, encoding);
+    let mut pdf = Document::load(input).unwrap();
+    let page = pdf.get_pages()[&1];
+    let stream = pdf.get_page_contents(page)[0];
+    let mut content = Content::decode(&pdf.get_page_content(page)).unwrap();
+    content.operations[3].operands[0] = Object::string_literal(vec![b'O', b'f', fi, b'c', b'e', b' ', fl, b'o', b'w']);
+    pdf.get_object_mut(stream).unwrap().as_stream_mut().unwrap().set_plain_content(content.encode().unwrap());
+    pdf
+}
+
+#[test]
+fn shared_form_edits_preserve_nominal_source_ligatures() {
+    use folio_engine::{ParagraphAlignment, StyledParagraphLayoutRequest, StyledParagraphRun};
+    let e = engine();
+    let temp = tempfile::tempdir().unwrap();
+    for (encoding, fi, fl) in [("StandardEncoding", 174, 175), ("MacRomanEncoding", 222, 223)] {
+        let input = temp.path().join(format!("{encoding}-shared.pdf"));
+        let mut pdf = ligature_fixture(&input, encoding, fi, fl);
+        let page = pdf.get_pages()[&1];
+        let resources = pdf.get_dictionary(page).unwrap().get(b"Resources").unwrap().clone();
+        let form = pdf.add_object(Stream::new(dictionary! {
+            "Type"=>"XObject", "Subtype"=>"Form", "BBox"=>vec![0.into(),0.into(),400.into(),400.into()],
+            "Resources"=>resources,
+        }, pdf.get_page_content(page)));
+        let root = pdf.add_object(Stream::new(dictionary!{}, b"q /Shared Do Q q 1 0 0 1 0 -85 cm /Shared Do Q".to_vec()));
+        let page = pdf.get_dictionary_mut(page).unwrap();
+        page.set("Resources", dictionary!{"XObject"=>dictionary!{"Shared"=>form}});
+        page.set("Contents", root);
+        pdf.save(&input).unwrap();
+        let original = fs::read(&input).unwrap();
+        let source = e.open_document(&input).unwrap();
+        let listing = e.list_occurrence_form_text_runs(&source.id, 0).unwrap();
+        assert!(listing.reason.is_none(), "{encoding}: {:?}", listing.reason);
+        let mut copies = listing.runs.iter().filter(|run| run.text == "Office flow");
+        let first = copies.next().unwrap();
+        let other = copies.next().unwrap();
+        assert!(first.supported && other.supported && copies.next().is_none());
+
+        let changed = e.replace_form_text_occurrence(&source.id, &[0], 0,
+            &first.object_path, &first.text, "Office new flow", None).unwrap();
+        let output = temp.path().join(format!("{encoding}-line.pdf"));
+        export(&e, &changed.document, &output);
+        let reopened = e.open_document(&output).unwrap();
+        let lines = e.list_occurrence_form_text_runs(&reopened.id, 0).unwrap().runs;
+        assert!(lines.iter().any(|run| run.text == "Office new flow" && run.supported));
+        assert!(lines.iter().any(|run| run.text == "Office flow" && run.bounds == other.bounds));
+
+        let scope = e.list_form_paragraph_runs(&source.id, 0, &first.object_path, &first.text).unwrap();
+        let selection = e.inspect_form_styled_paragraph(&source.id, 0, &first.object_path, &[scope.anchor_index]).unwrap();
+        let mut request = StyledParagraphLayoutRequest {
+            baseline_anchor:None, object_indices:selection.object_indices, expected_text:selection.text,
+            runs:vec![StyledParagraphRun {text:"Office new\nflow again".into(), style_id:0}],
+            style_changes:vec![], bounds:selection.bounds, alignment:ParagraphAlignment::Left, line_spacing:1.2,
+        };
+        request.bounds = e.fit_form_styled_paragraph(&source.id, 0, &first.object_path, &request).unwrap();
+        let changed = e.preview_form_styled_paragraph_occurrence(&source.id, &[0], 0, &first.object_path, &request).unwrap();
+        let paragraph = temp.path().join(format!("{encoding}-paragraph.pdf"));
+        export(&e, &changed.document, &paragraph);
+        let reopened = e.open_document(&paragraph).unwrap();
+        let nested = e.list_occurrence_form_text_runs(&reopened.id, 0).unwrap().runs;
+        assert!(nested.iter().any(|run| run.text == "Office flow" && run.bounds == other.bounds));
+        let runs = e.list_occurrence_text_runs(&reopened.id, 0).unwrap().runs;
+        let seed = runs.iter().find(|run| run.text == "Office new").unwrap();
+        assert_eq!(e.suggest_occurrence_styled_paragraph(&reopened.id, 0, seed.object_index, &seed.text).unwrap().text,
+            "Office new\nflow again");
+        assert_eq!(fs::read(&input).unwrap(), original);
+        dump(&format!("shared-ligatures-{encoding}"), &input, &[("line.pdf", &output), ("paragraph.pdf", &paragraph)]);
+    }
+}
+
+#[test]
+fn nominal_source_ligatures_survive_insertion_and_reopen() {
+    let e = engine();
+    let temp = tempfile::tempdir().unwrap();
+    for (encoding, fi, fl) in [("StandardEncoding", 174, 175), ("MacRomanEncoding", 222, 223)] {
+        let input = temp.path().join(format!("{encoding}.pdf"));
+        ligature_fixture(&input, encoding, fi, fl).save(&input).unwrap();
+        let original = fs::read(&input).unwrap();
+        let source = e.open_document(&input).unwrap();
+        let before = e.list_occurrence_text_runs(&source.id, 0).unwrap().runs;
+        assert_eq!(before[0].text, "Office flow");
+        let edited = e.replace_text_occurrence(&source.id, &[0], 0, before[0].object_index,
+            "Office flow", "Office new flow", None).unwrap();
+        let output = temp.path().join(format!("{encoding}-edited.pdf"));
+        export(&e, &edited.document, &output);
+        let saved = Document::load(&output).unwrap();
+        let page = saved.get_pages()[&1];
+        let content = Content::decode(&saved.get_page_content(page)).unwrap();
+        let expected = [b"Of".as_slice(), &[fi], b"ce new ", &[fl], b"ow"].concat();
+        assert!(content.operations.iter().any(|op| op.operator == "Tj"
+            && op.operands[0].as_str().is_ok_and(|bytes| bytes == expected)), "{encoding}");
+        let reopened = e.open_document(&output).unwrap();
+        let after = e.list_occurrence_text_runs(&reopened.id, 0).unwrap().runs;
+        assert_eq!(after[0].text, "Office new flow");
+        assert_eq!(after[1].text, before[1].text);
+        assert_eq!(after[1].bounds, before[1].bounds);
+        let revised = e.replace_text_occurrence(&reopened.id, &[0], 0, after[0].object_index,
+            "Office new flow", "Office flow", None).unwrap();
+        assert_eq!(e.render_page(&source.id, 0, 800).unwrap(), e.render_page(&revised.document.id, 0, 800).unwrap());
+        styled_ligature_reflow(&e, &source, &input, fi, fl);
+        assert_eq!(fs::read(&input).unwrap(), original);
+        dump(encoding, &input, &[("edited.pdf", &output)]);
+    }
+}
+
+fn styled_ligature_reflow(e: &PdfEngine, source: &DocumentInfo, input: &Path, fi: u8, fl: u8) {
+    use folio_engine::{ParagraphAlignment, StyledParagraphLayoutRequest, StyledParagraphRun};
+    let selected = e.inspect_styled_paragraph(&source.id, 0, &[0]).unwrap();
+    assert_eq!(selected.text, "Office flow");
+    let mut bounds = selected.bounds.clone();
+    bounds.width = 145.;
+    bounds.height = 60.;
+    let request = StyledParagraphLayoutRequest {
+        baseline_anchor: None,
+        object_indices: selected.object_indices,
+        expected_text: selected.text,
+        runs: vec![StyledParagraphRun {text:"Office new\nflow again".into(), style_id:0}],
+        style_changes: vec![],
+        bounds,
+        alignment: ParagraphAlignment::Left,
+        line_spacing: 1.2,
+    };
+    let edited = e.preview_styled_paragraph(&source.id, 0, &request).unwrap();
+    let output = input.with_extension("paragraph.pdf");
+    export(e, &edited, &output);
+    let pdf = Document::load(&output).unwrap();
+    let content = Content::decode(&pdf.get_page_content(pdf.get_pages()[&1])).unwrap();
+    let shows = content.operations.iter().filter(|op| op.operator == "Tj")
+        .filter_map(|op| op.operands[0].as_str().ok()).collect::<Vec<_>>();
+    assert!(shows.contains(&[b"Of".as_slice(), &[fi], b"ce new"].concat().as_slice()), "{shows:?}");
+    assert!(shows.contains(&[&[fl], b"ow again".as_slice()].concat().as_slice()), "{shows:?}");
+    let reopened = e.open_document(&output).unwrap();
+    let runs = e.list_occurrence_text_runs(&reopened.id, 0).unwrap().runs;
+    let ids = runs.iter().filter(|r| r.text != "Neighbor safe").map(|r| r.object_index).collect::<Vec<_>>();
+    let selected = e.inspect_styled_paragraph(&reopened.id, 0, &ids).unwrap();
+    assert_eq!(selected.text, "Office new\nflow again");
+    let replay = e.preview_styled_paragraph(&reopened.id, 0, &StyledParagraphLayoutRequest {
+        object_indices: selected.object_indices,
+        expected_text: selected.text,
+        runs: selected.runs,
+        bounds: selected.bounds,
+        alignment: selected.alignment.unwrap(),
+        line_spacing: selected.line_spacing.unwrap(),
+        ..request.clone()
+    }).unwrap();
+    assert_eq!(e.render_page(&reopened.id, 0, 800).unwrap(), e.render_page(&replay.id, 0, 800).unwrap());
+    dump(&format!("styled-{fi}-{fl}"), input, &[("edited.pdf", &output)]);
+
+    let without_ligatures = "Editable words\nAnother line";
+    let removed = e.preview_styled_paragraph(&source.id, 0, &StyledParagraphLayoutRequest {
+        runs: vec![StyledParagraphRun {text:without_ligatures.into(), style_id:0}],
+        ..request
+    }).unwrap();
+    let path = input.with_extension("without-ligatures.pdf");
+    export(e, &removed, &path);
+    let reopened = e.open_document(&path).unwrap();
+    let runs = e.list_occurrence_text_runs(&reopened.id, 0).unwrap().runs;
+    let ids = runs.iter().filter(|r| r.text != "Neighbor safe").map(|r| r.object_index).collect::<Vec<_>>();
+    let selected = e.inspect_styled_paragraph(&reopened.id, 0, &ids).unwrap();
+    assert_eq!(selected.text, without_ligatures);
+    let replay = e.preview_styled_paragraph(&reopened.id, 0, &StyledParagraphLayoutRequest {
+        baseline_anchor: None,
+        object_indices: selected.object_indices,
+        expected_text: selected.text,
+        runs: selected.runs,
+        style_changes: vec![],
+        bounds: selected.bounds,
+        alignment: selected.alignment.unwrap(),
+        line_spacing: selected.line_spacing.unwrap(),
+    }).unwrap();
+    assert_eq!(e.render_page(&reopened.id, 0, 800).unwrap(), e.render_page(&replay.id, 0, 800).unwrap());
+}
 fn dump(name: &str, input: &Path, outputs: &[(&str, &Path)]) {
     if let Some(root)=std::env::var_os("FOLIO_STANDARD_LATIN_OUTPUTS") {
         let root=PathBuf::from(root);fs::create_dir_all(&root).unwrap();
@@ -404,4 +741,83 @@ fn grouped_winansi_standard_latin_preserves_saved_reediting() {
 #[test]
 fn grouped_macroman_standard_latin_preserves_saved_reediting() {
     grouped_standard_latin("MacRomanEncoding");
+}
+
+#[test]
+fn grouped_explicit_standard_widths_keep_original_resource() {
+    let e = engine();
+    let temp = tempfile::tempdir().unwrap();
+    let input = temp.path().join("grouped-widths.pdf");
+    let mut pdf = explicit_widths_fixture(&input, false);
+    let page = pdf.get_pages()[&1];
+    let stream = pdf.get_page_contents(page)[0];
+    let mut content = Content::decode(&pdf.get_page_content(page)).unwrap();
+    content.operations[3].operands[0] = Object::string_literal("Old ");
+    content.operations.insert(4, Operation::new("Tj", vec![Object::string_literal("words")]));
+    pdf.get_object_mut(stream).unwrap().as_stream_mut().unwrap().set_plain_content(content.encode().unwrap());
+    pdf.save(&input).unwrap();
+    let original = fs::read(&input).unwrap();
+    let source = e.open_document(&input).unwrap();
+    let checked = e.inspect_occurrence_text_group(&source.id, 0, &[0, 1]).unwrap();
+    assert_eq!(checked.text, "Old words");
+    assert!(e.replace_text_group_occurrence(&source.id, &[0], 0, &[0, 1], &checked.text, "Old caf\u{e9}").is_err());
+    let changed = e.replace_text_group_occurrence(&source.id, &[0], 0, &[0, 1], &checked.text, "Old this words").unwrap();
+    let output = temp.path().join("edited.pdf");
+    export(&e, &changed.document, &output);
+    let saved = Document::load(&output).unwrap();
+    let page = saved.get_dictionary(saved.get_pages()[&1]).unwrap();
+    let fonts = page.get_deref(b"Resources", &saved).unwrap().as_dict().unwrap()
+        .get_deref(b"Font", &saved).unwrap().as_dict().unwrap();
+    let font = fonts.get_deref(b"F1", &saved).expect("the original font resource").as_dict().unwrap();
+    assert_eq!(font.get(b"FirstChar").unwrap().as_i64().unwrap(), 32);
+    assert_eq!(font.get(b"LastChar").unwrap().as_i64().unwrap(), 126);
+    assert_eq!(font.get_deref(b"Widths", &saved).unwrap().as_array().unwrap(), &vec![Object::Integer(600); 95]);
+    let reopened = e.open_document(&output).unwrap();
+    let after = e.list_occurrence_text_runs(&reopened.id, 0).unwrap().runs;
+    assert_eq!(after[0].text, "Old this words");
+    assert_eq!(after[1].text, "Neighbor safe");
+    assert_eq!(fs::read(&input).unwrap(), original);
+    dump("grouped-widths", &input, &[("edited.pdf", &output)]);
+}
+
+#[test]
+fn grouped_nominal_ligatures_keep_source_codes_after_save() {
+    let e = engine();
+    let temp = tempfile::tempdir().unwrap();
+    for (encoding, fi, fl) in [("StandardEncoding", 174u8, 175u8), ("MacRomanEncoding", 222, 223)] {
+        let input = temp.path().join(format!("group-{encoding}.pdf"));
+        let mut pdf = ligature_fixture(&input, encoding, fi, fl);
+        let page = pdf.get_pages()[&1];
+        let stream = pdf.get_page_contents(page)[0];
+        let mut content = Content::decode(&pdf.get_page_content(page)).unwrap();
+        content.operations[3].operands[0] = Object::string_literal("Of");
+        content.operations.insert(4, Operation::new("Tj",
+            vec![Object::string_literal(vec![fi, b'c', b'e', b' ', fl, b'o', b'w'])]));
+        pdf.get_object_mut(stream).unwrap().as_stream_mut().unwrap().set_plain_content(content.encode().unwrap());
+        pdf.save(&input).unwrap();
+        let original = fs::read(&input).unwrap();
+        let source = e.open_document(&input).unwrap();
+        let runs = e.list_occurrence_text_runs(&source.id, 0).unwrap().runs;
+        let indices = [runs[0].object_index, runs[1].object_index];
+        let checked = e.inspect_occurrence_text_group(&source.id, 0, &indices).unwrap();
+        assert_eq!(checked.text, "Office flow");
+        assert!(checked.line_edit_refusal.is_none(), "{:?}", checked.line_edit_refusal);
+        let noop = e.replace_text_group_occurrence(&source.id, &[0], 0, &indices, "Office flow", "Office flow").unwrap();
+        assert_eq!(e.render_page(&source.id, 0, 800).unwrap(), e.render_page(&noop.document.id, 0, 800).unwrap());
+        let changed = e.replace_text_group_occurrence(&source.id, &[0], 0, &indices, "Office flow", "Office new flow").unwrap();
+        let output = temp.path().join(format!("group-{encoding}-saved.pdf"));
+        export(&e, &changed.document, &output);
+        let saved = Document::load(&output).unwrap();
+        let content = Content::decode(&saved.get_page_content(saved.get_pages()[&1])).unwrap();
+        let expected = [b"Of".as_slice(), &[fi], b"ce new ", &[fl], b"ow"].concat();
+        assert!(content.operations.iter().any(|op| op.operator == "Tj"
+            && op.operands[0].as_str().is_ok_and(|bytes| bytes == expected)), "{encoding}");
+        let reopened = e.open_document(&output).unwrap();
+        let after = e.list_occurrence_text_runs(&reopened.id, 0).unwrap().runs;
+        assert_eq!(after[0].text, "Office new flow");
+        assert_eq!(after[1].text, runs[2].text);
+        assert_eq!(after[1].bounds, runs[2].bounds);
+        assert_eq!(fs::read(&input).unwrap(), original);
+        dump(&format!("grouped-ligatures-{encoding}"), &input, &[("edited.pdf", &output)]);
+    }
 }

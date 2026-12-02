@@ -48,6 +48,32 @@ it("composes thumbnails with the same image-aware plan",async()=>{
  expect(service.renderPagePlan).toHaveBeenCalledWith(expect.objectContaining({rotation:base.rotation}),240);
  expect(service.renderPage).not.toHaveBeenCalled();
 });
+it.each([false,true])("refreshes a thumbnail that fails to decode (composed: %s)",async(composed)=>{
+ const service=adapter(),page=composed?base:{...base,rotation:0 as const,overlays:[]};
+ const raster=composed?service.renderPagePlan:service.renderPage;
+ raster.mockResolvedValueOnce("blob:invalid-thumb").mockResolvedValueOnce("blob:fresh-thumb");
+ const view=render(<Thumbnail adapter={service} page={page}/>);
+ const first=await waitFor(()=>{
+  const image=view.container.querySelector('image[href="blob:invalid-thumb"]');
+  expect(image).not.toBeNull();return image!;
+ });
+ fireEvent.error(first);
+ await waitFor(()=>expect(view.container.querySelector("image")).toHaveAttribute("href","blob:fresh-thumb"));
+ expect(raster.mock.calls).toHaveLength(2);
+ expect(raster.mock.calls[1]).toEqual(raster.mock.calls[0]);
+});
+
+it("stops retrying a persistently failing thumbnail and retries a different page",async()=>{
+ const service=adapter(),page={...base,rotation:0 as const,overlays:[]};
+ service.renderPage.mockRejectedValueOnce(new Error("Failed")).mockRejectedValueOnce(new Error("Still failed"))
+  .mockRejectedValueOnce(new Error("Other failed")).mockResolvedValueOnce("blob:other-thumb");
+ const view=render(<Thumbnail adapter={service} page={page}/>);
+ expect(await view.findByText("Preview unavailable")).toBeInTheDocument();
+ expect(service.renderPage.mock.calls).toEqual([[page.sourceId,0,240],[page.sourceId,0,240]]);
+ view.rerender(<Thumbnail adapter={service} page={{...page,id:"other-image-page",pageIndex:1}}/>);
+ await waitFor(()=>expect(view.container.querySelector("image")).toHaveAttribute("href","blob:other-thumb"));
+ expect(service.renderPage.mock.calls.slice(2)).toEqual([[page.sourceId,1,240],[page.sourceId,1,240]]);
+});
 it("keeps annotation hit targets above image content in the native painting order",async()=>{
  const page:PagePlan={...base,overlays:[{type:"highlight",id:"mark",rects:[{x:30,y:40,width:50,height:20}],color:"#00ffff"},image]};
  const view=render(<PageView {...props(adapter(),page)}/>);

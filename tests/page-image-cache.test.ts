@@ -12,7 +12,128 @@ function backend(){
  return {adapter:{renderPage},pending};
 }
 
+function pngBackend(contents: Record<string, number[]>) {
+ backend();
+ let nextUrl = 0;
+ const create = vi.fn((_blob?: Blob) => `blob:page-${++nextUrl}`);
+ Object.defineProperty(URL, 'createObjectURL', {configurable: true, value: create});
+ const renderPage = vi.fn(async () => create());
+ const renderPageBytes = vi.fn(async (source: string) => Uint8Array.from(contents[source]).buffer);
+ return {adapter: {renderPage, renderPageBytes}, create};
+}
+
 describe('page image cache scheduling and ownership',()=>{
+ it('shares identical native PNG bytes across sources while retaining independent leases', async () => {
+  const cache = new PageImageCache();
+  const {adapter, create} = pngBackend({original: [1, 2, 3], edit: [1, 2, 4], restored: [1, 2, 3]});
+  const original = cache.acquire(adapter, page(0, 'original'), 826);
+  const edited = cache.acquire(adapter, page(0, 'edit'), 826);
+  const restored = cache.acquire(adapter, page(0, 'restored'), 826);
+  const [firstUrl, editedUrl, restoredUrl] = await Promise.all([original.request, edited.request, restored.request]);
+  expect(restoredUrl).toBe(firstUrl);
+  expect(editedUrl).not.toBe(firstUrl);
+  expect(create).toHaveBeenCalledTimes(2);
+  expect(adapter.renderPage).not.toHaveBeenCalled();
+  expect(adapter.renderPageBytes.mock.calls).toEqual([['original', 0, 826], ['edit', 0, 826], ['restored', 0, 826]]);
+
+  const stopDisplaying = restored.retainDisplayedImage()!;
+  original.release();cache.clear(['original']);
+  restored.release();cache.clear(['restored']);
+  expect(revoke).not.toHaveBeenCalled();
+  stopDisplaying();
+  expect(revoke.mock.calls).toEqual([[firstUrl]]);
+  edited.release();cache.clear(['edit']);
+  expect(revoke.mock.calls).toEqual([[firstUrl], [editedUrl]]);
+ });
+
+ it('excludes an invalid shared URL from all future acquisitions and retains existing viewers', async () => {
+  const cache = new PageImageCache();
+  const {adapter} = pngBackend({a: [7, 8], b: [7, 8]});
+  const a = cache.acquire(adapter, page(0, 'a'), 600);
+  const b = cache.acquire(adapter, page(0, 'b'), 600);
+  const failedUrl = await a.request;
+  expect(await b.request).toBe(failedUrl);
+  cache.invalidate(a.key, failedUrl);
+  const retry = cache.acquire(adapter, page(0, 'b'), 600);
+  const retryUrl = await retry.request;
+  expect(retryUrl).not.toBe(failedUrl);
+  a.release();
+  expect(revoke).not.toHaveBeenCalled();
+  b.release();
+  expect(revoke.mock.calls).toEqual([[failedUrl]]);
+  retry.release();cache.clear(['b']);
+  expect(revoke.mock.calls).toEqual([[failedUrl], [retryUrl]]);
+ });
+
+ it('discards bytes from an abandoned source before creating an image URL', async () => {
+  const cache = new PageImageCache();
+  const {adapter, create} = pngBackend({fresh: [1, 2, 3]});
+  let complete!: (bytes: ArrayBuffer) => void;
+  adapter.renderPageBytes.mockImplementationOnce(() => new Promise(resolve => { complete = resolve; }));
+  const old = cache.acquire(adapter, page(0, 'old'), 600);
+  const abandoned = expect(old.request).rejects.toThrow('Page render no longer needed');
+  old.release();cache.clear(['old']);
+  const fresh = cache.acquire(adapter, page(0, 'fresh'), 600);
+  await fresh.request;
+  complete(Uint8Array.from([1, 2, 3]).buffer);
+  await abandoned;
+  expect(create).toHaveBeenCalledTimes(1);
+  expect(revoke).not.toHaveBeenCalled();
+  fresh.release();cache.clear(['fresh']);
+  expect(revoke).toHaveBeenCalledTimes(1);
+ });
+ it('gives a fresh render after clear while the old result is still in flight',async()=>{
+  const cache=new PageImageCache(),{adapter,pending}=backend();
+  const old=cache.acquire(adapter,page(0),600);
+  cache.clear(['source']);
+  const next=cache.acquire(adapter,page(0),600);
+  expect(next.request).not.toBe(old.request);
+  expect(adapter.renderPage).toHaveBeenCalledTimes(2);
+  pending[1].resolve('blob:fresh');expect(await next.request).toBe('blob:fresh');
+  pending[0].resolve('blob:old');expect(await old.request).toBe('blob:old');
+  const stopDisplaying=old.retainDisplayedImage()!;
+  expect(revoke).not.toHaveBeenCalled();
+  old.release();expect(revoke).not.toHaveBeenCalled();
+  const again=cache.acquire(adapter,page(0),600);
+  expect(again.request).toBe(next.request);
+  stopDisplaying();stopDisplaying();
+  expect(revoke.mock.calls).toEqual([['blob:old']]);
+  next.release();again.release();cache.clear(['source']);
+  expect(revoke.mock.calls).toEqual([['blob:old'],['blob:fresh']]);
+ });
+
+ it('counts a retired displayed raster toward the decoded image budget',async()=>{
+  const cache=new PageImageCache();backend();
+  const adapter={renderPage:vi.fn((_source:string,index:number)=>Promise.resolve(`blob:${index}`))};
+  const displayed=cache.acquire(adapter,page(0,'old'),2400);
+  await displayed.request;
+  const release=displayed.retainDisplayedImage()!;
+  cache.clear(['old']);
+  displayed.release();
+  const idle=cache.acquire(adapter,page(1,'current'),2400);
+  await idle.request;
+  idle.release();
+  expect(revoke.mock.calls).toEqual([['blob:1']]);
+  release();
+  expect(revoke.mock.calls).toEqual([['blob:1'],['blob:0']]);
+ });
+
+ it('replaces an invalid raster while preserving outstanding leases',async()=>{
+  const cache=new PageImageCache(),{adapter,pending}=backend();
+  const original=cache.acquire(adapter,page(0),600),shared=cache.acquire(adapter,page(0),600);
+  await tick();pending[0].resolve('blob:invalid');await original.request;
+  cache.invalidate(original.key,'blob:invalid');
+  const fresh=cache.acquire(adapter,page(0),600);
+  await tick();pending[1].resolve('blob:fresh');await fresh.request;
+  original.release();expect(revoke).not.toHaveBeenCalled();
+  shared.release();expect(revoke.mock.calls).toEqual([['blob:invalid']]);
+  cache.invalidate(original.key,'blob:invalid');
+  const reused=cache.acquire(adapter,page(0),600);
+  expect(reused.request).toBe(fresh.request);
+  fresh.release();reused.release();cache.clear(['source']);
+  expect(revoke.mock.calls).toEqual([['blob:invalid'],['blob:fresh']]);
+ });
+
  it('prunes decoded idle images within32MiB and still reuses the recent page',async()=>{
   const cache=new PageImageCache();backend();let generation=0;
   const adapter={renderPage:vi.fn((_source:string,index:number)=>Promise.resolve(`blob:${generation++}:${index}`))};
@@ -64,6 +185,60 @@ describe('page image cache scheduling and ownership',()=>{
   cache.clear(['source']);expect(revoke).not.toHaveBeenCalledWith('blob:two');
   right.release();expect(revoke.mock.calls.filter(x=>x[0]==='blob:two')).toHaveLength(1);
   first.release();second.release();
+ });
+
+ it('keeps background renders from filling both slots before a page is selected',async()=>{
+  const cache=new PageImageCache(),{adapter,pending}=backend();
+  const thumbnail=cache.acquire(adapter,page(0),240,'thumbnail');
+  const abandoned=cache.acquire(adapter,page(1),600,'prefetch');
+  const abandonedResult=abandoned.request.catch(error=>error);
+  expect(pending.map(job=>job.index)).toEqual([0]);
+  const selected=cache.acquire(adapter,page(2),600,'selected');
+  expect(pending.map(job=>job.index)).toEqual([0,2]);
+  abandoned.release();
+  expect(await abandonedResult).toBeInstanceOf(Error);
+  pending[1].resolve('blob:selected');expect(await selected.request).toBe('blob:selected');
+  pending[0].resolve('blob:thumbnail');await thumbnail.request;
+  expect(pending.map(job=>job.index)).toEqual([0,2]);
+  thumbnail.release();selected.release();cache.clear(['source']);
+ });
+
+ it('starts a queued prefetch immediately when its page becomes selected',async()=>{
+  const cache=new PageImageCache(),{adapter,pending}=backend();
+  const thumb=cache.acquire(adapter,page(0),240,'thumbnail');
+  const next=cache.acquire(adapter,page(1),600,'prefetch');
+  expect(pending.map(job=>job.index)).toEqual([0]);
+  next.setPriority('selected');
+  expect(pending.map(job=>job.index)).toEqual([0,1]);
+  pending[1].resolve('blob:selected');await next.request;
+  pending[0].resolve('blob:thumbnail');await thumb.request;
+  thumb.release();next.release();cache.clear(['source']);
+ });
+
+ it('demotes a shared queued render when its higher priority viewer leaves',async()=>{
+  const cache=new PageImageCache(),{adapter,pending}=backend();
+  const first=cache.acquire(adapter,page(0),600),second=cache.acquire(adapter,page(1),600);
+  const thumbnail=cache.acquire(adapter,page(2),240,'thumbnail');
+  const laterThumbnail=cache.acquire(adapter,page(3),240,'thumbnail');
+  const shared=cache.acquire(adapter,page(3),240,'prefetch');
+  const nearby=cache.acquire(adapter,page(4),600,'prefetch');
+  expect(shared.request).toBe(laterThumbnail.request);
+  shared.setPriority('selected');
+  shared.release();
+  shared.setPriority('selected');
+
+  pending[0].resolve('blob:first');await tick();
+  expect(pending.map(job=>job.index)).toEqual([0,1,4]);
+  pending[1].resolve('blob:second');await tick();
+  expect(pending.map(job=>job.index)).toEqual([0,1,4]);
+  pending[2].resolve('blob:nearby');await tick();
+  expect(pending.map(job=>job.index)).toEqual([0,1,4,2]);
+  pending[3].resolve('blob:thumbnail');await tick();
+  expect(pending.map(job=>job.index)).toEqual([0,1,4,2,3]);
+  pending[4].resolve('blob:shared');
+  expect(await shared.request).toBe('blob:shared');
+  for(const lease of [first,second,thumbnail,laterThumbnail,nearby])lease.release();
+  cache.clear(['source']);
  });
 
  it('does not share same-id documents from different adapters',async()=>{

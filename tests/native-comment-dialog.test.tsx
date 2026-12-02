@@ -65,6 +65,39 @@ it("keeps custom appearance colors and comment threads protected while allowing 
  expect(screen.getByLabelText("Comment color")).toBeDisabled();expect(screen.getByRole("button",{name:"Delete comment"})).toBeDisabled();expect(screen.getByText(/custom appearance/i)).toBeInTheDocument();expect(screen.getByText("This comment has replies.")).toBeInTheDocument();
  fireEvent.change(screen.getByRole("textbox",{name:"Comment text"}),{target:{value:"Changed"}});expect(screen.getByRole("button",{name:"Apply comment"})).toBeEnabled();
 });
+it("keeps numeric position changes within the rotated visible crop",async()=>{
+ const apply=vi.fn().mockResolvedValue(undefined);
+ const cropped={...page,crop:{x:20,y:25,width:60,height:90}};
+ render(<NativeCommentDialog comment={comment} page={cropped} pageNumber={1} onApply={apply} onClose={vi.fn()}/>);
+ const left=screen.getByRole("spinbutton",{name:"Left (pt)"});
+ const top=screen.getByRole("spinbutton",{name:"Top (pt)"});
+ const button=screen.getByRole("button",{name:"Apply comment"});
+ expect(left).toHaveAttribute("min","285");
+ expect(left).toHaveAttribute("max","357");
+ expect(top).toHaveAttribute("min","20");
+ expect(top).toHaveAttribute("max","62");
+ fireEvent.change(left,{target:{value:"284"}});
+ expect(button).toBeDisabled();
+ expect(screen.getByText("Place the entire comment icon inside the visible crop.")).toBeVisible();
+ fireEvent.change(left,{target:{value:"285"}});
+ fireEvent.change(top,{target:{value:"62"}});
+ fireEvent.click(button);
+ await waitFor(()=>expect(apply).toHaveBeenCalledWith({text:"Original",position:{x:62,y:97}}));
+});
+it("moves a reopened upright icon by its visible position on a narrow page",async()=>{
+ const apply=vi.fn().mockResolvedValue(undefined);
+ const narrow={...page,width:30,height:160,rotation:0 as const};
+ const upright={...comment,noRotate:true,bounds:{x:-18,y:40,width:20,height:20},hitBounds:{x:2,y:40,width:20,height:20}};
+ render(<NativeCommentDialog comment={upright} page={narrow} pageNumber={1} onApply={apply} onClose={vi.fn()}/>);
+ const left=screen.getByRole("spinbutton",{name:"Left (pt)"});
+ expect(left).toHaveValue(2);
+ expect(left).toBeEnabled();
+ expect(left).toHaveAttribute("min","0");
+ expect(left).toHaveAttribute("max","10");
+ fireEvent.change(left,{target:{value:"8"}});
+ fireEvent.click(screen.getByRole("button",{name:"Apply comment"}));
+ await waitFor(()=>expect(apply).toHaveBeenCalledWith({text:"Original",position:{x:-12,y:40}}));
+});
 it("rejects blank or outside-page positions and retains drafts when deletion fails",async()=>{
  const remove=vi.fn().mockRejectedValue(new Error("Cannot delete this comment"));
  render(<NativeCommentDialog comment={comment} page={page} pageNumber={1} onApply={vi.fn()} onDelete={remove} onClose={vi.fn()}/>);

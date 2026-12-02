@@ -46,11 +46,13 @@ it("owns the visible frame before awaiting the first provider",async()=>{
 });
 it("does not dispatch a new fit after the owner has gone away",async()=>{
  const {adapter,anchor,fit}=setup();let current=true;const pending=prepareParagraphDraft(adapter,"source",0,anchor,changed(),{...viewport,isCurrent:()=>current});current=false;
- const prepared=await pending;expect(fit).not.toHaveBeenCalled();expect(prepared.fitFeedback).toBeUndefined();expect(prepared.editor.present.bounds).toEqual(selection().bounds);
+ await expect(pending).rejects.toThrow("Paragraph setup was canceled");
+ expect(fit).not.toHaveBeenCalled();
 });
 it("ignores a late fitted proposal after ownership changes",async()=>{
  let resolve!:(v:any)=>void;const {adapter,anchor,fit}=setup(vi.fn(()=>new Promise(done=>{resolve=done;})));let current=true;
- const pending=prepareParagraphDraft(adapter,"source",0,anchor,changed(),{...viewport,isCurrent:()=>current});await vi.waitFor(()=>expect(fit).toHaveBeenCalledOnce());current=false;resolve({x:20,y:28,width:120,height:24});const prepared=await pending;expect(prepared.editor.present.bounds).toEqual(selection().bounds);expect(prepared.fitFeedback).toBeUndefined();
+ const pending=prepareParagraphDraft(adapter,"source",0,anchor,changed(),{...viewport,isCurrent:()=>current});await vi.waitFor(()=>expect(fit).toHaveBeenCalledOnce());current=false;resolve({x:20,y:28,width:120,height:24});
+ await expect(pending).rejects.toThrow("Paragraph setup was canceled");
 });
 
 it("uses complete-source fitting when the prepared adapter supplies both routes",async()=>{
@@ -85,7 +87,15 @@ it.each(["fits", "exact fit refused", "wrong membership", "stale", "font refusal
     sourceStart:0,sourceEnd:5,paragraphStart:0,paragraphEnd:5};
   });
   const input=changed();
-  const prepared=await prepareParagraphDraft({...adapter,mapParagraphDraft},"source",0,anchor,input,{...viewport,isCurrent:()=>active});
+  const pending=prepareParagraphDraft({...adapter,mapParagraphDraft},"source",0,anchor,input,{...viewport,isCurrent:()=>active});
+  if(mode==="stale"){
+   await expect(pending).rejects.toThrow("Paragraph setup was canceled");
+   expect(adapter.inspectStyledParagraph).toHaveBeenCalledWith("source",0,[0]);
+   expect(fit).toHaveBeenCalledOnce();
+   expect(adapter.previewStyledParagraph).not.toHaveBeenCalled();
+   return;
+  }
+  const prepared=await pending;
   const request=styledEditorRequest(prepared.editor);
   expect(request.objectIndices).toEqual(mode==="fits"?[0]:[0,1]);
   if(mode==="fits"){

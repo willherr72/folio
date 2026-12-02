@@ -56,7 +56,7 @@ it("preserves combining sequences without normalizing copied text", async () => 
   const text = { characters: Array.from("q\u0307\u0323", text => ({ text, x: 20, y: 20, width: 18, height: 24 })) };
   const { layer } = await surface(text);
   expect(layer.querySelectorAll("[data-pdf-character]")).toHaveLength(1);
-  select(layer.firstChild!.firstChild!, 0, 3);
+  select(layer.querySelector("[data-pdf-character]")!.firstChild!, 0, 3);
   const setData = vi.fn(); fireEvent.copy(document, { clipboardData: { setData } });
   expect(setData).toHaveBeenCalledWith("text/plain", "q\u0307\u0323");
   expect(findPageMatches(plan, text, "\u0323")[0].rects).toEqual([{ x: 20, y: 20, width: 18, height: 24 }]);

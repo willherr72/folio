@@ -146,19 +146,24 @@ impl Codebook {
     /// Search the verified repertoire, including characters inside sequences.
     /// A character inside a sequence is present even without a standalone code.
     pub(super) fn first_absent_character(&self, text: &str) -> Option<(usize, char)> {
+        let absent = self.absent_characters(text);
+        text.char_indices().find(|(_, ch)| absent.contains(ch))
+    }
+
+    fn absent_characters(&self, text: &str) -> BTreeSet<char> {
         let mut absent: BTreeSet<_> = text.chars().filter(|ch| !self.first.contains_key(ch)).collect();
         if absent.is_empty() {
-            return None;
+            return absent;
         }
         for symbol in self.symbols.values() {
             for ch in symbol.text.chars() {
                 absent.remove(&ch);
             }
             if absent.is_empty() {
-                return None;
+                break;
             }
         }
-        text.char_indices().find(|(_, ch)| absent.contains(ch))
+        absent
     }
     fn encode_range(
         &self,
@@ -294,6 +299,10 @@ impl BoundText {
     }
     pub(super) fn first_absent_character(&self, text: &str) -> Option<(usize, char)> {
         self.book.first_absent_character(text)
+    }
+
+    pub(super) fn absent_characters(&self, text: &str) -> BTreeSet<char> {
+        self.book.absent_characters(text)
     }
     pub(super) fn replace(&self, text: &str) -> Result<EncodedText> {
         self.replace_separated(text, &[])

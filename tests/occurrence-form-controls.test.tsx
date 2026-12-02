@@ -1,4 +1,4 @@
-import {act,cleanup,render,screen,waitFor} from "@testing-library/react";
+import {act,cleanup,fireEvent,render,screen,waitFor} from "@testing-library/react";
 import {afterEach,expect,it,vi} from "vitest";
 import {invoke} from "@tauri-apps/api/core";
 import {createDemoAdapter,nativeAdapter} from "../src/editor/adapter";
@@ -29,7 +29,11 @@ it("lists native form paths and never retries legacy listing after a native refu
  const view=render(<svg><ExistingTextLayer adapter={adapter} page={page}/></svg>);
  expect(await screen.findByRole("button",{name:"Edit text: Nested text"})).toHaveAttribute("data-text-path","0.0.0");expect(adapter.listFormTextRuns).not.toHaveBeenCalled();
  view.rerender(<svg><ExistingTextLayer adapter={adapter} page={{...page,sourceId:"other"}}/></svg>);
- await screen.findByText("Native form refusal");expect(adapter.listFormTextRuns).not.toHaveBeenCalled();
+ expect(await screen.findByRole("alert")).toHaveTextContent("Native form refusal");
+ fireEvent.click(screen.getByRole("button",{name:"Retry finding text"}));
+ await waitFor(()=>expect(adapter.listOccurrenceFormTextRuns).toHaveBeenCalledTimes(3));
+ expect(await screen.findByRole("alert")).toHaveTextContent("Native form refusal");
+ expect(adapter.listFormTextRuns).not.toHaveBeenCalled();
 });
 it("drops delayed native listings when the page changes or the layer unmounts",async()=>{
  let finish!:(value:any)=>void;const adapter={...createDemoAdapter(),listOccurrenceFormTextRuns:vi.fn().mockImplementationOnce(()=>new Promise(done=>finish=done)).mockResolvedValue({runs:[{...form,text:"Current"}]}),replaceFormTextOccurrence:vi.fn()};

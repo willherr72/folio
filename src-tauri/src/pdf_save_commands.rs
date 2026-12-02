@@ -37,7 +37,7 @@ pub(crate) fn register_pdf_save(window:WebviewWindow,jobs:State<'_,PdfSaveJobs>)
 #[tauri::command]
 pub(crate) fn cancel_pdf_save(window:WebviewWindow,jobs:State<'_,PdfSaveJobs>,job_id:String)->Result<bool,String>{jobs.cancel(window.label(),&job_id)}
 #[tauri::command]
-pub(crate) async fn save_pdf(window:WebviewWindow,jobs:State<'_,PdfSaveJobs>,engine:State<'_,PdfEngine>,job_id:String,request:ExportRequest,bookmarks:Option<Vec<DocumentBookmark>>,security:Option<crate::ProtectionChange>,metadata:Option<crate::DocumentMetadataEdit>,progress:Channel<PdfSaveEvent>)->Result<Option<String>,String>{
+pub(crate) async fn save_pdf(window:WebviewWindow,jobs:State<'_,PdfSaveJobs>,engine:State<'_,PdfEngine>,job_id:String,request:ExportRequest,bookmarks:Option<Vec<DocumentBookmark>>,security:Option<crate::ProtectionChange>,metadata:Option<crate::DocumentMetadataEdit>,new_file_only:Option<bool>,document_name:Option<String>,progress:Channel<PdfSaveEvent>)->Result<Option<String>,String>{
  let(control,guard)=jobs.begin(window.label(),&job_id)?;
  if request.pages.is_empty()||request.pages.len()>10000{return Err("Choose between 1 and 10,000 pages.".into());}
  if let Some(security)=&security{security.validate().map_err(|error|error.to_string())?;}
@@ -49,11 +49,18 @@ pub(crate) async fn save_pdf(window:WebviewWindow,jobs:State<'_,PdfSaveJobs>,eng
   let total=request.pages.len();
   let report:Arc<dyn Fn(PdfSaveProgress)+Send+Sync>=Arc::new(move|value|{let _=progress.send(PdfSaveEvent{job_id:job_id.clone(),progress:value});});
   report(PdfSaveProgress{completed:0,total,stage:"choosingFile"});
-  let path=rfd::FileDialog::new().set_title("Save a PDF copy").set_file_name("Folio edited.pdf").add_filter("PDF documents", &["pdf"]).save_file();
+  let purpose=match &security{
+   Some(crate::ProtectionChange::Passwords{..})=>"protected",
+   Some(crate::ProtectionChange::Remove{})=>"unprotected",
+   None if request.flatten=>"flattened",
+   None=>"edited",
+  };
+  let filename=crate::pdf_save_name::pdf_save_name(document_name.as_deref(),purpose);
+  let path=rfd::FileDialog::new().set_title("Save a PDF copy").set_file_name(filename).add_filter("PDF documents", &["pdf"]).save_file();
   if control.cancelled(){return Ok(None);}
   let Some(mut path)=path else{return Ok(None)};
   if path.extension().is_none(){path.set_extension("pdf");}
-  let saved=engine.export_pdf_with_options(request,bookmarks,&path,security,metadata,control,report).map_err(|e|e.to_string())?;
+  let saved=engine.export_pdf_to_destination(request,bookmarks,&path,security,metadata,control,report,new_file_only.unwrap_or(false)).map_err(|e|e.to_string())?;
   Ok(saved.then(||path.to_string_lossy().into_owned()))
  }).await.map_err(|e|format!("PDF save task failed: {e}"))?
 }

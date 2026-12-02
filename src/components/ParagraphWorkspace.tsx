@@ -29,7 +29,7 @@ function useRaster(adapter:FolioAdapter,sourceId:string|undefined,pageIndex:numb
  const current=state?.request===request?state:undefined;
  return {url:current?.url,error:current?.error,loading:!!sourceId&&!current,retry:()=>setRevision(v=>v+1),loaded:!!current?.loaded,
   onImageLoad:()=>setState(previous=>previous?.request===request&&previous.url&&!previous.loaded?{...previous,loaded:true}:previous),
-  onImageError:()=>setState(previous=>previous?.request===request&&previous.url?{request,error:"The edited paragraph page could not be displayed."}:previous)};
+  onImageError:()=>setState(previous=>previous?.request===request&&previous.url?{request,error:candidate?"The edited paragraph page could not be displayed.":"The original paragraph page could not be displayed."}:previous)};
 }
 
 type ParagraphComparison="original"|"edited";
@@ -59,10 +59,9 @@ export function ParagraphWorkspace({canvas,adapter,sourceId,pageIndex,pageWidth,
   panel.querySelector<HTMLElement>(choosing?"fieldset.text-group-pieces":'textarea, [role="textbox"]')?.focus({preventScroll:true});
  },[loading,choosing]);
  const pixels=paragraphRasterWidth(pageWidth,canvas.zoom);
- const [originalRevision,setOriginalRevision]=useState(0);
- const cachedOriginal=usePageImage(adapter,{sourceId,pageIndex,width:pageWidth,height:pageHeight},pixels,!overlays.length,originalRevision);
+ const cachedOriginal=usePageImage(adapter,{sourceId,pageIndex,width:pageWidth,height:pageHeight},pixels,!overlays.length);
  const composedOriginal=useRaster(adapter,overlays.length?sourceId:undefined,pageIndex,pageWidth,pageHeight,overlays,pixels);
- const original=overlays.length?composedOriginal:{...cachedOriginal,loading:!cachedOriginal.url&&!cachedOriginal.error,retry:()=>setOriginalRevision(value=>value+1)};
+ const original=overlays.length?composedOriginal:{...cachedOriginal,loading:!cachedOriginal.url&&!cachedOriginal.error};
  const edited=useRaster(adapter,candidate?.document.id,candidate?.pageIndex??0,pageWidth,pageHeight,overlays,pixels,candidate);
  const report=useRef(onReady);report.current=onReady;
  useLayoutEffect(()=>{report.current(candidate&&edited.loaded?candidate:null,pixels);},[candidate,edited.loaded,pixels]);

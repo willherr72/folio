@@ -493,8 +493,44 @@ it("cancels a pending fit for request-equivalent history navigation",async()=>{
  let finish!:(b:AnnotationRect)=>void;const h=setup({fitStyledParagraph:vi.fn().mockImplementation(()=>new Promise(resolve=>finish=resolve))});await edit();select(10);fireEvent.change(field("Font size (pt)"),{target:{value:"24"}});click("Preview paragraph");expect(h.adapter.fitStyledParagraph).toHaveBeenCalledOnce();click("Undo");await act(async()=>finish(fitted));expect(input()).toHaveTextContent("one longer");expect(field("Area width (pt)")).toHaveValue(200);expect(h.adapter.previewStyledParagraph).not.toHaveBeenCalled();click("Redo");expect(field("Area width (pt)")).toHaveValue(200);
 });
 
-it("reenables an unchanged preview after composition is canceled",async()=>{
- const h=setup();await ready();select(4);const root=input();act(()=>{fireEvent.compositionStart(root);root.textContent="one provisional two";});expect(screen.getByRole("button",{name:"Preview paragraph"})).toBeDisabled();fireEvent.compositionEnd(root,{data:""});expect(input()).toHaveTextContent("one two");await preview();expect(h.adapter.fitStyledParagraph).not.toHaveBeenCalled();
+it.each(["dialog","canvas"])("keeps the checked %s preview after composition is canceled",async mode=>{
+ let view!:CanvasParagraphView;
+ const canvas=mode==="canvas"?{pageId:"p",sessionKey:"s",zoom:100,onLocate:vi.fn(),onModalChange:vi.fn(),
+  renderCanvas:(next:CanvasParagraphView)=>{view=next;return null;}}:undefined;
+ const h=setup({},undefined,canvas);
+ await edit();
+ click("Preview paragraph");
+ if(canvas){
+  await waitFor(()=>expect(view.editedRaster).toBeDefined());
+  act(()=>view.editedRaster!.onImageLoad());
+ }
+ const apply=screen.getByRole("button",{name:"Apply paragraph"});
+ await waitFor(()=>expect(apply).toBeEnabled());
+ const checkedWidth=field("Area width (pt)");
+ expect(checkedWidth).toHaveValue(240);
+ select(10);
+ const root=input();
+ const editedRaster=view?.editedRaster?.url;
+ act(()=>{
+  fireEvent.compositionStart(root);
+  root.textContent="one longer仮";
+  root.dispatchEvent(new InputEvent("input",{bubbles:true,inputType:"insertCompositionText",data:"仮",isComposing:true}));
+ });
+ expect(apply).toBeDisabled();
+ expect(screen.getByRole("button",{name:"Preview paragraph"})).toBeDisabled();
+ expect(h.adapter.closeDocument).not.toHaveBeenCalledWith(doc.id);
+ if(canvas)expect(view.editedRaster?.url).toBe(editedRaster);
+ fireEvent.compositionEnd(root,{data:""});
+ expect(input()).toHaveTextContent("one longer");
+ expect(checkedWidth).toHaveValue(240);
+ expect(apply).toBeEnabled();
+ expect(h.adapter.fitStyledParagraph).toHaveBeenCalledOnce();
+ expect(h.adapter.previewStyledParagraph).toHaveBeenCalledOnce();
+ fireEvent.compositionStart(root);
+ fireEvent.compositionEnd(root,{data:"確"});
+ expect(input()).toHaveTextContent("one longer確");
+ expect(apply).toBeDisabled();
+ await waitFor(()=>expect(h.adapter.closeDocument).toHaveBeenCalledWith(doc.id));
 });
 it("keeps intentional reset and late composition separate from the new draft",async()=>{
  let finish!:(b:AnnotationRect)=>void;const h=setup({fitStyledParagraph:vi.fn().mockImplementation(()=>new Promise(resolve=>finish=resolve))});await edit();click("Preview paragraph");select(10);const root=input();act(()=>{fireEvent.compositionStart(root);root.textContent="one longeré";});click("Reset paragraph");await act(async()=>finish(fitted));fireEvent.compositionEnd(root,{data:"é"});expect(input()).toHaveTextContent("one two");expect(field("Area width (pt)")).toHaveValue(200);await preview();expect(h.adapter.fitStyledParagraph).toHaveBeenCalledTimes(1);

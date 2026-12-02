@@ -1,3 +1,4 @@
+import {useExportCancellation} from './useExportCancellation';
 import {useEffect,useRef,useState} from 'react';
 import {Modal} from './Modal';
 import {PAGE_RANGE_EXAMPLE} from '../editor/page-selection';
@@ -7,24 +8,22 @@ import './release-dialogs.css';
 interface Props{pages:PagePlan[];currentPageId:string|null;onClose():void;onComplete(result:TextExportResult):void;onBusyChange(busy:boolean):void}
 export function ExportTextDialog({pages,currentPageId,onClose,onComplete,onBusyChange}:Props){
  const [mode,setMode]=useState<'current'|'all'|'range'>('current'),[range,setRange]=useState(''),[includeFormValues,setIncludeFormValues]=useState(true);
- const [busy,setBusy]=useState(false),[cancelling,setCancelling]=useState(false),[failure,setFailure]=useState<string|null>(null),[notice,setNotice]=useState<string|null>(null),[progress,setProgress]=useState<TextExportProgress|null>(null),[result,setResult]=useState<TextExportResult|null>(null);
+ const [busy,setBusy]=useState(false),[failure,setFailure]=useState<string|null>(null),[notice,setNotice]=useState<string|null>(null),[progress,setProgress]=useState<TextExportProgress|null>(null),[result,setResult]=useState<TextExportResult|null>(null);
  const task=useRef<ReturnType<typeof startTextExport>|null>(null),pending=useRef(false),alive=useRef(true),notifyBusy=useRef(onBusyChange);notifyBusy.current=onBusyChange;
+ const cancellation=useExportCancellation(task,alive,setFailure);
  useEffect(()=>{alive.current=true;return()=>{alive.current=false;void task.current?.cancel().catch(()=>{});};},[]);
  let selection:ReturnType<typeof textExportSelection>|null=null,error:string|null=null;
  try{selection=textExportSelection(pages,mode,currentPageId,range,includeFormValues);}catch(value){error=value instanceof Error?value.message:String(value);}
- const cancel=async()=>{
-  if(!pending.current){onClose();return;}setCancelling(true);
-  try{await task.current?.cancel();}catch(value){if(alive.current){setFailure('Could not request cancellation: '+String(value));setCancelling(false);}}
- };
+ const cancel=()=>{if(!pending.current){onClose();return;}void cancellation.request();};
  const start=async()=>{
   if(pending.current||!selection||error)return;
-  pending.current=true;setBusy(true);notifyBusy.current(true);setCancelling(false);setFailure(null);setNotice(null);setProgress(null);setResult(null);
+  pending.current=true;setBusy(true);notifyBusy.current(true);cancellation.reset();setFailure(null);setNotice(null);setProgress(null);setResult(null);
   const work=startTextExport(selection,event=>{if(alive.current)setProgress(event);});task.current=work;
   try{const output=await work.result;if(alive.current){if(output){setResult(output);onComplete(output);}else setNotice('Export cancelled. The PDF is unchanged.');}}
   catch(value){if(alive.current)setFailure(value instanceof Error?value.message:String(value));}
-  finally{task.current=null;pending.current=false;notifyBusy.current(false);if(alive.current){setBusy(false);setCancelling(false);}}
+  finally{task.current=null;pending.current=false;notifyBusy.current(false);if(alive.current){setBusy(false);cancellation.reset();}}
  };
- const status=cancelling?'Cancelling… the current native operation may need to finish first.':progress?.stage==='choosingFile'?'Choose a destination in the Save dialog. Cancel that dialog to return.':progress?`${progress.completed} of ${progress.total} pages processed — ${progress.stage}.`:'Preparing export…';
+ const status=cancellation.phase==='finishing'?'Finishing export…':cancellation.phase==='cancelling'?'Cancelling… the current native operation may need to finish first.':progress?.stage==='choosingFile'?'Choose a destination in the Save dialog. Cancel that dialog to return.':progress?`${progress.completed} of ${progress.total} pages processed — ${progress.stage}.`:'Preparing export…';
  return <Modal className="release-dialog" title="Export text" description="Extract selectable text from your edited pages into a UTF-8 text file." onClose={()=>void cancel()}>
   <div className="release-form">
    <label>Pages<select disabled={busy} value={mode} onChange={event=>setMode(event.target.value as typeof mode)}><option value="current">Current page</option><option value="all">All pages ({pages.length})</option><option value="range">Page range</option></select></label>
@@ -42,6 +41,6 @@ export function ExportTextDialog({pages,currentPageId,onClose,onComplete,onBusyC
     {result.skippedFields>0&&<p>{result.skippedFields} password or unsupported field{result.skippedFields===1?' was':'s were'} omitted.</p>}
    </div>}
   </div>
-  <div className="dialog-actions"><button className="button" disabled={cancelling} onClick={()=>void cancel()}>{busy?'Cancel export':result?'Done':'Cancel'}</button><button className="button primary" disabled={busy||!!error} onClick={()=>void start()}>Choose file and export…</button></div>
+  <div className="dialog-actions"><button className="button" disabled={!!cancellation.phase} onClick={()=>void cancel()}>{busy?'Cancel export':result?'Done':'Cancel'}</button><button className="button primary" disabled={busy||!!error} onClick={()=>void start()}>Choose file and export…</button></div>
  </Modal>;
 }

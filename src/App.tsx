@@ -16,7 +16,7 @@ import {prepareParagraphDraft,prepareReplacementParagraph,type ExistingTextDraft
 import {NativeCommentDialog} from "./components/NativeCommentDialog";
 import {NewNativeCommentDialog} from "./components/NewNativeCommentDialog";
 import {useNativeComments,commitNativeCommentReplacement,groupNativeComments} from "./editor/native-comments";
-import type {NativeComment,NativeCommentChanges,NativeCommentDraft,NativeCommentReply} from "./editor/types";
+import type {NativeComment,NativeCommentChanges,NativeCommentDraft,NativeCommentReply,NativeCommentPositionRange} from "./editor/types";
 import {useWorkspaceImages} from "./editor/use-image-resources";
 import {useWorkspaceSources} from "./editor/use-workspace-sources";
 import {useActiveTabVisibility} from "./editor/use-active-tab-visibility";
@@ -55,7 +55,7 @@ import {StyledParagraphDialog} from "./components/StyledParagraphDialog";
 import { FontPicker } from "./components/FontPicker";
 import { drainFontAcquisitions, flushFontReleases, retainCustomFonts, holdCustomFont, type FontInfo } from "./editor/custom-fonts";
 import { useWorkspaceFonts, workspaceFontIds } from "./editor/use-font-resources";
-import { useCallback, useMemo, useEffect, useLayoutEffect, useRef, useState, type SetStateAction } from "react";
+import { useCallback, useId, useMemo, useEffect, useLayoutEffect, useRef, useState, type SetStateAction, type KeyboardEvent as ReactKeyboardEvent } from "react";
 import {
   ArrowDown, ArrowUp, ArrowLeft, ArrowRight, ChevronLeft, ChevronRight, Copy, FilePlus2, FolderOpen,
    Highlighter, MessageSquare, Search, Printer, Minus, MousePointer2, PenLine, Pencil, Plus, Redo2, RotateCw, Settings, Square, Trash2, Type, TextCursorInput, Undo2, X,
@@ -69,16 +69,19 @@ import {
 } from "./editor/model";
 import { addSession, createSession, emptyWorkspace, removeSession, updateSession, type DocumentSession, type ScrollPosition } from "./editor/workspace";
 import type { AnnotationRect, EditorTool, InkPoint, TextOverlay, DocumentInfo, ImagePageOptions, DocumentBookmark, PageContentReplacement } from "./editor/types";
-import { usePreferences } from "./editor/preferences";
+import { DEFAULT_PREFERENCES, usePreferences, type Preferences } from "./editor/preferences";
 import { clearRenderCache } from "./components/PageView";
 import {PageThumbnails} from "./components/PageThumbnails";
-import { DocumentViewport } from "./components/DocumentViewport";
+import { DocumentViewport, type PageHighlight } from "./components/DocumentViewport";
+import type {PdfCopyStatus} from "./editor/pdf-copy-selection";
 import { SignaturePad } from "./components/SignaturePad";
 import { ConfirmDialog } from "./components/ConfirmDialog";
 import { SettingsDialog } from "./components/SettingsDialog";
 import {useWorkspaceRecovery} from "./editor/useWorkspaceRecovery";
-import {searchNavigationRect,useDocumentSearch} from "./editor/search";
+import {startupPdfBatchPending,type PdfBatchSource} from "./editor/password-native";
+import {searchNavigationRect,selectedPdfSearchQuery,stepSearchIndex,useDocumentSearch,type SearchMatch} from "./editor/search";
 import {SearchBar} from "./components/SearchBar";
+import {SearchResultsDialog} from "./components/SearchResultsDialog";
 import {PrintDialog} from "./components/PrintDialog";
 import {RecoveryDialog} from "./components/RecoveryDialog";
 import {printPdf,type PrintOptions} from "./editor/printing";
@@ -118,11 +121,12 @@ import { ReviewList } from "./components/ReviewList";
 interface AppProps { initialDemo?: boolean }
 type Tool = EditorTool;
 type NativeCommentSource={tabId:string;page:PagePlan;document:EditorDocument;adapter:FolioAdapter};
-type Confirmation = { title: string; description: string; confirmLabel: string };
+type CloseChoice = "keep" | "discard" | "save";
+type Confirmation = { title: string; description: string; confirmLabel: string; canSave?: boolean; saveLabel?: string };
 function errorMessage(error: unknown) { return error instanceof Error ? error.message : String(error); }
 
 export function App({ initialDemo = new URLSearchParams(location.search).get("demo") === "1" }: AppProps) {
-  const { preferences, setPreferences, resetPreferences } = usePreferences();
+  const { preferences, setPreferences } = usePreferences();
   const [workspace, setWorkspace] = useState(emptyWorkspace);
   const tabStripRef = useActiveTabVisibility(workspace.activeId, workspace.tabs.length);
   useWorkspaceFonts(workspace);
@@ -137,6 +141,7 @@ export function App({ initialDemo = new URLSearchParams(location.search).get("de
   const zoom = activeTab?.zoom ?? preferences.defaultZoom;
   const navigationRequest = activeTab?.navigationRequest ?? null;
   const captureViewRef=useRef<(()=>ReadingLocation|null)|null>(null);
+  const layoutReadingLocation = useRef<ReadingLocation | null>(null);
   const scrollPositions = useRef(new Map<string, ScrollPosition>());
   const isDesktop = "__TAURI_INTERNALS__" in window;
   const recovery = useWorkspaceRecovery(isDesktop,workspace,setWorkspace,scrollPositions);
@@ -148,24 +153,38 @@ export function App({ initialDemo = new URLSearchParams(location.search).get("de
   const [navigationView,setNavigationView]=useState<"pages"|"bookmarks">("pages");
   const [bookmarkDialog,setBookmarkDialog]=useState<{id?:string;parentId?:string}|null>(null);
   const [pageJump,setPageJump]=useState(false);
+  const currentPageLabelId=useId();
   const [printOpen,setPrintOpen] = useState(false);
-  const [searchTabs,setSearchTabs] = useState<Record<string,{open:boolean;query:string;index:number;matchCase:boolean;wholeWords:boolean}>>({});
+  const [printError,setPrintError] = useState<string>();
+  const [searchTabs,setSearchTabs] = useState<Record<string,{open:boolean;query:string;index:number;matchCase:boolean;wholeWords:boolean;retryMatchId?:string}>>({});
   const [searchFocusRequest,setSearchFocusRequest]=useState(0);
+  const [searchResultsTabId,setSearchResultsTabId]=useState<string|null>(null);
   const followedSearch=useRef(new Map<string,string>());
   const searchState = searchTabs[workspace.activeId??""]??{open:false,query:"",index:0,matchCase:false,wholeWords:false};
+  const searchResultsOpen=searchState.open&&searchResultsTabId===workspace.activeId;
   const search = useDocumentSearch(adapter,history?.present.pages??[],searchState.query,searchState.open,searchState);
+  const retryMatchIndex = useMemo(() => searchState.retryMatchId === undefined ? -1 :
+    search.matches.findIndex(match => match.id === searchState.retryMatchId), [search.matches, searchState.retryMatchId]);
+  const searchIndex = retryMatchIndex >= 0 ? retryMatchIndex : searchState.index;
   // A tab return rebuilds results page by page. Wait for its saved hit instead
   // of following a temporary earlier hit and recording unsolicited navigation.
-  const searchMatch = search.matches[search.searching?searchState.index:Math.min(searchState.index,search.matches.length-1)];
+  const searchMatch = search.matches[search.searching?searchIndex:Math.min(searchIndex,search.matches.length-1)];
   const searchPage=history?.present.pages.find(page=>page.id===searchMatch?.pageId);
   const searchTarget=searchMatch&&searchPage?searchNavigationRect(searchPage,searchMatch):undefined;
   const searchNavigationKey=searchMatch&&searchTarget?JSON.stringify([searchState.query,searchState.matchCase,searchState.wholeWords,searchMatch.id,searchTarget]):null;
   const updateSearch = useCallback((patch:Partial<typeof searchState>)=>{
     if(!workspace.activeId)return;
     // A deliberate query edit may revisit the same result; tab/modal returns may not.
-    if(patch.query!==undefined||patch.matchCase!==undefined||patch.wholeWords!==undefined)followedSearch.current.delete(workspace.activeId);
-    setSearchTabs(value=>({...value,[workspace.activeId!]:{...(value[workspace.activeId!]??{open:false,query:"",index:0,matchCase:false,wholeWords:false}),...patch}}));
+    const queryChanged=patch.query!==undefined||patch.matchCase!==undefined||patch.wholeWords!==undefined;
+    if(queryChanged)followedSearch.current.delete(workspace.activeId);
+    setSearchTabs(value=>({...value,[workspace.activeId!]:{...(value[workspace.activeId!]??{open:false,query:"",index:0,matchCase:false,wholeWords:false}),
+      ...(queryChanged?{retryMatchId:undefined}:{}),...patch}}));
   },[workspace.activeId]);
+  useEffect(()=>{
+    if(searchState.open&&!search.searching&&searchState.retryMatchId!==undefined){
+      updateSearch({index:searchIndex,retryMatchId:undefined});
+    }
+  },[searchState.open,searchState.retryMatchId,search.searching,searchIndex,updateSearch]);
   const [newTextId, setNewTextId] = useState<string | null>(null);
   const setHistory = useCallback((action: SetStateAction<History<EditorDocument> | null>) => {
     setWorkspace(value => updateSession(value, workspace.activeId, tab => {
@@ -181,6 +200,7 @@ export function App({ initialDemo = new URLSearchParams(location.search).get("de
   const setNavigationRequest = useCallback((action: SetStateAction<DocumentSession["navigationRequest"]>) => setWorkspace(value => updateSession(value, workspace.activeId, tab => ({...tab,navigationRequest:typeof action === "function" ? action(tab.navigationRequest) : action}))), [workspace.activeId]);
   const [tool, setTool] = useState<Tool>("select");
   const [textEditMode,setTextEditMode]=useState<"text"|"paragraph">("text");
+  const [textEntry,setTextEntry]=useState<{tabId:string;pageId:string;opener:HTMLButtonElement}|null>(null);
   const [imageAspectLocked,setImageAspectLocked]=useState(true);
   const [pendingSignature, setPendingSignature] = useState<InkPoint[][] | null>(null);
   const [fontPicker, setFontPicker] = useState<{tabId: string; pageId: string; overlayId: string; text: string; fontId?: string; fontSize: number; shaping?: TextOverlay["shaping"]; area?: TextOverlay["area"]; createAt?: InkPoint} | null>(null);
@@ -189,6 +209,7 @@ export function App({ initialDemo = new URLSearchParams(location.search).get("de
   const textEditCurrent=useRef(textEdit);textEditCurrent.current=textParagraph?null:textEdit;
   const paragraphSetup=useRef<object|null>(null);
   const [paragraphSetupError,setParagraphSetupError]=useState<{owner:NonNullable<typeof textEdit>;message:string}|null>(null);
+  const [directParagraphError,setDirectParagraphError]=useState<typeof paragraphSetupError>(null);
   const clearParagraphSetupError=(owner:NonNullable<typeof textEdit>)=>{
     setParagraphSetupError(current=>current?.owner===owner?null:current);
   };
@@ -206,6 +227,7 @@ export function App({ initialDemo = new URLSearchParams(location.search).get("de
   useEffect(()=>{if(!textParagraph){const done=paragraphDraftLease.current;paragraphDraftLease.current=null;void done?.();}},[textParagraph]);
   useEffect(()=>()=>{const done=paragraphDraftLease.current;paragraphDraftLease.current=null;void done?.();},[]);
   const [paragraphModal,setParagraphModal]=useState(false);
+  const [appliedParagraphFocus,setAppliedParagraphFocus]=useState<{tabId:string;pageId:string;sourceId:string;bounds:AnnotationRect}|null>(null);
   const cancelParagraphAdjustment=useRef<(()=>void)|null>(null);
   const setParagraphAdjustmentEscape=useCallback((cancel:(()=>void)|null)=>{cancelParagraphAdjustment.current=cancel;},[]);
   const paragraphToolButton=useRef<HTMLButtonElement>(null),directParagraphToolButton=useRef<HTMLButtonElement>(null),priorParagraphSession=useRef(textParagraph);
@@ -225,7 +247,7 @@ export function App({ initialDemo = new URLSearchParams(location.search).get("de
   }:undefined,[textParagraph]);
   const [textEditError,setTextEditError] = useState<string|null>(null);
   const [nativeComment,setNativeComment]=useState<(NativeCommentSource&{comment:NativeComment;focusOrigin?:ModalFocusOrigin|null})|null>(null);
-  const [nativeCommentDraft,setNativeCommentDraft]=useState<(NativeCommentSource&{position:InkPoint;focusOrigin:ModalFocusOrigin|null})|null>(null);
+  const [nativeCommentDraft,setNativeCommentDraft]=useState<(NativeCommentSource&{position:InkPoint;positionRange:NativeCommentPositionRange;focusOrigin:ModalFocusOrigin|null})|null>(null);
   const [formFill,setFormFill]=useState<{tabId:string;page:PagePlan;document:EditorDocument;adapter:FolioAdapter}|null>(null);
   const [formOverview,setFormOverview]=useState(false),[formDraftDirty,setFormDraftDirty]=useState(false);
   const [formTarget,setFormTarget]=useState<{annotationIndex?:number;revision:number}>({revision:0});
@@ -253,7 +275,7 @@ export function App({ initialDemo = new URLSearchParams(location.search).get("de
   const [formAuthor,setFormAuthor]=useState<(NonNullable<typeof formFill>&{sourceIds:string[]})|null>(null);
   const [pageReplacement,setPageReplacement]=useState<(NonNullable<typeof formFill>&{sourceIds:string[]})|null>(null);
   const [textRemoval,setTextRemoval]=useState<RemovalRequest|null>(null);
-  const [replacementRequest,setReplacementRequest]=useState<{generation:number;request:WorkspaceReplacementRequest;query:string;initialReplacement?:string;initialSelection?:WorkspaceReplacementIntent['selected'];currentPageId?:string;initialScopePageId?:string;initialPageRange?:string;initialResultView?:WorkspaceReplacementDraft['resultView'];initialPageRefusal?:WorkspaceReplacementDraft['pageRefusal'];initialRetainedMatches?:WorkspaceReplacementDraft['retainedMatches'];editedPageId?:string;options:PageSearchOptions;recheckOnOpen?:boolean}|null>(null);
+  const [replacementRequest,setReplacementRequest]=useState<{generation:number;request:WorkspaceReplacementRequest;query:string;initialReplacement?:string;initialPreserveCase?:boolean;initialSelection?:WorkspaceReplacementIntent['selected'];initialFindMatch?:SearchMatch;currentPageId?:string;initialScopePageId?:string;initialPageRange?:string;initialResultView?:WorkspaceReplacementDraft['resultView'];initialPageRefusal?:WorkspaceReplacementDraft['pageRefusal'];initialRetainedMatches?:WorkspaceReplacementDraft['retainedMatches'];editedPageId?:string;options:PageSearchOptions;recheckOnOpen?:boolean}|null>(null);
   const replacementGeneration=useRef(0);
   const replacementDrafts=useRef(new Map<string,WorkspaceReplacementDraft&{pages:readonly PagePlan[]}>());
   const [imageReplacement,setImageReplacement]=useState<(NonNullable<typeof pageReplacement>&{image:ExistingImage})|null>(null);
@@ -277,19 +299,23 @@ export function App({ initialDemo = new URLSearchParams(location.search).get("de
     }
   },[]);
   useEffect(()=>()=>{if(organizer)releaseOrganizerImports(organizer,new Set());},[organizer,releaseOrganizerImports]);
-  const [securityCopy,setSecurityCopy]=useState<{pages:PagePlan[];bookmarks?:DocumentBookmark[];metadata?:EditorDocument["metadata"]}|null>(null);
+  const [securityCopy,setSecurityCopy]=useState<{pages:PagePlan[];documentName:string;bookmarks?:DocumentBookmark[];metadata?:EditorDocument["metadata"]}|null>(null);
   const [imageExport,setImageExport]=useState<{pages:PagePlan[];currentPageId:string|null}|null>(null);
   const [ocr,setOcr]=useState<{tabId:string;document:EditorDocument;adapter:FolioAdapter}|null>(null);
-  const [textGroup,setTextGroup] = useState<(NonNullable<typeof textEdit>&{runs:EditableTextRun[];loading:boolean;draft:ExistingTextDraft;suggestNext:boolean})|null>(null);
+  const [textGroup,setTextGroup] = useState<(NonNullable<typeof textEdit>&{runs:EditableTextRun[];loading:boolean;listError:string|null;draft:ExistingTextDraft;suggestNeighbor:boolean})|null>(null);
   const [textGroupError,setTextGroupError] = useState<string|null>(null);
   const groupGeneration=useRef(0);
   const [signatureOpen, setSignatureOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [confirmation, setConfirmation] = useState<Confirmation | null>(null);
   const passwords=usePasswordWorkflow();
+  const startupOpenChecked=useRef(false);
+  const [startupOpenPending,setStartupOpenPending]=useState(false);
   const [busy, setBusy] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [failure, setFailure] = useState<string | null>(null);
+  const [failedExport,setFailedExport]=useState<{tabId:string;adapter:FolioAdapter;document:EditorDocument;flatten:boolean;message:string}|null>(null);
+  const [copyStatus,setCopyStatus]=useState<PdfCopyStatus>(null);
   const openButtonRef=useRef<HTMLButtonElement>(null),cancelledOpenFocus=useRef(false);
   const cancelPdfOpen=useCallback(()=>{
     if(!passwords.cancel())return;
@@ -305,10 +331,30 @@ export function App({ initialDemo = new URLSearchParams(location.search).get("de
   const [dropTarget, setDropTarget] = useState<{ pageId: string; side: "before" | "after" } | null>(null);
   const dragOverlay = useRef<{ document: EditorDocument; pageId: string; x: number; y: number; id: string } | null>(null);
   const operation = useRef(false);
-  const decision = useRef<((accepted: boolean) => void) | null>(null);
+  const decision = useRef<((choice: CloseChoice) => void) | null>(null);
   const current = history?.present ?? null;
+  useEffect(()=>{
+    if(appliedParagraphFocus&&(appliedParagraphFocus.tabId!==activeTab?.id||
+      !current?.pages.some(page=>page.id===appliedParagraphFocus.pageId&&page.sourceId===appliedParagraphFocus.sourceId))){
+      setAppliedParagraphFocus(null);
+    }
+  },[activeTab?.id,current?.pages,appliedParagraphFocus]);
+  const retryExport=failedExport&&current&&failedExport.message===failure&&failedExport.tabId===activeTab?.id
+    &&failedExport.adapter===adapter&&failedExport.document.pages===current.pages
+    &&failedExport.document.bookmarks===current.bookmarks&&failedExport.document.metadata===current.metadata
+    &&failedExport.document.bookmarkError===current.bookmarkError ? failedExport : null;
+  useEffect(()=>{
+    if(failedExport&&!retryExport)setFailedExport(null);
+  },[failedExport,retryExport]);
   const dirty = current ? planDigest(current) !== savedDigest : false;
   const selectedPage = current?.pages.find((page) => page.id === current.selectedPageId) ?? current?.pages[0] ?? null;
+  const directParagraphOwner=directParagraphError?.owner;
+  const canRetryDirectParagraph=!!directParagraphOwner&&tool==="edit"&&textEditMode==="paragraph"
+    &&directParagraphOwner.tabId===activeTab?.id&&directParagraphOwner.adapter===adapter
+    &&directParagraphOwner.document.pages===current?.pages&&directParagraphOwner.page.id===selectedPage?.id;
+  useEffect(()=>{
+    if(directParagraphOwner&&!canRetryDirectParagraph)setDirectParagraphError(null);
+  },[directParagraphOwner,canRetryDirectParagraph]);
   const selectedOverlay = selectedPage?.overlays.find((overlay) => overlay.id === current?.selectedOverlayId) ?? null;
   const canArrange=canArrangePages(current?.pages??[]);
   const canAnnotate=pageAllows(selectedPage,"annotate");
@@ -322,7 +368,7 @@ export function App({ initialDemo = new URLSearchParams(location.search).get("de
     if(priorImageSession.current&&!imageReplacement)imageToolButton.current?.focus({preventScroll:true});
     priorImageSession.current=!!imageReplacement;
   },[imageReplacement]);
-  const modalOpen = !!replacementRequest || !!documentProperties || !!textRemoval || !!formFrame || !!formRemoval || !!formChoices || !!formProperties || !!formTextAppearance || !!formPosition || !!formAuthor || !!securityCopy || !!pdfSave || !!organizer || !!pdfSplit || !!textExport || !!pageReplacement || !!imageExport || !!cropRequest || !!nativeComment || !!nativeCommentDraft || !!passwords.prompt || !!ocr || (!!formFill&&formOverview) || !!fontPicker || (!!(textEdit||textGroup)&&!textParagraph) || paragraphModal || signatureOpen || settingsOpen || printOpen || !!extraction || !!blankRequest || !!imageRequest || !!bookmarkDialog || pageJump || !!confirmation || !recovery.ready;
+  const modalOpen = !!replacementRequest || !!documentProperties || !!textRemoval || !!formFrame || !!formRemoval || !!formChoices || !!formProperties || !!formTextAppearance || !!formPosition || !!formAuthor || !!securityCopy || !!pdfSave || !!organizer || !!pdfSplit || !!textExport || !!pageReplacement || !!imageExport || !!cropRequest || !!nativeComment || !!nativeCommentDraft || !!passwords.prompt || !!ocr || (!!formFill&&formOverview) || !!fontPicker || (!!(textEdit||textGroup)&&!textParagraph) || paragraphModal || signatureOpen || settingsOpen || printOpen || !!extraction || !!blankRequest || !!imageRequest || !!bookmarkDialog || pageJump || searchResultsOpen || !!confirmation || !recovery.ready;
   const imagePlacement=useImagePlacement({workspace,setWorkspace,disabled:modalOpen||!!busy,onPlaced:()=>{setTool("select");setNotice("Image placed. Save a copy when finished.");}});
   const nativeReview=useNativeComments(adapter,current?.pages??[]);
   const nativeCommentThread=useMemo(()=>{
@@ -394,28 +440,36 @@ export function App({ initialDemo = new URLSearchParams(location.search).get("de
   useEffect(()=>{if(tool==="image"&&!imagePlacement.pending&&!imagePlacement.importing)setTool("select");},[tool,imagePlacement.pending,imagePlacement.importing]);
   useLayoutEffect(()=>{if(tool!=="image"&&imagePlacement.pending)imagePlacement.cancel();},[tool,imagePlacement.pending,imagePlacement.cancel]);
   const dirtyTabs = workspace.tabs.filter(tab => planDigest(tab.history.present) !== tab.savedDigest);
+  const canSaveEditedCopies = isDesktop && workspace.tabs.length > 1 && dirtyTabs.length > 0
+    && dirtyTabs.every(tab => tab.adapter.kind === "native" && !!tab.adapter.startPdfSave);
   const closeState = useRef({ dirty:dirtyTabs.length > 0, blocked, dirtyCount:dirtyTabs.length });
   closeState.current = { dirty:dirtyTabs.length > 0, blocked, dirtyCount:dirtyTabs.length };
-  useEffect(() => setZoom(preferences.defaultZoom), [preferences.defaultZoom]);
+  const changeSettings = (next: Preferences) => {
+    if (next.viewMode !== preferences.viewMode) layoutReadingLocation.current = captureViewRef.current?.() ?? null;
+    if (next.defaultZoom !== preferences.defaultZoom) setZoom(next.defaultZoom);
+    setPreferences(next);
+  };
 
-  const settleDecision = useCallback((accepted: boolean) => {
+  const settleDecision = useCallback((choice: CloseChoice) => {
     const resolve = decision.current;
     decision.current = null;
     setConfirmation(null);
-    resolve?.(accepted);
+    resolve?.(choice);
   }, []);
-  const askDiscard = useCallback((action: "tab" | "close", name?: string): Promise<boolean> => {
-    if (decision.current) return Promise.resolve(false);
+  const askClose = useCallback((action: "tab" | "close", name?: string, canSave = false): Promise<CloseChoice> => {
+    if (decision.current) return Promise.resolve("keep");
     setConfirmation({
       title: action === "close" ? "Close Folio?" : "Close document?",
       description: action === "close"
-        ? "You have unsaved changes in " + closeState.current.dirtyCount + " document" + (closeState.current.dirtyCount === 1 ? "" : "s") + ". Keep editing to save your work, or discard the changes and close Folio."
-        : "Changes to " + name + " haven't been saved. Keep editing to save a copy, or discard them and close this tab.",
+        ? "You have unsaved changes in " + closeState.current.dirtyCount + " document" + (closeState.current.dirtyCount === 1 ? "" : "s") + (canSave ? ". Choose a new file for each edited PDF before closing Folio." : ". Keep editing to save your work, or discard the changes and close Folio.")
+        : "Changes to " + name + " haven't been saved." + (canSave ? " Save a copy to keep the changes before closing this tab." : " Keep editing, or discard them and close this tab."),
       confirmLabel: "Discard and close",
+      canSave,
+      saveLabel:action==="close"?"Save copies and close":undefined,
     });
     return new Promise(resolve => { decision.current = resolve; });
   }, []);
-  useEffect(() => () => { decision.current?.(false); decision.current = null; }, []);
+  useEffect(() => () => { decision.current?.("keep"); decision.current = null; }, []);
 
   useEffect(()=>{
     const tabId=workspace.activeId;if(!tabId)return;
@@ -425,9 +479,11 @@ export function App({ initialDemo = new URLSearchParams(location.search).get("de
       navigateReading(searchMatch.pageId,searchTarget);
     }
   },[blocked,searchState.open,searchNavigationKey,workspace.activeId,navigateReading]);
-  const openSearch=useCallback(()=>{
+  const openSearch=useCallback((fromSelection=true)=>{
     if(blocked||!current)return;
-    updateSearch({open:true});setSearchFocusRequest(value=>value+1);setTool("select");setPendingSignature(null);
+    const query=fromSelection?selectedPdfSearchQuery(window.getSelection(),current.pages):undefined;
+    updateSearch(query===undefined?{open:true}:{open:true,query,index:0});
+    setSearchFocusRequest(value=>value+1);setTool("select");setPendingSignature(null);
   },[blocked,current,updateSearch]);
   const showWorkspaceReplacement=useCallback((tab:DocumentSession,query:string,options:PageSearchOptions,currentPageId?:string,recheckOnOpen=false,editedPageId?:string)=>{
     try{
@@ -444,15 +500,28 @@ export function App({ initialDemo = new URLSearchParams(location.search).get("de
       const initialPageRefusal=samePages&&sameScope?resume?.pageRefusal:undefined;
       const initialRetainedMatches=samePages&&sameScope?resume?.retainedMatches:undefined;
       replacementDrafts.current.delete(tab.id);
-      setReplacementRequest({generation:++replacementGeneration.current,request,query,initialReplacement:resume?.replacement,initialSelection,options,currentPageId,initialScopePageId,initialPageRange,initialResultView,initialPageRefusal,initialRetainedMatches,editedPageId,recheckOnOpen:!!initialPageRefusal||(recheckOnOpen&&sameScope)});setTool('select');setPendingSignature(null);
+      setReplacementRequest({generation:++replacementGeneration.current,request,query,initialReplacement:resume?.replacement,initialPreserveCase:resume?.preserveCase,initialSelection,options,currentPageId,initialScopePageId,initialPageRange,initialResultView,initialPageRefusal,initialRetainedMatches,editedPageId,recheckOnOpen:!!initialPageRefusal||(recheckOnOpen&&sameScope)});setTool('select');setPendingSignature(null);
     }catch(error){setNotice(error instanceof Error?error.message:String(error));}
   },[]);
-  const openWorkspaceReplacement=useCallback(()=>{
+  const openWorkspaceReplacement=useCallback((fromSelection=false)=>{
     if(blocked||operation.current||!current||!supportsWorkspaceReplacement(adapter))return;
     const value=workspaceCurrent.current,tab=value.tabs.find(tab=>tab.id===value.activeId);if(!tab)return;
     const {query,matchCase,wholeWords}=searchState;
-    showWorkspaceReplacement(tab,query,{matchCase,wholeWords},captureReadingLocation()?.pageId??tab.history.present.selectedPageId??undefined);
+    const selectedQuery=fromSelection?selectedPdfSearchQuery(window.getSelection(),tab.history.present.pages):undefined;
+    showWorkspaceReplacement(tab,selectedQuery??query,{matchCase,wholeWords},captureReadingLocation()?.pageId??tab.history.present.selectedPageId??undefined);
   },[blocked,current,adapter,searchState.query,searchState.matchCase,searchState.wholeWords,showWorkspaceReplacement,captureReadingLocation]);
+  const openFindMatchReplacement=()=>{
+    if(blocked||operation.current||!searchPage||!searchMatch||!pageAllows(searchPage,"editContent")||!supportsWorkspaceReplacement(adapter))return;
+    const value=workspaceCurrent.current,tab=value.tabs.find(tab=>tab.id===value.activeId);
+    if(!tab||tab.adapter!==adapter||tab.history.present.pages!==current?.pages)return;
+    try{
+      const request=captureWorkspaceReplacement(tab,value.tabs.flatMap(tab=>tab.sourceIds));
+      const {query,matchCase,wholeWords}=searchState;
+      setReplacementRequest({generation:++replacementGeneration.current,request,query,options:{matchCase,wholeWords},
+        initialFindMatch:searchMatch,currentPageId:searchPage.id,initialScopePageId:searchPage.id,recheckOnOpen:true});
+      setTool("select");setPendingSignature(null);
+    }catch(error){setNotice(errorMessage(error));}
+  };
   const replacementIsCurrent=(request:WorkspaceReplacementRequest)=>{
     const value=workspaceCurrent.current,tab=value.tabs.find(tab=>tab.id===request.tabId);
     return mounted.current&&value.activeId===request.tabId&&tab?.adapter===request.adapter&&tab.history===request.history;
@@ -472,21 +541,30 @@ export function App({ initialDemo = new URLSearchParams(location.search).get("de
       showWorkspaceReplacement(tab,resume.query,resume.options,tab.history.present.selectedPageId??undefined,resume.pages===tab.history.present.pages);
     }
   };
-  const moveSearch=useCallback((direction:number)=>{if(search.matches.length&&(!search.searching||searchState.index<search.matches.length))updateSearch({index:(Math.min(searchState.index,search.matches.length-1)+direction+search.matches.length)%search.matches.length});},[search.matches.length,search.searching,searchState.index,updateSearch]);
+  const moveSearch=useCallback((direction:-1|1)=>{
+    const index=stepSearchIndex(searchIndex,search.matches.length,search.searching,direction);
+    if(index!==undefined)updateSearch({index,retryMatchId:searchState.retryMatchId===undefined?undefined:search.matches[index]?.id});
+  },[search.matches,search.searching,searchIndex,searchState.retryMatchId,updateSearch]);
+  const retrySearch=()=>{
+    if(blocked||!search.retryFailedPages)return;
+    updateSearch({retryMatchId:searchMatch?.id});
+    search.retryFailedPages();
+  };
   const openPrint=useCallback(()=>{
     if(blocked||!current||!canPrint)return;
     if(adapter.kind!=="native"||!isDesktop){setFailure("Printing is available for PDFs in the Windows desktop app.");return;}
+    setPrintError(undefined);
     setPrintOpen(true);
   },[blocked,current,adapter.kind,isDesktop,canPrint]);
   const startPrint=async(pages:PagePlan[],options:PrintOptions)=>{
     if(operation.current)return;
-    operation.current=true;setBusy("Preparing print job…");setFailure(null);
+    operation.current=true;setBusy("Preparing print job…");setFailure(null);setNotice(null);setPrintError(undefined);
     try{
       const printed=await printPdf(pages,options);
       if(printed)setPrintOpen(false);
       setNotice(printed?"Document sent to printer":"Printing cancelled");
     }
-    catch(error){setPrintOpen(false);setFailure("Couldn’t print: "+errorMessage(error));}
+    catch(error){setPrintError("Couldn’t print: "+errorMessage(error));}
     finally{operation.current=false;setBusy(null);}
   };
   const releaseSession = useCallback(async (tab: DocumentSession) => {
@@ -518,24 +596,6 @@ export function App({ initialDemo = new URLSearchParams(location.search).get("de
     setWorkspace(value => value.tabs.some(tab => tab.id === id) ? {...value,activeId:id} : value);
     clearTransient();
   }, [blocked, clearTransient, setHistory, workspace.activeId]);
-  const closeTab = useCallback(async (id: string) => {
-    if (operation.current || blocked) return;
-    const tab = workspace.tabs.find(value => value.id === id);
-    if (!tab) return;
-    operation.current = true;
-    try {
-      if (planDigest(tab.history.present) !== tab.savedDigest && !await askDiscard("tab", tab.history.present.name)) return;
-      setBusy("Closing document…");
-      const remaining=removeSession(workspace,id);
-      await recovery.checkpoint(remaining);
-      setWorkspace(remaining);
-      await releaseSession(tab);
-      setSearchTabs(value=>{const next={...value};delete next[id];return next;});
-      if (id === workspace.activeId) { dragOverlay.current = null; clearTransient(); }
-    } catch(error){setFailure("Couldn’t close document: "+errorMessage(error));}
-    finally { operation.current = false; setBusy(null); }
-  }, [askDiscard, blocked, clearTransient, releaseSession, workspace,recovery.checkpoint]);
-
   const navigateToPage = useCallback((pageId: string) => {
     updateSearch({open:false});navigateReading(pageId);
   }, [navigateReading,updateSearch]);
@@ -591,6 +651,40 @@ export function App({ initialDemo = new URLSearchParams(location.search).get("de
     } catch (error) { setFailure("Couldn’t open PDF: " + errorMessage(error)); }
     finally { operation.current = false; setBusy(null); }
   }, [installDocument, modalOpen]);
+
+  const openMultiplePdfs=async(source:PdfBatchSource="picker")=>{
+    if(!isDesktop||operation.current||modalOpen)return;
+    operation.current=true;setBusy("Opening PDFs…");setFailure(null);setNotice(null);
+    let opened=0,skipped=0,failed=0,firstError="";
+    try{
+      const cancelled=await passwords.openMany(async()=>{
+        await drainFontAcquisitions();await flushFontReleases();await drainImageAcquisitions();await flushImageReleases();
+      },{
+        onOpen:document=>{installDocument(document,nativeAdapter);opened++;},
+        onError:error=>{if(failed===0)firstError=errorMessage(error);failed++;},
+        onSkip:()=>{skipped++;},
+        onProgress:({current,total})=>setBusy(`Opening PDF ${current} of ${total}…`),
+      },source);
+      if(mounted.current){
+        const summary=[cancelled?"Opening cancelled.":"",opened?`Opened ${opened} PDF${opened===1?"":"s"}.`:"",skipped?`Skipped ${skipped} PDF${skipped===1?"":"s"}.`:""].filter(Boolean).join(" ");
+        if(summary)setNotice(summary);
+        if(failed)setFailure(`Couldn’t open ${failed} PDF${failed===1?"":"s"}. ${firstError}`);
+      }
+    }catch(error){if(mounted.current)setFailure(`Couldn’t open PDFs: ${errorMessage(error)}`);}
+    finally{operation.current=false;if(mounted.current)setBusy(null);}
+  };
+  useEffect(()=>{
+    if(!isDesktop||!recovery.ready||startupOpenChecked.current)return;
+    startupOpenChecked.current=true;
+    void startupPdfBatchPending().then(pending=>{
+      if(pending===true&&mounted.current)setStartupOpenPending(true);
+    }).catch(()=>{});
+  },[isDesktop,recovery.ready]);
+  useEffect(()=>{
+    if(!startupOpenPending||blocked||operation.current)return;
+    setStartupOpenPending(false);
+    void openMultiplePdfs("startup");
+  },[startupOpenPending,blocked,openMultiplePdfs]);
 
   const addPdf = useCallback(async () => {
     if (operation.current || modalOpen || !current || !canArrange || adapter.kind !== "native") return;
@@ -652,27 +746,121 @@ export function App({ initialDemo = new URLSearchParams(location.search).get("de
       if(mounted.current&&pdfSaveTask.current===task)setPdfSave(value=>value?{...value,cancelling:false,error:`Could not request cancellation: ${errorMessage(error)}`}:null);
     }finally{if(pdfSaveTask.current===task)pdfSaveCancelPending.current=false;}
   };
+  const saveDocumentCopy=useCallback(async(document:EditorDocument,sourceAdapter:FolioAdapter,flatten=false,newFileOnly=false)=>{
+    if(document.bookmarkError)throw new Error("Unreadable bookmarks must be discarded explicitly in the Bookmarks panel before saving.");
+    const options={...(document.metadata!==undefined?{metadata:document.metadata}:{}),...(flatten?{flatten:true}:{}),...(document.bookmarks!==undefined?{bookmarks:filterBookmarks(document.bookmarks,document.pages)}:{}),...(newFileOnly?{newFileOnly:true}:{})};
+    if(!isDesktop||!sourceAdapter.startPdfSave){
+      if(newFileOnly)throw new Error("Saving new copies is unavailable for this document.");
+      return Object.keys(options).length?sourceAdapter.exportPdf(document.pages,options):sourceAdapter.exportPdf(document.pages);
+    }
+    setPdfSave({progress:null,cancelling:false,finishing:false,error:null,...(newFileOnly?{documentName:document.name}:{})});pdfSaveCancelPending.current=false;
+    try{
+      const task=sourceAdapter.startPdfSave(document.pages,{...options,documentName:document.name},progress=>{
+        if(mounted.current)setPdfSave(value=>value?{...value,progress,finishing:value.finishing||progress.stage==='finishing'}:null);
+      });
+      pdfSaveTask.current=task;
+      return await task.result;
+    }finally{
+      pdfSaveTask.current=null;pdfSaveCancelPending.current=false;
+      if(mounted.current)setPdfSave(null);
+    }
+  },[isDesktop]);
   const exportPdf = useCallback(async (flatten = false) => {
-    if (operation.current || modalOpen || !current?.pages.length || (flatten&&!canFlatten)) return;
+    if (operation.current || modalOpen || !activeTab?.id || !current?.pages.length || (flatten&&!canFlatten)) return;
     operation.current = true;
-    setBusy(adapter.kind === "demo" ? "Preparing demo plan…" : "Exporting PDF…"); setFailure(null);setNotice(null);
+    setBusy(adapter.kind === "demo" ? "Preparing demo plan…" : "Exporting PDF…"); setFailure(null);setFailedExport(null);setNotice(null);
     try {
-      if(current.bookmarkError)throw new Error("Unreadable bookmarks must be discarded explicitly in the Bookmarks panel before saving.");
-      const options={...(current.metadata!==undefined?{metadata:current.metadata}:{}),...(flatten?{flatten:true}:{}),...(current.bookmarks!==undefined?{bookmarks:filterBookmarks(current.bookmarks,current.pages)}:{})};
-      let path:string|null;
-      if(isDesktop&&adapter.startPdfSave){
-        setPdfSave({progress:null,cancelling:false,finishing:false,error:null});pdfSaveCancelPending.current=false;
-        const task=adapter.startPdfSave(current.pages,options,progress=>{
-          if(mounted.current)setPdfSave(value=>value?{...value,progress,finishing:value.finishing||progress.stage==='finishing'}:null);
-        });
-        pdfSaveTask.current=task;path=await task.result;
-      }else path=await (Object.keys(options).length?adapter.exportPdf(current.pages,options):adapter.exportPdf(current.pages));
+      const path=await saveDocumentCopy(current,adapter,flatten);
       if(!mounted.current)return;
       if (path) { if (!flatten) setSavedDigest(planDigest(current)); setNotice(adapter.kind === "demo" ? "Demo edit plan downloaded" : flatten ? `Exported flattened text, images, and ink to ${path}` : `Saved a copy to ${path}`); }
       else if(isDesktop&&adapter.startPdfSave)setNotice('Save cancelled.');
-    } catch (error) { if(mounted.current)setFailure(`Couldn’t export: ${errorMessage(error)}`); }
-    finally { pdfSaveTask.current=null;pdfSaveCancelPending.current=false;operation.current = false;if(mounted.current){setBusy(null);setPdfSave(null);} }
-  }, [adapter, current, modalOpen, setSavedDigest,canFlatten,isDesktop]);
+    } catch (error) {
+      if(mounted.current){
+        const message=`Couldn’t export: ${errorMessage(error)}`;
+        setFailure(message);
+        if(isDesktop&&adapter.kind==="native"&&!current.bookmarkError){
+          setFailedExport({tabId:activeTab.id,adapter,document:current,flatten,message});
+        }
+      }
+    }
+    finally { operation.current = false;if(mounted.current)setBusy(null); }
+  }, [activeTab?.id,adapter,current,modalOpen,setSavedDigest,canFlatten,isDesktop,saveDocumentCopy]);
+
+  const markCopySaved=useCallback((id:string,digest:string)=>{
+    const saved=updateSession(workspaceCurrent.current,id,value=>({...value,savedDigest:digest}));
+    workspaceCurrent.current=saved;setWorkspace(saved);
+  },[]);
+
+  const saveEditedCopies=useCallback(async(tabs:readonly DocumentSession[])=>{
+    setBusy("Exporting PDF…");setFailure(null);setNotice(null);
+    for(const tab of tabs){
+      const document=tab.history.present;
+      try{
+        const path=await saveDocumentCopy(document,tab.adapter,false,true);
+        if(!mounted.current)return false;
+        if(!path){setNotice(`Save cancelled for ${document.name}.`);return false;}
+        markCopySaved(tab.id,planDigest(document));
+      }catch(error){
+        if(mounted.current)setFailure(`Couldn’t save ${document.name}: ${errorMessage(error)}`);
+        return false;
+      }
+    }
+    return true;
+  },[markCopySaved,saveDocumentCopy]);
+
+  const saveAllEditedTabs=async()=>{
+    if(!isDesktop||operation.current||blocked)return;
+    const tabs=workspaceCurrent.current.tabs.filter(tab=>planDigest(tab.history.present)!==tab.savedDigest);
+    if(!tabs.length||!tabs.every(tab=>tab.adapter.kind==="native"&&!!tab.adapter.startPdfSave))return;
+    operation.current=true;
+    try{
+      if(await saveEditedCopies(tabs)&&mounted.current){
+        setNotice(`Saved ${tabs.length} edited PDF ${tabs.length===1?"copy":"copies"}.`);
+      }
+    }finally{
+      operation.current=false;if(mounted.current)setBusy(null);
+    }
+  };
+
+  const closeTab=useCallback(async(id:string)=>{
+    if(operation.current||blocked)return;
+    const tab=workspaceCurrent.current.tabs.find(value=>value.id===id);
+    if(!tab)return;
+    const document=tab.history.present,digest=planDigest(document);
+    operation.current=true;
+    let savedPath:string|null=null;
+    try{
+      if(digest!==tab.savedDigest){
+        const choice=await askClose("tab",document.name,isDesktop&&tab.adapter.kind==="native");
+        if(!mounted.current||choice==="keep")return;
+        if(choice==="save"){
+          setBusy("Exporting PDF…");setFailure(null);setNotice(null);
+          try{savedPath=await saveDocumentCopy(document,tab.adapter);}
+          catch(error){if(mounted.current)setFailure("Couldn’t export: "+errorMessage(error));return;}
+          if(!mounted.current)return;
+          if(!savedPath){setNotice("Save cancelled.");return;}
+          markCopySaved(id,digest);
+        }
+      }
+      const live=workspaceCurrent.current;
+      const closing=live.tabs.find(value=>value.id===id);
+      if(!closing)return;
+      if(planDigest(closing.history.present)!==digest)throw new Error("The document changed while closing. Review the latest changes and try again.");
+      setBusy("Closing document…");
+      const remaining=removeSession(live,id);
+      await recovery.checkpoint(remaining);
+      if(!mounted.current)return;
+      workspaceCurrent.current=remaining;setWorkspace(remaining);
+      await releaseSession(closing);
+      if(!mounted.current)return;
+      setSearchTabs(value=>{const next={...value};delete next[id];return next;});
+      if(id===live.activeId){dragOverlay.current=null;clearTransient();}
+    }catch(error){if(mounted.current)setFailure("Couldn’t close document: "+errorMessage(error));}
+    finally{
+      operation.current=false;
+      if(mounted.current){setBusy(null);if(savedPath)setNotice(`Saved a copy to ${savedPath}`);}
+    }
+  },[askClose,blocked,clearTransient,isDesktop,markCopySaved,recovery.checkpoint,releaseSession,saveDocumentCopy]);
 
   const openBlank = (insert:boolean) => {
     if(blocked || (insert && (!activeTab || !canArrange || adapter.kind!=="native")))return;
@@ -823,7 +1011,11 @@ export function App({ initialDemo = new URLSearchParams(location.search).get("de
     const page = current?.pages.find(page=>page.id===pageId);
     if (!current||!page||!pageAllows(page,"editContent")) return;
     const request={tabId:activeTab.id,document:current,page,run,adapter,focusOrigin:captureModalFocus()};
-    if(textEditMode==="paragraph"){void beginParagraphRequest(request);return;}
+    if(textEditMode==="paragraph"){
+      setDirectParagraphError(null);
+      void beginParagraphRequest(request);
+      return;
+    }
     if(!(run.objectPath ? supportsFormText(adapter) : ((adapter.listOccurrenceTextRuns&&adapter.replaceTextOccurrence)||adapter.replaceText)))return;
     setTextEdit(request);setTextEditError(null);setParagraphSetupError(null);
   };
@@ -883,7 +1075,12 @@ export function App({ initialDemo = new URLSearchParams(location.search).get("de
       candidate=await prepare();
       assertCurrent();
       const pixelWidth=1200;
-      url=await renderExistingTextCandidate(editingAdapter,candidate,pixelWidth);
+      let renderError:string|undefined;
+      try{
+        url=await renderExistingTextCandidate(editingAdapter,candidate,pixelWidth);
+      }catch(error){
+        renderError=errorMessage(error);
+      }
       assertCurrent();
       const checked=candidate,rendered=url;let released=false,pendingEdited:Promise<string>|undefined;
       const render=editingAdapter.renderPagePlan;
@@ -905,9 +1102,10 @@ export function App({ initialDemo = new URLSearchParams(location.search).get("de
           return edited;
         }finally{pendingEdited=undefined;}
       };
-      return {url:rendered,renderOriginal,renderEdited,release:async()=>{
+      const image=rendered?{url:rendered}:{url:null,renderError:renderError||"The edited page could not be displayed."};
+      return {...image,renderOriginal,renderEdited,release:async()=>{
         if(released)return;released=true;
-        if(rendered.startsWith('blob:'))URL.revokeObjectURL(rendered);
+        if(rendered?.startsWith('blob:'))URL.revokeObjectURL(rendered);
         await pendingEdited?.catch(()=>{});
         await checked.release();
       },apply:async()=>{
@@ -974,7 +1172,7 @@ export function App({ initialDemo = new URLSearchParams(location.search).get("de
     if(!request)throw new Error("Reopen the new comment draft.");
     const {page,adapter:owner}=request;
     const result=await publishNativeCommentChange(request,()=>owner.createNativeComment?.(page.sourceId,{
-      ...note,position,pageIndex:page.pageIndex,...(page.crop?{visibleBounds:page.crop}:{}),
+      ...note,position,pageIndex:page.pageIndex,...(page.rotation?{rotation:page.rotation}:{}),...(page.crop?{visibleBounds:page.crop}:{}),
     }));
     if(!result)throw new Error("The document changed. Place the comment again.");
     setNativeCommentDraft(null);
@@ -983,10 +1181,14 @@ export function App({ initialDemo = new URLSearchParams(location.search).get("de
   const mutateNativeComment=async(action:{kind:"edit";changes:NativeCommentChanges}|{kind:"delete"}|{kind:"reply";reply:NativeCommentReply},request=nativeComment):Promise<string|null>=>{
     if(!request)throw new Error("Comment editing is unavailable.");
     const target={pageIndex:request.comment.pageIndex,annotationIndex:request.comment.annotationIndex,expectedText:request.comment.text};
-    const {adapter:owner,page:{sourceId}}=request;
+    const {adapter:owner,page:{sourceId,rotation,crop}}=request;
     const send=()=>{
       switch(action.kind){
-        case "edit": return owner.editNativeComment?.(sourceId,{...target,...action.changes});
+        case "edit":{
+          const changes={...target,...action.changes};
+          if(changes.position&&(rotation||crop))return owner.editNativeComment?.(sourceId,changes,{rotation,visibleBounds:crop});
+          return owner.editNativeComment?.(sourceId,changes);
+        }
         case "delete": return owner.deleteNativeComment?.(sourceId,target);
         case "reply": return owner.replyNativeComment?.(sourceId,{...target,...action.reply});
       }
@@ -1002,10 +1204,14 @@ export function App({ initialDemo = new URLSearchParams(location.search).get("de
     let comment=request.comment;
     if (action.kind === "edit") {
       const {text, position, color, subject} = action.changes;
+      const hit = comment.hitBounds;
+      const hitBounds = position && hit
+        ? {...hit,x:position.x+(hit.x-comment.bounds.x),y:position.y+(hit.y-comment.bounds.y)} : hit;
       comment = {
         ...comment,
         text,
         bounds: position ? {...comment.bounds, ...position} : comment.bounds,
+        hitBounds,
         color: color ?? comment.color,
         subject: subject === undefined ? comment.subject : subject || null,
       };
@@ -1175,8 +1381,15 @@ export function App({ initialDemo = new URLSearchParams(location.search).get("de
       const initialDraft=draft&&(changed||grouped)?await prepareParagraphDraft(prepared.adapter,request.page.sourceId,request.page.pageIndex,prepared.anchor,draft,{width:request.page.width,height:request.page.height,crop:request.page.crop,isCurrent:ownsRequest},grouped):undefined;
       if(!ownsRequest())return;
       paragraphDraftLease.current=lease;lease=null;
+      if(!fromTextDialog)setDirectParagraphError(null);
       setTextParagraph({...request,run:prepared.anchor,adapter:prepared.adapter,initialDraft,previewOnOpen});
-    }catch(error){if(ownsRequest())reportFailure(errorMessage(error));}
+    }catch(error){
+      if(ownsRequest()){
+        const message=errorMessage(error);
+        if(fromTextDialog)reportFailure(message);
+        else setDirectParagraphError({owner:request,message});
+      }
+    }
     finally{
       void lease?.();
       releaseSetup();
@@ -1208,7 +1421,9 @@ export function App({ initialDemo = new URLSearchParams(location.search).get("de
     const next=replacement?commitPageReplacement(session,request.document,request.page,replacement):commitTextReplacement(session,request.page,result);
     if(resume?.pages===request.document.pages){
       const edited=new Set(editedObjectIndices);
-      const keys=editedObjectIndices?request.replacementMatches?.filter(match=>match.objectIndex===undefined||!edited.has(match.objectIndex)).map(match=>match.key):undefined;
+      const keys=editedObjectIndices?request.replacementMatches?.filter(match=>
+        (match.objectIndex===undefined||!edited.has(match.objectIndex))&&!match.objectIndices?.some(index=>edited.has(index)),
+      ).map(match=>match.key):undefined;
       replacementDrafts.current.set(request.tabId,{
         ...resume,pages:next.history.present.pages,resultView:undefined,pageRefusal:undefined,
         // Publication preserves other page occurrences. The edited page needs new match indexes.
@@ -1224,23 +1439,25 @@ export function App({ initialDemo = new URLSearchParams(location.search).get("de
     if(checkRemaining&&resume)showWorkspaceReplacement(next,resume.query,resume.options,resume.scopePageId??request.page.id,true,request.page.id);
     return true;
   };
-  const beginTextGroup = async (draft:ExistingTextDraft,suggestNext=false) => {
-    if(!textEdit || textEdit.run.objectPath || operation.current || !supportsTextGroup(textEdit.adapter))return;
-    if(draft.font||draft.originalText!==(textEdit.run.sourceText??textEdit.run.text))return;
-    const request={...textEdit,draft,suggestNext,runs:[] as EditableTextRun[],loading:true};
+  const loadTextGroupRuns = async (request:NonNullable<typeof textGroup>) => {
     const generation=++groupGeneration.current;
-    setTextGroup(request);setTextGroupError(null);
+    setTextGroup({...request,loading:true});setTextGroupError(null);
     try {
       const list=supportsOccurrenceGroup(request.adapter)?request.adapter.listOccurrenceTextRuns!:request.adapter.listTextRuns!;
       const result=await list(request.page.sourceId,request.page.pageIndex);
       if(mounted.current && generation===groupGeneration.current){
         const runs=result.runs.map(run=>Object.freeze({...run,bounds:Object.freeze({...run.bounds}),...(run.objectPath?{objectPath:Object.freeze([...run.objectPath]) as unknown as number[]}: {})}));
-        setTextGroup({...request,runs,loading:false});
+        setTextGroup({...request,runs,loading:false,listError:null});
         if(result.reason)setTextGroupError(result.reason);
       }
     } catch(error) {
-      if(mounted.current && generation===groupGeneration.current){setTextGroup({...request,loading:false});setTextGroupError(errorMessage(error));}
+      if(mounted.current && generation===groupGeneration.current)setTextGroup({...request,loading:false,listError:errorMessage(error)});
     }
+  };
+  const beginTextGroup = (draft:ExistingTextDraft,suggestNeighbor=false) => {
+    if(!textEdit || textEdit.run.objectPath || operation.current || !supportsTextGroup(textEdit.adapter))return;
+    if(draft.font||draft.originalText!==(textEdit.run.sourceText??textEdit.run.text))return;
+    void loadTextGroupRuns({...textEdit,draft,suggestNeighbor,runs:[],loading:true,listError:null});
   };
   const prepareTextGroup=(request:NonNullable<typeof textGroup>,group:TextGroupPreview,replacement:string)=>
     prepareGroupedTextEdit(request.adapter,request.document,request.page,group,replacement,id=>workspaceCurrent.current.tabs.some(tab=>tab.sourceIds.includes(id)));
@@ -1303,20 +1520,54 @@ export function App({ initialDemo = new URLSearchParams(location.search).get("de
       return updateOverlay(document,pageId,before.id,()=>after);
     });
   };
-  const addHighlight = (pageId: string, rects: AnnotationRect[]) => {
-    if(!pageAllows(current?.pages.find(page=>page.id===pageId),"annotate"))return;
-    if (!rects.length) return;
-    const id = uniqueId("highlight");
-    edit(document => ({...document, selectedPageId:pageId, selectedOverlayId:id,
-      pages:document.pages.map(page=>page.id===pageId ? {...page,overlays:[...page.overlays,{type:"highlight",id,rects,color:"#FFE066"}]} : page)}));
-    setNotice("Highlight added");
+  const addHighlights = (changes: readonly PageHighlight[]) => {
+    if (!current || blocked || !changes.length) return;
+    const rectsByPage = new Map(changes.map(change => [change.pageId, change.rects]));
+    let last: {pageId: string; overlayId: string} | undefined;
+    const pages = current.pages.map(page => {
+      const rects = rectsByPage.get(page.id);
+      if (!rects?.length || !pageAllows(page, "annotate") || !pageAllows(page, "copyContent")) return page;
+      const id = uniqueId("highlight");
+      last = {pageId:page.id, overlayId:id};
+      return {...page, overlays:[...page.overlays, {type:"highlight" as const,id,rects,color:"#FFE066"}]};
+    });
+    if (!last) return;
+    const {pageId, overlayId} = last;
+    edit(document => document.pages === current.pages
+      ? {...document,pages,selectedPageId:pageId,selectedOverlayId:overlayId}
+      : document);
+    setFailure(null);setNotice("Highlight added");
   };
-  const addComment = (pageId: string, point: InkPoint) => {
+  const addComment = async (pageId: string, point: InkPoint) => {
     if(tool==="review-comment"){
       const page=current?.pages.find(page=>page.id===pageId);
-      if(blocked||!activeTab||!current||!page||!adapter.createNativeComment||!pageAllows(page,"annotate"))return;
-      setNativeCommentDraft({page,position:point,tabId:activeTab.id,document:current,adapter,focusOrigin:captureModalFocus()});
-      setTool("select");
+      if(blocked||operation.current||!activeTab||!current||!page||!adapter.createNativeComment||!adapter.nativeCommentPositionRange||!pageAllows(page,"annotate"))return;
+      const focusOrigin=captureModalFocus();
+      operation.current=true;
+      setBusy("Checking comment placement…");
+      try{
+        const positionRange=await adapter.nativeCommentPositionRange(page.sourceId,{
+          pageIndex:page.pageIndex,rotation:page.rotation,visibleBounds:page.crop,
+        });
+        const workspace=workspaceCurrent.current;
+        const session=workspace.tabs.find(tab=>tab.id===workspace.activeId);
+        if(!mounted.current||session?.id!==activeTab.id||session.adapter!==adapter||session.history.present.pages!==current.pages)return;
+        if(!positionRange){
+          setNotice(page.crop?"The visible crop is too small for a PDF comment icon.":"This page is too small for a PDF comment icon.");
+          return;
+        }
+        const position={
+          x:Math.max(positionRange.minX,Math.min(positionRange.maxX,point.x)),
+          y:Math.max(positionRange.minY,Math.min(positionRange.maxY,point.y)),
+        };
+        setNativeCommentDraft({page,position,positionRange,tabId:activeTab.id,document:current,adapter,focusOrigin});
+        setTool("select");
+      }catch(error){
+        if(mounted.current)setNotice(error instanceof Error?error.message:String(error));
+      }finally{
+        operation.current=false;
+        if(mounted.current)setBusy(null);
+      }
       return;
     }
     if(!pageAllows(current?.pages.find(page=>page.id===pageId),"annotate"))return;
@@ -1382,6 +1633,15 @@ export function App({ initialDemo = new URLSearchParams(location.search).get("de
     if (next === "signature") setSignatureOpen(true);
     if (next === "image") void imagePlacement.begin();
   };
+  const enterPageText = (event:ReactKeyboardEvent<HTMLButtonElement>,mode:"text"|"paragraph") => {
+    if(event.defaultPrevented||event.key!=="ArrowDown"||event.repeat||event.altKey||
+      event.ctrlKey||event.metaKey||event.shiftKey||event.nativeEvent.isComposing||event.keyCode===229||
+      event.currentTarget.disabled||!activeTab||!selectedPage||blocked)return;
+    event.preventDefault();
+    setTextEditMode(mode);
+    chooseTool("edit");
+    setTextEntry({tabId:activeTab.id,pageId:selectedPage.id,opener:event.currentTarget});
+  };
   const changeHistory = useCallback((direction: "undo" | "redo") => {
     if (blocked) return;
     setHistory((value) => value ? (direction === "undo" ? undo(value) : redo(value)) : value);
@@ -1402,6 +1662,9 @@ export function App({ initialDemo = new URLSearchParams(location.search).get("de
       if(event.altKey&&!event.ctrlKey&&!event.metaKey&&!event.shiftKey&&!typing&&(event.key==='ArrowLeft'||event.key==='ArrowRight')){
         event.preventDefault();travelReading(event.key==='ArrowLeft'?'back':'forward');return;
       }
+      if(command&&key==="g"&&selectedPage&&(formFill||(!blocked&&!typing))&&!event.altKey&&!event.shiftKey){
+        event.preventDefault();if(!event.repeat)setPageJump(true);return;
+      }
       if(blocked)return;
       if(!typing&&imagePlacement.pending&&(event.key==="Escape"||(event.key==="Enter"&&!interactive))){
         event.preventDefault();if(event.key==="Enter")imagePlacement.place();else {imagePlacement.cancel();setTool("select");}return;
@@ -1413,11 +1676,11 @@ export function App({ initialDemo = new URLSearchParams(location.search).get("de
         switchTab(workspace.tabs[(index + (event.shiftKey ? -1 : 1) + workspace.tabs.length) % workspace.tabs.length].id);
       }
       else if (command && key === "o") { event.preventDefault(); void openPdf(); }
-      else if (command && key === "f") { event.preventDefault(); openSearch(); }
-      else if (command && key === "h") { event.preventDefault(); openWorkspaceReplacement(); }
+      else if (command && key === "f") { event.preventDefault(); openSearch(!typing); }
+      else if (command && key === "h") { event.preventDefault(); openWorkspaceReplacement(!typing); }
       else if(event.key==="F3"&&!command&&!event.altKey&&searchState.open){event.preventDefault();moveSearch(event.shiftKey?-1:1);}
       else if (command && key === "p") { event.preventDefault(); openPrint(); }
-      else if (command && key === "s") { event.preventDefault(); void exportPdf(); }
+      else if (command && !event.altKey && key === "s") { event.preventDefault(); if(!event.repeat)void exportPdf(); }
       else if (command && !typing && key === "z") { event.preventDefault(); changeHistory(event.shiftKey ? "redo" : "undo"); }
       else if (command && !typing && key === "y") { event.preventDefault(); changeHistory("redo"); }
       else if ((event.key === "Delete" || event.key === "Backspace") && !typing && selectedPage && selectedOverlay) {
@@ -1429,7 +1692,7 @@ export function App({ initialDemo = new URLSearchParams(location.search).get("de
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [passwords.opening,passwords.prompt,cancelPdfOpen,textParagraph,imageReplacement, blocked, readingBlocked, changeHistory, closeTab, edit, exportPdf, openPdf, openSearch,openWorkspaceReplacement,moveSearch,searchState.open, openPrint, selectOverlay, selectedOverlay, selectedPage, switchTab, workspace,imagePlacement,travelReading]);
+  }, [passwords.opening,passwords.prompt,cancelPdfOpen,textParagraph,imageReplacement, formFill, blocked, readingBlocked, changeHistory, closeTab, edit, exportPdf, openPdf, openSearch,openWorkspaceReplacement,moveSearch,searchState.open, openPrint, selectOverlay, selectedOverlay, selectedPage, switchTab, workspace,imagePlacement,travelReading]);
 
   useEffect(() => {
     if (!isDesktop) {
@@ -1445,15 +1708,25 @@ export function App({ initialDemo = new URLSearchParams(location.search).get("de
       if (operation.current || closeState.current.blocked) { event.preventDefault(); return; }
       operation.current = true;
       try {
-        if (closeState.current.dirty && !await askDiscard("close")) {event.preventDefault();return;}
+        const dirty=workspaceCurrent.current.tabs.filter(tab=>planDigest(tab.history.present)!==tab.savedDigest);
+        if(dirty.length){
+          const choice=await askClose("close",undefined,dirty.every(tab=>tab.adapter.kind==="native"&&!!tab.adapter.startPdfSave));
+          if(!mounted.current||choice==="keep"){event.preventDefault();return;}
+          if(choice==="save"){
+            if(!await saveEditedCopies(dirty)){event.preventDefault();return;}
+            if(workspaceCurrent.current.tabs.some(tab=>planDigest(tab.history.present)!==tab.savedDigest)){
+              event.preventDefault();setFailure("Some documents changed while saving. Review the latest changes before closing Folio.");return;
+            }
+          }
+        }
         await recoveryCurrent.current.finishClose();
       } catch(error) {event.preventDefault();setFailure("Couldn’t clear recovery before closing: "+errorMessage(error));}
-      finally { operation.current = false; }
+      finally {operation.current=false;if(mounted.current)setBusy(null);}
     })).then((dispose) => { if (cancelled) dispose(); else unlisten = dispose; }).catch((error) => {
       setFailure(`Couldn’t enable close confirmation: ${errorMessage(error)}`);
     });
     return () => { cancelled = true; unlisten?.(); };
-  }, [askDiscard, isDesktop]);
+  }, [askClose,isDesktop,saveEditedCopies]);
 
   const dragSide = (event: React.DragEvent<HTMLElement>): "before" | "after" => {
     const rect = event.currentTarget.getBoundingClientRect();
@@ -1509,8 +1782,8 @@ export function App({ initialDemo = new URLSearchParams(location.search).get("de
     })));
     setFontPicker(null);
   };
-  const renderImageViewport=(canvas?:CanvasImageView,paragraph?:CanvasParagraphView)=>current&&activeTab?<DocumentViewport onFollowPageLink={followPageLink} canvasParagraph={paragraph?{...paragraph,enabled:paragraph.enabled&&!readingBlocked}:undefined} canvasImage={canvas?{...canvas,enabled:canvas.enabled&&!readingBlocked}:undefined} nativeNotes={nativeReview.notes} onOpenNativeComment={openNativeComment} onMoveNativeComment={moveNativeComment} key={activeTab!.id} captureViewRef={captureViewRef} onNavigationComplete={completeNavigation} initialScrollPosition={scrollPositions.current.get(activeTab!.id)} onScrollPositionChange={position => { scrollPositions.current.set(activeTab!.id, position); recovery.schedule(); }} adapter={adapter} pages={current.pages} selectedPageId={selectedPage?.id ?? null} selectedOverlayId={current.selectedOverlayId}
-          zoom={zoom} onZoomChange={setZoom} viewMode={preferences.viewMode} tool={formFill?"form":tool} penColor={preferences.penColor} penWidth={preferences.penWidth}
+  const renderImageViewport=(canvas?:CanvasImageView,paragraph?:CanvasParagraphView)=>current&&activeTab?<DocumentViewport textEntry={textEntry?.tabId===activeTab.id&&textEntry.pageId===selectedPage?.id?textEntry:undefined} editedParagraph={appliedParagraphFocus?.tabId===activeTab.id?appliedParagraphFocus:undefined} onFollowPageLink={followPageLink} canvasParagraph={paragraph?{...paragraph,enabled:paragraph.enabled&&!readingBlocked}:undefined} canvasImage={canvas?{...canvas,enabled:canvas.enabled&&!readingBlocked}:undefined} nativeNotes={nativeReview.notes} onOpenNativeComment={openNativeComment} onMoveNativeComment={moveNativeComment} key={activeTab!.id} captureViewRef={captureViewRef} onNavigationComplete={completeNavigation} initialScrollPosition={scrollPositions.current.get(activeTab!.id)} onScrollPositionChange={position => { scrollPositions.current.set(activeTab!.id, position); recovery.schedule(); }} adapter={adapter} pages={current.pages} selectedPageId={selectedPage?.id ?? null} selectedOverlayId={current.selectedOverlayId}
+          zoom={zoom} onZoomChange={setZoom} viewMode={preferences.viewMode} layoutReadingLocation={layoutReadingLocation.current} tool={formFill?"form":tool} penColor={preferences.penColor} penWidth={preferences.penWidth}
           imageAspectLocked={imageAspectLocked} onTransformPageImage={transformImage}
           pendingImagePlacement={imagePlacement.pending} onMoveImage={imagePlacement.move} onPlaceImage={imagePlacement.place}
           formSelection={formFill?{pageId:formFill.page.id,annotationIndex:activeFormField?.annotationIndex}:undefined} formDirty={formDraftDirty} onFormAnchor={receiveFormAnchor} onSelectFormField={selectCanvasFormField}
@@ -1520,7 +1793,7 @@ export function App({ initialDemo = new URLSearchParams(location.search).get("de
             const page=current.pages.find(value=>value.id===pageId);if(!page)return;
             try{pageReplacementRequest(current,page);}catch(cause){setFailure(cause instanceof Error?cause.message:String(cause));return;}
             navigateReading(pageId,image.bounds);updateSearch({open:false});setImageReplacement({tabId:activeTab.id,document:current,page,adapter,image,sourceIds:workspace.tabs.flatMap(tab=>tab.sourceIds)});
-          }} onEditText={beginTextEdit} onSelectOverlay={selectOverlay} onAddText={addText} onAddTextArea={addTextArea} onResizeTextArea={resizeTextArea} onPlaceSignature={placeSignature} onMoveOverlay={moveOverlay} onDraw={addDrawing} onHighlight={addHighlight} onAddComment={addComment}/>:null;
+          }} onEditText={beginTextEdit} onSelectOverlay={selectOverlay} onAddText={addText} onAddTextArea={addTextArea} onResizeTextArea={resizeTextArea} onPlaceSignature={placeSignature} onMoveOverlay={moveOverlay} onDraw={addDrawing} onHighlight={addHighlights} onHighlightError={setFailure} onCopyError={setFailure} onCopyStatus={status=>{setCopyStatus(status);if(status==="copying")setFailure(null);}} onAddComment={addComment}/>:null;
   const imageWorkspace=imageReplacement?<ImageReplacementDialog key={`${imageReplacement.tabId}:${imageReplacement.page.sourceId}:${imageReplacement.image.selectionId}`} adapter={imageReplacement.adapter} document={current!} canvasZoom={zoom} renderCanvas={renderImageViewport} onLocate={()=>navigateReading(imageReplacement.page.id,imageReplacement.image.bounds)} page={imageReplacement.page} image={imageReplacement.image} sourceIds={imageReplacement.sourceIds} isSourceRetained={id=>workspaceCurrent.current.tabs.some(tab=>tab.sourceIds.includes(id))} onCancel={()=>setImageReplacement(null)} onApply={result=>{
       const request=imageReplacement;if(!mounted.current||operation.current)return false;
       const session=workspaceCurrent.current.tabs.find(tab=>tab.id===request.tabId);if(!session||session.adapter!==request.adapter)return false;
@@ -1528,32 +1801,42 @@ export function App({ initialDemo = new URLSearchParams(location.search).get("de
       const next=commitPageReplacement(session,request.document,request.page,result);
       setWorkspace(value=>updateSession(value,request.tabId,()=>next));setImageReplacement(null);setNotice("Image edited. Use Undo to restore it, or save a copy when finished.");return true;
     }}/>:renderImageViewport();
-  const paragraphWorkspace=imageReplacement?imageWorkspace:<ParagraphViewportHost key={activeTab?.id} session={textParagraph?{pageId:textParagraph.page.id,sessionKey:`${textParagraph.tabId}:${textParagraph.page.id}:${textParagraph.page.sourceId}`}:undefined} renderViewport={view=>renderImageViewport(undefined,view)}>{textParagraph ? (()=>{const ParagraphDialog=paragraphEditorKind(textParagraph.adapter)==="styled"?StyledParagraphDialog:TextParagraphDialog;return <ParagraphDialog key={`${textParagraph.tabId}:${textParagraph.page.id}:${textParagraph.page.sourceId}`} canvas={{pageId:textParagraph.page.id,sessionKey:`${textParagraph.tabId}:${textParagraph.page.id}:${textParagraph.page.sourceId}`,zoom,renderCanvas:view=>renderImageViewport(undefined,view),onLocate:()=>navigateReading(textParagraph.page.id,textParagraph.run.bounds),onModalChange:setParagraphModal,onAdjustmentEscapeChange:setParagraphAdjustmentEscape}} occurrence={paragraphOccurrence} crop={textParagraph.page.crop} adapter={textParagraph.adapter} sourceId={textParagraph.page.sourceId} pageIndex={textParagraph.page.pageIndex} pageWidth={textParagraph.page.width} pageHeight={textParagraph.page.height} overlays={textParagraph.page.overlays} anchor={textParagraph.run} initialDraft={textParagraph.initialDraft} previewOnOpen={textParagraph.previewOnOpen} onBackToReplacement={textParagraph.fromReplacement?backToReplacement:undefined} onApplyAndContinue={textParagraph.fromReplacement?(result,replacement,indices)=>applyTextParagraph(result,replacement,true,indices):undefined} onReviewRemoval={activeTab?.adapter===textParagraph.adapter&&!textParagraph.run.objectPath&&canReviewTextRemoval(textParagraph.adapter,textParagraph.document)?reviewParagraphRemoval:undefined} removalOpen={textRemoval?.origin==='text-paragraph'} onApply={(result,replacement,indices)=>applyTextParagraph(result,replacement,false,indices)} onCancel={()=>setTextParagraph(null)}/>;})():null}</ParagraphViewportHost>;
+  const paragraphWorkspace=imageReplacement?imageWorkspace:<ParagraphViewportHost key={activeTab?.id} session={textParagraph?{pageId:textParagraph.page.id,sessionKey:`${textParagraph.tabId}:${textParagraph.page.id}:${textParagraph.page.sourceId}`}:undefined} renderViewport={view=>renderImageViewport(undefined,view)}>{textParagraph ? (()=>{const ParagraphDialog=paragraphEditorKind(textParagraph.adapter)==="styled"?StyledParagraphDialog:TextParagraphDialog;return <ParagraphDialog key={`${textParagraph.tabId}:${textParagraph.page.id}:${textParagraph.page.sourceId}`} canvas={{pageId:textParagraph.page.id,sessionKey:`${textParagraph.tabId}:${textParagraph.page.id}:${textParagraph.page.sourceId}`,zoom,renderCanvas:view=>renderImageViewport(undefined,view),onLocate:()=>navigateReading(textParagraph.page.id,textParagraph.run.bounds),onModalChange:setParagraphModal,onAdjustmentEscapeChange:setParagraphAdjustmentEscape}} occurrence={paragraphOccurrence} crop={textParagraph.page.crop} adapter={textParagraph.adapter} sourceId={textParagraph.page.sourceId} pageIndex={textParagraph.page.pageIndex} pageWidth={textParagraph.page.width} pageHeight={textParagraph.page.height} overlays={textParagraph.page.overlays} anchor={textParagraph.run} initialDraft={textParagraph.initialDraft} previewOnOpen={textParagraph.previewOnOpen} onBackToReplacement={textParagraph.fromReplacement?backToReplacement:undefined} onApplyAndContinue={textParagraph.fromReplacement?(result,replacement,indices)=>applyTextParagraph(result,replacement,true,indices):undefined} onReviewRemoval={activeTab?.adapter===textParagraph.adapter&&!textParagraph.run.objectPath&&canReviewTextRemoval(textParagraph.adapter,textParagraph.document)?reviewParagraphRemoval:undefined} removalOpen={textRemoval?.origin==='text-paragraph'} onAppliedMove={(sourceId,bounds)=>setAppliedParagraphFocus({tabId:textParagraph.tabId,pageId:textParagraph.page.id,sourceId,bounds})} onApply={(result,replacement,indices)=>applyTextParagraph(result,replacement,false,indices)} onCancel={()=>setTextParagraph(null)}/>;})():null}</ParagraphViewportHost>;
   const dialogs = <>
     {ocr&&<OcrDialog document={ocr.document} adapter={ocr.adapter} knownSourceIds={()=>new Set(workspaceCurrent.current.tabs.flatMap(tab=>tab.sourceIds))} onAdopt={adoptOcr} onClose={()=>setOcr(null)}/>}
-    {passwords.prompt&&<PasswordDialog {...passwords.prompt} onSubmit={passwords.submit} onCancel={passwords.cancel}/>}
+    {passwords.prompt&&<PasswordDialog {...passwords.prompt} onSubmit={passwords.submit} onCancel={passwords.prompt.batch?cancelPdfOpen:passwords.cancel} onSkip={passwords.skip}/>}
     {blankRequest&&<BlankPageDialog inserting={!!blankRequest.tabId} onCreate={createBlank} onClose={()=>setBlankRequest(null)}/>}
     {imageRequest&&<ImagePagesDialog inserting={!!imageRequest.tabId} onPick={()=>nativeAdapter.pickImages!()} onCreate={createImages} onClose={()=>setImageRequest(null)}/>}
     {bookmarkDialog&&current&&<BookmarkDialog bookmark={current.bookmarks?.find(b=>b.id===bookmarkDialog.id)} pages={current.pages} currentPageId={selectedPage?.id??null} onClose={()=>setBookmarkDialog(null)} onSave={(title,pageId)=>{
       const next=bookmarkDialog.id?editBookmark(current,bookmarkDialog.id,{title,...(pageId?{pageId}:{})}):addBookmark(current,title,pageId??selectedPage!.id,bookmarkDialog.parentId);
       setHistory(value=>value?commit(value,()=>next):value);setBookmarkDialog(null);
     }}/>}
-    {pageJump&&current&&<PageJumpDialog current={selectedIndex} total={current.pages.length} onClose={()=>setPageJump(false)} onGo={index=>{updateSearch({open:false});navigateToPage(current.pages[index].id);setPageJump(false);}}/>}
+    {searchResultsOpen&&current&&<SearchResultsDialog pages={current.pages} matches={search.matches}
+      activePageId={searchMatch?.pageId} searching={search.searching} incomplete={!!search.error}
+      onClose={()=>setSearchResultsTabId(null)} onChoose={index=>{
+        const match=search.matches[index];
+        if(!match||!workspace.activeId)return;
+        followedSearch.current.delete(workspace.activeId);
+        updateSearch({index,retryMatchId:search.progress?.retrying?match.id:undefined});
+        setSearchResultsTabId(null);
+      }}/>}
+    {pageJump&&current&&<PageJumpDialog current={selectedIndex} total={current.pages.length} labels={current.pages.map(page=>page.pageLabel)} onClose={()=>setPageJump(false)} onGo={index=>{navigateToPage(current.pages[index].id);setPageJump(false);}}/>}
     {fontPicker && <FontPicker title={fontPicker.createAt ? "Choose a font for your text area" : undefined} fontSize={fontPicker.fontSize} shaping={fontPicker.shaping} area={fontPicker.area} currentFontId={fontPicker.fontId} text={fontPicker.text} onChoose={chooseFont} onClose={() => setFontPicker(null)}/>}
     {textEdit && <ExistingTextDialog previewPage={textEdit.page} onPreview={previewTextEdit} onCancelParagraphSetup={busy&&paragraphSetup.current?cancelParagraphSetup:undefined} paragraphSetupAtCapacity={paragraphSetupAtCapacity} suspended={!!textGroup||!!textParagraph||textRemoval?.origin==='text-edit'} run={textEdit.run} busy={!!busy} error={textEditError} onApply={applyTextEdit}
       onReviewRemoval={!textEdit.run.objectPath&&canReviewTextRemoval(textEdit.adapter,textEdit.document)?()=>reviewTextEditRemoval(textEdit):undefined}
       paragraphSetupError={paragraphSetupError?.owner===textEdit?paragraphSetupError.message:null}
       supportsParagraphDraft={!!textEdit.run.objectPath||paragraphEditorKind(textEdit.adapter)==="styled"}
       onDraftChange={()=>{setTextEditError(null);clearParagraphSetupError(textEdit);}}
-      onEditParagraph={(textEdit.run.objectPath?supportsFormParagraph(textEdit.adapter):paragraphEditorKind(textEdit.adapter)!==null) ? (draft,previewOnOpen)=>void beginTextParagraph(draft,previewOnOpen) : undefined} onEditTogether={!textEdit.run.objectPath && supportsTextGroup(textEdit.adapter) ? (draft,suggestNext)=>void beginTextGroup(draft,suggestNext) : undefined} onCancel={()=>{if(!operation.current){setTextEdit(null);setTextEditError(null);setParagraphSetupError(null);}}}/> }
-    {textGroup && <TextGroupDialog fallbackFocus={textGroup.focusOrigin} initialDraft={textGroup.draft} suggestNext={textGroup.suggestNext} anchor={textGroup.run} runs={textGroup.runs} loading={textGroup.loading} busy={!!busy} error={textGroupError} previewPage={textGroup.page}
+      onEditParagraph={(textEdit.run.objectPath?supportsFormParagraph(textEdit.adapter):paragraphEditorKind(textEdit.adapter)!==null) ? (draft,previewOnOpen)=>void beginTextParagraph(draft,previewOnOpen) : undefined} onEditTogether={!textEdit.run.objectPath && supportsTextGroup(textEdit.adapter) ? (draft,suggestNeighbor)=>void beginTextGroup(draft,suggestNeighbor) : undefined} onCancel={()=>{if(!operation.current){setTextEdit(null);setTextEditError(null);setParagraphSetupError(null);}}}/> }
+    {textGroup && <TextGroupDialog fallbackFocus={textGroup.focusOrigin} initialDraft={textGroup.draft} suggestNeighbor={textGroup.suggestNeighbor} anchor={textGroup.run} runs={textGroup.runs} loading={textGroup.loading} busy={!!busy} error={textGroupError??(textGroup.loading?null:textGroup.listError)} previewPage={textGroup.page}
+      onRetryNearby={textGroup.listError!==null?()=>{if(!textGroup.loading&&!operation.current)void loadTextGroupRuns(textGroup);}:undefined}
       onInspect={indices=>(supportsOccurrenceGroup(textGroup.adapter)?textGroup.adapter.inspectOccurrenceTextGroup!:textGroup.adapter.inspectTextGroup!)(textGroup.page.sourceId,textGroup.page.pageIndex,indices)} onApply={applyTextGroup} onPreview={previewTextGroup}
       paragraphSetupError={paragraphSetupError?.owner===textGroup?paragraphSetupError.message:null}
       onDraftChange={()=>{setTextGroupError(null);clearParagraphSetupError(textGroup);}}
       suspended={!!textParagraph||textRemoval?.origin==='text-group'} paragraphSetupAtCapacity={paragraphSetupAtCapacity} onCancelParagraphSetup={busy&&paragraphSetup.current?cancelParagraphSetup:undefined}
       onReviewRemoval={textEdit&&canReviewTextRemoval(textGroup.adapter,textGroup.document)?group=>reviewTextEditRemoval(textEdit,group):undefined}
       onEditParagraph={paragraphEditorKind(textGroup.adapter)==="styled"&&textGroup.adapter.mapParagraphDraft ? (group,draft,previewOnOpen)=>void beginParagraphRequest(textGroup,true,draft,{group,runs:textGroup.runs},previewOnOpen) : undefined}
-      onWrapOriginalDraft={textGroup.suggestNext&&paragraphEditorKind(textGroup.adapter)==="styled" ? ()=>void beginParagraphRequest(textGroup,true,textGroup.draft,undefined,true) : undefined}
+      onWrapOriginalDraft={paragraphEditorKind(textGroup.adapter)==="styled" ? ()=>void beginParagraphRequest(textGroup,true,textGroup.draft,undefined,true) : undefined}
       onBack={()=>{if(!operation.current){groupGeneration.current++;setTextGroup(null);setTextGroupError(null);clearParagraphSetupError(textGroup);}}}
       onCancel={()=>{if(!operation.current){groupGeneration.current++;setTextGroup(null);setTextGroupError(null);setTextEdit(null);setTextEditError(null);setParagraphSetupError(null);}}}/>}
     {(recovery.pending||recovery.error)&&<RecoveryDialog count={recovery.pending?.tabs.length??0} error={recovery.error} busy={recovery.working} onRestore={()=>void recovery.restore()} onDiscard={()=>void recovery.discard()} onSkip={recovery.skip}/>}
@@ -1701,14 +1984,14 @@ export function App({ initialDemo = new URLSearchParams(location.search).get("de
       setPageReplacement(null);setTool("select");setNotice("Page content replaced. Use Undo to restore it, or save a copy when finished.");
       return true;
     }}/>} 
-    {nativeCommentDraft&&<NewNativeCommentDialog position={nativeCommentDraft.position} pageNumber={nativeCommentDraft.document.pages.findIndex(page=>page.id===nativeCommentDraft.page.id)+1}
+    {nativeCommentDraft&&<NewNativeCommentDialog position={nativeCommentDraft.position} positionRange={nativeCommentDraft.positionRange} isCropped={!!nativeCommentDraft.page.crop} pageNumber={nativeCommentDraft.document.pages.findIndex(page=>page.id===nativeCommentDraft.page.id)+1}
       focusOrigin={nativeCommentDraft.focusOrigin} onPost={postNativeComment} onClose={()=>setNativeCommentDraft(null)}/>}
-    {nativeComment&&<NativeCommentDialog key={`${nativeComment.page.sourceId}:${nativeComment.comment.annotationIndex}`} comment={nativeComment.comment} page={nativeComment.page} pageNumber={nativeComment.document.pages.findIndex(page=>page.id===nativeComment.page.id)+1} thread={nativeCommentThread} onSwitchComment={switchNativeComment} focusOrigin={nativeComment.focusOrigin} reason={!pageAllows(nativeComment.page,"annotate")?"This PDF does not permit changing annotations.":!nativeComment.adapter.editNativeComment?"Comment editing is unavailable in this build.":nativeComment.comment.reason} onApply={async changes=>{await mutateNativeComment({kind:"edit",changes});}} onDelete={nativeComment.adapter.deleteNativeComment?async()=>{await mutateNativeComment({kind:"delete"});}:undefined} onPostReply={nativeComment.comment.canReply&&pageAllows(nativeComment.page,"annotate")&&nativeComment.adapter.replyNativeComment?async reply=>{if(!await mutateNativeComment({kind:"reply",reply}))throw new Error("The comment changed. Reopen it and try again.");}:undefined} onClose={()=>{if(!operation.current)setNativeComment(null);}}/>}
+    {nativeComment&&<NativeCommentDialog key={`${nativeComment.page.sourceId}:${nativeComment.comment.annotationIndex}`} comment={nativeComment.comment} page={nativeComment.page} nativeRotation={nativeComment.adapter.kind==="native"&&!!nativeComment.adapter.renderPagePlan} pageNumber={nativeComment.document.pages.findIndex(page=>page.id===nativeComment.page.id)+1} thread={nativeCommentThread} onSwitchComment={switchNativeComment} focusOrigin={nativeComment.focusOrigin} reason={!pageAllows(nativeComment.page,"annotate")?"This PDF does not permit changing annotations.":!nativeComment.adapter.editNativeComment?"Comment editing is unavailable in this build.":nativeComment.comment.reason} onApply={async changes=>{await mutateNativeComment({kind:"edit",changes});}} onDelete={nativeComment.adapter.deleteNativeComment?async()=>{await mutateNativeComment({kind:"delete"});}:undefined} onPostReply={nativeComment.comment.canReply&&pageAllows(nativeComment.page,"annotate")&&nativeComment.adapter.replyNativeComment?async reply=>{if(!await mutateNativeComment({kind:"reply",reply}))throw new Error("The comment changed. Reopen it and try again.");}:undefined} onClose={()=>{if(!operation.current)setNativeComment(null);}}/>}
     {formFill&&formOverview&&<FormFillDialog page={formFill.page} pageNumber={formFill.document.pages.findIndex(page=>page.id===formFill.page.id)+1} adapter={formFill.adapter} selectedAnnotationIndex={activeFormField?.annotationIndex??formTarget.annotationIndex} onDraftChange={updateFormDirty} onSelectionChange={updateFormSelection} onPosition={formFill.adapter.positionFormField&&pageAllows(formFill.page,"editContent")&&pageAllows(formFill.page,"annotate")?beginFormPosition:undefined} onChoices={formFill.adapter.setFormChoices&&formFill.adapter.inspectFormChoices&&pageAllows(formFill.page,'editContent')&&pageAllows(formFill.page,'annotate')?beginFormChoices:undefined} onRemove={formFill.adapter.removeFormField&&formFill.adapter.inspectFormRemoval&&pageAllows(formFill.page,'editContent')&&pageAllows(formFill.page,'annotate')?beginFormRemoval:undefined} onProperties={formFill.adapter.setFormProperties&&formFill.adapter.inspectFormProperties&&pageAllows(formFill.page,'editContent')&&pageAllows(formFill.page,'annotate')?beginFormProperties:undefined} onTextAppearance={formFill.adapter.setFormTextAppearance&&formFill.adapter.inspectFormTextAppearance&&pageAllows(formFill.page,"editContent")&&pageAllows(formFill.page,"annotate")?beginFormTextAppearance:undefined} onFrameAppearance={formFill.adapter.setFormFrame&&formFill.adapter.inspectFormFrame&&pageAllows(formFill.page,"editContent")&&pageAllows(formFill.page,"annotate")?beginFormFrame:undefined} onApply={applyFormField} onClose={()=>{if(!operation.current){setFormOverview(false);updateFormDirty(false);}}}/>}
-    {printOpen&&current&&<PrintDialog adapter={adapter} pages={current.pages} currentPageId={selectedPage?.id??null} active={!busy} onClose={()=>setPrintOpen(false)} onPrint={(pages,options)=>void startPrint(pages,options)}/>}
+    {printOpen&&current&&<PrintDialog adapter={adapter} pages={current.pages} currentPageId={selectedPage?.id??null} active={!busy} jobError={printError} onClose={()=>setPrintOpen(false)} onPrint={(pages,options)=>void startPrint(pages,options)}/>}
     {signatureOpen && <SignaturePad onCancel={() => { setSignatureOpen(false); setTool("select"); }} onAccept={(paths) => { setSignatureOpen(false); setPendingSignature(paths); setNotice("Click a page to place your signature"); }}/>}
-    {settingsOpen && <SettingsDialog preferences={preferences} onChange={setPreferences} onReset={resetPreferences} onClose={() => setSettingsOpen(false)}/>}
-    {confirmation && <ConfirmDialog {...confirmation} onConfirm={() => settleDecision(true)} onCancel={() => settleDecision(false)}/>}
+    {settingsOpen && <SettingsDialog preferences={preferences} onChange={changeSettings} onReset={() => changeSettings(DEFAULT_PREFERENCES)} onClose={() => setSettingsOpen(false)}/>}
+    {confirmation && <ConfirmDialog {...confirmation} onConfirm={() => settleDecision("discard")} onCancel={() => settleDecision("keep")} onSave={confirmation.canSave?()=>settleDecision("save"):undefined}/>}
   </>;
 
   const openingCancel=passwords.opening&&!passwords.prompt?<button type="button" className="button cancel-opening" onClick={cancelPdfOpen}>Cancel opening</button>:null;
@@ -1720,8 +2003,8 @@ export function App({ initialDemo = new URLSearchParams(location.search).get("de
       <p className="eyebrow">A PRIVATE PDF WORKSPACE</p>
       <h1>Make PDFs feel finished.</h1>
       <p className="empty-copy">Arrange pages, add text, draw, and place your signature. Your documents stay on this device.</p>
-      <div className="empty-actions"><button ref={openButtonRef} className="button primary large" disabled={blocked} onClick={openPdf}><FolderOpen size={18}/> Open a PDF</button><button className="button large" disabled={blocked} onClick={()=>openBlank(false)}>New PDF</button><button className="button large" disabled={blocked} onClick={()=>openImages(false)}>Images to PDF</button><button className="button large" disabled={blocked} onClick={openDemo}>Explore demo</button></div>
-      {recovery.warning&&<p className="error-note" role="status">{recovery.warning}</p>}{!recovery.ready&&!recovery.pending&&!recovery.error&&<p className="busy-note">Checking for recovered work…</p>}{busy && <p className="busy-note">{busy}{openingCancel}</p>}{failure && <p className="error-note" role="alert">{failure}</p>}
+      <div className="empty-actions"><button ref={openButtonRef} className="button primary large" disabled={blocked} onClick={openPdf}><FolderOpen size={18}/> Open a PDF</button>{isDesktop&&<button className="button large" disabled={blocked} onClick={()=>void openMultiplePdfs()}>Open PDFs…</button>}<button className="button large" disabled={blocked} onClick={()=>openBlank(false)}>New PDF</button><button className="button large" disabled={blocked} onClick={()=>openImages(false)}>Images to PDF</button><button className="button large" disabled={blocked} onClick={openDemo}>Explore demo</button></div>
+      {recovery.warning&&<p className="error-note" role="status">{recovery.warning}</p>}{!recovery.ready&&!recovery.pending&&!recovery.error&&<p className="busy-note">Checking for recovered work…</p>}{busy && <p className="busy-note">{busy}{openingCancel}</p>}{!busy&&notice&&<p role="status">{notice}</p>}{failure && <p className="error-note" role="alert">{failure}</p>}
       <p className="privacy-note"><span>●</span> Local editing · Source files remain untouched</p>
     </section>{dialogs}
   </main>;
@@ -1750,21 +2033,21 @@ export function App({ initialDemo = new URLSearchParams(location.search).get("de
     </header>
     <div className="toolbar" role="toolbar" aria-label="Document tools">
       <div className="toolbar-actions" role="group" aria-label="Document actions">
-      <div className="tool-group"><button className="tool-button" disabled={blocked} onClick={()=>openImages(false)}>Images to PDF</button><button className="tool-button" disabled={blocked} onClick={()=>openBlank(false)}><Plus size={17}/><span>New PDF</span></button><button ref={openButtonRef} className="tool-button" onClick={openPdf} disabled={blocked} title="Open PDF (Ctrl+O)"><FolderOpen size={17}/><span>Open</span></button><button className="tool-button" onClick={addPdf} disabled={blocked || !canArrange || adapter.kind === "demo"} title={canArrange?"Add another PDF":"This PDF does not permit combining pages."}><FilePlus2 size={17}/><span>Add PDF</span></button></div>
+      <div className="tool-group"><button className="tool-button" disabled={blocked} onClick={()=>openImages(false)}>Images to PDF</button><button className="tool-button" disabled={blocked} onClick={()=>openBlank(false)}><Plus size={17}/><span>New PDF</span></button><button ref={openButtonRef} className="tool-button" onClick={openPdf} disabled={blocked} title="Open PDF (Ctrl+O)"><FolderOpen size={17}/><span>Open</span></button>{isDesktop&&<button className="tool-button" disabled={blocked} title="Open several PDFs in separate tabs" onClick={()=>void openMultiplePdfs()}>Open PDFs…</button>}<button className="tool-button" onClick={addPdf} disabled={blocked || !canArrange || adapter.kind === "demo"} title={canArrange?"Add another PDF":"This PDF does not permit combining pages."}><FilePlus2 size={17}/><span>Add PDF</span></button></div>
       <div className="separator"/>
       <div className="tool-group"><button className="icon-button" aria-label="Undo" title={`Undo (Ctrl+Z). Keeps up to ${MAX_DOCUMENT_HISTORY_ACTIONS} document actions.`} disabled={blocked || !history?.past.length} onClick={() => changeHistory("undo")}><Undo2 size={18}/></button><button className="icon-button" aria-label="Redo" disabled={blocked || !history?.future.length} onClick={() => changeHistory("redo")}><Redo2 size={18}/></button></div>
       <div className="toolbar-spacer"/>
       <div className="zoom-control"><button aria-label="Zoom out" disabled={readingBlocked} onClick={() => setReadingZoom((value) => Math.max(50, value - 10))}><Minus size={15}/></button><button className="zoom-value" title="Reset zoom to 100% (Ctrl+scroll to zoom)" disabled={readingBlocked} onClick={() => setReadingZoom(100)}>{zoom}%</button><button aria-label="Zoom in" disabled={readingBlocked} onClick={() => setReadingZoom((value) => Math.min(200, value + 10))}><Plus size={15}/></button></div>
-      <button className="icon-button" aria-label="Find" title="Find (Ctrl+F)" disabled={blocked} onClick={openSearch}><Search size={18}/></button>
+      <button className="icon-button" aria-label="Find" title="Find (Ctrl+F)" disabled={blocked} onClick={()=>openSearch()}><Search size={18}/></button>
       <button className="icon-button" aria-label="Print" title="Print (Ctrl+P)" disabled={blocked||!canPrint||adapter.kind==="demo"} onClick={openPrint}><Printer size={18}/></button>
-      <SaveCopyButton key={activeTab!.id} onProperties={adapter.inspectDocumentProperties?()=>{if(!blocked&&current&&activeTab)setDocumentProperties({tabId:activeTab.id,document:current,adapter});}:undefined} onSecurity={adapter.kind==="native"?()=>{if(blocked||!current)return;if(current.bookmarkError){setFailure("Unreadable bookmarks must be discarded explicitly in the Bookmarks panel before saving.");return;}setSecurityCopy({pages:current.pages,...(current.metadata!==undefined?{metadata:current.metadata}:{}),...(current.bookmarks!==undefined?{bookmarks:filterBookmarks(current.bookmarks,current.pages)}:{})});}:undefined} allowTextExport={adapter.kind==="native"&&current.pages.some(page=>pageAllows(page,"copyContent"))} onExportText={()=>{if(!blocked&&current&&adapter.kind==="native"){updateSearch({open:false});setTextExport({pages:current.pages,currentPageId:current.selectedPageId});}}} allowImageExport={current!.pages.some(page=>pageAllows(page,"copyContent"))} onExportImages={()=>{if(!blocked&&current&&adapter.kind==="native"){setImageExport({pages:current.pages,currentPageId:current.selectedPageId});}}} allowFlatten={canFlatten} allowExtract={canArrange} disabled={blocked} demo={adapter.kind === "demo"} onSave={flatten=>void exportPdf(flatten)} onExtract={openExtract} onSplit={openSplit}/>
+      <SaveCopyButton key={activeTab!.id} onSaveEditedCopies={canSaveEditedCopies?()=>void saveAllEditedTabs():undefined} onProperties={adapter.inspectDocumentProperties?()=>{if(!blocked&&current&&activeTab)setDocumentProperties({tabId:activeTab.id,document:current,adapter});}:undefined} onSecurity={adapter.kind==="native"?()=>{if(blocked||!current)return;if(current.bookmarkError){setFailure("Unreadable bookmarks must be discarded explicitly in the Bookmarks panel before saving.");return;}setSecurityCopy({pages:current.pages,documentName:current.name,...(current.metadata!==undefined?{metadata:current.metadata}:{}),...(current.bookmarks!==undefined?{bookmarks:filterBookmarks(current.bookmarks,current.pages)}:{})});}:undefined} allowTextExport={adapter.kind==="native"&&current.pages.some(page=>pageAllows(page,"copyContent"))} onExportText={()=>{if(!blocked&&current&&adapter.kind==="native"){updateSearch({open:false});setTextExport({pages:current.pages,currentPageId:current.selectedPageId});}}} allowImageExport={current!.pages.some(page=>pageAllows(page,"copyContent"))} onExportImages={()=>{if(!blocked&&current&&adapter.kind==="native"){setImageExport({pages:current.pages,currentPageId:current.selectedPageId});}}} allowFlatten={canFlatten} allowExtract={canArrange} disabled={blocked} demo={adapter.kind === "demo"} onSave={flatten=>void exportPdf(flatten)} onExtract={openExtract} onSplit={openSplit}/>
       </div>
       <div className="tool-group modes" role="group" aria-label="Editing tools">
         <button className="tool-button" disabled={blocked||!canArrange} onClick={openOrganizer} title="Select, rotate, move, duplicate and extract multiple pages">Organize pages</button>
         {selectedPage?.protection&&!selectedPage.protection.owner&&adapter.unlockSources&&<button className="tool-button" disabled={blocked} onClick={()=>void unlockEditing()} title="Enter the owner password to change this PDF’s permitted actions">Unlock editing</button>}
         <button className={`tool-button ${tool === "select" ? "active" : ""}`} disabled={blocked} onClick={() => chooseTool("select")}><MousePointer2 size={17}/><span>Select</span></button>
-        <button ref={paragraphToolButton} aria-pressed={tool==="edit"&&textEditMode==="text"} className={`tool-button ${tool === "edit"&&textEditMode==="text" ? "active" : ""}`} disabled={blocked || !pageAllows(selectedPage,"editContent") || !((adapter.listOccurrenceTextRuns&&adapter.replaceTextOccurrence)||(adapter.listTextRuns && adapter.replaceText) || supportsFormText(adapter))} onClick={() => {setTextEditMode("text");chooseTool("edit");}} title={pageAllows(selectedPage,"editContent")?"Change supported existing PDF text":"This PDF does not permit editing existing text."}><TextCursorInput size={17}/><span>Edit text</span></button>
-        <button ref={directParagraphToolButton} aria-pressed={tool==="edit"&&textEditMode==="paragraph"} className={`tool-button ${tool==="edit"&&textEditMode==="paragraph"?"active":""}`} disabled={blocked||!pageAllows(selectedPage,"editContent")||(paragraphEditorKind(adapter)===null&&!supportsFormParagraph(adapter))} onClick={()=>{setTextEditMode("paragraph");chooseTool("edit");}} title="Open an existing paragraph directly on the page">Edit paragraphs</button>
+        <button ref={paragraphToolButton} aria-keyshortcuts="ArrowDown" onKeyDown={event=>enterPageText(event,"text")} onBlur={()=>setTextEntry(null)} aria-pressed={tool==="edit"&&textEditMode==="text"} className={`tool-button ${tool === "edit"&&textEditMode==="text" ? "active" : ""}`} disabled={blocked || !pageAllows(selectedPage,"editContent") || !((adapter.listOccurrenceTextRuns&&adapter.replaceTextOccurrence)||(adapter.listTextRuns && adapter.replaceText) || supportsFormText(adapter))} onClick={() => {setTextEditMode("text");chooseTool("edit");}} title={pageAllows(selectedPage,"editContent")?"Change supported existing PDF text. Press Down to focus page text.":"This PDF does not permit editing existing text."}><TextCursorInput size={17}/><span>Edit text</span></button>
+        <button ref={directParagraphToolButton} aria-keyshortcuts="ArrowDown" onKeyDown={event=>enterPageText(event,"paragraph")} onBlur={()=>setTextEntry(null)} aria-pressed={tool==="edit"&&textEditMode==="paragraph"} className={`tool-button ${tool==="edit"&&textEditMode==="paragraph"?"active":""}`} disabled={blocked||!pageAllows(selectedPage,"editContent")||(paragraphEditorKind(adapter)===null&&!supportsFormParagraph(adapter))} onClick={()=>{setTextEditMode("paragraph");chooseTool("edit");}} title="Open an existing paragraph directly on the page. Press Down to focus page text.">Edit paragraphs</button>
         <button ref={imageToolButton} className={`tool-button ${tool === "images" ? "active" : ""}`} disabled={blocked||!pageAllows(selectedPage,"editContent")||!adapter.listExistingImages||!adapter.previewImageReplacementOccurrence||!adapter.renderPagePlan} onClick={()=>chooseTool("images")} title="Replace a supported existing PDF image">Edit images</button>
         {adapter.createFormField&&<button className="tool-button" disabled={blocked||!pageAllows(selectedPage,"editContent")||!pageAllows(selectedPage,"annotate")} onClick={()=>{
           if(blocked||!activeTab||!current||!selectedPage)return;
@@ -1789,7 +2072,7 @@ export function App({ initialDemo = new URLSearchParams(location.search).get("de
         <div className="navigation-switch" role="group" aria-label="Navigation view"><button aria-pressed={navigationView==="pages"} disabled={blocked} onClick={()=>setNavigationView("pages")}>Pages</button><button aria-pressed={navigationView==="bookmarks"} disabled={blocked} onClick={()=>setNavigationView("bookmarks")}>Bookmarks</button></div>
         {navigationView==="bookmarks"?<BookmarkSidebar key={activeTab!.id} document={current} disabled={blocked} readOnly={!canArrange} onNavigate={id=>{updateSearch({open:false});navigateToPage(id);}} onAdd={parentId=>setBookmarkDialog({parentId})} onEdit={id=>setBookmarkDialog({id})} onMove={(id,direction)=>edit(doc=>moveBookmark(doc,id,direction))} onRemove={id=>edit(doc=>removeBookmark(doc,id))} onDiscardError={()=>edit(doc=>({...doc,bookmarkError:undefined,bookmarks:doc.bookmarks??[]}))}/>:<>
         <div className="panel-heading"><span>PAGES</span><em>{current.pages.length}</em></div>
-        <PageThumbnails key={activeTab!.id} pages={current.pages} selectedPageId={selectedPage?.id??null} adapter={adapter} blocked={blocked} readingBlocked={readingBlocked} canArrange={canArrange} draggedPageId={draggedPageId} dropTarget={dropTarget}
+        <PageThumbnails key={activeTab!.id} pages={current.pages} selectedPageId={selectedPage?.id??null} navigationRevision={navigationRequest?.revision??null} adapter={adapter} blocked={blocked} readingBlocked={readingBlocked} canArrange={canArrange} draggedPageId={draggedPageId} dropTarget={dropTarget}
           onSelect={navigateToPage} onDragStart={(event,pageId)=>{if(blocked||!canArrange){event.preventDefault();return;}event.dataTransfer.setData("text/plain",pageId);event.dataTransfer.effectAllowed="move";setDraggedPageId(pageId);selectPage(pageId);}}
           onDragOver={dragOverPage} onDrop={dropPage} onDragEnd={()=>{setDraggedPageId(null);setDropTarget(null);}}
           onDragLeave={event=>{if(!event.currentTarget.contains(event.relatedTarget as Node|null))setDropTarget(null);}}/>
@@ -1798,9 +2081,18 @@ export function App({ initialDemo = new URLSearchParams(location.search).get("de
       </aside>
       <div className="document-area">
         {recovery.warning&&<div className="recovery-warning" role="status">{recovery.warning}</div>}
-        {searchState.open&&<SearchBar key={"search-"+activeTab!.id} query={searchState.query} onQueryChange={query=>updateSearch({query,index:0})} options={{matchCase:searchState.matchCase,wholeWords:searchState.wholeWords}} onOptionsChange={options=>updateSearch({...options,index:0})} focusRequest={searchFocusRequest} index={searchState.index} total={search.matches.length} searching={search.searching} error={search.error} hasText={search.hasText} onReplace={supportsWorkspaceReplacement(adapter)?openWorkspaceReplacement:undefined} onNext={()=>moveSearch(1)} onPrevious={()=>moveSearch(-1)} onClose={()=>updateSearch({open:false})}/>}
+        {searchState.open&&<SearchBar key={"search-"+activeTab!.id} query={searchState.query} onQueryChange={query=>updateSearch({query,index:0})} options={{matchCase:searchState.matchCase,wholeWords:searchState.wholeWords}} onOptionsChange={options=>updateSearch({...options,index:0})} focusRequest={searchFocusRequest} index={searchIndex} total={search.matches.length} searching={search.searching} progress={search.progress} error={search.error} hasText={search.hasText} onReplace={supportsWorkspaceReplacement(adapter)?()=>openWorkspaceReplacement():undefined}
+          onRetry={!blocked&&search.retryFailedPages?retrySearch:undefined}
+          onShowResults={()=>{if(!blocked&&search.matches.length)setSearchResultsTabId(workspace.activeId);}}
+          onReplaceMatch={supportsWorkspaceReplacement(adapter)&&searchTarget&&pageAllows(searchPage,"editContent")?openFindMatchReplacement:undefined}
+          onNext={()=>moveSearch(1)} onPrevious={()=>moveSearch(-1)} onClose={()=>updateSearch({open:false})}/>}
         {tool === "images" && !imageReplacement && <div className="placement-banner">Click an outlined image to replace, move, resize, rotate, or remove it.</div>}
-        {tool === "edit" && !textParagraph && <div className="placement-banner"><TextCursorInput size={16}/> {textEditMode==="paragraph"?"Click outlined text to edit its paragraph, or use Tab, arrow keys, and Enter.":"Click outlined text to edit it, or use Tab, arrow keys, and Enter."}</div>}
+        {tool === "edit" && !textParagraph && <div className="placement-banner">
+          <TextCursorInput size={16}/>
+          {canRetryDirectParagraph?<><span role="alert">Couldn’t open paragraph. {directParagraphError.message}</span>
+            <button type="button" className="button" disabled={blocked||paragraphSetupAtCapacity} onClick={()=>void beginParagraphRequest(directParagraphOwner)}>Retry opening paragraph</button>
+          </>:textEditMode==="paragraph"?"Click outlined text to edit its paragraph. Press Down on Edit paragraphs to focus page text.":"Click outlined text to edit it. Press Down on Edit text to focus page text."}
+        </div>}
         {tool === "highlight" && <div className="placement-banner"><Highlighter size={16}/> Drag across selectable text to highlight it. Scanned pages need a text layer.</div>}
         {tool === "comment" && <div className="placement-banner"><MessageSquare size={16}/> Click a page to add a comment.</div>}
         {tool === "review-comment" && <div className="placement-banner"><MessageSquare size={16}/> Click a page to place a PDF comment.
@@ -1813,7 +2105,7 @@ export function App({ initialDemo = new URLSearchParams(location.search).get("de
         {pendingSignature && <div className="placement-banner"><PenLine size={16}/> Click a page to place your signature <button aria-label="Cancel signature placement" onClick={() => { setPendingSignature(null); setTool("select"); }}><X size={15}/></button></div>}
         {imagePlacement.pending&&<div className="placement-banner">Click this page to place your image · Enter to place · Esc to cancel <button autoFocus disabled={blocked} onClick={()=>imagePlacement.place()}>Place image</button><button aria-label="Cancel image placement" onClick={()=>{imagePlacement.cancel();setTool("select");}}><X size={15}/></button></div>}
         {paragraphWorkspace}
-        <div className="page-nav" role="group" aria-label="Page navigation"><button aria-label="Back to previous view" title="Back to previous view (Alt+Left)" disabled={readingBlocked||!canTravelNavigation(activeTab!.navigationHistory,'back',current.pages.map(page=>page.id))} onClick={()=>travelReading('back')}><ArrowLeft size={16}/></button><button aria-label="Forward to next view" title="Forward to next view (Alt+Right)" disabled={readingBlocked||!canTravelNavigation(activeTab!.navigationHistory,'forward',current.pages.map(page=>page.id))} onClick={()=>travelReading('forward')}><ArrowRight size={16}/></button><i className="page-nav-divider" aria-hidden="true"/><button aria-label="Previous page" disabled={readingBlocked || selectedIndex <= 0} onClick={() => navigateToPage(current.pages[selectedIndex - 1].id)}><ChevronLeft size={16}/></button><button className="page-number-button" aria-label="Go to page" disabled={readingBlocked} onClick={()=>setPageJump(true)}>Page {selectedIndex + 1} of {current.pages.length}</button><button aria-label="Next page" disabled={readingBlocked || selectedIndex >= current.pages.length - 1} onClick={() => navigateToPage(current.pages[selectedIndex + 1].id)}><ChevronRight size={16}/></button></div>
+        <div className="page-nav" role="group" aria-label="Page navigation"><button aria-label="Back to previous view" title="Back to previous view (Alt+Left)" disabled={readingBlocked||!canTravelNavigation(activeTab!.navigationHistory,'back',current.pages.map(page=>page.id))} onClick={()=>travelReading('back')}><ArrowLeft size={16}/></button><button aria-label="Forward to next view" title="Forward to next view (Alt+Right)" disabled={readingBlocked||!canTravelNavigation(activeTab!.navigationHistory,'forward',current.pages.map(page=>page.id))} onClick={()=>travelReading('forward')}><ArrowRight size={16}/></button><i className="page-nav-divider" aria-hidden="true"/><button aria-label="Previous page" disabled={readingBlocked || selectedIndex <= 0} onClick={() => navigateToPage(current.pages[selectedIndex - 1].id)}><ChevronLeft size={16}/></button><button className="page-number-button" aria-label="Go to page" aria-keyshortcuts="Control+G Meta+G" aria-describedby={selectedPage?.pageLabel?currentPageLabelId:undefined} title="Go to page (Ctrl+G)" disabled={readingBlocked} onClick={()=>setPageJump(true)}>Page {selectedIndex + 1} of {current.pages.length}</button><button aria-label="Next page" disabled={readingBlocked || selectedIndex >= current.pages.length - 1} onClick={() => navigateToPage(current.pages[selectedIndex + 1].id)}><ChevronRight size={16}/></button></div>
       </div>
       <PropertiesPanel contextKey={formFill?`form:${formFill.page.id}:${activeFormField?.annotationIndex??""}:${formTarget.revision}`:`${activeTab!.id}:${tool}:${selectedOverlay?.id??selectedPage?.id??""}`} autoExpand={!!formFill||!!selectedOverlay||tool==="area"||tool==="draw"}>
         {formFill?(!formOverview&&<FormFillEditor preview={false} canvasAnchor={formAnchor} page={formFill.page} pageNumber={formFill.document.pages.findIndex(page=>page.id===formFill.page.id)+1} adapter={formFill.adapter} selectedAnnotationIndex={formTarget.annotationIndex} selectionRevision={formTarget.revision} onDraftChange={updateFormDirty} onSelectionChange={updateFormSelection} onPosition={formFill.adapter.positionFormField&&pageAllows(formFill.page,"editContent")&&pageAllows(formFill.page,"annotate")?beginFormPosition:undefined} onChoices={formFill.adapter.setFormChoices&&formFill.adapter.inspectFormChoices&&pageAllows(formFill.page,'editContent')&&pageAllows(formFill.page,'annotate')?beginFormChoices:undefined} onRemove={formFill.adapter.removeFormField&&formFill.adapter.inspectFormRemoval&&pageAllows(formFill.page,'editContent')&&pageAllows(formFill.page,'annotate')?beginFormRemoval:undefined} onProperties={formFill.adapter.setFormProperties&&formFill.adapter.inspectFormProperties&&pageAllows(formFill.page,'editContent')&&pageAllows(formFill.page,'annotate')?beginFormProperties:undefined} onTextAppearance={formFill.adapter.setFormTextAppearance&&formFill.adapter.inspectFormTextAppearance&&pageAllows(formFill.page,"editContent")&&pageAllows(formFill.page,"annotate")?beginFormTextAppearance:undefined} onFrameAppearance={formFill.adapter.setFormFrame&&formFill.adapter.inspectFormFrame&&pageAllows(formFill.page,"editContent")&&pageAllows(formFill.page,"annotate")?beginFormFrame:undefined} onApply={applyFormField} onClose={closeForm} onLocate={locateFormField} onOverview={()=>{if(!operation.current&&!formDirtyRef.current)setFormOverview(true);}}/>):<>
@@ -1828,12 +2120,22 @@ export function App({ initialDemo = new URLSearchParams(location.search).get("de
         </>}
         {selectedPage?.protection&&<section className="property-section" aria-label="PDF permissions"><h3>PDF permissions</h3><p>{describeRestrictions(selectedPage)}</p>{!selectedPage.protection.owner&&<p>Use Unlock editing with the owner password to change the permitted actions.</p>}</section>}
         <ReviewList key={activeTab?.id} nativeNotes={nativeReview.notes} nativeErrors={nativeReview.errors} nativeLoading={nativeReview.loading} onSelectNative={openNativeComment}
-          onCreateNative={adapter.createNativeComment&&selectedPage&&pageAllows(selectedPage,"annotate")?()=>chooseTool("review-comment"):undefined}
+          onCreateNative={adapter.createNativeComment&&adapter.nativeCommentPositionRange&&selectedPage&&pageAllows(selectedPage,"annotate")?()=>chooseTool("review-comment"):undefined}
           pages={current.pages} selectedPageId={selectedPage?.id??null} selectedOverlayId={current.selectedOverlayId} disabled={blocked} onSelect={navigateToAnnotation}/>
         </>}
       </PropertiesPanel>
     </div>
-    <footer className="statusbar"><span>{busy ?? (imagePlacement.importing?"Opening image…":null) ?? notice ?? (dirty ? "Unsaved edits" : "All changes exported")}</span>{openingCancel}{(failure||imagePlacement.error) && <span className="status-error" role="alert">{failure||imagePlacement.error}</span>}<span className="status-spacer"/><span>{selectedPage ? `${Math.round(displaySize!.width)} × ${Math.round(displaySize!.height)} pt` : ""}</span><span>Local only</span></footer>
+    <footer className="statusbar">
+      <span aria-live="polite" aria-atomic="true">{busy ?? (imagePlacement.importing?"Opening image…":null) ?? (copyStatus==="copying"?"Copying selected text…":copyStatus==="copied"?"Copied selected text":null) ?? notice ?? (dirty ? "Unsaved edits" : "All changes exported")}</span>
+      {openingCancel}
+      {(failure||imagePlacement.error) && <span className="status-error" role="alert" title={failure||imagePlacement.error||undefined}>{failure||imagePlacement.error}</span>}
+      {retryExport&&<button type="button" className="button retry-save" disabled={blocked} onClick={()=>void exportPdf(retryExport.flatten)}>
+        {retryExport.flatten?"Retry flattened export":"Retry saving copy"}
+      </button>}
+      <span className="status-spacer"/>
+      {selectedPage?.pageLabel&&<span className="page-source-label" id={currentPageLabelId} title={selectedPage.pageLabel}>Page label: <bdi>{selectedPage.pageLabel}</bdi></span>}
+      <span>{selectedPage ? `${Math.round(displaySize!.width)} × ${Math.round(displaySize!.height)} pt` : ""}</span><span>Local only</span>
+    </footer>
     {dialogs}
   </div>;
 }

@@ -26,6 +26,13 @@ function Fixture() {
  const [selected, setSelected] = useState("multi-0");
  const [changes, setChanges] = useState<Array<{ pageId: string; rects: unknown }>>([]);
  return <div style={{ height: "100%", display: "flex", flexDirection: "column" }}><output style={{ display: "none" }} aria-label="Annotations">{JSON.stringify(changes)}</output><DocumentViewport adapter={adapter} pages={pages} selectedPageId={selected} selectedOverlayId={null} zoom={90} onZoomChange={() => {}} viewMode="continuous" tool="highlight" penColor="#ffff00" penWidth={2} pendingSignature={null} interactionDisabled={false} navigationRequest={null} onSelectPage={setSelected} onSelectOverlay={() => {}} onAddText={() => {}} onPlaceSignature={() => {}} onMoveOverlay={() => {}} onDraw={() => {}}
- onHighlight={(pageId, rects) => { setChanges(value => [...value, { pageId, rects }]); setPages(value => value.map(page => page.id === pageId ? { ...page, overlays: [...page.overlays, { type: "highlight", id: `mark-${pageId}`, rects, color: "#ffff00" }] } : page)); }} /></div>;
+ onHighlight={added => {
+  setChanges(value => [...value, ...added]);
+  const rectsByPage = new Map(added.map(change => [change.pageId, change.rects]));
+  setPages(value => value.map(page => {
+   const rects = rectsByPage.get(page.id);
+   return rects ? {...page, overlays:[...page.overlays,{type:"highlight",id:`mark-${page.id}`,rects,color:"#ffff00"}]} : page;
+  }));
+ }} /></div>;
 }
 createRoot(document.getElementById("root")!).render(<Fixture />);

@@ -31,6 +31,32 @@ it("allows a same-text form font change and resetting the font keeps the draft",
  fireEvent.change(screen.getByRole("textbox",{name:"Replacement text"}),{target:{value:"New café"}});fireEvent.click(screen.getByRole("button",{name:"Use original font"}));
  expect(screen.getByRole("textbox",{name:"Replacement text"})).toHaveValue("New café");expect(screen.queryByLabelText("Replacement font preview")).not.toBeInTheDocument();
 });
+it("selects one whole unsupported grapheme at a time with the current substitute",()=>{
+ const apply=vi.fn();
+ render(<ExistingTextDialog run={run} busy={false} error={null} onApply={apply} onCancel={vi.fn()}/>);
+ fireEvent.click(screen.getByRole("button",{name:"Choose substitute font…"}));
+ fireEvent.click(screen.getByRole("button",{name:"Use previewed substitute"}));
+ const input=screen.getByRole<HTMLInputElement>("textbox",{name:"Replacement text"});
+ const family="👩‍👧";
+ fireEvent.change(input,{target:{value:`New ${family} and ${family}`}});
+ expect(screen.getByRole("alert")).toHaveTextContent("U+1F469");
+ expect(screen.getByRole("button",{name:"Apply changes"})).toBeDisabled();
+ const select=()=>fireEvent.click(screen.getByRole("button",{name:"Select unsupported character"}));
+ select();
+ expect(input).toHaveFocus();
+ expect([input.selectionStart,input.selectionEnd]).toEqual([4,4+family.length]);
+ fireEvent.change(input,{target:{value:`New person and ${family}`}});
+ select();
+ expect([input.selectionStart,input.selectionEnd]).toEqual([15,15+family.length]);
+ fireEvent.change(input,{target:{value:"New e\u0301"}});
+ select();
+ expect([input.selectionStart,input.selectionEnd]).toEqual([4,6]);
+ fireEvent.change(input,{target:{value:"New é"}});
+ expect(screen.queryByRole("button",{name:"Select unsupported character"})).not.toBeInTheDocument();
+ expect(screen.queryByRole("alert")).toBeNull();
+ fireEvent.click(screen.getByRole("button",{name:"Apply changes"}));
+ expect(apply).toHaveBeenCalledWith("New é",id);
+});
 it("does not offer substitution for an unsafe layout",()=>{
  render(<ExistingTextDialog run={{...run,supported:false,canSubstitute:false,reason:"Clipping is unsupported"}} busy={false} error={null} onApply={vi.fn()} onCancel={vi.fn()}/>);
  expect(screen.queryByRole("button",{name:"Choose substitute font…"})).not.toBeInTheDocument();
@@ -53,4 +79,18 @@ it("carries a staged multiline paste through the font picker with the current im
  fireEvent.click(screen.getByRole("button",{name:"Paste as paragraph"}));expect(paragraph.mock.calls[0][0]).toMatchObject({replacement:"café\nnext",font:{id},selection:{start:9,end:9}});
  expect(Object.isFrozen(paragraph.mock.calls[0][0].font.coverage)).toBe(true);expect(customFontState(id)?.status).toBe("ready");
  fireEvent.click(screen.getByRole("button",{name:"Use original font"}));fireEvent.click(screen.getByRole("button",{name:"Paste as paragraph"}));expect(paragraph.mock.calls[1][0].font).toBeNull();
+});
+
+it("keeps an unsupported staged paste separate from the input selection",()=>{
+ render(<ExistingTextDialog run={run} busy={false} error={null} onApply={vi.fn()} onCancel={vi.fn()} onEditParagraph={vi.fn()}/>);
+ fireEvent.click(screen.getByRole("button",{name:"Choose substitute font…"}));
+ fireEvent.click(screen.getByRole("button",{name:"Use previewed substitute"}));
+ const input=screen.getByRole<HTMLInputElement>("textbox",{name:"Replacement text"});
+ input.setSelectionRange(1,3,"backward");
+ fireEvent.paste(input,{clipboardData:{getData:()=>"First\nUnsupported Ω"}});
+ expect(screen.getByRole("alert")).toHaveTextContent("cannot display all of the pasted text");
+ expect(screen.queryByRole("button",{name:"Select unsupported character"})).not.toBeInTheDocument();
+ expect(input).toHaveValue("Original");
+ fireEvent.click(screen.getByRole("button",{name:"Discard paste"}));
+ expect([input.selectionStart,input.selectionEnd,input.selectionDirection]).toEqual([1,3,"backward"]);
 });

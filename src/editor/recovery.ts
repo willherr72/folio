@@ -20,8 +20,9 @@ export const recoveryApi={
  save:(workspace:RecoverySnapshot)=>invoke<void>("save_recovery",{workspace}),
  clear:()=>invoke<void>("clear_recovery"),
 };
+const nativeTabs=(workspace:Workspace)=>workspace.tabs.filter(tab=>tab.adapter.kind==="native");
 export function snapshotWorkspace(workspace:Workspace,positions:Map<string,ScrollPosition>):RecoverySnapshot {
- const tabs=workspace.tabs.filter(tab=>tab.adapter.kind==="native").map(tab=>({
+ const tabs=nativeTabs(workspace).map(tab=>({
   id:tab.id,document:tab.history.present,savedDigest:tab.savedDigest,dirty:planDigest(tab.history.present)!==tab.savedDigest,
   zoom:tab.zoom,scrollPosition:positions.get(tab.id)??{top:0,left:0}
  }));
@@ -39,10 +40,11 @@ export function restoreWorkspace(snapshot:RecoverySnapshot,adapter:FolioAdapter)
  return {workspace:{tabs,activeId:tabs.some(tab=>tab.id===snapshot.activeId)?snapshot.activeId:tabs[0]?.id??null},
   positions:new Map(snapshot.tabs.map(tab=>[tab.id,tab.scrollPosition]))};
 }
+type PendingRecovery={documents:EditorDocument[];build:()=>RecoverySnapshot};
 /** Coalesces activity and serializes filesystem mutations, including final discard. */
 export class RecoveryQueue {
  private tail:Promise<void>=Promise.resolve();
- private pending:RecoverySnapshot|undefined;
+ private pending:PendingRecovery|undefined;
  private idle:ReturnType<typeof setTimeout>|undefined;
  private deadline:ReturnType<typeof setTimeout>|undefined;
  private stopped=false;
@@ -50,23 +52,39 @@ export class RecoveryQueue {
  constructor(private api:{save(snapshot:RecoverySnapshot):Promise<void>;clear():Promise<void>},private onError:(error:unknown)=>void,private onSourcesChanged:()=>void=()=>{}) {}
  /** Pending and queued writes own their sources even after the UI drops a branch. */
  sourceIds():Set<string> {
-  const snapshots=[...this.writers.values(),...(this.pending?[this.pending]:[])];
-  return new Set(snapshots.flatMap(snapshot=>snapshot.tabs.flatMap(tab=>tab.document.pages.map(page=>page.sourceId))));
+  const documents=[...(this.pending?.documents??[])];
+  for(const snapshot of this.writers.values())for(const tab of snapshot.tabs)documents.push(tab.document);
+  const sources=new Set<string>();
+  for(const document of documents)for(const page of document.pages)sources.add(page.sourceId);
+  return sources;
  }
  settled():Promise<void>{return this.tail;}
  private cancelTimers(){clearTimeout(this.idle);clearTimeout(this.deadline);this.idle=undefined;this.deadline=undefined;}
  schedule(snapshot:RecoverySnapshot):void {
+  this.enqueue({documents:snapshot.tabs.map(tab=>tab.document),build:()=>snapshot});
+ }
+ scheduleWorkspace(workspace:Workspace,positions:Map<string,ScrollPosition>):void {
+  // Keep pending sources alive immediately. Build the durable snapshot once
+  // the debounce or deadline fires, using the latest scroll positions.
+  this.enqueue({documents:nativeTabs(workspace).map(tab=>tab.history.present),build:()=>snapshotWorkspace(workspace,positions)});
+ }
+ private enqueue(next:PendingRecovery):void {
   if(this.stopped)return;
-  this.pending=snapshot;clearTimeout(this.idle);
-  this.onSourcesChanged();
+  const prior=this.pending?.documents;
+  this.pending=next;clearTimeout(this.idle);
+  if(!prior||prior.length!==next.documents.length||prior.some((document,index)=>document.pages!==next.documents[index].pages)){
+   this.onSourcesChanged();
+  }
   this.idle=setTimeout(()=>{void this.flush().catch(()=>{});},1000);
   this.deadline??=setTimeout(()=>{void this.flush().catch(()=>{});},5000);
  }
  flush(snapshot?:RecoverySnapshot):Promise<void> {
   if(this.stopped)return this.tail;
-  if(snapshot)this.pending=snapshot;
   this.cancelTimers();
-  const next=this.pending;this.pending=undefined;
+  const pending=this.pending;this.pending=undefined;
+  let next:RecoverySnapshot|undefined;
+  try{next=snapshot??pending?.build();}
+  catch(error){this.onSourcesChanged();this.onError(error);return Promise.reject(error);}
   if(!next)return this.tail;
   const owner={};this.writers.set(owner,next);this.onSourcesChanged();
   const work=this.tail.then(()=>this.api.save(next)).finally(()=>{this.writers.delete(owner);this.onSourcesChanged();});

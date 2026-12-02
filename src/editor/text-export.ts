@@ -1,4 +1,5 @@
 import {Channel,invoke} from '@tauri-apps/api/core';
+import {startExportJob} from './export-job';
 import {selectPages} from './page-selection';
 import {pageAllows} from './protection';
 import type {PagePlan} from './types';
@@ -17,10 +18,5 @@ export const textExportApi={
  start:(jobId:string,request:TextExportRequest,onProgress:(event:TextExportProgress)=>void)=>{const progress=new Channel<TextExportProgress>();progress.onmessage=onProgress;return invoke<TextExportResult|null>('export_text',{jobId,request,progress});},
 };
 export function startTextExport(request:TextExportRequest,onProgress:(event:TextExportProgress)=>void){
- let jobId:string|null=null,cancelled=false,finished=false;
- const result=(async()=>{try{
-  jobId=await textExportApi.register();if(cancelled){await textExportApi.cancel(jobId);return null;}
-  return await textExportApi.start(jobId,request,event=>{if(!finished&&!cancelled&&event.jobId===jobId)onProgress(event);});
- }finally{finished=true;if(jobId)await textExportApi.cancel(jobId).catch(()=>{});}})();
- return {result,cancel:async()=>{if(finished)return false;cancelled=true;return jobId?textExportApi.cancel(jobId):true;}};
+ return startExportJob(textExportApi,request,onProgress);
 }

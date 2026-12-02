@@ -3,9 +3,9 @@ import {createPortal} from 'react-dom';
 import {placeFormEntry,type FormCanvasAnchor} from '../editor/form-canvas-entry';
 import type {FormField,FormFieldValue} from '../editor/types';
 import {FormFieldValueEditor} from './FormFieldValueEditor';
-interface Props{anchor:FormCanvasAnchor;field:FormField;draft:FormFieldValue;disabled:boolean;busy:boolean;dirty:boolean;error:string|null;focusRevision:number;handledFocus:MutableRefObject<string|null>;entryRef:MutableRefObject<HTMLElement|null>;onFocused():void;onFocusFallback():void;onChange(value:FormFieldValue):void;onApply():void;onReset():void;onDismiss():void}
+interface Props{anchor:FormCanvasAnchor;field:FormField;draft:FormFieldValue;disabled:boolean;busy:boolean;dirty:boolean;composing:boolean;error:string|null;focusRevision:number;handledFocus:MutableRefObject<string|null>;entryRef:MutableRefObject<HTMLElement|null>;onFocused():void;onFocusFallback():void;onChange(value:FormFieldValue):void;onPendingInput(pending:boolean):void;onApply():void;onReset():void;onDismiss():void}
 export function FormFieldPopover(props:Props){
- const {anchor,field,draft,disabled,busy,dirty,error}=props;
+ const {anchor,field,draft,disabled,busy,dirty,composing,error}=props;
  const card=useRef<HTMLElement|null>(null),focused=useRef(false),callbacks=useRef(props);callbacks.current=props;
  const setCard=useCallback((node:HTMLElement|null)=>{if(node||props.entryRef.current===card.current)props.entryRef.current=node;card.current=node;},[props.entryRef]);
  const [position,setPosition]=useState<ReturnType<typeof placeFormEntry>>(null);
@@ -38,15 +38,18 @@ export function FormFieldPopover(props:Props){
  },[visible]);
  if(!position)return null;
  return createPortal(<section ref={setCard} className="form-field-popover form-fill-controls" role="region" aria-label="On-page form field" tabIndex={-1} style={{position:'fixed',...position}} onFocusCapture={()=>{focused.current=true;}} onBlurCapture={event=>{if(event.relatedTarget instanceof Node&&!event.currentTarget.contains(event.relatedTarget))focused.current=false;}} onPointerDown={event=>event.stopPropagation()} onKeyDown={event=>{
-  event.stopPropagation();if(event.nativeEvent.isComposing||event.keyCode===229)return;
+  const composingKey=composing||event.nativeEvent.isComposing||event.keyCode===229;
+  if(!composingKey&&
+   (event.ctrlKey||event.metaKey)&&event.key.toLowerCase()==='g'&&!event.altKey&&!event.shiftKey)return;
+  event.stopPropagation();if(composingKey)return;
   if(event.key==='Escape'){event.preventDefault();if(!busy)props.onDismiss();}
   else if(event.key==='Enter'&&(event.ctrlKey||event.metaKey||(event.target instanceof HTMLInputElement&&['text','password'].includes(event.target.type)))){event.preventDefault();if(!disabled&&dirty)props.onApply();}
  }}>
   <p className="form-field-draft-label">Draft · Apply to update the PDF</p>
-  <FormFieldValueEditor field={field} draft={draft} disabled={disabled} onChange={props.onChange} prefix="On page: "/>
+  <FormFieldValueEditor field={field} draft={draft} disabled={disabled} onChange={props.onChange} onPendingInput={props.onPendingInput} prefix="On page: "/>
   {error&&<p className="error-note">{error}</p>}
   {busy&&<p>Updating field and appearances…</p>}
-  <div className="form-fill-buttons"><button className="button" disabled={busy||!dirty} onClick={props.onReset}>Reset field on page</button><button className="button primary" disabled={disabled||!dirty} onClick={props.onApply}>Apply field on page</button></div>
-  <button className="button" disabled={busy} onClick={props.onDismiss}>Use Properties</button>
+  <div className="form-fill-buttons"><button className="button" disabled={busy||composing||!dirty} onClick={props.onReset}>Reset field on page</button><button className="button primary" disabled={disabled||composing||!dirty} onClick={props.onApply}>Apply field on page</button></div>
+  <button className="button" disabled={busy||composing} onClick={props.onDismiss}>Use Properties</button>
  </section>,document.body);
 }

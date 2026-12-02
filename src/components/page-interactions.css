@@ -14,6 +14,8 @@
   user-select: text;
   pointer-events: auto;
   cursor: text;
+  /* Isolate the positioned glyphs in a page-level compositing layer. */
+  will-change: transform;
 }
 .pdf-text-layer span {
   position: absolute;
@@ -21,6 +23,7 @@
   transform-origin: left top;
 }
 .pdf-text-layer span[hidden] { display: none; }
+.pdf-glyph-host { display: contents; }
 /* Keep reading text available without laying out thousands of positioned glyphs
    in tools that cannot select it. Select/Highlight restore their exact geometry. */
 .pdf-text-layer .pdf-logical-text {

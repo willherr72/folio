@@ -43,6 +43,31 @@ it('uses the current orientation for fresh recognition of an existing layer',asy
  await act(async()=>hook.result.current.recognizeAgain(['eng']));act(()=>hook.result.current.update(d=>editOcrWord(d,0,'recognized again')));
  await act(async()=>hook.result.current.apply());expect(hook.adapter.applyOcr).toHaveBeenCalledWith('source',[expect.objectContaining({preserveOwnedOrientation:false})]);
 });
+it('keeps the accepted preview and correction when recognition fails on a rerun',async()=>{
+ const hook=setup({prepareOcrPage:vi.fn().mockResolvedValue(prepared(page))});
+ await act(async()=>hook.result.current.start([targets[0]],['eng']));
+ act(()=>hook.result.current.update(draft=>editOcrWord(draft,0,'corrected')));
+ const {preview,drafts}=hook.result.current;
+ vi.mocked(worker.recognize).mockRejectedValueOnce(new Error('Recognition stopped.'));
+ await act(async()=>hook.result.current.recognizeAgain(['eng']));
+ expect(hook.result.current.stage).toBe('review');
+ expect(hook.result.current.error).toBe('Recognition stopped.');
+ expect(hook.result.current.drafts).toBe(drafts);
+ expect(hook.result.current.preview).toBe(preview);
+ expect(URL.revokeObjectURL).not.toHaveBeenCalledWith(preview);
+});
+it('rejects a review preview whose geometry does not match the accepted words',async()=>{
+ const hook=setup();
+ await act(async()=>hook.result.current.start(targets,['eng']));
+ const mismatched=prepared();mismatched.width=120;
+ new DataView(mismatched.png.buffer).setUint32(16,120);
+ vi.mocked(hook.adapter.prepareOcrPage!).mockResolvedValueOnce(mismatched);
+ await act(async()=>hook.result.current.view(1));
+ expect(hook.result.current.active).toBe(1);
+ expect(hook.result.current.preview).toBeNull();
+ expect(hook.result.current.previewError).toMatch(/dimensions/i);
+ expect(hook.result.current.drafts[1].page.width).toBe(100);
+});
 it('cancels during native preparation before creating a worker or publishing a preview',async()=>{
  const pending=deferred<OcrPreparedPage>(),hook=setup({prepareOcrPage:vi.fn().mockReturnValue(pending.promise)});let running!:Promise<void>;
  act(()=>{running=hook.result.current.start([targets[0]],['eng']);});act(()=>hook.result.current.cancel());

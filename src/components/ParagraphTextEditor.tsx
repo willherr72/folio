@@ -3,12 +3,16 @@ import {useEffect,useLayoutEffect,useMemo,useRef,useState,type KeyboardEventHand
 import {editStyledEditor,type StyledEditorState} from "../editor/styled-paragraph-editor";
 import {styledText} from "../editor/styled-paragraph";
 import {restoreStyledDomSelection,styledDomSelection} from "../editor/styled-paragraph-dom";
-import {findParagraphMatches,nextParagraphMatch,paragraphFindText,type ParagraphMatch} from "../editor/paragraph-find";
+import {findParagraphMatches,nextParagraphMatch,paragraphFindText,preserveParagraphCase,type ParagraphMatch} from "../editor/paragraph-find";
+import {useComposingText} from "./useComposingText";
 interface Props {value:StyledEditorState;onChange(value:StyledEditorState):void;onError(message:string):void;onPendingInput?(pending:boolean):void;onKeyDown?:KeyboardEventHandler<HTMLDivElement>;disabled?:boolean;busy?:boolean}
 /** Search owns only the current immutable draft; PDF admission remains native. */
 export function ParagraphTextEditor({value,onChange,onError,onPendingInput,onKeyDown,disabled=false,busy=false}:Props){
  const [open,setOpen]=useState(false),[query,setQuery]=useState(""),[replacement,setReplacement]=useState("");
  const [matchCase,setMatchCase]=useState(false),[wholeWords,setWholeWords]=useState(false),[error,setError]=useState<string|null>(null);
+ const [preserveCase,setPreserveCase]=useState(false);
+ const findText=useComposingText(query,setQuery),replacementText=useComposingText(replacement,setReplacement);
+ const composing=findText.composing||replacementText.composing;
  const host=useRef<HTMLDivElement>(null),input=useRef<HTMLDivElement>(null),find=useRef<HTMLTextAreaElement>(null),replaceField=useRef<HTMLTextAreaElement>(null);
  const pendingFindFocus=useRef<"find"|"replace"|null>(null);
  const latest=useRef(value);latest.current=value;
@@ -51,14 +55,15 @@ export function ParagraphTextEditor({value,onChange,onError,onPendingInput,onKey
   if(open)focusFindField(field);
   else{pendingFindFocus.current=field;setOpen(true);}
  };
- const close=()=>{setOpen(false);focusDraft();};
+ const resetComposition=()=>{findText.reset();replacementText.reset();};
+ const close=()=>{resetComposition();setOpen(false);focusDraft();};
  useLayoutEffect(()=>{
   if(open&&pendingFindFocus.current){focusFindField(pendingFindFocus.current);pendingFindFocus.current=null;}
  },[open]);
- useLayoutEffect(()=>{setOpen(false);setQuery("");setReplacement("");setError(null);setMatchCase(false);setWholeWords(false);},[value.original]);
- useEffect(()=>setError(null),[query,replacement,matchCase,wholeWords,value.present.draft]);
+ useLayoutEffect(()=>{resetComposition();setOpen(false);setQuery("");setReplacement("");setError(null);setMatchCase(false);setWholeWords(false);setPreserveCase(false);},[value.original]);
+ useEffect(()=>setError(null),[query,replacement,matchCase,wholeWords,preserveCase,value.present.draft]);
  const navigate=(direction:1|-1)=>{
-  if(disabled||!matches.length)return;
+  if(disabled||composing||!matches.length)return;
   const current=withLiveSelection(),range=current.present.selection;
   const followsOverlap=direction===1&&!matches.some(match=>match.start===range.start&&match.end===range.end)&&overlappingMatch(range);
   const following=followsOverlap?findParagraphMatches(text,query,options,range.end)[0]:undefined;
@@ -66,10 +71,13 @@ export function ParagraphTextEditor({value,onChange,onError,onPendingInput,onKey
  };
  const replace=(all:boolean,keepFieldFocus=false)=>{
   const ranges=all?matches:selectedMatch?[selectedMatch]:[];
-  if(disabled||busy||result.error||!ranges.length)return;
+  if(disabled||busy||composing||result.error||!ranges.length)return;
   try{
    const insert=paragraphFindText(replacement);
-   let next=editStyledEditor(value,{type:"replace-many",expectedText:text,ranges,text:insert});
+   const replacements=preserveCase&&!matchCase?ranges.map(range=>({
+    ...range,replacement:preserveParagraphCase(text.slice(range.start,range.end),insert),
+   })):ranges;
+   let next=editStyledEditor(value,{type:"replace-many",expectedText:text,ranges:replacements,text:insert});
    if(!all){
     const end=next.present.selection.end;
     // Replace advances past its output. Next match still wraps on request.
@@ -80,6 +88,9 @@ export function ParagraphTextEditor({value,onChange,onError,onPendingInput,onKey
   }catch(error){setError(error instanceof Error?error.message:String(error));}
  };
  const keydown=(event:KeyboardEvent)=>{
+  if((event.target===find.current&&findText.isComposing())||(event.target===replaceField.current&&replacementText.isComposing())){
+   event.stopPropagation();return;
+  }
   if(event.defaultPrevented||event.isComposing||event.keyCode===229||disabled)return;
   const key=event.key.toLowerCase();
   if((event.ctrlKey||event.metaKey)&&!event.altKey&&(key==="f"||key==="h")){event.preventDefault();event.stopPropagation();show(key==="h");}
@@ -100,11 +111,12 @@ export function ParagraphTextEditor({value,onChange,onError,onPendingInput,onKey
   <button className="button" disabled={disabled} aria-expanded={open} onClick={()=>show()}>Find and replace…</button>
   {open&&<section className="paragraph-find" aria-label="Find and replace in paragraph">
    <strong>Current paragraph</strong>
-   <label>Find in paragraph<textarea ref={find} rows={1} value={query} disabled={disabled} onChange={event=>setQuery(event.target.value)}/></label>
+   <label>Find in paragraph<textarea ref={find} rows={1} {...findText.input} disabled={disabled}/></label>
    <div className="paragraph-find-options"><label><input type="checkbox" disabled={disabled} checked={matchCase} onChange={event=>setMatchCase(event.target.checked)}/>Match case</label><label><input type="checkbox" disabled={disabled} checked={wholeWords} onChange={event=>setWholeWords(event.target.checked)}/>Whole words</label></div>
-   <div className="paragraph-selection-actions"><button className="button" disabled={disabled||!matches.length||!!result.error} onClick={()=>navigate(-1)}>Previous match</button><button className="button" disabled={disabled||!matches.length||!!result.error} onClick={()=>navigate(1)}>Next match</button></div>
-   <label>Replace with in paragraph<textarea ref={replaceField} rows={2} value={replacement} disabled={disabled} aria-keyshortcuts="Control+Enter" onChange={event=>setReplacement(event.target.value)}/></label>
-   <div className="paragraph-selection-actions"><button className="button" title="Ctrl+Enter in the replacement field" disabled={disabled||busy||!selectedMatch||!!result.error} onClick={()=>replace(false)}>Replace</button><button className="button" disabled={disabled||busy||!matches.length||!!result.error} onClick={()=>replace(true)}>Replace all</button><button className="button" onClick={close}>Close find</button></div>
+   <div className="paragraph-selection-actions"><button className="button" disabled={disabled||composing||!matches.length||!!result.error} onClick={()=>navigate(-1)}>Previous match</button><button className="button" disabled={disabled||composing||!matches.length||!!result.error} onClick={()=>navigate(1)}>Next match</button></div>
+   <label>Replace with in paragraph<textarea ref={replaceField} rows={2} {...replacementText.input} disabled={disabled} aria-keyshortcuts="Control+Enter"/></label>
+   <div className="paragraph-find-options"><label><input type="checkbox" disabled={disabled||matchCase} checked={preserveCase} onChange={event=>setPreserveCase(event.target.checked)}/>Preserve case</label></div>
+   <div className="paragraph-selection-actions"><button className="button" title="Ctrl+Enter in the replacement field" disabled={disabled||busy||composing||!selectedMatch||!!result.error} onClick={()=>replace(false)}>Replace</button><button className="button" disabled={disabled||busy||composing||!matches.length||!!result.error} onClick={()=>replace(true)}>Replace all</button><button className="button" onClick={close}>Close find</button></div>
    <p role="status">{status}</p>{(result.error||error)&&<p role="alert" className="existing-text-error">{result.error||error}</p>}
   </section>}
   <div ref={input} onKeyDown={onKeyDown}><StyledParagraphInput value={value} onChange={onChange} onError={onError} onPendingInput={onPendingInput} disabled={disabled}/></div>
