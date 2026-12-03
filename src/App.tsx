@@ -78,6 +78,7 @@ import { SignaturePad } from "./components/SignaturePad";
 import { ConfirmDialog } from "./components/ConfirmDialog";
 import { SettingsDialog } from "./components/SettingsDialog";
 import {useWorkspaceRecovery} from "./editor/useWorkspaceRecovery";
+import {paragraphDraftOwner,resumeParagraphDraft,type ParagraphDraftContent,type RecoveryParagraphDraft} from "./editor/paragraph-recovery";
 import {startupPdfBatchPending,type PdfBatchSource} from "./editor/password-native";
 import {searchNavigationRect,selectedPdfSearchQuery,stepSearchIndex,useDocumentSearch,type SearchMatch} from "./editor/search";
 import {SearchBar} from "./components/SearchBar";
@@ -144,9 +145,6 @@ export function App({ initialDemo = new URLSearchParams(location.search).get("de
   const layoutReadingLocation = useRef<ReadingLocation | null>(null);
   const scrollPositions = useRef(new Map<string, ScrollPosition>());
   const isDesktop = "__TAURI_INTERNALS__" in window;
-  const recovery = useWorkspaceRecovery(isDesktop,workspace,setWorkspace,scrollPositions);
-  useWorkspaceSources(workspace,setWorkspace,recovery.sourceOwnership);
-  const recoveryCurrent = useRef(recovery); recoveryCurrent.current = recovery;
   const [blankRequest,setBlankRequest] = useState<{tabId:string|null;pageId:string|null}|null>(null);
   const [imageRequest,setImageRequest] = useState<{tabId:string|null;pageId:string|null}|null>(null);
   const [extraction,setExtraction] = useState<{pages:PagePlan[];currentPageId:string|null;adapter:FolioAdapter;bookmarks?:DocumentBookmark[];bookmarkError?:string;metadata?:EditorDocument["metadata"]}|null>(null);
@@ -206,6 +204,25 @@ export function App({ initialDemo = new URLSearchParams(location.search).get("de
   const [fontPicker, setFontPicker] = useState<{tabId: string; pageId: string; overlayId: string; text: string; fontId?: string; fontSize: number; shaping?: TextOverlay["shaping"]; area?: TextOverlay["area"]; createAt?: InkPoint} | null>(null);
   const [textEdit,setTextEdit] = useState<{tabId:string;document:DocumentSession["history"]["present"];page:PagePlan;run:EditableTextRun;adapter:FolioAdapter;focusOrigin?:ModalFocusOrigin|null}|null>(null);
   const [textParagraph,setTextParagraph] = useState<(NonNullable<typeof textEdit>&{initialDraft?:PreparedParagraphDraft;previewOnOpen?:boolean;fromReplacement?:boolean;replacementMatches?:readonly ReplacementMatchIdentity[]})|null>(null);
+  const [liveParagraphDraft,setLiveParagraphDraft]=useState<{owner:NonNullable<typeof textParagraph>;draft:RecoveryParagraphDraft}>();
+  const [paragraphRecoveryError,setParagraphRecoveryError]=useState<string>();
+  const recovery=useWorkspaceRecovery(isDesktop,workspace,setWorkspace,scrollPositions,
+    liveParagraphDraft?.owner===textParagraph?liveParagraphDraft?.draft:undefined);
+  useWorkspaceSources(workspace,setWorkspace,recovery.sourceOwnership);
+  const recoveryCurrent = useRef(recovery); recoveryCurrent.current = recovery;
+  useEffect(()=>{
+    setLiveParagraphDraft(previous=>previous&&previous.owner!==textParagraph?undefined:previous);
+  },[textParagraph]);
+  const recordParagraphDraft=useCallback((content:ParagraphDraftContent|null)=>{
+    if(!textParagraph)return;
+    const {tabId,page:{id:pageId,sourceId,pageIndex}}=textParagraph;
+    setLiveParagraphDraft(previous=>{
+      if(!content)return undefined;
+      const draft={...content,tabId,pageId,sourceId,pageIndex};
+      return previous?.owner===textParagraph&&JSON.stringify(previous.draft)===JSON.stringify(draft)
+        ?previous:{owner:textParagraph,draft};
+    });
+  },[textParagraph]);
   const textEditCurrent=useRef(textEdit);textEditCurrent.current=textParagraph?null:textEdit;
   const paragraphSetup=useRef<object|null>(null);
   const [paragraphSetupError,setParagraphSetupError]=useState<{owner:NonNullable<typeof textEdit>;message:string}|null>(null);
@@ -1351,6 +1368,30 @@ export function App({ initialDemo = new URLSearchParams(location.search).get("de
       operation.current=false;if(mounted.current)setBusy(null);
     }
   };
+  const recoveredParagraph=recovery.recoveredDraft;
+  const recoveredParagraphOwner=recoveredParagraph&&paragraphDraftOwner(workspace,recoveredParagraph);
+  const resumeRecoveredParagraph=async()=>{
+    if(!recoveredParagraph||blocked||operation.current)return;
+    operation.current=true;setBusy("Checking recovered paragraph…");setParagraphRecoveryError(undefined);
+    const owner=paragraphDraftOwner(workspaceCurrent.current,recoveredParagraph);
+    try{
+      const request=await resumeParagraphDraft(workspaceCurrent.current,recoveredParagraph);
+      const latest=workspaceCurrent.current;
+      const currentOwner=paragraphDraftOwner(latest,recoveredParagraph);
+      if(!mounted.current)return;
+      if(latest.activeId!==request.tabId||owner?.page!==currentOwner?.page
+        ||currentOwner?.tab.adapter!==request.adapter||currentOwner.document.pages!==request.document.pages)
+        throw new Error("The original page changed while checking the draft.");
+      navigateToPage(request.page.id);
+      setLiveParagraphDraft({owner:request,draft:recoveredParagraph});
+      setTextParagraph(request);recovery.setRecoveredDraft(undefined);
+    }catch(error){
+      if(mounted.current)setParagraphRecoveryError(errorMessage(error));
+    }finally{
+      operation.current=false;
+      if(mounted.current)setBusy(null);
+    }
+  };
   const beginParagraphRequest = async (request:NonNullable<typeof textEdit>,fromTextDialog=false,draft?:ExistingTextDraft,grouped?:GroupedParagraphSource,previewOnOpen=false) => {
     if(operation.current||!pageAllows(request.page,"editContent"))return;
     const setup={};
@@ -1801,7 +1842,7 @@ export function App({ initialDemo = new URLSearchParams(location.search).get("de
       const next=commitPageReplacement(session,request.document,request.page,result);
       setWorkspace(value=>updateSession(value,request.tabId,()=>next));setImageReplacement(null);setNotice("Image edited. Use Undo to restore it, or save a copy when finished.");return true;
     }}/>:renderImageViewport();
-  const paragraphWorkspace=imageReplacement?imageWorkspace:<ParagraphViewportHost key={activeTab?.id} session={textParagraph?{pageId:textParagraph.page.id,sessionKey:`${textParagraph.tabId}:${textParagraph.page.id}:${textParagraph.page.sourceId}`}:undefined} renderViewport={view=>renderImageViewport(undefined,view)}>{textParagraph ? (()=>{const ParagraphDialog=paragraphEditorKind(textParagraph.adapter)==="styled"?StyledParagraphDialog:TextParagraphDialog;return <ParagraphDialog key={`${textParagraph.tabId}:${textParagraph.page.id}:${textParagraph.page.sourceId}`} canvas={{pageId:textParagraph.page.id,sessionKey:`${textParagraph.tabId}:${textParagraph.page.id}:${textParagraph.page.sourceId}`,zoom,renderCanvas:view=>renderImageViewport(undefined,view),onLocate:()=>navigateReading(textParagraph.page.id,textParagraph.run.bounds),onModalChange:setParagraphModal,onAdjustmentEscapeChange:setParagraphAdjustmentEscape}} occurrence={paragraphOccurrence} crop={textParagraph.page.crop} adapter={textParagraph.adapter} sourceId={textParagraph.page.sourceId} pageIndex={textParagraph.page.pageIndex} pageWidth={textParagraph.page.width} pageHeight={textParagraph.page.height} overlays={textParagraph.page.overlays} anchor={textParagraph.run} initialDraft={textParagraph.initialDraft} previewOnOpen={textParagraph.previewOnOpen} onBackToReplacement={textParagraph.fromReplacement?backToReplacement:undefined} onApplyAndContinue={textParagraph.fromReplacement?(result,replacement,indices)=>applyTextParagraph(result,replacement,true,indices):undefined} onReviewRemoval={activeTab?.adapter===textParagraph.adapter&&!textParagraph.run.objectPath&&canReviewTextRemoval(textParagraph.adapter,textParagraph.document)?reviewParagraphRemoval:undefined} removalOpen={textRemoval?.origin==='text-paragraph'} onAppliedMove={(sourceId,bounds)=>setAppliedParagraphFocus({tabId:textParagraph.tabId,pageId:textParagraph.page.id,sourceId,bounds})} onApply={(result,replacement,indices)=>applyTextParagraph(result,replacement,false,indices)} onCancel={()=>setTextParagraph(null)}/>;})():null}</ParagraphViewportHost>;
+  const paragraphWorkspace=imageReplacement?imageWorkspace:<ParagraphViewportHost key={activeTab?.id} session={textParagraph?{pageId:textParagraph.page.id,sessionKey:`${textParagraph.tabId}:${textParagraph.page.id}:${textParagraph.page.sourceId}`}:undefined} renderViewport={view=>renderImageViewport(undefined,view)}>{textParagraph ? (()=>{const ParagraphDialog=paragraphEditorKind(textParagraph.adapter)==="styled"?StyledParagraphDialog:TextParagraphDialog;return <ParagraphDialog key={`${textParagraph.tabId}:${textParagraph.page.id}:${textParagraph.page.sourceId}`} canvas={{pageId:textParagraph.page.id,sessionKey:`${textParagraph.tabId}:${textParagraph.page.id}:${textParagraph.page.sourceId}`,zoom,renderCanvas:view=>renderImageViewport(undefined,view),onLocate:()=>navigateReading(textParagraph.page.id,textParagraph.run.bounds),onModalChange:setParagraphModal,onAdjustmentEscapeChange:setParagraphAdjustmentEscape}} occurrence={paragraphOccurrence} crop={textParagraph.page.crop} adapter={textParagraph.adapter} sourceId={textParagraph.page.sourceId} pageIndex={textParagraph.page.pageIndex} pageWidth={textParagraph.page.width} pageHeight={textParagraph.page.height} overlays={textParagraph.page.overlays} anchor={textParagraph.run} initialDraft={textParagraph.initialDraft} previewOnOpen={textParagraph.previewOnOpen} {...(isDesktop&&textParagraph.adapter.kind==="native"&&supportsOccurrenceParagraph(textParagraph.adapter,"styled")&&!textParagraph.run.objectPath&&!textParagraph.fromReplacement?{onRecoveryDraft:recordParagraphDraft}:{})} onBackToReplacement={textParagraph.fromReplacement?backToReplacement:undefined} onApplyAndContinue={textParagraph.fromReplacement?(result,replacement,indices)=>applyTextParagraph(result,replacement,true,indices):undefined} onReviewRemoval={activeTab?.adapter===textParagraph.adapter&&!textParagraph.run.objectPath&&canReviewTextRemoval(textParagraph.adapter,textParagraph.document)?reviewParagraphRemoval:undefined} removalOpen={textRemoval?.origin==='text-paragraph'} onAppliedMove={(sourceId,bounds)=>setAppliedParagraphFocus({tabId:textParagraph.tabId,pageId:textParagraph.page.id,sourceId,bounds})} onApply={(result,replacement,indices)=>applyTextParagraph(result,replacement,false,indices)} onCancel={()=>setTextParagraph(null)}/>;})():null}</ParagraphViewportHost>;
   const dialogs = <>
     {ocr&&<OcrDialog document={ocr.document} adapter={ocr.adapter} knownSourceIds={()=>new Set(workspaceCurrent.current.tabs.flatMap(tab=>tab.sourceIds))} onAdopt={adoptOcr} onClose={()=>setOcr(null)}/>}
     {passwords.prompt&&<PasswordDialog {...passwords.prompt} onSubmit={passwords.submit} onCancel={passwords.prompt.batch?cancelPdfOpen:passwords.cancel} onSkip={passwords.skip}/>}
@@ -2081,6 +2122,17 @@ export function App({ initialDemo = new URLSearchParams(location.search).get("de
       </aside>
       <div className="document-area">
         {recovery.warning&&<div className="recovery-warning" role="status">{recovery.warning}</div>}
+        {recoveredParagraph&&!textParagraph&&(!recoveredParagraphOwner||activeTab?.id===recoveredParagraph.tabId)&&
+          <div className="placement-banner" aria-label="Recovered paragraph draft">
+            {recoveredParagraphOwner&&!paragraphRecoveryError&&<span>An unapplied paragraph draft is available.</span>}
+            {(!recoveredParagraphOwner||paragraphRecoveryError)&&<>
+              <span role="status">{paragraphRecoveryError??"The original page for this draft is unavailable."} You can copy the draft text below.</span>
+              <textarea aria-label="Recovered paragraph text" value={recoveredParagraph.text} readOnly/>
+            </>}
+            {recoveredParagraphOwner&&<button className="button" disabled={blocked||!!busy} onClick={()=>void resumeRecoveredParagraph()}>Resume paragraph draft</button>}
+            <button className="button" disabled={blocked||!!busy} onClick={()=>{recovery.setRecoveredDraft(undefined);setParagraphRecoveryError(undefined);}}>Discard paragraph draft</button>
+          </div>}
+
         {searchState.open&&<SearchBar key={"search-"+activeTab!.id} query={searchState.query} onQueryChange={query=>updateSearch({query,index:0})} options={{matchCase:searchState.matchCase,wholeWords:searchState.wholeWords}} onOptionsChange={options=>updateSearch({...options,index:0})} focusRequest={searchFocusRequest} index={searchIndex} total={search.matches.length} searching={search.searching} progress={search.progress} error={search.error} hasText={search.hasText} onReplace={supportsWorkspaceReplacement(adapter)?()=>openWorkspaceReplacement():undefined}
           onRetry={!blocked&&search.retryFailedPages?retrySearch:undefined}
           onShowResults={()=>{if(!blocked&&search.matches.length)setSearchResultsTabId(workspace.activeId);}}

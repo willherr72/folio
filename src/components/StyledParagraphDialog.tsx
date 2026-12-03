@@ -9,6 +9,7 @@ import {applyAutomaticParagraphFit,checkedParagraphFitBounds,fitEditedParagraphD
 import {isParagraphFitUnavailable,isParagraphFrameRefusal,isTextEditFontRefusal,rebaseStyledParagraphDraft,textEditRefusedCharacter,type PreparedParagraphDraft} from "../editor/paragraph-draft";
 import type {AnnotationRect,DocumentInfo,PageContentReplacement,EditableTextRun,Overlay,ParagraphAlignment,StyledParagraphSelection} from "../editor/types";
 import {createStyledEditor,editStyledEditor,redoStyledEditor,styledEditorFontIds,styledEditorRequest,undoStyledEditor,type StyledEditorState,type StyledEditorTransaction} from "../editor/styled-paragraph-editor";
+import {captureParagraphDraft,type ParagraphDraftContent} from "../editor/paragraph-recovery";
 import {matchingStyledGraphemes,snapStyledCaret,styledRangeStyle,styledText} from "../editor/styled-paragraph";
 import {customTextProblem,holdCustomFont,type FontInfo} from "../editor/custom-fonts";
 import {MAX_PARAGRAPH_PIECES,NO_PARAGRAPH_OVERLAYS,paragraphFitSeed,renderParagraphPage,validParagraphBounds} from "../editor/paragraph-preview";
@@ -21,6 +22,7 @@ import "./existing-text.css";
 interface Props {
  initialDraft?:PreparedParagraphDraft;
  previewOnOpen?:boolean;
+ onRecoveryDraft?(draft:ParagraphDraftContent|null):void;
  canvas?:ParagraphCanvasPresentation;
  occurrence?:ParagraphOccurrence;
  adapter:FolioAdapter;sourceId:string;pageIndex:number;pageWidth:number;pageHeight:number;
@@ -53,7 +55,7 @@ function NumberField({label,value,min,max,onChange,onValidity,resetKey,resetSign
  }}/></label>;
 }
 
-export function StyledParagraphDialog({adapter:baseAdapter,occurrence,canvas,sourceId,pageIndex,pageWidth,pageHeight,crop,overlays=NO_PARAGRAPH_OVERLAYS,anchor,initialDraft,previewOnOpen,onApply,onCancel,onBackToReplacement,onApplyAndContinue,onReviewRemoval,removalOpen,onAppliedMove}:Props) {
+export function StyledParagraphDialog({adapter:baseAdapter,occurrence,canvas,sourceId,pageIndex,pageWidth,pageHeight,crop,overlays=NO_PARAGRAPH_OVERLAYS,anchor,initialDraft,previewOnOpen,onRecoveryDraft,onApply,onCancel,onBackToReplacement,onApplyAndContinue,onReviewRemoval,removalOpen,onAppliedMove}:Props) {
  const flight=useRef(false),[nativeBusy,setNativeBusy]=useState(false);
  const adapter=useMemo(()=>paragraphReadAdapter(baseAdapter,occurrence,"styled"),[baseAdapter,occurrence]);
  const fitHelpId=useId();
@@ -151,6 +153,7 @@ export function StyledParagraphDialog({adapter:baseAdapter,occurrence,canvas,sou
       if(prepared.font)fonts.current.set(prepared.font.id,prepared.font);
       const beforeFit=previewOnOpen?prepared.beforeFit:undefined;
       if(beforeFit)transferredFit.current={bounds:prepared.editor.present.bounds,mode:"automatic",notice:"Area fitted to the transferred text."};
+      if(prepared.automaticFit!==undefined){automaticFitEnabled.current=prepared.automaticFit;setAutomaticFit(prepared.automaticFit);}
       store(beforeFit??prepared.editor);setSelected([...prepared.editor.original.objectIndices]);
       if(!beforeFit&&prepared.fitFeedback)setFitNotice(prepared.fitFeedback.message);
       if(previewOnOpen)canvasPreview.queue();
@@ -210,6 +213,10 @@ export function StyledParagraphDialog({adapter:baseAdapter,occurrence,canvas,sou
   catch(error){if(alive.current&&token===generation.current)setError(message(error));}
   finally{if(alive.current&&token===generation.current){pending.current=false;setWorking(false);}}
  };
+ // During adjustment the editor still holds the last checked draft.
+ useEffect(()=>{
+  if(!loading&&onRecoveryDraft)onRecoveryDraft(editor?captureParagraphDraft(editor,automaticFit):null);
+ },[editor,automaticFit,loading,onRecoveryDraft]);
  const snapshot=editor?.present;
  const text=snapshot?styledText(snapshot.draft):"";
  const range=snapshot?.selection;

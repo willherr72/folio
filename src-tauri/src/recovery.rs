@@ -14,6 +14,9 @@ use uuid::Uuid;
 #[path="recovery_images.rs"]
 mod image_payloads;
 use image_payloads::{ImageSnapshot,image_references};
+#[path="recovery_paragraph.rs"]
+mod paragraph;
+use paragraph::ParagraphDraft;
 
 #[cfg(test)]
 thread_local! {
@@ -82,7 +85,11 @@ struct Manifest {
     fonts: BTreeMap<String, FontSnapshot>,
     #[serde(default)]
     images: BTreeMap<String, ImageSnapshot>,
+    #[serde(default, rename = "paragraphDraft", skip_serializing_if = "Option::is_none")]
+    paragraph_draft: Option<ParagraphDraft>,
 }
+
+const PARAGRAPH_MANIFEST_VERSION: u32 = 5;
 
 impl RecoveryStore {
     /// Incompatible annotation ownership is stored beyond older builds' cleanup
@@ -203,11 +210,15 @@ impl RecoveryStore {
     fn save_checkpoint(
         &self,
         engine: &PdfEngine,
-        workspace: Value,
+        mut workspace: Value,
         cached: &mut HashMap<String, SourceSnapshot>,
         referenced: BTreeSet<String>,
     ) -> Result<(), String> {
         if !self.root.join(CLEAR_MARKER).exists(){self.ensure_supported_generations()?;}
+        let paragraph_draft = workspace.as_object_mut().and_then(|value| value.remove("paragraphDraft"))
+            .map(serde_json::from_value::<ParagraphDraft>).transpose()
+            .map_err(|error| format!("Invalid paragraph draft: {error}"))?;
+        if let Some(draft) = &paragraph_draft { draft.validate(&workspace)?; }
         self.remove_abandoned_temporaries()?;
         if self.root.join(CLEAR_MARKER).exists() {
             // Finish a discard interrupted before cleanup. Its generations must
@@ -296,12 +307,13 @@ impl RecoveryStore {
         }
         let images=self.save_images(engine,&workspace,&sources)?;
         let manifest = Manifest {
-            version: 4,
+            version: if paragraph_draft.is_some() { PARAGRAPH_MANIFEST_VERSION } else { 4 },
             annotation_import_version: 4,
             workspace,
             sources,
             fonts,
             images,
+            paragraph_draft,
         };
         let mut writer = crate::pdf_output::BoundedWriter::new(MAX_MANIFEST_BYTES as usize);
         serde_json::to_writer(&mut writer,&manifest).map_err(|e|format!("Recovery workspace could not be encoded within 32 MiB: {e}"))?;
@@ -444,7 +456,7 @@ impl RecoveryStore {
         let mut value:Value = serde_json::from_slice(&bytes)
             .map_err(|error| format!("Recovery checkpoint is corrupt: {error}"))?;
         // Inspect versions before the strict schema: future formats may add keys.
-        if value["version"].as_u64().is_some_and(|v|v>4)
+        if value["version"].as_u64().is_some_and(|v|v>u64::from(PARAGRAPH_MANIFEST_VERSION))
             || value["annotationImportVersion"].as_u64().is_some_and(|v|v>4)
             || value["sources"].as_object().is_some_and(|sources| sources.values().any(|source|
                 source["annotationSources"]["version"].as_u64().is_some_and(|v|v>1))) {
@@ -471,7 +483,7 @@ impl RecoveryStore {
         }
         let mut manifest:Manifest=serde_json::from_value(value)
             .map_err(|error|format!("Recovery checkpoint is corrupt: {error}"))?;
-        if !(1..=4).contains(&manifest.version) || manifest.annotation_import_version > 4 {
+        if !(1..=PARAGRAPH_MANIFEST_VERSION).contains(&manifest.version) || manifest.annotation_import_version > 4 {
             return Err("Recovery checkpoint version is unsupported".into());
         }
         if manifest.version >= 2 && manifest.sources.values().any(|s|s.policy.is_none()) {
@@ -486,6 +498,11 @@ impl RecoveryStore {
             annotation_budget=annotation_budget.checked_sub(annotation_reservation(source)?)
                 .ok_or("Imported annotation ownership metadata exceeds the recovery budget.")?;
         }
+        if manifest.workspace.get("paragraphDraft").is_some()
+            || (manifest.version == PARAGRAPH_MANIFEST_VERSION) != manifest.paragraph_draft.is_some() {
+            return Err("Recovery checkpoint has invalid paragraph draft version metadata".into());
+        }
+        if let Some(draft) = &manifest.paragraph_draft { draft.validate(&manifest.workspace)?; }
         let referenced = validate_workspace(&manifest.workspace)?;
         if referenced != manifest.sources.keys().cloned().collect() {
             return Err("Recovery source mapping does not match the workspace".into());
@@ -731,6 +748,11 @@ impl RecoveryStore {
                 }
             }
             validate_workspace(&manifest.workspace)?;
+            if let Some(mut draft) = manifest.paragraph_draft.take() {
+                draft.source_id = opened.get(&draft.source_id).ok_or("Missing paragraph draft source")?.id.clone();
+                draft.validate(&manifest.workspace)?;
+                manifest.workspace["paragraphDraft"] = serde_json::to_value(draft).map_err(|e| e.to_string())?;
+            }
             if adopt_fonts {
                 font_imports.adopt(&font_reference_ids(&manifest.workspace)?)
                     .map_err(|error| error.to_string())?;

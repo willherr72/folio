@@ -3,6 +3,7 @@ import {afterEach,beforeEach,expect,it,vi} from "vitest";
 import {StyledParagraphDialog} from "../src/components/StyledParagraphDialog";
 import {fontApi,flushFontReleases,type FontInfo} from "../src/editor/custom-fonts";
 import type {FolioAdapter} from "../src/editor/adapter";
+import type {ParagraphDraftContent} from "../src/editor/paragraph-recovery";
 import type {ParagraphCanvasPresentation} from "../src/editor/paragraph-canvas";
 import type {DocumentInfo,EditableTextRun,StyledParagraphSelection} from "../src/editor/types";
 import {styledEditorFixture} from "./fixtures/styled-editor-data";
@@ -15,9 +16,9 @@ afterEach(async()=>{cleanup();await flushFontReleases();vi.restoreAllMocks();vi.
 const selection=styledEditorFixture();
 const anchor:EditableTextRun={objectIndex:0,text:"one ",fontName:"Courier",fontSize:12,bounds:{x:20,y:30,width:30,height:12},supported:true};
 const candidate:DocumentInfo={id:"preview",name:"page.pdf",pages:[{width:400,height:500}]};
-function setup(overrides:Partial<FolioAdapter>={},canvas?:ParagraphCanvasPresentation){
+function setup(overrides:Partial<FolioAdapter>={},canvas?:ParagraphCanvasPresentation,onRecoveryDraft?:(draft:ParagraphDraftContent|null)=>void){
  const adapter:FolioAdapter={kind:"native",openPdf:vi.fn(),exportPdf:vi.fn(),engineStatus:vi.fn(),closeDocument:vi.fn().mockResolvedValue(undefined),listTextRuns:vi.fn().mockResolvedValue({runs:[anchor,{...anchor,objectIndex:1,text:"two"},{...anchor,objectIndex:2,text:"other"}]}),suggestStyledParagraph:vi.fn().mockResolvedValue(selection),inspectStyledParagraph:vi.fn().mockResolvedValue(selection),previewStyledParagraph:vi.fn().mockResolvedValue(candidate),renderPage:vi.fn().mockImplementation(id=>Promise.resolve(id==="source"?"data:image/png;base64,AA":"blob:"+id)),...overrides};
- const props={adapter,sourceId:"source",pageIndex:0,pageWidth:400,pageHeight:500,anchor,onApply:vi.fn().mockReturnValue(true),onCancel:vi.fn(),canvas};
+ const props={adapter,sourceId:"source",pageIndex:0,pageWidth:400,pageHeight:500,anchor,onApply:vi.fn().mockReturnValue(true),onCancel:vi.fn(),canvas,onRecoveryDraft};
  return {...render(<StyledParagraphDialog {...props}/>),adapter,props};
 }
 const click=(name:string)=>fireEvent.click(screen.getByRole("button",{name}));
@@ -79,7 +80,7 @@ it("keeps an edited piece that was removed recoverable until starting a new draf
  fireEvent.click(screen.getByRole("checkbox",{name:"other"}));
  expect(screen.queryByRole("button",{name:"Start new draft"})).toBeNull();
  fireEvent.click(screen.getByRole("checkbox",{name:"other"}));click("Check selection");
- const close=screen.getByRole("button",{name:"Cancel",exact:true});
+ const close=screen.getByRole("button",{name:"Cancel"});
  close.focus();
  const startFresh=await screen.findByRole("button",{name:"Start new draft"});
  expect(close).toHaveFocus();
@@ -90,6 +91,22 @@ it("keeps an edited piece that was removed recoverable until starting a new draf
  expect(screen.getByRole("button",{name:"Apply paragraph"})).toBeDisabled();
  expect(h.adapter.closeDocument).toHaveBeenCalledWith("preview");
 });
+it("captures the last checked draft during an unresolved selection adjustment",async()=>{
+ const singleStyle={...selection,runs:[{text:selection.text,styleId:0}],styles:[{...selection.styles[0],objectIndices:[0,1]}]};
+ const narrower={...singleStyle,text:"one",objectIndices:[0],runs:[{text:"one",styleId:0}],styles:[{...singleStyle.styles[0],objectIndices:[0]}]};
+ const record=vi.fn<(draft:ParagraphDraftContent|null)=>void>();
+ setup({suggestStyledParagraph:vi.fn().mockResolvedValue(singleStyle),inspectStyledParagraph:vi.fn().mockResolvedValue(narrower)},undefined,record);
+ await ready();select(5,5);type("X");
+ expect(record).toHaveBeenLastCalledWith(expect.objectContaining({objectIndices:[0,1],text:"one tXwo"}));
+ click("Adjust selection");
+ fireEvent.click(screen.getByRole("checkbox",{name:"two"}));click("Check selection");
+ await screen.findByRole("button",{name:"Start new draft"});
+ expect(record).toHaveBeenLastCalledWith(expect.objectContaining({objectIndices:[0,1],text:"one tXwo"}));
+ click("Start new draft");
+ await ready();
+ expect(record).toHaveBeenLastCalledWith(null);
+});
+
 it("does not guess which repeated piece owns a text insertion",async()=>{
  const repeated={...selection,text:"aaaa",runs:[{text:"aa",styleId:0},{text:"aa",styleId:1}]};
  const checked={...selection,objectIndices:[0],text:"aa",runs:[{text:"aa",styleId:0}],styles:[selection.styles[0]]};

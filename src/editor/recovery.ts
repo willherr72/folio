@@ -6,8 +6,9 @@ import type { EditorDocument } from "./types";
 import type { FolioAdapter } from "./adapter";
 import {validPageCrop} from "./page-crop";
 import {validateMetadata} from './document-properties';
+import {paragraphDraftOwner,type RecoveryParagraphDraft} from "./paragraph-recovery";
 export interface RecoveryTab { id:string; document:EditorDocument; savedDigest:string; dirty:boolean; zoom:number; scrollPosition:ScrollPosition }
-export interface RecoverySnapshot { version:1; activeId:string|null; tabs:RecoveryTab[] }
+export interface RecoverySnapshot { version:1; activeId:string|null; tabs:RecoveryTab[]; paragraphDraft?:RecoveryParagraphDraft }
 /** Source ownership/history bookkeeping is not part of the durable document. */
 export function sameRecoveryWorkspace(expected:Workspace,actual:Workspace):boolean {
  return expected.activeId===actual.activeId&&expected.tabs.length===actual.tabs.length&&expected.tabs.every((tab,index)=>{
@@ -21,12 +22,12 @@ export const recoveryApi={
  clear:()=>invoke<void>("clear_recovery"),
 };
 const nativeTabs=(workspace:Workspace)=>workspace.tabs.filter(tab=>tab.adapter.kind==="native");
-export function snapshotWorkspace(workspace:Workspace,positions:Map<string,ScrollPosition>):RecoverySnapshot {
+export function snapshotWorkspace(workspace:Workspace,positions:Map<string,ScrollPosition>,draft?:RecoveryParagraphDraft):RecoverySnapshot {
  const tabs=nativeTabs(workspace).map(tab=>({
   id:tab.id,document:tab.history.present,savedDigest:tab.savedDigest,dirty:planDigest(tab.history.present)!==tab.savedDigest,
   zoom:tab.zoom,scrollPosition:positions.get(tab.id)??{top:0,left:0}
  }));
- return {version:1,activeId:tabs.some(tab=>tab.id===workspace.activeId)?workspace.activeId:tabs[0]?.id??null,tabs};
+ return {version:1,activeId:tabs.some(tab=>tab.id===workspace.activeId)?workspace.activeId:tabs[0]?.id??null,tabs,...(draft&&paragraphDraftOwner(workspace,draft)?{paragraphDraft:draft}:{})};
 }
 export function restoreWorkspace(snapshot:RecoverySnapshot,adapter:FolioAdapter):{workspace:Workspace;positions:Map<string,ScrollPosition>} {
  if(snapshot.version!==1||!Array.isArray(snapshot.tabs))throw new Error("This recovery format is not supported.");
@@ -63,10 +64,10 @@ export class RecoveryQueue {
  schedule(snapshot:RecoverySnapshot):void {
   this.enqueue({documents:snapshot.tabs.map(tab=>tab.document),build:()=>snapshot});
  }
- scheduleWorkspace(workspace:Workspace,positions:Map<string,ScrollPosition>):void {
+ scheduleWorkspace(workspace:Workspace,positions:Map<string,ScrollPosition>,draft?:RecoveryParagraphDraft):void {
   // Keep pending sources alive immediately. Build the durable snapshot once
   // the debounce or deadline fires, using the latest scroll positions.
-  this.enqueue({documents:nativeTabs(workspace).map(tab=>tab.history.present),build:()=>snapshotWorkspace(workspace,positions)});
+  this.enqueue({documents:nativeTabs(workspace).map(tab=>tab.history.present),build:()=>snapshotWorkspace(workspace,positions,draft)});
  }
  private enqueue(next:PendingRecovery):void {
   if(this.stopped)return;

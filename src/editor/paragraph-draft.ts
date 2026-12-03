@@ -52,6 +52,7 @@ export interface PreparedParagraphDraft {
  readonly editor:StyledEditorState;
  readonly selectionOnly?:"capacity"|"fit"|"overlap"|"checked-group"|"matched-pieces"|"matched-batch";
  readonly beforeFit?:StyledEditorState;
+ readonly automaticFit?:boolean;
  readonly font:FontInfo|null;
  readonly fitFeedback?:ParagraphDraftFitFeedback;
 }

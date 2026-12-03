@@ -831,3 +831,62 @@ fn linux_recovery_keeps_checkpoints_when_credentials_cannot_be_used() {
     assert!(collection.is_locked().unwrap());
     assert_refused("Unlock the Secret Service");
 }
+
+#[test]
+fn paragraph_draft_borrows_the_sealed_page_source_and_old_checkpoints_still_load() {
+    let temp = tempfile::tempdir().unwrap();
+    let original = temp.path().join("original.pdf");
+    write_pdf(&original, "Checked paragraph");
+    let original_bytes = fs::read(&original).unwrap();
+    let engine = engine();
+    let source = engine.open_document(&original).unwrap();
+    let root = temp.path().join("recovery");
+    let store = RecoveryStore::new(root.clone()).unwrap();
+    let mut saved = workspace(&source.id);
+    saved["tabs"][0]["dirty"] = json!(false);
+    store.save(&engine, saved.clone()).unwrap();
+    let old = store.load(&engine).unwrap().unwrap();
+    assert!(old.get("paragraphDraft").is_none());
+    engine.close_document(old["tabs"][0]["document"]["pages"][0]["sourceId"].as_str().unwrap()).unwrap();
+
+    let draft = json!({
+        "tabId": "tab-a", "pageId": "page-a", "sourceId": source.id, "pageIndex": 0,
+        "objectIndices": [0], "checkedSelection": "checked-identity",
+        "text": "Unapplied paragraph", "bounds": {"x":18,"y":20,"width":153,"height":28},
+        "alignment": "left", "lineSpacing": 1.2, "automaticFit": true, "needsFit": true
+    });
+    saved["paragraphDraft"] = draft.clone();
+    store.save(&engine, saved.clone()).unwrap();
+    let file = fs::read_dir(&root).unwrap().map(|entry| entry.unwrap().path())
+        .filter(|path| path.extension().is_some_and(|ext| ext == "json")).max().unwrap();
+    let ciphertext = fs::read(&file).unwrap();
+    assert!(!ciphertext.windows(b"Unapplied paragraph".len()).any(|part| part == b"Unapplied paragraph"));
+    let manifest: Value = serde_json::from_slice(&unseal(Purpose::Workspace, &ciphertext, 32 * 1024 * 1024).unwrap()).unwrap();
+    assert_eq!(manifest["version"], 5);
+    assert_eq!(manifest["paragraphDraft"]["sourceId"], source.id);
+    assert!(manifest["workspace"].get("paragraphDraft").is_none());
+
+    let mut invalid = saved.clone();
+    invalid["paragraphDraft"]["sourceId"] = json!("other-source");
+    assert!(store.save(&engine, invalid).unwrap_err().contains("owning page and source"));
+    let mut invalid = saved.clone();
+    invalid["paragraphDraft"]["candidatePath"] = json!("unused.pdf");
+    assert!(store.save(&engine, invalid).unwrap_err().contains("Invalid paragraph draft"));
+    assert_eq!(fs::read(&file).unwrap(), ciphertext);
+
+    engine.close_document(&source.id).unwrap();
+    let restored = store.load(&engine).unwrap().unwrap();
+    let id = restored["tabs"][0]["document"]["pages"][0]["sourceId"].as_str().unwrap();
+    assert_ne!(id, source.id);
+    assert_eq!(restored["paragraphDraft"]["sourceId"], id);
+    assert_eq!(restored["paragraphDraft"]["text"], draft["text"]);
+    assert_eq!(restored["tabs"][0]["dirty"], false);
+    assert_eq!(engine.extract_text(id, 0).unwrap().trim(), "Checked paragraph");
+    assert_eq!(fs::read(&original).unwrap(), original_bytes);
+    engine.close_document(id).unwrap();
+
+    saved.as_object_mut().unwrap().remove("paragraphDraft");
+    saved["tabs"][0]["document"]["pages"][0]["sourceId"] = json!(engine.open_document(&original).unwrap().id);
+    store.save(&engine, saved).unwrap();
+    assert!(store.load(&engine).unwrap().unwrap().get("paragraphDraft").is_none());
+}
