@@ -59,12 +59,13 @@ fn parse(
     let mut states =
         crate::redaction_graphics::PageStates::new(pdf, Some(resources), &mut graphics);
     let mut images = PageImages::new(pdf, Some(resources), context.begin_document(), true);
+    let mut budget = ContentBudget::default();
     canonicalize(
-        &bytes,
+        crate::redaction_content::decode(&bytes, &mut budget)?,
         &mut Fonts,
         &mut states,
         &mut images,
-        &mut ContentBudget::default(),
+        &mut budget,
     )
 }
 #[test]

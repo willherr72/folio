@@ -386,10 +386,21 @@ impl WorkerRuntime {
     ) -> EngineResult<PageTextSelection> {
         let source = self.redaction_source(source_id)?;
         let parsed = parse(source.bytes()?.as_ref())?;
-        let inspected = if complete_area {
-            crate::redaction_ranges::inspect_area_glyphs_with_context(&parsed, images)?
+        let (inspected, scan_dimensions) = if complete_area {
+            let prepared = crate::redaction_core::prepare_area_with_context(&parsed, images)?;
+            let page = prepared.pages.get(page_index).ok_or_else(invalid)?;
+            let scan_dimensions = if page.ocr.is_some() {
+                use crate::redaction_content::number;
+                Some([number(&page.width)?, number(&page.height)?])
+            } else {
+                None
+            };
+            (
+                crate::redaction_ranges::inspect_prepared_area_glyphs(&prepared)?,
+                scan_dimensions,
+            )
         } else {
-            inspect_standard_glyphs(&parsed)?
+            (inspect_standard_glyphs(&parsed)?, None)
         };
         let count = parsed.get_pages().len();
         require(page_index < count)?;
@@ -441,7 +452,12 @@ impl WorkerRuntime {
                 && (1.0..=20_000.).contains(&width)
                 && (1.0..=20_000.).contains(&height),
         )?;
-        let glyphs = if complete_area && expected.iter().any(|g| g.unicode == 32) {
+        let glyphs = if let Some(dimensions) = scan_dimensions {
+            // The scan grammar proves that its only text is the regenerated
+            // Folio Form. Area removal selects its complete stored words.
+            require([width, height] == dimensions && expected.is_empty())?;
+            vec![]
+        } else if complete_area && expected.iter().any(|g| g.unicode == 32) {
             // PDFium normalizes consecutive spaces even when each exists in
             // source operands. Bind visible source glyphs against the original,
             // then measure spaces in a temporary standard-font-only copy whose

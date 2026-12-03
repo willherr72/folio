@@ -1,6 +1,8 @@
 //! Private structural text-removal kernel; not an exposed area-redaction command.
 //! Only bounded verified font resources and retained content enter the fresh graph.
-use crate::redaction_content::{canonicalize, invalid, number, require, ContentBudget, Program};
+use crate::redaction_content::{
+    canonicalize, decode, invalid, number, require, ContentBudget, Program,
+};
 use crate::EngineResult;
 use lopdf::{content::Content, dictionary, Dictionary, Document, Object, ObjectId, Stream};
 use sha2::{Digest, Sha256};
@@ -30,6 +32,7 @@ pub(super) struct Page {
     pub fonts: Vec<std::sync::Arc<crate::redaction_fonts::Font>>,
     pub graphics: Vec<std::sync::Arc<crate::redaction_graphics::State>>,
     pub images: Vec<std::sync::Arc<crate::redaction_images::Image>>,
+    pub ocr: Option<crate::ocr_pdf::OcrRecord>,
     pub program: Program,
 }
 pub(super) struct Prepared {
@@ -130,6 +133,8 @@ struct Builder<'a, 'images> {
     allow_images: bool,
     bytes: usize,
     omitted: BTreeSet<&'static str>,
+    ocr_forms: HashSet<ObjectId>,
+    ocr_budget: usize,
 }
 impl<'a> Builder<'a, '_> {
     fn walk(
@@ -274,6 +279,22 @@ impl<'a> Builder<'a, '_> {
             }
         }
         let data = page_content(self.doc, d, &mut self.bytes)?;
+        let mut operations = decode(&data, &mut self.budget)?;
+        let ocr = if let Some(xobjects) = resources
+            .and_then(|r| r.get(b"XObject").ok())
+            .filter(|_| self.allow_images)
+        {
+            crate::redaction_scan_ocr::take(
+                self.doc,
+                xobjects,
+                &mut operations,
+                [media[2], media[3]],
+                &mut self.ocr_forms,
+                &mut self.ocr_budget,
+            )?
+        } else {
+            None
+        };
         let mut resolver =
             crate::redaction_fonts::PageFonts::new(self.doc, resources, &mut self.fonts);
         let mut graphics =
@@ -285,13 +306,16 @@ impl<'a> Builder<'a, '_> {
             self.allow_images,
         );
         let program = canonicalize(
-            &data,
+            operations,
             &mut resolver,
             &mut graphics,
             &mut images,
             &mut self.budget,
         )?;
         let fonts = resolver.fonts;
+        if ocr.is_some() {
+            require(images.images.len() == 1 && images.images[0].jpeg_header().is_none())?;
+        }
         self.pages.push(Page {
             width: media_operands[2].clone(),
             height: media_operands[3].clone(),
@@ -299,6 +323,7 @@ impl<'a> Builder<'a, '_> {
             fonts,
             graphics: graphics.states,
             images: images.images,
+            ocr,
             program,
         });
         Ok(1)
@@ -364,6 +389,8 @@ fn prepare_mode(
         allow_images,
         bytes: 0,
         omitted: BTreeSet::new(),
+        ocr_forms: HashSet::new(),
+        ocr_budget: crate::ocr_pdf::RECORD_LIMIT,
     };
     b.omitted
         .insert("comments, unused resources and unreachable objects");
@@ -419,6 +446,10 @@ fn prepare_mode(
             for image in &p.images {
                 hash_piece(&mut h, &image.digest);
             }
+        }
+        if let Some(record) = &p.ocr {
+            h.update(b"Folio scan OCR redaction v1");
+            hash_piece(&mut h, &serde_json::to_vec(record).map_err(|_| invalid())?);
         }
         hash_piece(
             &mut h,
@@ -524,7 +555,7 @@ pub(super) fn publish(pages: Vec<Page>) -> EngineResult<Vec<u8>> {
             let id = publisher.publish(&f, &mut out);
             fonts.set(format!("F{index}"), id);
         }
-        let operations = crate::redaction_images::publish_operations(
+        let mut operations = crate::redaction_images::publish_operations(
             page.program.operations,
             &page.images,
             &mut image_paint_budget,
@@ -554,6 +585,17 @@ pub(super) fn publish(pages: Vec<Page>) -> EngineResult<Vec<u8>> {
                 id
             };
             images.set(alias.to_vec(), id);
+        }
+        if let Some(record) = page.ocr {
+            use crate::redaction_scan_ocr::ALIAS;
+            use lopdf::content::Operation;
+            let form = crate::ocr_pdf::form(&mut out, &record)?;
+            images.set(ALIAS.to_vec(), form);
+            operations.extend([
+                Operation::new("q", vec![]),
+                Operation::new("Do", vec![Object::Name(ALIAS.to_vec())]),
+                Operation::new("Q", vec![]),
+            ]);
         }
         if !images.is_empty() {
             resources.set("XObject", images);

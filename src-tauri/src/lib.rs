@@ -21,6 +21,7 @@ mod redaction_ranges;
 mod redaction_text_advances;
 mod redaction_area_paths;
 mod redaction_area_content;
+mod redaction_scan_ocr;
 mod redaction_images;
 mod redaction_jpeg;
 mod redaction_jpeg_coverage;

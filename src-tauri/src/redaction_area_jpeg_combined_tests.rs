@@ -92,6 +92,7 @@ fn redaction_area_jpeg_combined_reader_bounds_export_actual_saved_transactions()
                 fonts: vec![],
                 graphics: vec![],
                 images: vec![image],
+                ocr: None,
                 program: crate::redaction_content::Program {
                     operations: Content::decode_strict(program.as_bytes())
                         .unwrap()

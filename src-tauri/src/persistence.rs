@@ -955,10 +955,22 @@ fn stream_content(stream: &Stream, limit: usize) -> Option<Vec<u8>> {
 /// before descending, and never expand an attacker-controlled object graph into
 /// a canonical tree. Stream decompression is bounded by the expected byte count.
 pub(crate) fn same_object(document: &Document, actual: &Object, expected: &Object) -> bool {
+    same_object_in(document, actual, document, expected, false)
+}
+
+pub(crate) fn same_object_in(
+    source: &Document,
+    actual: &Object,
+    generated: &Document,
+    expected: &Object,
+    strict_transport: bool,
+) -> bool {
     fn compare(
-        document: &Document,
+        source: &Document,
         actual: &Object,
+        generated: &Document,
         expected: &Object,
+        strict_transport: bool,
         depth: usize,
         remaining: &mut usize,
     ) -> Option<bool> {
@@ -966,8 +978,11 @@ pub(crate) fn same_object(document: &Document, actual: &Object, expected: &Objec
             return None;
         }
         *remaining -= 1;
-        let actual = document.dereference(actual).ok()?.1;
-        let expected = document.dereference(expected).ok()?.1;
+        let actual = source.dereference(actual).ok()?.1;
+        let expected = generated.dereference(expected).ok()?.1;
+        let child = &mut |a, b| {
+            compare(source, a, generated, b, strict_transport, depth + 1, remaining)
+        };
         Some(match (actual, expected) {
             (Object::Integer(_) | Object::Real(_), Object::Integer(_) | Object::Real(_)) => {
                 actual.as_float().ok()? == expected.as_float().ok()?
@@ -978,7 +993,7 @@ pub(crate) fn same_object(document: &Document, actual: &Object, expected: &Objec
                     return Some(false);
                 }
                 for (a, b) in a.iter().zip(b) {
-                    if !compare(document, a, b, depth + 1, remaining)? {
+                    if !child(a, b)? {
                         return Some(false);
                     }
                 }
@@ -989,7 +1004,7 @@ pub(crate) fn same_object(document: &Document, actual: &Object, expected: &Objec
                     return Some(false);
                 }
                 for (key, b) in b.iter() {
-                    if !compare(document, a.get(key).ok()?, b, depth + 1, remaining)? {
+                    if !child(a.get(key).ok()?, b)? {
                         return Some(false);
                     }
                 }
@@ -1007,12 +1022,20 @@ pub(crate) fn same_object(document: &Document, actual: &Object, expected: &Objec
                     return Some(false);
                 }
                 for (key, b) in b.dict.iter().filter(|(key, _)| !transport(key)) {
-                    if !compare(document, a.dict.get(key).ok()?, b, depth + 1, remaining)? {
+                    if !child(a.dict.get(key).ok()?, b)? {
                         return Some(false);
                     }
                 }
                 // Expected streams are generated locally and are uncompressed.
-                stream_content(a, b.content.len())? == b.content
+                if strict_transport {
+                    let length = source.dereference(a.dict.get(b"Length").ok()?).ok()?.1;
+                    if length.as_i64().ok()? != a.content.len() as i64 {
+                        return Some(false);
+                    }
+                    a.decompressed_content_strict_with_limit(b.content.len()).ok()? == b.content
+                } else {
+                    stream_content(a, b.content.len())? == b.content
+                }
             }
             (Object::Name(a), Object::Name(b)) => a == b,
             (Object::Boolean(a), Object::Boolean(b)) => a == b,
@@ -1020,7 +1043,8 @@ pub(crate) fn same_object(document: &Document, actual: &Object, expected: &Objec
             _ => false,
         })
     }
-    compare(document, actual, expected, 0, &mut 100_000).unwrap_or(false)
+    compare(source, actual, generated, expected, strict_transport, 0, &mut 100_000)
+        .unwrap_or(false)
 }
 
 /// Import only metadata that still describes both the appearance and the public

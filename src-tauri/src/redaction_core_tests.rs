@@ -9,7 +9,7 @@ fn redaction_publish_rechecks_newly_generated_numeric_operands() {
     use crate::redaction_content::Program;
     use lopdf::content::Operation;
     let make=|value:f32| Page {
-        width:256.into(),height:256.into(),auxiliary_boxes:Default::default(),fonts:vec![],graphics:vec![],images:vec![],
+        width:256.into(),height:256.into(),auxiliary_boxes:Default::default(),fonts:vec![],graphics:vec![],images:vec![],ocr:None,
         program:Program{blocks:vec![],operations:vec![Operation::new("cm",
             vec![1.into(),0.into(),0.into(),1.into(),value.into(),0.into()])]}
     };

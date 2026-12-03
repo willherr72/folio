@@ -14,6 +14,7 @@ fn page(image: Arc<Image>, data: &[u8]) -> Page {
         fonts: vec![],
         graphics: vec![],
         images: vec![image],
+        ocr: None,
         program: Program {
             operations: Content::decode_strict(data).unwrap().operations,
             blocks: vec![],

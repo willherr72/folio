@@ -429,11 +429,13 @@ pub(crate) fn inspect_area_glyphs_with_context(
     doc: &Document,
     images: &mut crate::redaction_images::ImageContext,
 ) -> EngineResult<Vec<GlyphBlock>> {
-    Ok(scan(
-        &redaction_core::prepare_area_with_context(doc, images)?,
-        None,
-    )?
-    .blocks)
+    inspect_prepared_area_glyphs(&redaction_core::prepare_area_with_context(doc, images)?)
+}
+
+pub(super) fn inspect_prepared_area_glyphs(
+    prepared: &redaction_core::Prepared,
+) -> EngineResult<Vec<GlyphBlock>> {
+    Ok(scan(prepared, None)?.blocks)
 }
 
 pub(crate) fn remove_standard_text_ranges(

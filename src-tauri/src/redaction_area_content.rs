@@ -4,8 +4,9 @@ use crate::{
     redaction_content::{invalid, number, require},
     redaction_core,
     redaction_ranges::{
-        inspect_area_glyphs_with_context, remove_area_text_ranges_with_context, TextRange,
+        inspect_prepared_area_glyphs, remove_area_text_ranges_with_context, TextRange,
     },
+    redaction_scan_ocr::{remove_words, RemovedWord},
     EngineResult,
 };
 use lopdf::{content::Operation, Document, Object};
@@ -26,6 +27,7 @@ pub(crate) struct RemovedContentPdf {
     pub removed_characters: usize,
     pub paths: Vec<RemovedPath>,
     pub images: Vec<crate::redaction_area_images::RemovedImage>,
+    pub ocr_words: Vec<RemovedWord>,
     pub omitted_metadata: Vec<&'static str>,
 }
 pub(crate) fn remove_planned_content(
@@ -56,26 +58,21 @@ pub(crate) fn remove_planned_content_with_context(
     }
     let mut omitted: BTreeSet<&'static str> = prepared.omitted.iter().copied().collect();
     let removed_characters;
-    let intermediate;
     if ranges.is_empty() {
         removed_characters = 0;
-        intermediate = None;
     } else {
         // Do not hold two prepared font/content graphs during text rewriting.
         drop(prepared);
         let text = remove_area_text_ranges_with_context(doc, ranges, image_context)?;
         removed_characters = text.removed_characters;
         omitted.extend(text.omitted_metadata);
-        intermediate = Some(parse(&text.bytes)?);
-        prepared = redaction_core::prepare_area_with_context(
-            intermediate.as_ref().unwrap(),
-            image_context,
-        )?;
+        prepared = redaction_core::prepare_area_with_context(&parse(&text.bytes)?, image_context)?;
     }
-    let before =
-        inspect_area_glyphs_with_context(intermediate.as_ref().unwrap_or(doc), image_context)?;
+    let before = inspect_prepared_area_glyphs(&prepared)?;
     let mut paths = Vec::new();
     let mut images = Vec::new();
+    let mut ocr_words = Vec::new();
+    let mut expected_ocr = Vec::new();
     let mut image_work = crate::redaction_area_images::ImageWork::default();
     for (page_index, page) in prepared.pages.iter_mut().enumerate() {
         let commands = page
@@ -127,12 +124,26 @@ pub(crate) fn remove_planned_content_with_context(
             .filter_map(|(op, keep)| keep.then_some(op))
             .collect();
         images.extend(image_work.page(page, page_index, &selected, image_context)?);
+        if let Some(record) = &mut page.ocr {
+            remove_words(record, page_index, &selected, &mut ocr_words)?;
+            if record.page.blocks.is_empty() {
+                page.ocr = None;
+            }
+        }
+        expected_ocr.push(ocr_digest(&page.ocr)?);
     }
-    require(removed_characters > 0 || !paths.is_empty() || !images.is_empty())?;
+    require(
+        removed_characters > 0 || !paths.is_empty() || !images.is_empty() || !ocr_words.is_empty(),
+    )?;
     omitted.extend(prepared.omitted);
     let bytes = redaction_core::publish(prepared.pages)?;
     let reopened = parse(&bytes)?;
-    let after = inspect_area_glyphs_with_context(&reopened, image_context)?;
+    let verified = redaction_core::prepare_area_with_context(&reopened, image_context)?;
+    require(verified.pages.len() == expected_ocr.len())?;
+    for (page, digest) in verified.pages.iter().zip(expected_ocr) {
+        require(ocr_digest(&page.ocr)? == digest)?;
+    }
+    let after = inspect_prepared_area_glyphs(&verified)?;
     require(before.len() == after.len())?;
     for (old, new) in before.iter().zip(&after) {
         require(
@@ -157,8 +168,20 @@ pub(crate) fn remove_planned_content_with_context(
         removed_characters,
         paths,
         images,
+        ocr_words,
         omitted_metadata: omitted.into_iter().collect(),
     })
+}
+
+fn ocr_digest(record: &Option<crate::ocr_pdf::OcrRecord>) -> EngineResult<Option<[u8; 32]>> {
+    use sha2::{Digest, Sha256};
+    record
+        .as_ref()
+        .map(|record| {
+            let bytes = serde_json::to_vec(record).map_err(|_| invalid())?;
+            Ok(Sha256::digest(bytes).into())
+        })
+        .transpose()
 }
 
 fn parse(bytes: &[u8]) -> EngineResult<Document> {

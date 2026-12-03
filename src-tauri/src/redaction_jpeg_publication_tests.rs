@@ -41,6 +41,7 @@ fn page(image: Arc<Image>, matrix: [f32; 6]) -> Page {
         fonts: vec![],
         graphics: vec![],
         images: vec![image],
+        ocr: None,
         program: Program {
             operations: Content::decode_strict(data.as_bytes()).unwrap().operations,
             blocks: vec![],

@@ -1,11 +1,12 @@
 //! One deterministic invisible CID font and text sequence per OCR line.
-use crate::ocr_pdf::OcrMapping;
+use crate::{ocr_pdf::OcrRecord, ocr_types::OcrLine};
 use crate::{
     ocr_types::invalid,
     semantic_font::{build_ocr_semantic_font, SemanticGlyph},
-    EngineResult, OcrPage,
+    EngineResult,
 };
 use lopdf::{dictionary, Document, Object, ObjectId, Stream};
+use serde::{Deserialize, Serialize};
 use std::{collections::BTreeMap, fmt::Write};
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -19,11 +20,53 @@ fn numbers(values: &[f32]) -> Object {
     Object::Array(values.iter().copied().map(Object::Real).collect())
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct LineMetrics {
+    baseline: f32,
+    scale: f32,
+}
+impl LineMetrics {
+    fn top(line: &OcrLine) -> f32 {
+        line.words
+            .iter()
+            .map(|w| w.bounds.y)
+            .fold(f32::INFINITY, f32::min)
+    }
+
+    pub(crate) fn from_line(line: &OcrLine) -> Self {
+        let baseline = line
+            .words
+            .iter()
+            .map(|w| w.bounds.y + w.bounds.height)
+            .fold(0., f32::max);
+        let scale = line
+            .words
+            .iter()
+            .map(|w| w.bounds.width / w.text.chars().count() as f32)
+            .fold(baseline - Self::top(line), f32::max);
+        Self { baseline, scale }
+    }
+
+    fn validate(self, line: &OcrLine, page_height: u32) -> EngineResult<Self> {
+        let minimum = Self::from_line(line);
+        if !(self.baseline >= minimum.baseline
+            && self.baseline <= page_height as f32
+            && self.scale >= minimum.scale.max(self.baseline - Self::top(line))
+            && self.scale <= 6000.)
+        {
+            return Err(invalid("invalid retained OCR line metrics"));
+        }
+        Ok(self)
+    }
+}
+
 pub(crate) fn build(
     document: &mut Document,
-    page: &OcrPage,
-    mapping: &OcrMapping,
+    record: &OcrRecord,
 ) -> EngineResult<(ObjectId, Vec<u8>)> {
+    let page = &record.page;
+    let mapping = &record.mapping;
     let mut definitions = Vec::new();
     let mut indices = BTreeMap::new();
     let mut content = String::from("q\n");
@@ -39,22 +82,19 @@ pub(crate) fn build(
         indices.insert(definition, value);
         Ok(value)
     };
+    let mut retained = record
+        .line_metrics
+        .as_ref()
+        .map(|metrics| metrics.iter().copied());
     for line in page.lines().filter(|line| !line.words.is_empty()) {
-        let top = line
-            .words
-            .iter()
-            .map(|w| w.bounds.y)
-            .fold(f32::INFINITY, f32::min);
-        let baseline = line
-            .words
-            .iter()
-            .map(|w| w.bounds.y + w.bounds.height)
-            .fold(0., f32::max);
-        let scale = line
-            .words
-            .iter()
-            .map(|w| w.bounds.width / w.text.chars().count() as f32)
-            .fold(baseline - top, f32::max);
+        let LineMetrics { baseline, scale } = if let Some(metrics) = &mut retained {
+            metrics
+                .next()
+                .ok_or_else(|| invalid("missing retained OCR line metrics"))?
+                .validate(line, page.height)?
+        } else {
+            LineMetrics::from_line(line)
+        };
         let origin = mapping.point(line.words[0].bounds.x, baseline);
         writeln!(
             &mut content,
@@ -111,6 +151,9 @@ pub(crate) fn build(
         if content.len() > 8 * 1024 * 1024 {
             return Err(invalid("OCR content exceeds 8 MiB"));
         }
+    }
+    if retained.is_some_and(|mut metrics| metrics.next().is_some()) {
+        return Err(invalid("extra retained OCR line metrics"));
     }
     content.push_str("Q\n");
     let glyphs: Vec<_> = definitions

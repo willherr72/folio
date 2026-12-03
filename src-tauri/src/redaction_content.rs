@@ -280,16 +280,22 @@ fn text(
     block.text.push_str(&decoded);
     Ok(())
 }
-pub(super) fn canonicalize(
+pub(super) fn decode(
     data: &[u8],
+    budget: &mut ContentBudget,
+) -> EngineResult<Vec<Operation>> {
+    preflight(data, budget)?;
+    Ok(Content::decode_strict(data).map_err(|_| invalid())?.operations)
+}
+
+pub(super) fn canonicalize(
+    operations: Vec<Operation>,
     fonts: &mut impl TextFonts,
     graphics: &mut crate::redaction_graphics::PageStates<'_, '_>,
     images: &mut crate::redaction_images::PageImages<'_, '_>,
     budget: &mut ContentBudget,
 ) -> EngineResult<Program> {
-    preflight(data, budget)?;
-    let decoded = Content::decode_strict(data).map_err(|_| invalid())?;
-    let operations = images.normalize_operations(decoded.operations)?;
+    let operations = images.normalize_operations(operations)?;
     let mut program = Program {
         operations: vec![],
         blocks: vec![],

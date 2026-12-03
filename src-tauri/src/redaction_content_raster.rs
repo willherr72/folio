@@ -223,6 +223,11 @@ impl WorkerRuntime {
                     mask.source_rect(rect, dimensions, true)?;
                 }
             }
+            for word in content.ocr_words.iter().filter(|w| w.page_index == page) {
+                let rect = content::page_rect(word.bounds, dimensions[0], dimensions[1])?
+                    .ok_or_else(invalid)?;
+                mask.source_rect(rect, dimensions, false)?;
+            }
             let mut budget = crate::redaction_jpeg_coverage::CoverageBudget::default();
             for image in content.images.iter().filter(|i| i.page_index == page) {
                 if let Some(jpeg) = &image.jpeg {

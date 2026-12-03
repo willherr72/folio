@@ -170,6 +170,7 @@ fn redaction_area_jpeg_private_parser_editor_publisher_exports_transformed_saved
             fonts: vec![],
             graphics: vec![],
             images: vec![source],
+            ocr: None,
             program: crate::redaction_content::Program {
                 operations: Content::decode_strict(data.as_bytes()).unwrap().operations,
                 blocks: vec![],

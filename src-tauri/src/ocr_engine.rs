@@ -257,6 +257,10 @@ fn reviewed_record(
         ));
     }
     record.page.validate()?;
+    if record.page != previous.page {
+        record.version = 1;
+        record.line_metrics = None;
+    }
     Ok(record)
 }
 fn exclusions(page: &PdfPage<'_>, layout: &Layout) -> EngineResult<Vec<OcrBounds>> {
@@ -502,20 +506,15 @@ impl WorkerRuntime {
                     &update.page,
                 )?
             } else {
-                OcrRecord {
-                    version: 1,
-                    mapping: layout.mapping.clone(),
-                    page: update.page.clone(),
-                }
+                OcrRecord::new(layout.mapping.clone(), update.page.clone())
             };
             changed |= previous
                 .as_ref()
                 .map_or(written.page.validate()?.0 != 0, |p| p != &written);
-            ocr_pdf::replace(
+            ocr_pdf::replace_record(
                 &mut document,
                 pages[update.page_index],
-                written.mapping.clone(),
-                &written.page,
+                &written,
             )?;
             accepted.push((update, written));
         }
@@ -775,7 +774,7 @@ mod tests {
                 {"text":"visible","confidence":92,"bounds":{"x":150,"y":10,"width":70,"height":20}}
             ]}]}]}]
         })).unwrap();
-        let record = OcrRecord { version: 1, mapping: original.mapping, page };
+        let record = OcrRecord::new(original.mapping, page);
         let mut displayed = cropped.owned(&record).unwrap();
         let words = &mut displayed.blocks[0].paragraphs[0].lines[0].words;
         assert_eq!(words.iter().map(|word| word.text.as_str()).collect::<Vec<_>>(), ["edge", "visible"]);

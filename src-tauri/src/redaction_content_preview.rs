@@ -3,6 +3,7 @@ use super::*;
 use crate::redaction_area_content::RemovedPath;
 use crate::redaction_area_images::RemovedImage;
 use crate::redaction_area_paths::AreaRect;
+use crate::redaction_scan_ocr::RemovedWord;
 use std::collections::BTreeMap;
 
 #[derive(Clone, Debug, serde::Serialize)]
@@ -35,6 +36,7 @@ pub(super) struct ContentPending {
     pub pages: Vec<ContentRedactionPage>,
     pub paths: Vec<RemovedPath>,
     pub images: Vec<RemovedImage>,
+    pub ocr_words: Vec<RemovedWord>,
     pub reviewed_pages: Vec<bool>,
     geometry_bytes: usize,
 }
@@ -143,6 +145,7 @@ impl WorkerRuntime {
         let output = result.output;
         let mut summaries = vec![];
         let mut pages = vec![];
+        let mut removed_characters = output.removed_characters;
         for (page_index, (width, height)) in dimensions {
             let boxes = glyphs.remove(&page_index).unwrap_or_default();
             let paths: Vec<_> = output
@@ -155,10 +158,22 @@ impl WorkerRuntime {
                 .iter()
                 .filter(|p| p.page_index == page_index)
                 .collect();
-            if boxes.is_empty() && paths.is_empty() && images.is_empty() {
+            let words: Vec<_> = output
+                .ocr_words
+                .iter()
+                .filter(|w| w.page_index == page_index)
+                .collect();
+            if boxes.is_empty() && paths.is_empty() && images.is_empty() && words.is_empty() {
                 continue;
             }
+            let ocr_characters = words.iter().try_fold(0, |sum, w| add(sum, w.characters))?;
+            removed_characters = add(removed_characters, ocr_characters)?;
+            let ocr_bounds = words
+                .iter()
+                .map(|w| page_rect(w.bounds, width, height)?.ok_or_else(invalid))
+                .collect::<EngineResult<Vec<_>>>()?;
             let mut bounds = boxes.clone();
+            bounds.extend_from_slice(&ocr_bounds);
             for rect in paths
                 .iter()
                 .map(|p| p.bounds)
@@ -170,7 +185,7 @@ impl WorkerRuntime {
             }
             let extends = paths.iter().any(|p| p.extends_beyond_mark)
                 || images.iter().any(|p| p.extends_beyond_mark)
-                || boxes.iter().any(|b| {
+                || boxes.iter().chain(&ocr_bounds).any(|b| {
                     !marks
                         .iter()
                         .filter(|m| m.page_index == page_index)
@@ -185,7 +200,7 @@ impl WorkerRuntime {
                 page_index,
                 width,
                 height,
-                removed_characters: boxes.len(),
+                removed_characters: add(boxes.len(), ocr_characters)?,
                 removed_paths: paths.len(),
                 affected_images: images.len(),
                 removed_image_pixels: images
@@ -218,6 +233,7 @@ impl WorkerRuntime {
             storage(&summaries)?,
             storage(&output.paths)?,
             storage(&output.images)?,
+            storage(&output.ocr_words)?,
             storage(&reviewed_pages)?,
             storage(&pages)?,
         ] {
@@ -277,7 +293,7 @@ impl WorkerRuntime {
             preview_id: preview_id.clone(),
             source_id: source.into(),
             candidate: candidate.clone(),
-            removed_characters: output.removed_characters,
+            removed_characters,
             removed_paths: output.paths.len(),
             affected_images: output.images.len(),
             omitted_metadata,
@@ -299,6 +315,7 @@ impl WorkerRuntime {
                     pages: summaries,
                     paths: output.paths,
                     images: output.images,
+                    ocr_words: output.ocr_words,
                     reviewed_pages,
                     geometry_bytes,
                 }),

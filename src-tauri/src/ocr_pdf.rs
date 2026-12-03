@@ -71,6 +71,18 @@ pub(crate) struct OcrRecord {
     pub version: u8,
     pub mapping: OcrMapping,
     pub page: OcrPage,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub line_metrics: Option<Vec<crate::ocr_font::LineMetrics>>,
+}
+impl OcrRecord {
+    pub(crate) fn new(mapping: OcrMapping, page: OcrPage) -> Self {
+        Self {
+            version: 1,
+            mapping,
+            page,
+            line_metrics: None,
+        }
+    }
 }
 pub(crate) struct OwnedOcr {
     pub form_id: ObjectId,
@@ -128,12 +140,47 @@ fn xobjects(document: &Document, resources: &Dictionary) -> EngineResult<Diction
         Err(_) => Ok(Dictionary::new()),
     }
 }
-fn form(document: &mut Document, record: &OcrRecord) -> EngineResult<ObjectId> {
+pub(crate) const RECORD_LIMIT: usize = 8 * 1024 * 1024;
+
+fn decode_record(bytes: &[u8]) -> Option<OcrRecord> {
+    if bytes.len() > RECORD_LIMIT {
+        return None;
+    }
+    let record: OcrRecord = serde_json::from_slice(bytes).ok()?;
+    if !matches!((record.version, &record.line_metrics), (1, None) | (2, Some(_))) {
+        return None;
+    }
+    record.page.validate().ok()?;
+    record.mapping.bbox(&record.page).ok()?;
+    Some(record)
+}
+
+pub(crate) fn verify_form(
+    source: &Document,
+    id: ObjectId,
+    metadata: &[u8],
+) -> EngineResult<OcrRecord> {
+    let record = decode_record(metadata).ok_or_else(|| invalid("invalid owned OCR record"))?;
+    let mut generated = Document::new();
+    let expected = form(&mut generated, &record)?;
+    if !crate::engine::same_object_in(
+        source,
+        &Object::Reference(id),
+        &generated,
+        &Object::Reference(expected),
+        true,
+    ) {
+        return Err(invalid("OCR form or its resources differ from Folio output"));
+    }
+    Ok(record)
+}
+
+pub(crate) fn form(document: &mut Document, record: &OcrRecord) -> EngineResult<ObjectId> {
     record.page.validate()?;
     let bbox = record.mapping.bbox(&record.page)?;
-    let (font, content) = crate::ocr_font::build(document, &record.page, &record.mapping)?;
+    let (font, content) = crate::ocr_font::build(document, record)?;
     let metadata = serde_json::to_vec(record).map_err(error)?;
-    if metadata.len() > 8 * 1024 * 1024 {
+    if metadata.len() > RECORD_LIMIT {
         return Err(invalid("OCR record exceeds 8 MiB"));
     }
     Ok(document.add_object(Stream::new(dictionary!{"Type"=>"XObject","Subtype"=>"Form","BBox"=>numbers(&bbox),
@@ -336,18 +383,9 @@ fn slot(document: &mut Document, page: ObjectId) -> EngineResult<Option<Slot>> {
         }
         let record = if let Some(marker) = marker {
             let Ok(bytes) = marker.as_str() else { continue };
-            if bytes.len() > 8 * 1024 * 1024 {
-                continue;
-            }
-            let Ok(record) = serde_json::from_slice::<OcrRecord>(bytes) else {
+            let Some(record) = decode_record(bytes) else {
                 continue;
             };
-            if record.version != 1
-                || record.page.validate().is_err()
-                || record.mapping.bbox(&record.page).is_err()
-            {
-                continue;
-            }
             Some(record)
         } else {
             None
@@ -422,8 +460,17 @@ pub(crate) fn replace(
     mapping: OcrMapping,
     result: &OcrPage,
 ) -> EngineResult<()> {
-    let (words, _) = result.validate()?;
-    let bbox = mapping.bbox(result)?;
+    result.validate()?;
+    replace_record(document, page, &OcrRecord::new(mapping, result.clone()))
+}
+
+pub(crate) fn replace_record(
+    document: &mut Document,
+    page: ObjectId,
+    record: &OcrRecord,
+) -> EngineResult<()> {
+    let (words, _) = record.page.validate()?;
+    let bbox = record.mapping.bbox(&record.page)?;
     let previous = slot(document, page)?;
     if previous.is_none() && words == 0 {
         return Ok(());
@@ -433,14 +480,7 @@ pub(crate) fn replace(
     let new_form = if words == 0 {
         document.add_object(empty_form(numbers(&bbox)))
     } else {
-        form(
-            document,
-            &OcrRecord {
-                version: 1,
-                mapping,
-                page: result.clone(),
-            },
-        )?
+        form(document, record)?
     };
     let name = if let Some(slot) = previous {
         slot.name

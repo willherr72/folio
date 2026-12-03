@@ -49,7 +49,7 @@ mod form_fill_identity_native_tests;
 
 #[path = "persistence.rs"]
 mod persistence;
-pub(crate) use persistence::same_object;
+pub(crate) use persistence::{same_object, same_object_in};
 #[path = "text_edit.rs"]
 mod text_edit;
 #[path = "text_context_group.rs"]
