@@ -58,6 +58,9 @@
 .paragraph-editor-heading,.paragraph-selection-actions {display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:12px;}
 .paragraph-editor-heading .existing-text-font {min-width:0;overflow-wrap:anywhere;}
 .paragraph-selection-actions {justify-content:flex-start;}
+.paragraph-selection-decision {width:100%;min-width:0;}
+.paragraph-selection-decision p {margin:0 0 6px;color:var(--danger, #a33127);font-size:12px;line-height:1.5;overflow-wrap:anywhere;}
+.paragraph-selection-decision .paragraph-selection-actions {gap:6px;}
 .text-group-pieces:focus-visible {outline:2px solid var(--accent);outline-offset:2px;}
 .paragraph-dialog .dialog-actions {flex-wrap:wrap;}
 .paragraph-dialog .paragraph-editor-footer {display:flex;flex-direction:column;align-items:stretch;gap:10px;padding-top:12px;border-top:1px solid var(--line);}

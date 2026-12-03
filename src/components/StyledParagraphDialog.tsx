@@ -3,7 +3,7 @@ import {ParagraphWorkspace,useParagraphCanvasPreview} from "./ParagraphWorkspace
 import {usePreviewCommitShortcuts} from "./usePreviewCommitShortcuts";
 import {paragraphRasterWidth,type ParagraphCanvasPresentation} from "../editor/paragraph-canvas";
 import {paragraphReadAdapter,previewStyledParagraph,type ParagraphOccurrence,type ParagraphPreview} from "../editor/paragraph-transaction";
-import {useEffect,useMemo,useId,useRef,useState} from "react";
+import {useEffect,useLayoutEffect,useMemo,useId,useRef,useState} from "react";
 import type {FolioAdapter} from "../editor/adapter";
 import {applyAutomaticParagraphFit,checkedParagraphFitBounds,fitEditedParagraphDraft} from "../editor/paragraph-draft-fit";
 import {isParagraphFitUnavailable,isParagraphFrameRefusal,isTextEditFontRefusal,rebaseStyledParagraphDraft,textEditRefusedCharacter,type PreparedParagraphDraft} from "../editor/paragraph-draft";
@@ -59,6 +59,7 @@ export function StyledParagraphDialog({adapter:baseAdapter,occurrence,canvas,sou
  const fitHelpId=useId();
  const frameErrorId=useId();
  const fontRecoveryHintId=useId();
+ const selectionDecisionId=useId();
  const [runs,setRuns]=useState<EditableTextRun[]>([]),[selected,setSelected]=useState([anchor.objectIndex]);
  const [editor,setEditor]=useState<StyledEditorState|null>(null),[loading,setLoading]=useState(true),[adjusting,setAdjusting]=useState(false);
  const [unreconciledSelection,setUnreconciledSelection]=useState<StyledEditorState|null>(null);
@@ -80,8 +81,17 @@ export function StyledParagraphDialog({adapter:baseAdapter,occurrence,canvas,sou
  const transferredFit=useRef<PreviewFit|null>(null);
  const leases=useRef(new Map<string,()=>Promise<void>>()),fonts=useRef(new Map<string,FontInfo>());
  const inputContainer=useRef<HTMLDivElement>(null),pieceGroup=useRef<HTMLFieldSetElement>(null),positionFields=useRef<HTMLDivElement>(null);
+ const checkSelectionButton=useRef<HTMLButtonElement>(null),keepDraftButton=useRef<HTMLButtonElement>(null);
  const working=operationWorking||nativeBusy;
  const choosing=!editor||adjusting;
+ useLayoutEffect(()=>{
+  const button=keepDraftButton.current;
+  if(!unreconciledSelection||!button)return;
+  const {activeElement,body}=button.ownerDocument;
+  // Checking temporarily disables its button. Move focus to the safe choice
+  // if focus stayed there or fell back to the document during the check.
+  if(activeElement===checkSelectionButton.current||activeElement===body)button.focus({preventScroll:true});
+ },[unreconciledSelection]);
  const syncFonts=(next:StyledEditorState|null)=>{
   const needed=next?styledEditorFontIds(next):new Set<string>();
   for(const id of needed)if(!leases.current.has(id))leases.current.set(id,holdCustomFont(id));
@@ -193,7 +203,6 @@ export function StyledParagraphDialog({adapter:baseAdapter,occurrence,canvas,sou
    if(!isCurrent())return;
    if(!adjusted){
     setUnreconciledSelection(checked);
-    setError("The draft could not be carried into this selection. Cancel adjustment to return to your draft, or start a new draft for the checked pieces.");
     return;
    }
    installEditor(adjusted);focusText();
@@ -517,10 +526,9 @@ export function StyledParagraphDialog({adapter:baseAdapter,occurrence,canvas,sou
     <fieldset ref={pieceGroup} tabIndex={-1} className="text-group-pieces"><legend>Paragraph pieces · {selected.length} selected</legend>
      {runs.map(run=><label key={run.objectIndex}><input type="checkbox" checked={selected.includes(run.objectIndex)} disabled={working||dragging||(selected.length>=MAX_PARAGRAPH_PIECES&&!selected.includes(run.objectIndex))} onChange={()=>toggle(run.objectIndex)}/><span>{run.text.trim()?run.text:`Whitespace piece ${run.objectIndex+1}`}</span></label>)}
     </fieldset>
-    <div className="paragraph-selection-actions"><button className="button" disabled={working||dragging||!selected.length} onClick={()=>void check()}>Check selection</button>
+    <div className="paragraph-selection-actions"><button ref={checkSelectionButton} className="button" disabled={working||dragging||!selected.length} onClick={()=>void check()}>Check selection</button>
      {!editor&&suggestionFailed&&<button className="button" disabled={working||dragging} onClick={()=>void check(true)}>Retry paragraph suggestion</button>}
-     {editor&&<button className="button" onClick={cancelAdjustment}>Cancel adjustment</button>}
-     {unreconciledSelection&&<button className="button" disabled={working||dragging} onClick={()=>{installEditor(unreconciledSelection);focusText();}}>Start new draft</button>}
+     {editor&&!unreconciledSelection&&<button className="button" onClick={cancelAdjustment}>Cancel adjustment</button>}
     </div>
    </>:null}
    {editor&&snapshot&&<div key={editor.original.objectIndices.join(",")} className="paragraph-draft-fields" hidden={choosing}>
@@ -548,6 +556,13 @@ export function StyledParagraphDialog({adapter:baseAdapter,occurrence,canvas,sou
    </div>}
   </div>{!canvas&&<ParagraphPagePreview crop={crop} adapter={adapter} sourceId={sourceId} pageIndex={pageIndex} pageWidth={pageWidth} pageHeight={pageHeight} overlays={overlays} runs={runs} selected={selected} selectable={choosing&&!loading&&!working} forceOriginal={choosing} onToggle={toggle} bounds={!choosing?snapshot?.bounds:undefined} candidateUrl={preview?.url} onBoundsChange={!choosing&&dimensionsValid&&!working?bounds=>transact({type:"area",bounds}):undefined} onDraggingChange={setDragging}/>}</div>
   <footer className="dialog-actions paragraph-editor-footer">
+   {unreconciledSelection&&<div className="paragraph-selection-decision">
+    <p id={selectionDecisionId} role="alert" className="existing-text-error">The draft could not be carried into this selection. Cancel adjustment to return to your draft. Starting a new draft for the checked pieces discards your edits.</p>
+    <div className="paragraph-selection-actions">
+     <button ref={keepDraftButton} className="button" aria-describedby={selectionDecisionId} onClick={cancelAdjustment}>Cancel adjustment</button>
+     <button className="button" aria-describedby={selectionDecisionId} disabled={working||dragging} onClick={()=>{installEditor(unreconciledSelection);focusText();}}>Start new draft</button>
+    </div>
+   </div>}
    {(canOfferFit||working||fitNotice||feedbackError||selectionOnly)&&<div className="paragraph-feedback" tabIndex={feedbackError?0:undefined}>
     {feedbackError&&<p id={frameErrorId} role="alert" className="existing-text-error">{feedbackError}</p>}
     {showFitAndPreview&&<button ref={button=>{
