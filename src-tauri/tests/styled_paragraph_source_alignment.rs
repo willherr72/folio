@@ -185,6 +185,12 @@ fn legacy_v4_fixture(path: &Path) {
     use serde_json::json;
     use sha2::{Digest, Sha256};
 
+    let digest_hex = |bytes: &[u8]| -> String {
+        Sha256::digest(bytes)
+            .iter()
+            .map(|byte| format!("{byte:02x}"))
+            .collect()
+    };
     let bytes = include_bytes!("../../tests/fixtures/embedded-text/DejaVuSerif-subset.ttf");
     let face = ttf_parser::Face::parse(bytes, 0).unwrap();
     let width = |ch| {
@@ -217,7 +223,7 @@ fn legacy_v4_fixture(path: &Path) {
     let mut content = String::new();
     let mut runs = Vec::new();
     let mut fragments = Vec::new();
-    let program = format!("{:x}", Sha256::digest(bytes));
+    let program = digest_hex(bytes);
     for (row, (first, second)) in [('O', 'd'), ('d', 'O'), ('O', 'O')].into_iter().enumerate() {
         let y = [700, 680, 660][row];
         let second_x = 100. + width(first).unwrap() / 1000. * 12.;
@@ -229,7 +235,7 @@ fn legacy_v4_fixture(path: &Path) {
             fragments.push(json!({
                 "font": "DejaVuSerif", "program": program, "size": size,
                 "color": [red * 255, 0, 0, 255], "origin": [x, y],
-                "digest": format!("{:x}", Sha256::digest(text.as_bytes()))
+                "digest": digest_hex(text.as_bytes())
             }));
             let suffix = if style == 1 && row < 2 { "\n" } else { "" };
             runs.push(json!({"text": format!("{text}{suffix}"), "styleId": style}));
