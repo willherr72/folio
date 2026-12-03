@@ -23,5 +23,7 @@ pub(crate) fn pin_helvetica_layout(bytes: &[u8]) -> Vec<u8> {
         "Ascent" => 905, "Descent" => -211, "CapHeight" => 718,
         "ItalicAngle" => 0, "StemV" => 88,
     });
-    crate::pdf_output::save(&mut document).unwrap()
+    let mut normalized = Vec::new();
+    document.save_to(&mut normalized).unwrap();
+    normalized
 }

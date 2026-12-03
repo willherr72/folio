@@ -6,6 +6,9 @@ use folio_engine::{
 use lopdf::{dictionary, Document, Object};
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
+#[cfg(target_os = "linux")]
+#[path = "support/choice_fixture_metrics.rs"]
+mod choice_fixture_metrics;
 #[path = "support/protected_fixture.rs"]
 mod protected_fixture;
 
@@ -13,8 +16,18 @@ fn engine() -> PdfEngine {
     PdfEngine::start(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("resources/pdfium/pdfium.dll"))
         .unwrap()
 }
-fn fixture() -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../tests/fixtures/choice-text/combo-source.pdf")
+fn fixture(_dir: &Path) -> PathBuf {
+    let source = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../tests/fixtures/choice-text/combo-source.pdf");
+    #[cfg(target_os = "linux")]
+    let source = {
+        // Keep the producer's saved layout when PDFium substitutes Helvetica.
+        let pinned = _dir.join("combo-source.pdf");
+        let bytes = choice_fixture_metrics::pin_helvetica_layout(&std::fs::read(source).unwrap());
+        std::fs::write(&pinned, bytes).unwrap();
+        pinned
+    };
+    source
 }
 fn request(info: FormChoices) -> SetFormChoicesRequest {
     SetFormChoicesRequest {
@@ -57,7 +70,7 @@ fn export(e: &PdfEngine, info: &DocumentInfo, path: &Path) {
 fn choice_worker_publishes_complete_source_then_fills_saves_and_reopens() {
     let e = engine();
     let temp = tempfile::tempdir().unwrap();
-    let path = fixture();
+    let path = fixture(temp.path());
     let original = std::fs::read(&path).unwrap();
     let source = e.open_document(&path).unwrap();
     let before = e.inspect_form_choices(&source.id, 0, 0).unwrap();
@@ -148,7 +161,7 @@ fn choice_worker_publishes_complete_source_then_fills_saves_and_reopens() {
 fn choice_worker_keeps_bookmarks_actions_physical_dimensions_and_exact_noops() {
     let e = engine();
     let temp = tempfile::tempdir().unwrap();
-    let mut doc = Document::load(fixture()).unwrap();
+    let mut doc = Document::load(fixture(temp.path())).unwrap();
     let pages: Vec<_> = doc.get_pages().values().copied().collect();
     let unit = doc.add_object(Object::Real(1.7));
     doc.get_dictionary_mut(pages[1])
@@ -221,7 +234,8 @@ fn choice_worker_keeps_bookmarks_actions_physical_dimensions_and_exact_noops() {
 fn choice_worker_recovery_preserves_original_path_and_all_source_occurrences() {
     let e = engine();
     let temp = tempfile::tempdir().unwrap();
-    let source = e.open_document(fixture()).unwrap();
+    let path = fixture(temp.path());
+    let source = e.open_document(&path).unwrap();
     let mut edit = request(e.inspect_form_choices(&source.id, 0, 0).unwrap());
     edit.edit.options[1].display = "Recovered label".into();
     let candidate = e.set_form_choices(&source.id, edit).unwrap();
@@ -256,7 +270,7 @@ fn choice_worker_recovery_preserves_original_path_and_all_source_occurrences() {
         )
         .canonicalize()
         .unwrap(),
-        fixture().canonicalize().unwrap()
+        path.canonicalize().unwrap()
     );
     for id in [&source.id, &candidate.id] {
         e.close_document(id).unwrap();
@@ -282,7 +296,7 @@ fn choice_worker_recovery_preserves_original_path_and_all_source_occurrences() {
 fn choice_worker_requires_content_and_annotation_rights_and_preserves_owner_security() {
     let e = engine();
     let temp = tempfile::tempdir().unwrap();
-    let original = std::fs::read(fixture()).unwrap();
+    let original = std::fs::read(fixture(temp.path())).unwrap();
     for (index, permissions) in [
         lopdf::encryption::Permissions::FILLABLE,
         lopdf::encryption::Permissions::MODIFIABLE,
