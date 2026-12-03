@@ -178,34 +178,296 @@ fn anchor(bounds:[f32;4],alignment:Align)->f32{match alignment{Align::Center=>(b
  }}
 }
 
-#[test]fn legacy_v4_tight_leading_keeps_font_minimum_and_exact_pixels(){
- let e=engine();let path=PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../tests/fixtures/paragraphs/legacy-tight-v4.pdf");let original=std::fs::read(&path).unwrap();let source=e.open_document(&path).unwrap();
- let draft=request(&e,&source.id);assert_eq!(draft.line_spacing,18./16.);let layout=e.layout_styled_paragraph(&source.id,0,&draft).unwrap();
- for (row,line) in layout.lines.iter().enumerate(){assert!((line.baseline-(700.-row as f32*18.112)).abs()<0.001);}
- assert_eq!(layout.lines.len(),3);let preview=e.preview_styled_paragraph(&source.id,0,&draft).unwrap();
- assert_eq!(e.render_page(&source.id,0,1000).unwrap(),e.render_page(&preview.id,0,1000).unwrap());
- let pdf=Document::load_mem(&e.source_bytes(&preview.id).unwrap()).unwrap();let page=*pdf.get_pages().get(&1).unwrap();let meta:serde_json::Value=serde_json::from_slice(pdf.get_dictionary(page).unwrap().get(b"FolioStyledParagraphs").unwrap().as_str().unwrap()).unwrap();assert_eq!(meta["version"],4);assert!(meta["paragraphs"][0].get("ink_vertical").is_none());
- let mut changed=draft.clone();changed.style_changes=vec![folio_engine::StyledParagraphStyleChange{style_id:0,source_style_id:0,font_size:None,color:Some("#003399".into()),font_id:None}];
- assert_eq!(e.layout_styled_paragraph(&source.id,0,&changed).unwrap(),layout);
- let colored=e.preview_styled_paragraph(&source.id,0,&changed).unwrap();let pdf=Document::load_mem(&e.source_bytes(&colored.id).unwrap()).unwrap();let page=*pdf.get_pages().get(&1).unwrap();let meta:serde_json::Value=serde_json::from_slice(pdf.get_dictionary(page).unwrap().get(b"FolioStyledParagraphs").unwrap().as_str().unwrap()).unwrap();assert_eq!(meta["version"],4);assert!(meta["paragraphs"][0].get("ink_vertical").is_none());
- assert_eq!(std::fs::read(&path).unwrap(),original);for id in [&source.id,&preview.id,&colored.id]{e.close_document(id).unwrap();}
+// The historical Courier capture has host-dependent Type 1 substitution
+// metrics. Embed the repository's TrueType subset and declare the metrics in
+// the PDF so that v4 replay has the same geometry on every reader host.
+fn legacy_v4_fixture(path: &Path) {
+    use serde_json::json;
+    use sha2::{Digest, Sha256};
+
+    let bytes = include_bytes!("../../tests/fixtures/embedded-text/DejaVuSerif-subset.ttf");
+    let face = ttf_parser::Face::parse(bytes, 0).unwrap();
+    let width = |ch| {
+        let advance = face.glyph_index(ch).and_then(|id| face.glyph_hor_advance(id))?;
+        Some(f32::from(advance) * 1000. / f32::from(face.units_per_em()))
+    };
+    let widths = (b' '..=b'~')
+        .map(|code| Object::Real(width(char::from(code)).unwrap_or_default()))
+        .collect::<Vec<_>>();
+    let mut pdf = Document::with_version("1.7");
+    let pages = pdf.new_object_id();
+    let font_file = pdf.add_object(Stream::new(
+        dictionary! {"Length1"=>bytes.len() as i64},
+        bytes.to_vec(),
+    ));
+    let descriptor = pdf.add_object(dictionary! {
+        "Type"=>"FontDescriptor", "FontName"=>"ABCDEF+DejaVuSerif", "Flags"=>32,
+        "FontBBox"=>vec![(-1000).into(), (-1000).into(), 2000.into(), 2000.into()],
+        "ItalicAngle"=>0, "Ascent"=>1000, "Descent"=>-250, "CapHeight"=>800,
+        "StemV"=>80, "FontFile2"=>font_file
+    });
+    let embedded = pdf.add_object(dictionary! {
+        "Type"=>"Font", "Subtype"=>"TrueType", "BaseFont"=>"ABCDEF+DejaVuSerif",
+        "Encoding"=>"WinAnsiEncoding", "FirstChar"=>32, "LastChar"=>126,
+        "Widths"=>widths, "FontDescriptor"=>descriptor
+    });
+
+    // At 16 pt the descriptor reserves 16 pt above and 4 pt below the
+    // baseline. V4 therefore uses 20 pt even though the request is 18 pt.
+    let mut content = String::new();
+    let mut runs = Vec::new();
+    let mut fragments = Vec::new();
+    let program = format!("{:x}", Sha256::digest(bytes));
+    for (row, (first, second)) in [('O', 'd'), ('d', 'O'), ('O', 'O')].into_iter().enumerate() {
+        let y = [700, 680, 660][row];
+        let second_x = 100. + width(first).unwrap() / 1000. * 12.;
+        for (style, ch, x, size, red) in [(0, first, 100., 12, 0), (1, second, second_x, 16, 1)] {
+            content.push_str(&format!(
+                "q BT /F1 {size} Tf 0 Tc 0 Tw 100 Tz 0 Ts 0 Tr {red} 0 0 rg 1 0 0 1 {x} {y} Tm ({ch}) Tj ET Q\n"
+            ));
+            let text = ch.to_string();
+            fragments.push(json!({
+                "font": "DejaVuSerif", "program": program, "size": size,
+                "color": [red * 255, 0, 0, 255], "origin": [x, y],
+                "digest": format!("{:x}", Sha256::digest(text.as_bytes()))
+            }));
+            let suffix = if style == 1 && row < 2 { "\n" } else { "" };
+            runs.push(json!({"text": format!("{text}{suffix}"), "styleId": style}));
+        }
+    }
+    content.push_str("BT /F1 12 Tf 50 500 Td (Od) Tj ET");
+    let metadata = json!({"version": 4, "paragraphs": [{
+        "bounds": [100, 650, 200, 716], "alignment": "left", "spacing": 1.125,
+        "text_alignment": true, "runs": runs, "fragments": fragments,
+        "styles": [
+            {"resource": b"F1", "sample": b"O", "size": 12, "color": [0, 0, 0, 255]},
+            {"resource": b"F1", "sample": b"O", "size": 16, "color": [255, 0, 0, 255]}
+        ]
+    }]});
+    let content = pdf.add_object(Stream::new(dictionary! {}, content.into_bytes()));
+    let page = pdf.add_object(dictionary! {
+        "Type"=>"Page", "Parent"=>pages, "MediaBox"=>vec![0.into(), 0.into(), 600.into(), 800.into()],
+        "Resources"=>dictionary! {"Font"=>dictionary! {"F1"=>embedded}},
+        "Contents"=>content, "FolioStyledParagraphs"=>Object::string_literal(metadata.to_string())
+    });
+    pdf.objects.insert(
+        pages,
+        dictionary! {"Type"=>"Pages", "Kids"=>vec![page.into()], "Count"=>1}.into(),
+    );
+    let root = pdf.add_object(dictionary! {"Type"=>"Catalog", "Pages"=>pages});
+    pdf.trailer.set("Root", root);
+    pdf.save(path).unwrap();
 }
 
+fn saved_paragraphs(bytes: &[u8]) -> serde_json::Value {
+    let pdf = Document::load_mem(bytes).unwrap();
+    let page = pdf.get_dictionary(pdf.get_pages()[&1]).unwrap();
+    serde_json::from_slice(
+        page.get(b"FolioStyledParagraphs")
+            .unwrap()
+            .as_str()
+            .unwrap(),
+    )
+    .unwrap()
+}
 
-#[test]fn old_and_new_vertical_policies_coexist_through_neighbor_edit_and_saved_replay(){
- let e=engine();let dir=tempfile::tempdir().unwrap();let path=PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../tests/fixtures/paragraphs/legacy-tight-v4.pdf");let original=std::fs::read(&path).unwrap();let source=e.open_document(&path).unwrap();
- let legacy=request(&e,&source.id);let legacy_layout=e.layout_styled_paragraph(&source.id,0,&legacy).unwrap();
- let neighbor=e.list_text_runs(&source.id,0).unwrap().runs.into_iter().find(|r|r.text=="Neighbor").unwrap();
- let selected=e.inspect_styled_paragraph(&source.id,0,&[neighbor.object_index]).unwrap();
- let mut new=StyledParagraphLayoutRequest{baseline_anchor:None,object_indices:selected.object_indices,expected_text:selected.text,runs:vec![StyledParagraphRun{text:"Neighbor edited".into(),style_id:0}],style_changes:vec![],bounds:selected.bounds,alignment:Align::Left,line_spacing:1.2};
- new.bounds=e.fit_styled_paragraph(&source.id,0,&new).unwrap();let combined=e.preview_styled_paragraph(&source.id,0,&new).unwrap();
- let saved=dir.path().join("combined.pdf");std::fs::write(&saved,e.source_bytes(&combined.id).unwrap()).unwrap();let reopened=e.open_document(&saved).unwrap();
- let mut old=request(&e,&reopened.id);assert_eq!(e.layout_styled_paragraph(&reopened.id,0,&old).unwrap(),legacy_layout);
- old.style_changes=vec![folio_engine::StyledParagraphStyleChange{style_id:0,source_style_id:0,font_size:None,color:Some("#003399".into()),font_id:None}];
- let colored=e.preview_styled_paragraph(&reopened.id,0,&old).unwrap();
- let pdf=Document::load_mem(&e.source_bytes(&colored.id).unwrap()).unwrap();let page=*pdf.get_pages().get(&1).unwrap();let meta:serde_json::Value=serde_json::from_slice(pdf.get_dictionary(page).unwrap().get(b"FolioStyledParagraphs").unwrap().as_str().unwrap()).unwrap();assert_eq!(meta["version"],5);let records=meta["paragraphs"].as_array().unwrap();assert_eq!(records.len(),2);assert_eq!(records.iter().filter(|r|r.get("ink_vertical").is_none()).count(),1);assert_eq!(records.iter().filter(|r|r["ink_vertical"]==true).count(),1);
- let selected=request(&e,&colored.id);assert_eq!(e.layout_styled_paragraph(&colored.id,0,&selected).unwrap(),legacy_layout);
- let repeated=e.preview_styled_paragraph(&colored.id,0,&selected).unwrap();assert_eq!(e.render_page(&colored.id,0,1000).unwrap(),e.render_page(&repeated.id,0,1000).unwrap());
- let neighbor=e.list_text_runs(&repeated.id,0).unwrap().runs.into_iter().find(|r|r.text=="Neighbor edited").unwrap();let current=e.inspect_styled_paragraph(&repeated.id,0,&[neighbor.object_index]).unwrap();assert_eq!(current.line_spacing,Some(1.2));assert_eq!(current.bounds,new.bounds);
- assert_eq!(std::fs::read(&path).unwrap(),original);for id in [&source.id,&combined.id,&reopened.id,&colored.id,&repeated.id]{e.close_document(id).unwrap();}
+fn recolor_legacy_style(request: &mut StyledParagraphLayoutRequest) {
+    request.style_changes = vec![folio_engine::StyledParagraphStyleChange {
+        style_id: 0,
+        source_style_id: 0,
+        font_size: None,
+        color: Some("#003399".into()),
+        font_id: None,
+    }];
+}
+
+#[test]
+fn legacy_v4_tight_leading_keeps_font_minimum_and_exact_pixels() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("legacy.pdf");
+    legacy_v4_fixture(&path);
+    let original = std::fs::read(&path).unwrap();
+    let e = engine();
+    let source = e.open_document(&path).unwrap();
+    let draft = request(&e, &source.id);
+    assert_eq!(draft.line_spacing, 18. / 16.);
+    let layout = e.layout_styled_paragraph(&source.id, 0, &draft).unwrap();
+    assert_eq!(
+        layout
+            .lines
+            .iter()
+            .map(|line| line.baseline)
+            .collect::<Vec<_>>(),
+        [700., 680., 660.]
+    );
+
+    let preview = e.preview_styled_paragraph(&source.id, 0, &draft).unwrap();
+    assert!(
+        e.render_page(&source.id, 0, 1000).unwrap() == e.render_page(&preview.id, 0, 1000).unwrap(),
+        "legacy no-op replay changed pixels"
+    );
+    let metadata = saved_paragraphs(&e.source_bytes(&preview.id).unwrap());
+    assert_eq!(metadata["version"], 4);
+    assert!(metadata["paragraphs"][0].get("ink_vertical").is_none());
+
+    let mut changed = draft.clone();
+    recolor_legacy_style(&mut changed);
+    assert_eq!(
+        e.layout_styled_paragraph(&source.id, 0, &changed).unwrap(),
+        layout
+    );
+    let colored = e.preview_styled_paragraph(&source.id, 0, &changed).unwrap();
+    let metadata = saved_paragraphs(&e.source_bytes(&colored.id).unwrap());
+    assert_eq!(metadata["version"], 4);
+    assert!(metadata["paragraphs"][0].get("ink_vertical").is_none());
+
+    // Shift only the remembered frame by a subpixel amount. The PDF's text
+    // origins and pixels still match the control, but the hint predicts drift.
+    let mut pdf = Document::load_mem(&original).unwrap();
+    let page = pdf.get_pages()[&1];
+    let mut hint = saved_paragraphs(&original);
+    hint["paragraphs"][0]["bounds"][3] = serde_json::json!(716.125);
+    pdf.get_dictionary_mut(page).unwrap().set(
+        "FolioStyledParagraphs",
+        Object::string_literal(hint.to_string()),
+    );
+    let drifted_path = dir.path().join("drifted.pdf");
+    pdf.save(&drifted_path).unwrap();
+    let drifted = e.open_document(&drifted_path).unwrap();
+    assert!(
+        e.render_page(&source.id, 0, 1000).unwrap() == e.render_page(&drifted.id, 0, 1000).unwrap(),
+        "changing the hint altered the source pixels"
+    );
+    let fresh = request(&e, &drifted.id);
+    assert_ne!(fresh.bounds, draft.bounds);
+    assert_eq!(
+        fresh.line_spacing,
+        20. / 16.,
+        "reused a legacy hint that predicts baseline drift"
+    );
+
+    assert_eq!(std::fs::read(&path).unwrap(), original);
+    for id in [&source.id, &preview.id, &colored.id, &drifted.id] {
+        e.close_document(id).unwrap();
+    }
+}
+
+#[test]
+fn old_and_new_vertical_policies_coexist_through_neighbor_edit_and_saved_replay() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("legacy.pdf");
+    legacy_v4_fixture(&path);
+    let original = std::fs::read(&path).unwrap();
+    let e = engine();
+    let source = e.open_document(&path).unwrap();
+    let legacy = request(&e, &source.id);
+    assert_eq!(legacy.line_spacing, 18. / 16.);
+    let legacy_layout = e.layout_styled_paragraph(&source.id, 0, &legacy).unwrap();
+
+    let neighbor = e
+        .list_text_runs(&source.id, 0)
+        .unwrap()
+        .runs
+        .into_iter()
+        .find(|r| r.text == "Od")
+        .unwrap();
+    let selected = e
+        .inspect_styled_paragraph(&source.id, 0, &[neighbor.object_index])
+        .unwrap();
+    let mut new = StyledParagraphLayoutRequest {
+        baseline_anchor: None,
+        object_indices: selected.object_indices,
+        expected_text: selected.text,
+        runs: vec![StyledParagraphRun {
+            text: "OO".into(),
+            style_id: 0,
+        }],
+        style_changes: vec![],
+        bounds: selected.bounds,
+        alignment: Align::Left,
+        line_spacing: 1.2,
+    };
+    new.bounds = e.fit_styled_paragraph(&source.id, 0, &new).unwrap();
+    let combined = e.preview_styled_paragraph(&source.id, 0, &new).unwrap();
+    let combined_bytes = e.source_bytes(&combined.id).unwrap();
+    let metadata = saved_paragraphs(&combined_bytes);
+    assert_eq!(metadata["version"], 5);
+    assert_eq!(metadata["paragraphs"].as_array().unwrap().len(), 2);
+    assert_eq!(metadata["paragraphs"][0]["spacing"], 1.125);
+    assert!(metadata["paragraphs"][0].get("ink_vertical").is_none());
+    assert_eq!(metadata["paragraphs"][1]["ink_vertical"], true);
+    let saved = dir.path().join("combined.pdf");
+    std::fs::write(&saved, combined_bytes).unwrap();
+    let reopened = e.open_document(&saved).unwrap();
+
+    let mut old = request(&e, &reopened.id);
+    assert_eq!(old.line_spacing, legacy.line_spacing);
+    assert_eq!(
+        e.layout_styled_paragraph(&reopened.id, 0, &old).unwrap(),
+        legacy_layout
+    );
+    recolor_legacy_style(&mut old);
+    let colored = e.preview_styled_paragraph(&reopened.id, 0, &old).unwrap();
+    let colored_bytes = e.source_bytes(&colored.id).unwrap();
+    let metadata = saved_paragraphs(&colored_bytes);
+    assert_eq!(metadata["version"], 5);
+    let records = metadata["paragraphs"].as_array().unwrap();
+    assert_eq!(records.len(), 2);
+    assert_eq!(
+        records
+            .iter()
+            .filter(|r| r.get("ink_vertical").is_none())
+            .count(),
+        1
+    );
+    assert_eq!(
+        records.iter().filter(|r| r["ink_vertical"] == true).count(),
+        1
+    );
+
+    let saved = dir.path().join("colored.pdf");
+    std::fs::write(&saved, colored_bytes).unwrap();
+    let reopened_color = e.open_document(&saved).unwrap();
+    let selected = request(&e, &reopened_color.id);
+    assert_eq!(selected.line_spacing, legacy.line_spacing);
+    assert_eq!(
+        e.layout_styled_paragraph(&reopened_color.id, 0, &selected)
+            .unwrap(),
+        legacy_layout
+    );
+    let repeated = e
+        .preview_styled_paragraph(&reopened_color.id, 0, &selected)
+        .unwrap();
+    assert!(
+        e.render_page(&reopened_color.id, 0, 1000).unwrap()
+            == e.render_page(&repeated.id, 0, 1000).unwrap(),
+        "saved mixed-policy replay changed pixels"
+    );
+    assert_eq!(
+        saved_paragraphs(&e.source_bytes(&repeated.id).unwrap()),
+        metadata
+    );
+    let neighbor = e
+        .list_text_runs(&repeated.id, 0)
+        .unwrap()
+        .runs
+        .into_iter()
+        .find(|r| r.text == "OO")
+        .unwrap();
+    let current = e
+        .inspect_styled_paragraph(&repeated.id, 0, &[neighbor.object_index])
+        .unwrap();
+    assert_eq!(current.line_spacing, Some(1.2));
+    assert_eq!(current.bounds, new.bounds);
+    assert_eq!(std::fs::read(&path).unwrap(), original);
+    for id in [
+        &source.id,
+        &combined.id,
+        &reopened.id,
+        &colored.id,
+        &reopened_color.id,
+        &repeated.id,
+    ] {
+        e.close_document(id).unwrap();
+    }
 }
