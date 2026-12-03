@@ -1,10 +1,10 @@
 import {useEffect,useMemo,useRef,useState} from 'react';
 import type {FolioAdapter} from '../adapter';
-import type {SourceReplacement} from '../types';
+import type {Rotation,SourceReplacement} from '../types';
 import type {OcrLanguage,OcrPreparedPage,OcrSession} from './types';
 import {startOcrSession} from './session';
 import {validateOcrRaster} from './result';
-import {applyOcrDrafts,createOcrDraft,ocrDraftChanged,ocrWords,type OcrDraft,type OcrTarget} from './workflow';
+import {applyOcrDrafts,createOcrDraft,ocrDraftChanged,ocrRasterRotation,ocrWords,type OcrDraft,type OcrTarget} from './workflow';
 
 interface Options {adapter:FolioAdapter;knownSourceIds():ReadonlySet<string>;onAdopt(replacements:SourceReplacement[]):boolean}
 type Stage='setup'|'recognizing'|'review'|'applying';
@@ -49,7 +49,7 @@ export function useOcrWorkflow(options:Options){
     setPreviewError(null);
     try {
       if(!adapter.prepareOcrPage)throw new Error('PDF OCR is unavailable in this adapter.');
-      const prepared=await adapter.prepareOcrPage(page.sourceId,page.pageIndex,page.rotation);
+      const prepared=await adapter.prepareOcrPage(page.sourceId,page.pageIndex,ocrRasterRotation(draft.target));
       if(!alive.current||generation!==previewGeneration.current)return;
       if(prepared.width!==draft.page.width||prepared.height!==draft.page.height)throw new Error('The scan preview dimensions differ from the recognized page.');
       display(prepared);
@@ -61,7 +61,7 @@ export function useOcrWorkflow(options:Options){
     if(!targets.length||targets.length>100){setError('Choose between 1 and 100 source pages.');return;}
     const adapter=latest.current.adapter;if(!adapter.prepareOcrPage){setError('PDF OCR is unavailable in this adapter.');return;}
     // Own the target list before awaiting native preparation.
-    const selected=targets.map(t=>({page:{...t.page},pageNumbers:[...t.pageNumbers]})),prior=currentDrafts.current;
+    const selected=targets.map(t=>({...t,page:{...t.page},pageNumbers:[...t.pageNumbers]})),prior=currentDrafts.current;
     const controller=new AbortController();abort.current=controller;previewGeneration.current++;pending.current=true;
     setStage('recognizing');setError(null);setNotice(null);setPreviewLoading(false);
     let worker:OcrSession|undefined,index=0;
@@ -70,10 +70,12 @@ export function useOcrWorkflow(options:Options){
       const recognized:OcrDraft[]=[];
       for(const target of selected){
         assertActive(controller);setProgress({page:index+1,total:selected.length,fraction:0,message:'Preparing page…'});
-        const prepared=await adapter.prepareOcrPage(target.page.sourceId,target.page.pageIndex,target.page.rotation);
+        const {sourceId,pageIndex}=target.page;
+        const prepared=await adapter.prepareOcrPage(sourceId,pageIndex,ocrRasterRotation(target));
         assertActive(controller);const input=raster(prepared);
         let result=prepared.owned;
-        if(!result||force){
+        const recognize=force||!!target.ocrRotation;
+        if(!result||recognize){
           if(!worker){
             worker=await startOcrSession([...languages],{signal:controller.signal,onProgress:progress=>{
               if(alive.current&&!controller.signal.aborted)setProgress({page:index+1,total:selected.length,fraction:progress.fraction,
@@ -83,7 +85,7 @@ export function useOcrWorkflow(options:Options){
           assertActive(controller);result=await worker.recognize(input,controller.signal);assertActive(controller);
         }
         if(result.width!==prepared.width||result.height!==prepared.height)throw new Error('Recognized text dimensions differ from the page.');
-        recognized.push(createOcrDraft(target,result,prepared.owned,prepared.exclusions,!!prepared.owned&&!force));validateJob(recognized);index++;
+        recognized.push(createOcrDraft(target,result,prepared.owned,prepared.exclusions,!!prepared.owned&&!recognize));validateJob(recognized);index++;
         if(selected.length===1)confirmedPreview=prepared;
       }
       assertActive(controller);
@@ -103,8 +105,9 @@ export function useOcrWorkflow(options:Options){
     }
   }
   const start=(targets:OcrTarget[],languages:OcrLanguage[])=>execute(targets,languages,false);
-  const recognizeAgain=(languages:OcrLanguage[])=>{
-    const index=activeRef.current,draft=currentDrafts.current[index];return draft?execute([draft.target],languages,true,index):Promise.resolve();
+  const recognizeAgain=(languages:OcrLanguage[],ocrRotation?:Rotation)=>{
+    const index=activeRef.current,draft=currentDrafts.current[index];
+    return draft?execute([{...draft.target,ocrRotation:ocrRotation??draft.target.ocrRotation}],languages,true,index):Promise.resolve();
   };
   async function view(index:number){
     const draft=currentDrafts.current[index];

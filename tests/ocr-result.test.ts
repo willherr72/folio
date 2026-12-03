@@ -1,5 +1,5 @@
 import {describe,it,expect} from 'vitest';
-import {normalizeOcrResult,validateOcrRaster} from '../src/editor/ocr/result';
+import {copyOcrPage,normalizeOcrResult,validateOcrRaster} from '../src/editor/ocr/result';
 
 const word=(text='café',box={x0:2,y0:3,x1:32,y1:13})=>({text,confidence:91,bbox:box});
 const raw=(words:unknown[]=[word()])=>({blocks:[{paragraphs:[{lines:[{words}]}]}]});
@@ -20,6 +20,15 @@ describe('OCR geometry and logical text',()=>{
   it('accepts blank pages and omits empty containers',()=>{
     expect(normalizeOcrResult({blocks:null},100,80).blocks).toEqual([]);
     expect(normalizeOcrResult(raw([]),100,80).blocks).toEqual([]);
+  });
+  it('clips a serialized native edge within f32 precision and rejects larger overruns',()=>{
+    const cropped=(height:number)=>({width:100,height:80,...raw([
+      {text:'edge',confidence:91,bounds:{x:5,y:70.00001,width:10,height}},
+    ])});
+    const {bounds}=copyOcrPage(cropped(9.999995)).blocks[0].paragraphs[0].lines[0].words[0];
+    expect(bounds.y+bounds.height).toBe(80);
+    expect(()=>copyOcrPage(cropped(10.01))).toThrow(/outside the raster/);
+    expect(()=>normalizeOcrResult(raw([word('edge',{x0:5,y0:70,x1:15,y1:80.000005})]),100,80)).toThrow(/outside the raster/);
   });
   it.each([null,{}, {blocks:'text'}, {blocks:[{}]},raw([null]),raw([{...word(),text:''}]),
     raw([{...word(),text:'bad\u0000word'}]),raw([{...word(),text:'bad\ud800'}]),

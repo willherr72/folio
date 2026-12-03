@@ -2,24 +2,35 @@ import {pageVisibleRect,displayDimensions} from "../editor/geometry";
 import {useEffect,useMemo,useState,type MouseEvent} from 'react';
 import {Modal} from './Modal';
 import type {FolioAdapter} from '../editor/adapter';
-import type {EditorDocument,SourceReplacement} from '../editor/types';
+import type {EditorDocument,Rotation,SourceReplacement} from '../editor/types';
 import {PAGE_RANGE_EXAMPLE,selectPages} from '../editor/page-selection';
 import {useOcrWorkflow} from '../editor/ocr/useOcrWorkflow';
-import {ocrTargets,ocrWords,editOcrWord,removeOcrWord,type OcrTarget} from '../editor/ocr/workflow';
+import {ocrRasterRotation,ocrTargets,ocrWords,editOcrWord,removeOcrWord,type OcrTarget} from '../editor/ocr/workflow';
 import type {OcrLanguage,OcrBounds} from '../editor/ocr/types';
 import './ocr.css';
 
 const languages:[OcrLanguage,string][]=[['eng','English'],['fra','French'],['spa','Spanish']];
 const rectangle=(b:OcrBounds)=>`M${b.x} ${b.y}h${b.width}v${b.height}h${-b.width}Z`;
+function OrientationSelect({value,onChange,disabled}:{value:Rotation;onChange(value:Rotation):void;disabled?:boolean}){
+ return <label>OCR orientation<select value={value} disabled={disabled} onChange={event=>onChange(Number(event.target.value) as Rotation)}>
+  <option value={0}>As displayed</option><option value={90}>90° clockwise</option>
+  <option value={180}>180°</option><option value={270}>90° counterclockwise</option>
+ </select></label>;
+}
 export function OcrDialog({document,adapter,knownSourceIds,onAdopt,onClose}:{document:EditorDocument;adapter:FolioAdapter;
  knownSourceIds():ReadonlySet<string>;onAdopt(replacements:SourceReplacement[]):boolean;onClose():void}){
  const workflow=useOcrWorkflow({adapter,knownSourceIds,onAdopt});
  const [mode,setMode]=useState<'current'|'all'|'range'>('current'),[range,setRange]=useState(''),[chosen,setChosen]=useState<OcrLanguage[]>(['eng']);
+ const [setupRotation,setSetupRotation]=useState<Rotation>(0),[retryRotation,setRetryRotation]=useState<Rotation>(0);
  const [selected,setSelected]=useState(0),[value,setValue]=useState(''),[uncertainOnly,setUncertainOnly]=useState(false),[listPage,setListPage]=useState(0);
  const [wordFilter,setWordFilter]=useState('');
  const draft=workflow.drafts[workflow.active],words=useMemo(()=>draft?ocrWords(draft.page):[],[draft]);
- const cropPage=draft?.target.page;
- const cropBox=cropPage?.crop&&draft?(()=>{const full=displayDimensions(cropPage.width,cropPage.height,cropPage.rotation),rect=pageVisibleRect(cropPage);return {x:rect.x/full.width*draft.page.width,y:rect.y/full.height*draft.page.height,width:rect.width/full.width*draft.page.width,height:rect.height/full.height*draft.page.height};})():null;
+ const cropBox=draft?.target.page.crop?(()=>{
+  const rotation=ocrRasterRotation(draft.target),page=draft.target.page;
+  const full=displayDimensions(page.width,page.height,rotation),rect=pageVisibleRect({...page,rotation});
+  const sx=draft.page.width/full.width,sy=draft.page.height/full.height;
+  return {x:rect.x*sx,y:rect.y*sy,width:rect.width*sx,height:rect.height*sy};
+ })():null;
  const excluded=useMemo(()=>new Set(draft?.excluded??[]),[draft]),removed=useMemo(()=>new Set(draft?.removed??[]),[draft]);
  const word=words[selected];
  const busy=workflow.stage==='recognizing'||workflow.stage==='applying'||workflow.previewLoading,editable=!!word&&!excluded.has(selected)&&!removed.has(selected);
@@ -33,6 +44,7 @@ export function OcrDialog({document,adapter,knownSourceIds,onAdopt,onClose}:{doc
  const visibleUncertain=useMemo(()=>query?visible.flatMap(({index})=>uncertainSet.has(index)?[index]:[]):uncertain,[query,visible,uncertainSet,uncertain]);
  const listPages=Math.max(1,Math.ceil(visible.length/50)),offset=Math.min(listPage,listPages-1)*50;
  useEffect(()=>{setSelected(uncertain[0]??words.findIndex((_,i)=>!excluded.has(i)));setListPage(0);},[workflow.active,workflow.recognitionRevision]);
+ useEffect(()=>{setRetryRotation(draft?.target.ocrRotation??0);},[workflow.active,workflow.recognitionRevision]);
  useEffect(()=>{setValue(word?.text??'');},[selected,word?.text]);
  const paths=useMemo(()=>{
   const result={existing:'',uncertain:'',accepted:'',removed:''};
@@ -60,10 +72,12 @@ export function OcrDialog({document,adapter,knownSourceIds,onAdopt,onClose}:{doc
   {workflow.stage==='setup'?<div className="ocr-setup">
    <label>Pages<select value={mode} onChange={event=>setMode(event.target.value as typeof mode)}><option value="current">Current page</option><option value="all">All pages</option><option value="range">Page range</option></select></label>
    {mode==='range'&&<label>Page range<input value={range} onChange={event=>setRange(event.target.value)} placeholder={PAGE_RANGE_EXAMPLE} aria-invalid={!!selectionError}/></label>}
+   {mode==='current'&&<OrientationSelect value={setupRotation} onChange={setSetupRotation}/>}
+   <p>For a sideways scan, choose an OCR orientation to turn the lettering upright for recognition. The saved page keeps its orientation.</p>
    <fieldset><legend>Languages on the page</legend>{languages.map(([id,label])=><label className="ocr-check" key={id}><input type="checkbox" checked={chosen.includes(id)} onChange={event=>setChosen(current=>event.target.checked?[...current,id]:current.filter(item=>item!==id))}/>{label}</label>)}</fieldset>
    <p>Choose only the languages present. English is selected by default. Up to 100 distinct source pages can be recognized at once.</p>
    <p>Copies of the same original page update together, including copies outside your selected range. Their page numbers appear in review.</p>
-   <p>Existing selectable text is preserved. PDF annotations, form fields and added editor text are excluded from recognition. Existing verified Folio OCR opens for review without running recognition again.</p>
+   <p>Existing selectable text is preserved. PDF annotations, form fields and added editor text are excluded from recognition. With the default orientation, verified Folio OCR opens directly for review.</p>
    {selectionError&&<p className="error-note" role="alert">{selectionError}</p>}
    {!chosen.length&&<p>Choose at least one language.</p>}
    <p>{targets.length} distinct source page{targets.length===1?'':'s'} selected.</p>
@@ -73,6 +87,7 @@ export function OcrDialog({document,adapter,knownSourceIds,onAdopt,onClose}:{doc
    {workflow.stage!=='recognizing'&&draft&&<div className="ocr-review">
     <div className="ocr-preview-column">
      <label>Review page<select value={workflow.active} disabled={busy||wordDirty} onChange={event=>void workflow.view(Number(event.target.value))}>{workflow.drafts.map((draft,index)=><option key={index} value={index}>Page{draft.target.pageNumbers.length===1?'':'s'} {draft.target.pageNumbers.join(', ')}</option>)}</select></label>
+     {!!draft.target.ocrRotation&&<p>Review preview turned {draft.target.ocrRotation===270?'90° counterclockwise':`${draft.target.ocrRotation}° clockwise`} for OCR.</p>}
      {cropBox&&<p>Full source shown for recognition. The dashed outline marks this page’s saved and printed crop. Shared copies may have different crops.</p>}
      <div className="ocr-preview-scroll">{workflow.preview?<div className="ocr-preview-image"><img src={workflow.preview} alt="Scanned page preview"/><svg aria-hidden="true" viewBox={`0 0 ${draft.page.width} ${draft.page.height}`} onClick={pickWord}>
       {cropBox&&<rect {...cropBox} fill="none" stroke="#2874b8" strokeWidth={2} strokeDasharray="6 4" vectorEffect="non-scaling-stroke" pointerEvents="none"/>}
@@ -83,12 +98,12 @@ export function OcrDialog({document,adapter,knownSourceIds,onAdopt,onClose}:{doc
       <button className="button" disabled={busy||wordDirty} onClick={()=>void workflow.view(workflow.active)}>Retry scan preview</button>
      </div>:<p role="status">{workflow.previewLoading?'Rendering scan…':'Preview unavailable.'}</p>}</div>
      <p className="ocr-legend">Amber: score below 80 · Blue: recognized · Gray: existing text · Dashed: removed</p>
-     <button className="button" disabled={busy||wordDirty||workflow.previewLoading} onClick={()=>void workflow.recognizeAgain(chosen)}>Recognize this page again</button>
+     <OrientationSelect value={retryRotation} onChange={setRetryRotation} disabled={busy||wordDirty}/>
+     <button className="button" disabled={busy||wordDirty||workflow.previewLoading} onClick={()=>void workflow.recognizeAgain(chosen,retryRotation)}>Recognize this page again</button>
      <p className="ocr-detail">Recognizing again replaces this page’s review draft.</p>
     </div>
     <div className="ocr-word-panel">
      <p>Corrections change searchable text. The scanned lettering stays unchanged.</p>
-     <p>If the scan is sideways, choose Cancel, use Rotate to turn the page upright, then choose Recognize text again.</p>
      <div className="ocr-word-summary"><span>{words.length} words · {excluded.size} already selectable · {uncertain.length} to review</span>
       <label>Filter recognized words<input type="search" value={wordFilter} disabled={busy||wordDirty} onChange={event=>{setWordFilter(event.target.value);setListPage(0);}}/></label>
       {!!query&&<p role="status">{visible.length} matching {visible.length===1?'word':'words'}</p>}
@@ -121,7 +136,8 @@ export function OcrDialog({document,adapter,knownSourceIds,onAdopt,onClose}:{doc
   {workflow.error&&<p className="error-note" role="alert">{workflow.error}</p>}
   {workflow.notice&&<p role="status">{workflow.notice}</p>}
   <div className="dialog-actions"><button className="button" onClick={close}>Cancel</button>
-   {workflow.stage==='setup'?<button className="button primary" disabled={!!selectionError||!chosen.length} onClick={()=>void workflow.start(targets,chosen)}>Start recognition</button>:workflow.stage!=='recognizing'&&<>
+   {workflow.stage==='setup'?<button className="button primary" disabled={!!selectionError||!chosen.length} onClick={()=>void workflow.start(
+    mode==='current'&&setupRotation?targets.map(target=>({...target,ocrRotation:setupRotation})):targets,chosen)}>Start recognition</button>:workflow.stage!=='recognizing'&&<>
     <button className="button" disabled={busy} onClick={workflow.reset}>Start over</button>
     <button className="button primary" disabled={busy||workflow.previewLoading||wordDirty||!workflow.changed} onClick={()=>void workflow.apply().then(applied=>{if(applied)onClose();})}>Apply searchable text</button>
    </>}

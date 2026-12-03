@@ -147,11 +147,23 @@ impl Layout {
             height: (a.y - b.y).abs() * sy,
         }
     }
-    fn owned(&self, record: &OcrRecord) -> EngineResult<OcrPage> {
-        if record.mapping == self.mapping
+    fn same_ocr_raster(&self, record: &OcrRecord) -> bool {
+        record.mapping == self.mapping
             && record.page.width == self.width
             && record.page.height == self.height
-        {
+    }
+    fn owned_bounds(&self, mapping: &OcrMapping, bounds: &OcrBounds) -> Option<OcrBounds> {
+        let a = mapping.point(bounds.x, bounds.y);
+        let b = mapping.point(bounds.x + bounds.width, bounds.y + bounds.height);
+        let visible = self.bounds(a[0].min(b[0]), a[1].min(b[1]), a[0].max(b[0]), a[1].max(b[1]));
+        let x = visible.x.max(0.);
+        let y = visible.y.max(0.);
+        let width = (visible.x + visible.width).min(self.width as f32) - x;
+        let height = (visible.y + visible.height).min(self.height as f32) - y;
+        (width > 0. && height > 0.).then_some(OcrBounds { x, y, width, height })
+    }
+    fn owned(&self, record: &OcrRecord) -> EngineResult<OcrPage> {
+        if self.same_ocr_raster(record) {
             return Ok(record.page.clone());
         }
         let mut result = record.page.clone();
@@ -160,28 +172,19 @@ impl Layout {
         for block in &mut result.blocks {
             for paragraph in &mut block.paragraphs {
                 for line in &mut paragraph.lines {
-                    for word in &mut line.words {
-                        let b = &word.bounds;
-                        let a = record.mapping.point(b.x, b.y);
-                        let z = record.mapping.point(b.x + b.width, b.y + b.height);
-                        word.bounds = self.bounds(
-                            a[0].min(z[0]),
-                            a[1].min(z[1]),
-                            a[0].max(z[0]),
-                            a[1].max(z[1]),
-                        );
-                        // Roundoff at a page edge is not a new out-of-page word.
-                        let b = &mut word.bounds;
-                        let right = (b.x + b.width).min(self.width as f32);
-                        let bottom = (b.y + b.height).min(self.height as f32);
-                        b.x = b.x.max(0.);
-                        b.y = b.y.max(0.);
-                        b.width = right - b.x;
-                        b.height = bottom - b.y;
-                    }
+                    line.words.retain_mut(|word| {
+                        let Some(bounds) = self.owned_bounds(&record.mapping, &word.bounds) else {
+                            return false;
+                        };
+                        word.bounds = bounds;
+                        true
+                    });
                 }
+                paragraph.lines.retain(|line| !line.words.is_empty());
             }
+            block.paragraphs.retain(|paragraph| !paragraph.lines.is_empty());
         }
+        result.blocks.retain(|block| !block.paragraphs.is_empty());
         result.validate()?;
         Ok(result)
     }
@@ -205,18 +208,22 @@ fn reviewed_record(
     previous: &OcrRecord,
     edited: &OcrPage,
 ) -> EngineResult<OcrRecord> {
-    let displayed = layout.owned(previous)?;
-    let mut expected = displayed.lines().flat_map(|line| &line.words);
+    let same_raster = layout.same_ocr_raster(previous);
     let mut submitted = edited.lines().flat_map(|line| &line.words).peekable();
     let mut record = previous.clone();
     for block in &mut record.page.blocks {
         for paragraph in &mut block.paragraphs {
             for line in &mut paragraph.lines {
                 line.words.retain_mut(|word| {
-                    let bounds = &expected
-                        .next()
-                        .expect("owned display retains word order")
-                        .bounds;
+                    let bounds = if same_raster {
+                        word.bounds.clone()
+                    } else {
+                        let Some(bounds) = layout.owned_bounds(&previous.mapping, &word.bounds) else {
+                            // Keep text that the saved crop hides from review.
+                            return true;
+                        };
+                        bounds
+                    };
                     let Some(next) = submitted.peek() else {
                         return false;
                     };
@@ -546,7 +553,7 @@ impl WorkerRuntime {
                 return Err(invalid("page appearance changed during OCR"));
             }
             let record = ocr_pdf::read_owned(&mut proof, proof_pages[update.page_index])?;
-            if update.page.validate()?.0 > 0 && !record.is_some_and(|r| r.record == *written) {
+            if written.page.validate()?.0 > 0 && !record.is_some_and(|r| r.record == *written) {
                 return Err(invalid(
                     "saved searchable text failed ownership verification",
                 ));
@@ -571,6 +578,12 @@ impl WorkerRuntime {
                 270
             };
             page.set_rotation(rotation(reading_rotation)?);
+            if update.preserve_owned_orientation {
+                // The saved crop can cut through a word from the original OCR
+                // raster. Verify the whole token using this private proof page.
+                let media = page.boundaries().media()?.bounds;
+                page.boundaries_mut().set_crop(media)?;
+            }
             // `all()` uses rotated width/height at (0,0), not raw PDF CropBox
             // coordinates, and can omit valid text on rotated/cropped pages.
             let extracted = page
@@ -749,6 +762,32 @@ impl WorkerRuntime {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn cropped_review_clips_edge_words_and_preserves_words_outside_the_crop() {
+        let geometry = PageGeometry { left: 0., bottom: 0., right: 100., top: 80., rotation: 0 };
+        let original = Layout::with_unit(geometry, 90, 1.).unwrap();
+        let cropped = Layout::with_unit(PageGeometry { bottom: 20., ..geometry }, 0, 1.).unwrap();
+        let page = serde_json::from_value(serde_json::json!({
+            "width": original.width, "height": original.height,
+            "blocks": [{"paragraphs": [{"lines": [{"words": [
+                {"text":"hidden","confidence":90,"bounds":{"x":20,"y":10,"width":40,"height":20}},
+                {"text":"edge","confidence":91,"bounds":{"x":60,"y":10,"width":50,"height":20}},
+                {"text":"visible","confidence":92,"bounds":{"x":150,"y":10,"width":70,"height":20}}
+            ]}]}]}]
+        })).unwrap();
+        let record = OcrRecord { version: 1, mapping: original.mapping, page };
+        let mut displayed = cropped.owned(&record).unwrap();
+        let words = &mut displayed.blocks[0].paragraphs[0].lines[0].words;
+        assert_eq!(words.iter().map(|word| word.text.as_str()).collect::<Vec<_>>(), ["edge", "visible"]);
+        assert_eq!(words[0].bounds.y + words[0].bounds.height, cropped.height as f32);
+        words[1].text = "corrected".into();
+        let updated = reviewed_record(&cropped, &record, &displayed).unwrap();
+        assert_eq!(updated.mapping, record.mapping);
+        let mut expected = record.page;
+        expected.blocks[0].paragraphs[0].lines[0].words[2].text = "corrected".into();
+        assert_eq!(updated.page, expected);
+    }
+
     #[test]
     fn cold_ocr_backing_failure_does_not_poison_reading_order_cache() {
         let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"));

@@ -69,9 +69,12 @@ function normalize(raw: unknown, width: number, height: number, native:boolean):
     const confidence = finite(item.confidence), box = object(native?item.bounds:item.bbox);
     const x = finite(native?box.x:box.x0), y = finite(native?box.y:box.y0);
     const right=native?x+finite(box.width):finite(box.x1),bottom=native?y+finite(box.height):finite(box.y1);
-    if (confidence < 0 || confidence > 100 || x < 0 || y < 0 || right > width || bottom > height
+    // Native clipped bounds use f32 coordinates. Serialized edges can round outwards.
+    const edgeTolerance=native?0.001:0;
+    if (confidence < 0 || confidence > 100 || x < 0 || y < 0 || x >= width || y >= height
+      || right > width+edgeTolerance || bottom > height+edgeTolerance
       || right <= x || bottom <= y) throw invalid('word bounds or confidence are outside the raster');
-    return {text,confidence,bounds:{x,y,width:right-x,height:bottom-y}};
+    return {text,confidence,bounds:{x,y,width:Math.min(right,width)-x,height:Math.min(bottom,height)-y}};
   }
   for (const rawBlock of list(result.blocks)) {
     const block: OcrBlock = {paragraphs:[]};

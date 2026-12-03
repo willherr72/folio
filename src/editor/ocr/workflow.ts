@@ -2,12 +2,16 @@ import type {FolioAdapter} from '../adapter';
 import {commit} from '../model';
 import {pageAllows} from '../protection';
 import type {DocumentSession} from '../workspace';
-import type {EditorDocument,PagePlan,SourceReplacement} from '../types';
+import type {EditorDocument,PagePlan,Rotation,SourceReplacement} from '../types';
 import type {OcrBounds,OcrPage,OcrUpdate,OcrWord} from './types';
 import {copyOcrPage} from './result';
 
-export interface OcrTarget {page:PagePlan;pageNumbers:number[]}
+export interface OcrTarget {page:PagePlan;pageNumbers:number[];ocrRotation?:Rotation}
 export interface OcrDraft {target:OcrTarget;page:OcrPage;baseline:OcrPage|null;excluded:number[];removed:number[];preserveOwnedOrientation:boolean}
+/** Extra rotation passed to native OCR, relative to the source's intrinsic rotation. */
+export function ocrRasterRotation(target:OcrTarget):Rotation {
+  return ((target.page.rotation+(target.ocrRotation??0))%360) as Rotation;
+}
 export const ocrWords=(page:OcrPage):OcrWord[]=>page.blocks.flatMap(b=>b.paragraphs.flatMap(p=>p.lines.flatMap(l=>l.words)));
 const key=(page:PagePlan)=>JSON.stringify([page.sourceId,page.pageIndex]);
 const aborted=()=>new DOMException('OCR canceled.','AbortError');
@@ -112,8 +116,8 @@ export async function applyOcrDrafts(adapter:FolioAdapter,drafts:OcrDraft[],know
     const page=acceptedOcrPage(draft),selected=ocrWords(page);words+=selected.length;
     for(const word of selected)scalars+=[...word.text].length;
     if(words>500_000||scalars>2_000_000)throw new Error('OCR job exceeds 500,000 words or 2,000,000 characters.');
-    const {sourceId,pageIndex,rotation}=draft.target.page,updates=groups.get(sourceId)??[];
-    updates.push({pageIndex,rotation,page,preserveOwnedOrientation:draft.preserveOwnedOrientation});groups.set(sourceId,updates);
+    const {sourceId,pageIndex}=draft.target.page,updates=groups.get(sourceId)??[];
+    updates.push({pageIndex,rotation:ocrRasterRotation(draft.target),page,preserveOwnedOrientation:draft.preserveOwnedOrientation});groups.set(sourceId,updates);
   }
   if(!groups.size)return false;
   const replacements:SourceReplacement[]=[],owned=new Set<string>();let adopted=false;

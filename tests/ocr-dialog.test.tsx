@@ -4,6 +4,7 @@ import {OcrDialog} from '../src/components/OcrDialog';
 import {nativeAdapter} from '../src/editor/adapter';
 import {startOcrSession} from '../src/editor/ocr/session';
 import type {OcrPage} from '../src/editor/ocr/types';
+import type {EditorDocument} from '../src/editor/types';
 vi.mock('../src/editor/ocr/session',()=>({startOcrSession:vi.fn()}));
 const page:OcrPage={width:100,height:80,blocks:[{paragraphs:[{lines:[{words:[
  {text:'Native',confidence:98,bounds:{x:5,y:5,width:20,height:10}},
@@ -12,13 +13,13 @@ const page:OcrPage={width:100,height:80,blocks:[{paragraphs:[{lines:[{words:[
 ]}]}]}]};
 const pages=[0,1].map(i=>({id:`p${i}`,sourceId:'source',pageIndex:i,width:200,height:160,rotation:0 as const,overlays:[]}));
 const document={name:'Scan.pdf',pages:[...pages,{...pages[0],id:'copy'}],selectedPageId:'p0',selectedOverlayId:null};
-function setup(owned:OcrPage|null=null){
+function setup(owned:OcrPage|null=null,fixture:EditorDocument=document){
  const png=new Uint8Array(33);png.set([137,80,78,71,13,10,26,10]);const v=new DataView(png.buffer);v.setUint32(8,13);png.set([73,72,68,82],12);v.setUint32(16,100);v.setUint32(20,80);
  const prepared={png,width:100,height:80,effectiveDpi:300,exclusions:owned?[]:[{x:14,y:6,width:2,height:8}],owned};
  const adapter={...nativeAdapter,prepareOcrPage:vi.fn().mockResolvedValue(prepared),
   applyOcr:vi.fn().mockResolvedValue({id:'candidate',name:'Scan',pages:[{width:200,height:160},{width:200,height:160}]}),closeDocument:vi.fn().mockResolvedValue(undefined)};
- const onAdopt=vi.fn().mockReturnValue(true),onClose=vi.fn();render(<OcrDialog document={document} adapter={adapter} knownSourceIds={()=>new Set(['source'])} onAdopt={onAdopt} onClose={onClose}/>);
- return {adapter,onAdopt,onClose,prepared};
+ const onAdopt=vi.fn().mockReturnValue(true),onClose=vi.fn();const view=render(<OcrDialog document={fixture} adapter={adapter} knownSourceIds={()=>new Set(['source'])} onAdopt={onAdopt} onClose={onClose}/>);
+ return {adapter,onAdopt,onClose,prepared,baseElement:view.baseElement};
 }
 beforeEach(()=>{vi.clearAllMocks();vi.stubGlobal('URL',class extends URL {static createObjectURL=vi.fn(()=> 'blob:preview');static revokeObjectURL=vi.fn();});
  vi.mocked(startOcrSession).mockResolvedValue({recognize:vi.fn().mockResolvedValue(page),dispose:vi.fn()});});
@@ -80,6 +81,29 @@ it('reviews an owned layer without recognizing and keeps Apply disabled until a 
  expect(startOcrSession).not.toHaveBeenCalled();expect(screen.getByRole('button',{name:'Apply searchable text'})).toBeDisabled();
  fireEvent.change(input,{target:{value:'corrected'}});fireEvent.click(screen.getByRole('button',{name:'Save correction'}));
  await waitFor(()=>expect(screen.getByRole('button',{name:'Apply searchable text'})).toBeEnabled());
+});
+it('rotates a single OCR review independently of the workspace rotation and crop',async()=>{
+ const cropped={...pages[0],rotation:180 as const,crop:{x:20,y:30,width:80,height:90}};
+ const {adapter,baseElement}=setup(null,{...document,pages:[cropped,pages[1]]});
+ expect(screen.getByLabelText('OCR orientation')).toHaveValue('0');
+ fireEvent.change(screen.getByLabelText('OCR orientation'),{target:{value:'180'}});
+ fireEvent.click(screen.getByRole('button',{name:'Start recognition'}));
+ await screen.findByAltText('Scanned page preview');
+ expect(adapter.prepareOcrPage).toHaveBeenLastCalledWith('source',0,0);
+ expect(screen.getByLabelText('OCR orientation')).toHaveValue('180');
+ fireEvent.change(screen.getByLabelText('OCR orientation'),{target:{value:'90'}});
+ fireEvent.click(screen.getByRole('button',{name:'Recognize this page again'}));
+ await screen.findByText(/Review preview turned 90° clockwise/);
+ expect(adapter.prepareOcrPage).toHaveBeenLastCalledWith('source',0,270);
+ const outline=baseElement.querySelector('.ocr-preview-image svg rect');
+ expect(outline).toHaveAttribute('x','18.75');
+ expect(outline).toHaveAttribute('y','40');
+ expect(outline).toHaveAttribute('width','56.25');
+ expect(outline).toHaveAttribute('height','32');
+ fireEvent.click(screen.getByRole('button',{name:'Apply searchable text'}));
+ await waitFor(()=>expect(adapter.applyOcr).toHaveBeenCalledWith('source',[expect.objectContaining({rotation:270})]));
+ expect(cropped.rotation).toBe(180);
+ expect(cropped.crop).toEqual({x:20,y:30,width:80,height:90});
 });
 it('locks multi-page review actions until the initial preview is ready, then saves the correction',async()=>{
  const {adapter,onAdopt,onClose,prepared}=setup(page);
