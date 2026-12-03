@@ -1,6 +1,6 @@
 //! Prove selected MCIDs against the complete original document, never a projection.
 use super::{invalid, text_context::ShowContext, EngineResult};
-use lopdf::{Dictionary, Document, Object, ObjectId};
+use lopdf::{content::Content, Dictionary, Document, Object, ObjectId};
 use std::collections::{HashMap, HashSet};
 
 const MAX_NODES: usize = 65_536;
@@ -288,6 +288,54 @@ impl<'a> NumberTree<'a> {
     }
 }
 
+// A page's StructParents is an index into the catalog's structure parent tree.
+// Some producers emit the index on ordinary pages. Require the page to contain
+// only directly inspectable, unmarked content before accepting an orphan index.
+fn prove_orphan_page_index(pdf: &Document, catalog: &Dictionary, page: &Dictionary) -> EngineResult<()> {
+    if catalog.has(b"MarkInfo")
+        || page.has(b"StructParent")
+        || page.has(b"Annots")
+        || !matches!(page.get(b"StructParents"), Ok(Object::Integer(key)) if *key >= 0)
+    {
+        return Err(bad());
+    }
+    let stream_id = page.get(b"Contents").and_then(Object::as_reference).map_err(|_| bad())?;
+    let stream = pdf.objects.get(&stream_id).ok_or_else(bad)?.as_stream().map_err(|_| bad())?;
+    if stream.dict.iter().any(|(key, _)| {
+        !matches!(key.as_slice(), b"Length" | b"Filter" | b"DecodeParms")
+    }) {
+        return Err(bad());
+    }
+    let bytes = stream.decompressed_content_strict_with_limit(16 * 1024 * 1024).map_err(|_| bad())?;
+    let content = Content::decode_strict(&bytes).map_err(|_| bad())?;
+    if content.operations.iter().any(|op| {
+        matches!(op.operator.as_str(), "BMC" | "BDC" | "EMC" | "MP" | "DP" | "Do" | "BI")
+    }) {
+        return Err(bad());
+    }
+    let resources = resolve(pdf, page.get(b"Resources").map_err(|_| bad())?)?.1.as_dict().map_err(|_| bad())?;
+    for (key, value) in resources.iter() {
+        match key.as_slice() {
+            b"ProcSet" => {}
+            b"Font" | b"ExtGState" => {
+                let entries = resolve(pdf, value)?.1.as_dict().map_err(|_| bad())?;
+                for (_, entry) in entries.iter() {
+                    let dict = resolve(pdf, entry)?.1.as_dict().map_err(|_| bad())?;
+                    if key == b"Font" {
+                        if !matches!(dict.get(b"Subtype").and_then(Object::as_name), Ok(b"Type1" | b"TrueType" | b"Type0" | b"MMType1")) {
+                            return Err(bad());
+                        }
+                    } else if dict.has(b"Font") || dict.has(b"SMask") {
+                        return Err(bad());
+                    }
+                }
+            }
+            _ => return Err(bad()),
+        }
+    }
+    Ok(())
+}
+
 // Parse the original structure once per page, rather than traversing the entire
 // document for every row in the editing palette.
 pub(super) struct Ownership { allowed: Option<HashSet<i64>> }
@@ -296,11 +344,10 @@ pub(super) fn read(pdf: &Document, page: ObjectId) -> EngineResult<Self> {
     let catalog = pdf.catalog().map_err(|_| bad())?;
     let page_dict = pdf.get_dictionary(page).map_err(|_| bad())?;
     let Ok(root_value) = catalog.get(b"StructTreeRoot") else {
-        return if !page_dict.has(b"StructParents") {
-            Ok(Self {allowed:None})
-        } else {
-            Err(bad())
-        };
+        if page_dict.has(b"StructParents") {
+            prove_orphan_page_index(pdf, catalog, page_dict)?;
+        }
+        return Ok(Self {allowed:None});
     };
     let (root_id, root) = resolve(pdf, root_value)?;
     let root_id = root_id.ok_or_else(bad)?;

@@ -1,5 +1,5 @@
 use super::*;
-use lopdf::{content::Content, dictionary, Object};
+use lopdf::{content::Content, dictionary, Object, Stream};
 
 struct Fixture {
     pdf: Document,
@@ -55,6 +55,84 @@ fn selected() -> Vec<ShowContext> {
     .into_iter()
     .map(|(_, c)| c)
     .collect()
+}
+
+const UNMARKED: &[u8] = b"BT /F1 14 Tf (word) Tj ET";
+
+fn orphan_index(content: &[u8]) -> (Document, ObjectId, ObjectId) {
+    let mut pdf = Document::new();
+    let stream = pdf.add_object(Stream::new(dictionary! {}, content.to_vec()));
+    let page = pdf.add_object(dictionary! {
+        "Type" => "Page",
+        "StructParents" => 0,
+        "Contents" => stream,
+        "Resources" => dictionary! {"Font" => dictionary! {"F1" => dictionary! {"Subtype" => "TrueType"}}},
+    });
+    let catalog = pdf.add_object(dictionary! {"Type" => "Catalog"});
+    pdf.trailer.set("Root", catalog);
+    (pdf, page, stream)
+}
+
+fn unmarked_selection() -> Vec<ShowContext> {
+    super::super::text_context::inspect(&Content::decode_strict(UNMARKED).unwrap().operations)
+        .unwrap()
+        .shows
+        .into_iter()
+        .map(|(_, context)| context)
+        .collect()
+}
+
+#[test]
+fn orphan_page_index_without_marked_content_uses_unmarked_authority() {
+    let (pdf, page, _) = orphan_index(UNMARKED);
+    let ownership = Ownership::read(&pdf, page).unwrap();
+    assert!(!ownership.tagged());
+    ownership.check(&unmarked_selection()).unwrap();
+    assert!(ownership.check(&selected()).is_err());
+    let tagged = fixture();
+    assert!(Ownership::read(&tagged.pdf, tagged.page).unwrap().tagged());
+    assert!(prove(&tagged.pdf, tagged.page, &unmarked_selection()).is_err());
+}
+
+#[test]
+fn orphan_page_index_refuses_marks_even_outside_the_selection() {
+    for suffix in [
+        b" /P <</MCID 0>> BDC 0 0 m EMC".as_slice(),
+        b" /Artifact BMC 0 0 m EMC",
+        b" /P /NamedProperties DP",
+        b" /Form Do",
+    ] {
+        let (pdf, page, _) = orphan_index(&[UNMARKED, suffix].concat());
+        assert!(prove(&pdf, page, &unmarked_selection()).is_err(), "{suffix:?}");
+    }
+}
+
+#[test]
+fn orphan_page_index_requires_unambiguous_ownership_and_content() {
+    for key in ["StructTreeRoot", "MarkInfo"] {
+        let (mut pdf, page, _) = orphan_index(UNMARKED);
+        pdf.catalog_mut().unwrap().set(key, Object::Null);
+        assert!(Ownership::read(&pdf, page).is_err(), "{key}");
+    }
+    for (key, value) in [
+        ("StructParents", Object::Reference((20, 0))),
+        ("StructParents", Object::Integer(-1)),
+        ("StructParent", Object::Integer(0)),
+        ("Annots", Object::Array(vec![])),
+        ("Resources", dictionary! {"Properties" => dictionary! {}}.into()),
+        ("Resources", dictionary! {"XObject" => dictionary! {}}.into()),
+        ("Resources", dictionary! {"Font" => dictionary! {"F1" => dictionary! {"Subtype" => "Type3"}}}.into()),
+        ("Resources", dictionary! {"ExtGState" => dictionary! {"A0" => dictionary! {"SMask" => dictionary! {}}}}.into()),
+    ] {
+        let (mut pdf, page, _) = orphan_index(UNMARKED);
+        pdf.get_dictionary_mut(page).unwrap().set(key, value);
+        assert!(Ownership::read(&pdf, page).is_err(), "{key}");
+    }
+    for (key, value) in [("Filter", Object::Name(b"FlateDecode".to_vec())), ("StructParents", 0.into())] {
+        let (mut pdf, page, stream) = orphan_index(UNMARKED);
+        pdf.objects.get_mut(&stream).unwrap().as_stream_mut().unwrap().dict.set(key, value);
+        assert!(Ownership::read(&pdf, page).is_err(), "{key}");
+    }
 }
 
 #[test]
