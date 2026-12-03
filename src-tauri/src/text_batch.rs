@@ -115,22 +115,31 @@ impl WorkerRuntime {
         let count=self.editing_document(source)?.document.page_count() as usize;
         if edits.iter().any(|edit|edit.page_index>=count){return Err(invalid());}
         let order=(0..count).collect::<Vec<_>>();
-        let mut ordered=edits.iter().collect::<Vec<_>>();
-        ordered.sort_by(|a,b|a.page_index.cmp(&b.page_index).then_with(||b.object_path.cmp(&a.object_path)));
+        let mut ordered=edits.iter().enumerate().collect::<Vec<_>>();
+        ordered.sort_by(|(_,a),(_,b)|a.page_index.cmp(&b.page_index).then_with(||b.object_path.cmp(&a.object_path)));
         let prepared={
             let mut discovery=TargetDiscovery::default();
-            ordered.into_iter().map(|edit|discovery.target(self,source,edit).map(|target|(edit,target))).collect::<EngineResult<Vec<_>>>()?
+            ordered.into_iter().map(|(edit_index,edit)|{
+                discovery.target(self,source,edit).map(|target|(edit_index,edit,target))
+            }).collect::<EngineResult<Vec<_>>>()?
         };
         let mut staged:Option<PageContentReplacement>=None;
         let operation=(||{
-            for (edit,original) in prepared{
+            for (edit_index,edit,original) in prepared{
                 let current=staged.as_ref().map_or(source,|candidate|candidate.document.id.as_str());
                 if self.text_batch_target(current,edit)?!=original{return Err(invalid());}
-                let next=if edit.object_path.len()==1{
-                    self.replace_text_occurrence(current,&order,edit.page_index,edit.object_path[0],&edit.expected_text,&edit.replacement,edit.font_id.as_deref())?
+                let result=if edit.object_path.len()==1{
+                    self.replace_text_occurrence(current,&order,edit.page_index,edit.object_path[0],&edit.expected_text,&edit.replacement,edit.font_id.as_deref())
                 }else{
-                    self.replace_complete_form_text_occurrence(current,&order,edit.page_index,&edit.object_path,&edit.expected_text,&edit.replacement,edit.font_id.as_deref())?
+                    self.replace_complete_form_text_occurrence(current,&order,edit.page_index,&edit.object_path,&edit.expected_text,&edit.replacement,edit.font_id.as_deref(),None)
                 };
+                let next=result.map_err(|error| match error {
+                    EngineError::TextNeighborOverlap => EngineError::TextBatchNeighborOverlap {
+                        edit_index,
+                        page_index: edit.page_index,
+                    },
+                    error => error,
+                })?;
                 if next.document.id==source||staged.as_ref().is_some_and(|previous|next.document.id==previous.document.id){return Err(invalid());}
                 if next.page_indices!=order||next.document.pages.len()!=count{
                     self.discard_unpublished_source(&next.document.id);return Err(invalid());
@@ -226,6 +235,36 @@ mod tests {
         assert_eq!(rt.extract_text(&result.document.id,1).unwrap().matches("Shared").count(),1);
         assert_eq!(rt.extract_text(&info.id,0).unwrap().matches("Shared").count(),2);
         rt.discard_unpublished_source(&result.document.id);assert_eq!(rt.documents.len(),count);
+    }
+    #[test]
+    fn atomic_text_batch_nested_collision_attributes_original_edit_and_releases_stage() {
+        let mut rt = runtime();
+        let mut pdf = Document::load_mem(&fixture(0, 1.)).unwrap();
+        let leaf = pdf.objects.values_mut().filter_map(|object| object.as_stream_mut().ok())
+            .find(|stream| stream.content.ends_with(b"(Shared) Tj ET")).unwrap();
+        leaf.set_plain_content([leaf.content.as_slice(), b" BT /F1 12 Tf 75 10 Td (Neighbor) Tj ET"].concat());
+        let original = crate::pdf_output::save(&mut pdf).unwrap();
+        let info = rt.register_generated_document(original.clone(), "Nested collision.pdf").unwrap();
+        let count = rt.documents.len();
+        let nested = form_runs(&mut rt, &info.id, 1).into_iter().find(|run| run.text == "Shared").unwrap();
+        let edit = TextBatchEdit {
+            page_index: 1,
+            object_path: nested.object_path,
+            expected_text: nested.text,
+            replacement: "Shared longer text".into(),
+            font_id: None,
+        };
+        let single = rt.replace_complete_form_text_occurrence_within(
+            &info.id, &[0, 1], edit.page_index, &edit.object_path, &edit.expected_text, &edit.replacement, None, None,
+        ).unwrap_err();
+        assert!(matches!(single, EngineError::InvalidRequest(ref message)
+            if message == "The replacement would overlap neighboring text."), "{single}");
+        let edits = [edit, root_edit(&mut rt, &info.id, 0, "Alpha", "First")];
+        let failure = rt.replace_text_batch(&info.id, &edits).unwrap_err();
+        assert!(matches!(failure, EngineError::TextBatchNeighborOverlap { edit_index: 0, page_index: 1 }), "{failure}");
+        assert_eq!(COMPLETED_STAGES.with(|steps| steps.get()), 1);
+        assert_eq!(rt.documents.len(), count);
+        assert_eq!(rt.editing_document(&info.id).unwrap().bytes().unwrap().as_ref(), original.as_slice());
     }
     #[test]
     fn atomic_text_batch_late_fit_failure_releases_stages(){

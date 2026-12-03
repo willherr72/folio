@@ -66,6 +66,7 @@ fn refused_text_group_can_recover_through_mcp_paragraph_preview() {
     assert_eq!(error["code"], "invalid_request");
     assert_eq!(error["reason"], "text_neighbor_overlap", "{line}");
     assert!(error["hint"].as_str().unwrap().contains("folio_inspect_paragraph"));
+    assert!(error.get("editIndex").is_none() && error.get("page").is_none());
     let mut args = json!({"documentId":"document-1","page":1,"selectionIds":[seed,inspected["runs"][1]["selectionId"]]});
     for (id,name) in [(2,"folio_inspect_text_group"),(3,"folio_preview_text_group")] {
         if id==3 { args["replacement"] = json!("Title Original this"); }
@@ -109,9 +110,10 @@ fn batch_collision_identifies_the_original_request_member() {
     let mut session = Session::start(&input, &out);
     let first = success(call(&mut session,1,"folio_inspect_text",json!({"documentId":"document-1","page":1})));
     let second = success(call(&mut session,2,"folio_inspect_text",json!({"documentId":"document-1","page":2})));
+    // The page-one neighbor runs first, so the collision occurs on the second stage.
     let edits = [
-        json!({"page":2,"selectionId":second["runs"][0]["selectionId"],"replacement":"Other edited page"}),
         json!({"page":1,"selectionId":first["runs"][0]["selectionId"],"replacement":"Title this "}),
+        json!({"page":2,"selectionId":second["runs"][0]["selectionId"],"replacement":"Other edited page"}),
         json!({"page":1,"selectionId":first["runs"][2]["selectionId"],"replacement":"Neighbor checked"}),
     ];
     let failed = call(&mut session,3,"folio_preview_text_batch",json!({
@@ -121,12 +123,12 @@ fn batch_collision_identifies_the_original_request_member() {
     let error = &failed["result"]["structuredContent"]["error"];
     assert_eq!(error["code"], "invalid_request");
     assert_eq!(error["reason"], "text_neighbor_overlap", "{failed}");
-    assert_eq!(error["editIndex"], 1, "{failed}");
+    assert_eq!(error["editIndex"], 0, "{failed}");
     assert_eq!(error["page"], 1);
     assert!(error["hint"].as_str().unwrap().contains("folio_inspect_paragraph"));
     assert!(std::fs::read_dir(&out).unwrap().next().is_none());
     let preview = success(call(&mut session,4,"folio_preview_text_batch",json!({
-        "documentId":"document-1","version":1,"edits":[edits[0],edits[2]],
+        "documentId":"document-1","version":1,"edits":[edits[1],edits[2]],
     })));
     let applied = success(call(&mut session,5,"folio_apply_preview",json!({"previewId":preview["previewId"]})));
     let after = success(call(&mut session,6,"folio_inspect_text",json!({"documentId":applied["documentId"],"page":1})));

@@ -325,6 +325,7 @@ fn error_code(error: &EngineError) -> &'static str {
         EngineError::InvalidRequest(_)
         | EngineError::TableColumnFitUnavailable
         | EngineError::TextNeighborOverlap
+        | EngineError::TextBatchNeighborOverlap { .. }
         | EngineError::GroupStyleMismatch
         | EngineError::GroupMergeUnavailable
         | EngineError::ParagraphAnnotationOverlap
@@ -343,8 +344,19 @@ fn error_code(error: &EngineError) -> &'static str {
         },
     }
 }
-fn report(error: &mut impl Write, code: &str, message: &str, status: i32, reason: Option<&str>) -> i32 {
+fn report(error: &mut impl Write, code: &str, message: &str, status: i32, cause: Option<&EngineError>) -> i32 {
     let mut details = json!({"code":code,"message":message});
+    let reason = match cause {
+        Some(EngineError::TableColumnFitUnavailable) => Some(crate::engine::TABLE_COLUMN_FIT_REASON),
+        Some(EngineError::TextNeighborOverlap | EngineError::TextBatchNeighborOverlap { .. }) => Some(crate::engine::TEXT_NEIGHBOR_OVERLAP_REASON),
+        Some(EngineError::GroupStyleMismatch) => Some(automation::text_group_preview::STYLE_MISMATCH_REASON),
+        Some(EngineError::GroupMergeUnavailable) => Some(automation::text_group_preview::MERGE_UNAVAILABLE_REASON),
+        Some(EngineError::ParagraphAnnotationOverlap) => Some(automation::paragraph_preview::ANNOTATION_OVERLAP_REASON),
+        Some(EngineError::ParagraphAreaTooSmall(_)) => Some(automation::paragraph_preview::AREA_TOO_SMALL_REASON),
+        Some(EngineError::ParagraphContentOverlap(_)) => Some(automation::paragraph_preview::CONTENT_OVERLAP_REASON),
+        Some(EngineError::ParagraphFitUnavailable { .. }) => Some(automation::paragraph_preview::FIT_UNAVAILABLE_REASON),
+        _ => None,
+    };
     if let Some(reason) = reason {
         details["reason"] = json!(reason);
         if reason == automation::paragraph_preview::FIT_UNAVAILABLE_REASON {
@@ -354,6 +366,10 @@ fn report(error: &mut impl Write, code: &str, message: &str, status: i32, reason
         {
             details["hint"] = json!(automation::text_group_preview::CLI_PARAGRAPH_HINT);
         }
+    }
+    if let Some(EngineError::TextBatchNeighborOverlap { edit_index, page_index }) = cause {
+        details["editIndex"] = json!(edit_index);
+        details["page"] = json!(page_index + 1);
     }
     let _ = writeln!(
         error,
@@ -462,18 +478,7 @@ pub fn run(
         }
         Err(e) => {
             let message=match &e {EngineError::Initialization(_)=>"Cannot load PDFium. Supply --engine or package resources/pdfium beside the CLI.".to_string(),EngineError::Pdfium(_)=>"The PDF could not be processed.".to_string(),EngineError::Io(_)=>"The file operation failed. Check the paths and access permissions.".to_string(),_=>e.to_string()};
-            let reason = match &e {
-                EngineError::TableColumnFitUnavailable => Some(crate::engine::TABLE_COLUMN_FIT_REASON),
-                EngineError::TextNeighborOverlap => Some(crate::engine::TEXT_NEIGHBOR_OVERLAP_REASON),
-                EngineError::GroupStyleMismatch => Some(automation::text_group_preview::STYLE_MISMATCH_REASON),
-                EngineError::GroupMergeUnavailable => Some(automation::text_group_preview::MERGE_UNAVAILABLE_REASON),
-                EngineError::ParagraphAnnotationOverlap => Some(automation::paragraph_preview::ANNOTATION_OVERLAP_REASON),
-                EngineError::ParagraphAreaTooSmall(_) => Some(automation::paragraph_preview::AREA_TOO_SMALL_REASON),
-                EngineError::ParagraphContentOverlap(_) => Some(automation::paragraph_preview::CONTENT_OVERLAP_REASON),
-                EngineError::ParagraphFitUnavailable { .. } => Some(automation::paragraph_preview::FIT_UNAVAILABLE_REASON),
-                _ => None,
-            };
-            report(&mut error, error_code(&e), &message, 1, reason)
+            report(&mut error, error_code(&e), &message, 1, Some(&e))
         }
     }
 }

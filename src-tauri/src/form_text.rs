@@ -1118,6 +1118,7 @@ impl WorkerRuntime {
         font_id: Option<&str>,
     ) -> EngineResult<DocumentInfo> {
         self.replace_transaction_form_text(source_id,page_index,path,expected_text,replacement,font_id,false,None)
+            .map_err(legacy_form_text_error)
     }
     pub(in crate::engine) fn replace_transaction_form_text(
         &mut self,source_id:&str,page_index:usize,path:&[usize],expected_text:&str,
@@ -1258,7 +1259,7 @@ impl WorkerRuntime {
         }
         for (i, other) in before.iter().enumerate() {
             if i != selected && adds_overlap(&old.bounds, &changed.bounds, &other.bounds) {
-                return Err(invalid("The replacement would overlap neighboring text."));
+                return Err(EngineError::TextNeighborOverlap);
             }
         }
         let original_raster = raster(&original_page)?;

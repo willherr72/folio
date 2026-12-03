@@ -103,6 +103,11 @@ Single and batch text previews return `invalid_request` with reason
 `table_column_fit_unavailable` when growing a verified numeric entry would move
 the following column. Keep the original separators and shorten that entry.
 
+A batch edit that would overlap neighboring text returns `invalid_request` with
+reason `text_neighbor_overlap`. Both the CLI and MCP include `editIndex` (the
+zero-based index in the submitted `edits` array) and `page` (the one-based PDF
+page for that edit).
+
 A batch accepts 1–64 unique selections across at most 32 pages, with nonempty
 replacements of at most 4,096 UTF-8 bytes each. Requests and version-6 manifests
 are capped at 512 KiB. Every affected page has before/after PNGs (32 MiB each);

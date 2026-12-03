@@ -61,6 +61,7 @@ pub(super) struct Worker {
     name: String,
     candidate: Option<FileProof>,
     expected_pages: Option<usize>,
+    batch_pages: Vec<u32>,
     credential:super::config::Credential,
     feeder:Option<JoinHandle<Result<(),()>>>,
     composition_credentials:Vec<super::config::Credential>,
@@ -69,6 +70,13 @@ pub(super) struct Worker {
     _font_files: Vec<tempfile::NamedTempFile>,
     _image_files: Vec<tempfile::NamedTempFile>,
 }
+
+fn batch_collision_member(error: &Value, batch_pages: &[u32]) -> Option<(usize, u32)> {
+    let index = usize::try_from(error["editIndex"].as_u64()?).ok()?;
+    let page = *batch_pages.get(index)?;
+    (error["page"].as_u64() == Some(u64::from(page))).then_some((index, page))
+}
+
 impl Worker {
     #[cfg(all(test, windows))]
     pub(super) fn sleeping_for_test(directory: TempDir, kind: &str) -> Self {
@@ -111,6 +119,7 @@ impl Worker {
             name: "test".into(),
             candidate: None,
             expected_pages: None,
+            batch_pages: Vec::new(),
             credential:None,
             feeder:None,
             composition_credentials:Vec::new(),
@@ -169,6 +178,10 @@ impl Worker {
             }
         };
         let expected_pages=match &call{Call::OrganizePages {organization,..}|Call::ExportPages {organization,..}=>organization.as_ref().map(|o|o.pages.len()),Call::MergeDocuments{organization,..}|Call::ExportComposition{organization,..}=>organization.as_ref().map(|o|o.pages.len()),_=>None};
+        let batch_pages = match &call {
+            Call::PreviewTextBatch { edit, .. } => edit.edits.iter().map(|item| item.page).collect(),
+            _ => Vec::new(),
+        };
         let composition_documents=match &call{Call::MergeDocuments{documents,..}|Call::ExportComposition{documents,..}=>Some(documents.clone()),_=>None};
         let composition_credentials:Vec<_>=composition_documents.as_ref().map(|ds|ds.iter().map(|index|config.documents[*index].credential.clone()).collect()).unwrap_or_default();
         let mut composition_selected=vec![true;composition_credentials.len()];
@@ -469,6 +482,7 @@ impl Worker {
             name,
             candidate: preview.map(|p| p.candidate.clone()),
             expected_pages,
+            batch_pages,
             credential,
             feeder,
             composition_credentials,
@@ -592,16 +606,22 @@ impl Worker {
                             "error": { "code": code, "reason": reason, "message": crate::engine::TABLE_COLUMN_FIT_MESSAGE }
                         }), true));
                     }
-                    if matches!(self.kind, Kind::Preview) && code == "invalid_request"
+                    if matches!(self.kind, Kind::Preview | Kind::PreviewBatch) && code == "invalid_request"
                         && reason == crate::engine::TEXT_NEIGHBOR_OVERLAP_REASON
                     {
-                        return Some(protocol::tool_result(self.id.clone(), self.modern, json!({
-                            "error": {
-                                "code": code, "reason": reason,
-                                "message": crate::engine::TEXT_NEIGHBOR_OVERLAP_MESSAGE,
-                                "hint": crate::automation::text_group_preview::MCP_PARAGRAPH_HINT
-                            }
-                        }), true));
+                        let mut error = json!({
+                            "code": code, "reason": reason,
+                            "message": crate::engine::TEXT_NEIGHBOR_OVERLAP_MESSAGE,
+                            "hint": crate::automation::text_group_preview::MCP_PARAGRAPH_HINT
+                        });
+                        if matches!(self.kind, Kind::PreviewBatch) {
+                            let Some((index, page)) = batch_collision_member(&value["error"], &self.batch_pages) else {
+                                return Some(self.failure("worker_failed", "The PDF worker returned an invalid text batch collision member."));
+                            };
+                            error["editIndex"] = json!(index);
+                            error["page"] = json!(page);
+                        }
+                        return Some(protocol::tool_result(self.id.clone(), self.modern, json!({"error": error}), true));
                     }
                     if matches!(self.kind, Kind::PreviewParagraph) && code == "invalid_request" {
                         let message = match reason {
@@ -796,6 +816,23 @@ mod tests {
         assert!(read_json(&mut file).is_err());
     }
 
+    #[test]
+    fn batch_collision_requires_an_index_and_matching_request_page() {
+        let pages = [2, 1, 1];
+        assert_eq!(batch_collision_member(&json!({"editIndex":1,"page":1}), &pages), Some((1, 1)));
+        for error in [
+            json!({"editIndex":3,"page":1}),
+            json!({"editIndex":0,"page":1}),
+            json!({"editIndex":-1,"page":1}),
+            json!({"editIndex":1,"page":0}),
+            json!({"editIndex":1,"page":"1"}),
+            json!({"editIndex":1}),
+            json!({"page":1}),
+        ] {
+            assert_eq!(batch_collision_member(&error, &pages), None, "{error}");
+        }
+    }
+
     #[cfg(windows)]
     fn sleeping_worker() -> Worker {
         use std::os::windows::process::CommandExt;
@@ -824,6 +861,7 @@ mod tests {
             name: "test".into(),
             candidate: None,
             expected_pages: None,
+            batch_pages: Vec::new(),
             credential:None,
             feeder:None,
             composition_credentials:Vec::new(),
@@ -877,7 +915,7 @@ mod tests {
         crate::automation::text_preview::read_manifest(&bundle,&hash).unwrap();
         let mut child=Command::new("cmd.exe").args(["/c","exit","0"]).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).creation_flags(0x08000000).spawn().unwrap();assert!(child.wait().unwrap().success());
         let mut stdout=tempfile::tempfile().unwrap();stdout.write_all(&serde_json::to_vec(&json!({"ok":true,"result":{"bundleName":"Folio preview-test","manifestSha256":hash,"protected":false}})).unwrap()).unwrap();
-        let mut worker=Worker{id:json!("x".repeat(300000)),modern:true,child,stdout,stderr:tempfile::tempfile().unwrap(),directory:Some(stage),started:Instant::now(),kind:Kind::PreviewImage,name:"test".into(),candidate:None,expected_pages:None,credential:None,feeder:None,composition_credentials:vec![],composition_selected:vec![],_font_files:vec![],_image_files:vec![]};
+        let mut worker=Worker{id:json!("x".repeat(300000)),modern:true,child,stdout,stderr:tempfile::tempfile().unwrap(),directory:Some(stage),started:Instant::now(),kind:Kind::PreviewImage,name:"test".into(),candidate:None,expected_pages:None,batch_pages:vec![],credential:None,feeder:None,composition_credentials:vec![],composition_selected:vec![],_font_files:vec![],_image_files:vec![]};
         let mut previews=PreviewStore::default();let reply=worker.poll(&mut previews,&mut config).unwrap();assert!(reply["id"].is_null());assert_eq!(reply["error"]["code"],-32600);assert!(serde_json::to_vec(&reply).unwrap().len()+1<=256*1024);assert_eq!(previews.list(),json!([]));assert!(!bundle.exists());assert!(!stage_path.exists());assert!(worker.directory.is_none());
     }
 

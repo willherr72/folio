@@ -199,6 +199,8 @@ pub enum EngineError {
     TableColumnFitUnavailable,
     #[error("invalid request: {}", TEXT_NEIGHBOR_OVERLAP_MESSAGE)]
     TextNeighborOverlap,
+    #[error("invalid request: {}", TEXT_NEIGHBOR_OVERLAP_MESSAGE)]
+    TextBatchNeighborOverlap { edit_index: usize, page_index: usize },
     #[error("invalid request: {}", GROUP_STYLE_MISMATCH_MESSAGE)]
     GroupStyleMismatch,
     #[error("invalid request: {}", GROUP_MERGE_UNAVAILABLE_MESSAGE)]
@@ -224,6 +226,15 @@ impl From<std::io::Error> for EngineError {
 impl From<PdfiumError> for EngineError {
     fn from(value: PdfiumError) -> Self {
         Self::Pdfium(value.to_string())
+    }
+}
+
+pub(crate) fn legacy_form_text_error(error: EngineError) -> EngineError {
+    match error {
+        EngineError::TextNeighborOverlap => {
+            EngineError::InvalidRequest("The replacement would overlap neighboring text.".into())
+        }
+        error => error,
     }
 }
 

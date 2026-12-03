@@ -111,7 +111,23 @@ pub(super) fn preview(engine:&PdfEngine,info:&DocumentInfo,request:ReplacementRe
     request.validate(true)?;let plan=native_plan(engine,info,&request)?;let report=describe(&plan,request.pages.as_deref(),request.preserve_case)?;
     if report["planId"].as_str()!=request.expected_plan_id.as_deref(){return Err(invalid("Replacement plan is stale; plan the current source and intent again."));}
     if !plan.can_apply||plan.edits.is_empty(){return Err(invalid("Replacement plan has no applicable changes; inspect its blockers or select an eligible subset."));}
-    super::text_batch_preview::preview(engine,info,batch_request(engine,info,&plan)?,parent,password,original,fonts)
+    let batch = batch_request(engine, info, &plan)?;
+    // These edits are generated from the plan and have no index in the caller's request.
+    let nested_edits: Vec<_> = batch.edits.iter()
+        .map(|edit| super::nested_inspection::valid_selection(&edit.selection_id))
+        .collect();
+    super::text_batch_preview::preview(engine, info, batch, parent, password, original, fonts)
+        .map_err(|error| match error {
+            EngineError::TextBatchNeighborOverlap { edit_index, .. } => {
+                let overlap = EngineError::TextNeighborOverlap;
+                if nested_edits.get(edit_index) == Some(&true) {
+                    crate::engine::legacy_form_text_error(overlap)
+                } else {
+                    overlap
+                }
+            }
+            error => error,
+        })
 }
 
 #[cfg(test)]

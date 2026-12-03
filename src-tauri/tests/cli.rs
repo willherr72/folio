@@ -45,36 +45,122 @@ fn preview_comment_subject_saves_and_clears_without_changing_the_thread() {
 }
 
 #[test]
-fn preview_comment_creates_at_displayed_points_on_a_rotated_cropped_page() {
-    let dir=tempfile::tempdir().unwrap();
-    let source=dir.path().join("rotated.pdf");
-    let mut pdf=lopdf::Document::load_mem(&review_inspection::fixture(0,"Other page")).unwrap();
-    let page=pdf.get_pages()[&2];
-    let page=pdf.get_dictionary_mut(page).unwrap();
-    page.set("CropBox",vec![30.into(),40.into(),270.into(),220.into()]);
-    page.set("Rotate",90);
-    page.set("UserUnit",2);
-    pdf.save(&source).unwrap();
-    let original=std::fs::read(&source).unwrap();
-    let page=&[OsStr::new("--page"),OsStr::new("2")];
-    let start=success(invoke("inspect-comments",&source,page,None));
-    assert_eq!(start["width"],360.0);assert_eq!(start["height"],480.0);
-    let request=dir.path().join("create.json");
-    std::fs::write(&request,serde_json::json!({"page":2,"selectionId":start["createSelectionId"],
-        "action":{"kind":"create","text":"Check rotated page","position":{"x":46,"y":72},"subject":"  Révision 日本語  "}}).to_string()).unwrap();
-    let args=&[OsStr::new("--request"),request.as_os_str(),OsStr::new("--out-dir"),dir.path().as_os_str()];
-    let preview=success(invoke("preview-comment",&source,args,None));
-    assert_eq!(preview["commentAction"]["subject"], "Révision 日本語");
-    let output=dir.path().join("saved.pdf");
-    success(invoke("save-text-preview",std::path::Path::new(preview["folder"].as_str().unwrap()),
-        &[OsStr::new("--manifest-sha256"),OsStr::new(preview["manifestSha256"].as_str().unwrap()),OsStr::new("--out"),output.as_os_str()],None));
-    let saved=success(invoke("inspect-comments",&output,page,None));
-    let note=&saved["items"][0];
-    assert_eq!(note["text"],"Check rotated page");
-    assert_eq!(note["subject"],"Révision 日本語");
-    assert_eq!(note["bounds"]["x"],46.0);assert_eq!(note["bounds"]["y"],72.0);
-    assert_eq!(saved["totalItems"],1);
-    assert_eq!(std::fs::read(source).unwrap(),original);
+fn preview_comment_creates_at_displayed_points_on_cropped_pages() {
+    use serde_json::json;
+    use std::{fs, path::Path};
+
+    let fixture = review_inspection::fixture(0, "Other page");
+    let page_arg = &[OsStr::new("--page"), OsStr::new("2")];
+    // The raw upper-left corner of the NoRotate annotation maps to (46, 72)
+    // after accounting for the crop, clockwise page rotation and UserUnit.
+    for (rotation, size, raw_rect, rect_origin) in [
+        (0, (480.0, 360.0), [53., 164., 73., 184.], (46.0, 72.0)),
+        (90, (360.0, 480.0), [66., 43., 86., 63.], (6.0, 72.0)),
+        (180, (480.0, 360.0), [247., 56., 267., 76.], (6.0, 32.0)),
+        (270, (360.0, 480.0), [234., 177., 254., 197.], (46.0, 32.0)),
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        let source = dir.path().join("cropped.pdf");
+        let mut pdf = lopdf::Document::load_mem(&fixture).unwrap();
+        let page = pdf.get_pages()[&2];
+        let page = pdf.get_dictionary_mut(page).unwrap();
+        page.set(
+            "CropBox",
+            vec![30.into(), 40.into(), 270.into(), 220.into()],
+        );
+        page.set("Rotate", rotation);
+        page.set("UserUnit", 2);
+        pdf.save(&source).unwrap();
+        let original = fs::read(&source).unwrap();
+        let start = success(invoke("inspect-comments", &source, page_arg, None));
+        assert_eq!(
+            (&start["width"], &start["height"]),
+            (&json!(size.0), &json!(size.1))
+        );
+        assert_eq!(start["totalItems"], 0);
+
+        let request = dir.path().join("create.json");
+        fs::write(
+            &request,
+            json!({
+                "page": 2, "selectionId": start["createSelectionId"],
+                "action": {"kind": "create", "text": "Check cropped page",
+                    "position": {"x": 46, "y": 72}, "subject": "  Révision 日本語  "}
+            })
+            .to_string(),
+        )
+        .unwrap();
+        let preview = success(invoke(
+            "preview-comment",
+            &source,
+            &[
+                OsStr::new("--request"),
+                request.as_os_str(),
+                OsStr::new("--out-dir"),
+                dir.path().as_os_str(),
+            ],
+            None,
+        ));
+        assert_eq!(preview["commentAction"]["subject"], "Révision 日本語");
+        assert_ne!(
+            fs::read(preview["before"].as_str().unwrap()).unwrap(),
+            fs::read(preview["after"].as_str().unwrap()).unwrap(),
+            "preview at {rotation} degrees",
+        );
+
+        let output = dir.path().join("saved.pdf");
+        success(invoke(
+            "save-text-preview",
+            Path::new(preview["folder"].as_str().unwrap()),
+            &[
+                OsStr::new("--manifest-sha256"),
+                OsStr::new(preview["manifestSha256"].as_str().unwrap()),
+                OsStr::new("--out"),
+                output.as_os_str(),
+            ],
+            None,
+        ));
+        let saved_bytes = fs::read(&output).unwrap();
+        assert_eq!(
+            saved_bytes,
+            fs::read(preview["candidate"].as_str().unwrap()).unwrap()
+        );
+        let pdf = lopdf::Document::load_mem(&saved_bytes).unwrap();
+        let annotations = pdf.get_page_annotations(pdf.get_pages()[&2]).unwrap();
+        assert_eq!(annotations.len(), 1);
+        let annotation = annotations[0];
+        assert_eq!(
+            annotation.get(b"Subtype").unwrap().as_name().unwrap(),
+            b"Text"
+        );
+        assert_ne!(annotation.get(b"F").unwrap().as_i64().unwrap() & 16, 0);
+        let rect = annotation
+            .get(b"Rect")
+            .unwrap()
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|coordinate| coordinate.as_float().unwrap())
+            .collect::<Vec<_>>();
+        assert_eq!(rect, raw_rect, "saved /Rect at {rotation} degrees");
+
+        let saved = success(invoke("inspect-comments", &output, page_arg, None));
+        assert_eq!(saved["totalItems"], 1);
+        let note = &saved["items"][0];
+        assert_eq!(note["text"], "Check cropped page");
+        assert_eq!(note["subject"], "Révision 日本語");
+        assert_eq!(
+            note["hitBounds"],
+            json!({"x": 46.0, "y": 72.0, "width": 40.0, "height": 40.0}),
+            "upright icon at {rotation} degrees"
+        );
+        assert_eq!(
+            note["bounds"],
+            json!({"x": rect_origin.0, "y": rect_origin.1, "width": 40.0, "height": 40.0}),
+            "projected /Rect at {rotation} degrees"
+        );
+        assert_eq!(fs::read(source).unwrap(), original);
+    }
 }
 
 #[test]

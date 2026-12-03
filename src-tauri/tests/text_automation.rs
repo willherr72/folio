@@ -120,6 +120,7 @@ fn single_line_collision_returns_the_paragraph_recovery_reason() {
     assert!(error["message"].as_str().unwrap().contains("overlap neighboring text"), "{reply}");
     assert_eq!(error["reason"], "text_neighbor_overlap");
     assert!(error["hint"].as_str().unwrap().contains("inspect-paragraph"));
+    assert!(error.get("editIndex").is_none() && error.get("page").is_none());
     assert!(fs::read_dir(&parent).unwrap().all(|entry| !entry.unwrap().file_type().unwrap().is_dir()));
     assert_eq!(fs::read(&input).unwrap(), original);
 }
@@ -135,9 +136,10 @@ fn batch_collision_identifies_the_original_request_member() {
     let original = fs::read(&input).unwrap();
     let first = ok(cli("inspect-text", &input, &["--page","1"], None));
     let second = ok(cli("inspect-text", &input, &["--page","2"], None));
+    // The page-one neighbor runs first, so the collision occurs on the second stage.
     let edits = [
-        json!({"page":2,"selectionId":second["runs"][0]["selectionId"],"replacement":"Other edited page"}),
         json!({"page":1,"selectionId":first["runs"][0]["selectionId"],"replacement":"Title this "}),
+        json!({"page":2,"selectionId":second["runs"][0]["selectionId"],"replacement":"Other edited page"}),
         json!({"page":1,"selectionId":first["runs"][2]["selectionId"],"replacement":"Neighbor checked"}),
     ];
     let run = |items: &[Value]| {
@@ -151,11 +153,11 @@ fn batch_collision_identifies_the_original_request_member() {
     let error = &result["error"];
     assert_eq!(error["code"], "invalid_request");
     assert_eq!(error["reason"], "text_neighbor_overlap", "{result}");
-    assert_eq!(error["editIndex"], 1, "{result}");
+    assert_eq!(error["editIndex"], 0, "{result}");
     assert_eq!(error["page"], 1);
     assert!(error["hint"].as_str().unwrap().contains("inspect-paragraph"));
     assert!(fs::read_dir(&parent).unwrap().next().is_none());
-    let preview = ok(run(&[edits[0].clone(), edits[2].clone()]));
+    let preview = ok(run(&[edits[1].clone(), edits[2].clone()]));
     let saved = dir.path().join("Retried.pdf");
     ok(save(&preview, &saved));
     let first_after = ok(cli("inspect-text", &saved, &["--page","1"], None));
