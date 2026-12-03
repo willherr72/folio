@@ -1,3 +1,5 @@
+#[path = "support/private_tempdir.rs"]
+mod private_tempdir;
 use folio_engine::{DocumentInfo,ExportRequest,PagePlan,PdfEngine,PdfSaveControl,PdfSaveProgress};
 use lopdf::{dictionary,Document,Object,Stream};
 use std::{fs,path::{Path,PathBuf},sync::{Arc,atomic::{AtomicBool,Ordering}}};

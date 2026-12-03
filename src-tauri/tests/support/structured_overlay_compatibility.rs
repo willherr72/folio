@@ -42,7 +42,7 @@ fn structured_overlay_save_legacy_recovery_preserves_drafts_and_refuses_unproved
 #[test]
 fn structured_overlay_save_custom_fonts_crop_language_and_asset_independence() {
     for flatten in [false,true] {
-        let e=engine();let dir=tempfile::tempdir().unwrap();let a=dir.path().join("english.pdf");let b=dir.path().join("french.pdf");
+        let e=engine();let dir=crate::private_tempdir::private_tempdir();let a=dir.path().join("english.pdf");let b=dir.path().join("french.pdf");
         let original_a=super::super::form_save::tagged_form(&a);fixture(&b,true,"French");
         let mut french=Document::load(&b).unwrap();french.catalog_mut().unwrap().set("Lang",Object::string_literal("fr-CA"));
         for page in french.get_pages().values(){french.get_dictionary_mut(*page).unwrap().set("UserUnit",2.75);french.get_dictionary_mut(*page).unwrap().set("Rotate",270);}

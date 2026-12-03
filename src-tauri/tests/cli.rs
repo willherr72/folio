@@ -1,3 +1,5 @@
+#[path = "support/private_tempdir.rs"]
+mod private_tempdir;
 use serde_json::Value;
 #[path = "support/review_inspection.rs"]
 mod review_inspection;
@@ -499,7 +501,7 @@ fn png_export_matches_desktop_geometry_pixels_and_unique_folder_publication() {
         PageImageControl, PageImageExportRequest, PageImageFormat, PageImageOptions, PdfEngine,
     };
     use std::{fs, sync::Arc};
-    let tmp = tempfile::tempdir().unwrap();
+    let tmp = crate::private_tempdir::private_tempdir();
     let input = tmp.path().join("source.pdf");
     fixture(&input);
     let original = fs::read(&input).unwrap();

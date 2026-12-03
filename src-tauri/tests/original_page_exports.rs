@@ -1,3 +1,5 @@
+#[path = "support/private_tempdir.rs"]
+mod private_tempdir;
 use folio_engine::{PdfEngine,PagePlan,TextExportRequest,TextExportControl,PageImageExportRequest,PageImageOptions,PageImageFormat,PageImageControl};
 use lopdf::{dictionary,Document,Object,Stream};
 use image::GenericImageView;
@@ -34,7 +36,7 @@ fn text_case(xfa:bool){
     let text=fs::read_to_string(out).unwrap();assert!(text.contains("Second page"));assert!(!text.contains("First page"));assert_eq!(fs::read(source).unwrap(),original);
 }
 fn image_case(xfa:bool){
-    let e=engine();let temp=tempfile::tempdir().unwrap();let source=temp.path().join("source.pdf");fixture(&source,xfa);let original=fs::read(&source).unwrap();let plan=selected(&e,&source);
+    let e=engine();let temp=crate::private_tempdir::private_tempdir();let source=temp.path().join("source.pdf");fixture(&source,xfa);let original=fs::read(&source).unwrap();let plan=selected(&e,&source);
     let result=e.export_page_images(PageImageExportRequest{pages:vec![plan],page_numbers:vec![2],workspace_page_count:2,options:PageImageOptions{format:PageImageFormat::Png,dpi:72,jpeg_quality:90}},temp.path(),Arc::new(PageImageControl::new()),Arc::new(|_|{})).unwrap().unwrap();
     let image=image::open(result.folder.join("page-0002.png")).unwrap().into_rgb8();assert_eq!(image.dimensions(),(300,300));
     assert!(image::imageops::crop_imm(&image,100,100,40,20).pixels().filter(|(_,_,p)|p[1]>140&&p[0]<50&&p[2]<50).count()>700,"Original widget appearance must survive read export");assert_eq!(fs::read(source).unwrap(),original);
@@ -45,7 +47,7 @@ fn image_case(xfa:bool){
 #[test] fn xfa_static_image_export_keeps_original_appearance(){image_case(true)}
 
 fn edited_case(xfa:bool){
-    let e=engine();let temp=tempfile::tempdir().unwrap();let source=temp.path().join("source.pdf");fixture(&source,xfa);
+    let e=engine();let temp=crate::private_tempdir::private_tempdir();let source=temp.path().join("source.pdf");fixture(&source,xfa);
     let mut pdf=Document::load(&source).unwrap();let id=pdf.get_pages()[&2];pdf.get_dictionary_mut(id).unwrap().set("UserUnit",1.7f32);pdf.save(&source).unwrap();
     let original=fs::read(&source).unwrap();let mut plan=selected(&e,&source);
     plan.crop=Some(folio_engine::AnnotationRect{x:0.,y:0.,width:510.,height:255.});plan.rotation=90;

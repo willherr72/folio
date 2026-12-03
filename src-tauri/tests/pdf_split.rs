@@ -7,15 +7,9 @@ fn engine() -> PdfEngine {
     PdfEngine::start(path).unwrap()
 }
 
-fn test_dir() -> tempfile::TempDir {
-    let mut builder = tempfile::Builder::new();
-    #[cfg(target_os = "linux")]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        builder.permissions(fs::Permissions::from_mode(0o700));
-    }
-    builder.tempdir().unwrap()
-}
+#[path = "support/private_tempdir.rs"]
+mod private_tempdir;
+use private_tempdir::private_tempdir;
 
 fn create_destination(path: &Path) {
     let mut builder = fs::DirBuilder::new();
@@ -45,7 +39,7 @@ fn plans(e:&PdfEngine,path:&Path)->Vec<PagePlan>{let info=e.open_document(path).
 fn request(pages:Vec<PagePlan>)->SplitPdfRequest{SplitPdfRequest{metadata:None,pages,parts:vec![SplitPdfPart{start:0,end:2},SplitPdfPart{start:2,end:4}],bookmarks:None}}
 fn export(e:&PdfEngine,r:SplitPdfRequest,parent:&Path)->folio_engine::EngineResult<Option<folio_engine::PageImageExportResult>>{e.split_pdf(r,parent,Arc::new(PageImageControl::new()),Arc::new(|_|{}))}
 #[test]fn partitions_retain_current_editable_pages_forms_links_and_bookmarks(){
- let e=engine();let t=test_dir();let source=t.path().join("source.pdf");fixture(&source);let original=fs::read(&source).unwrap();let mut p=plans(&e,&source);
+ let e=engine();let t=private_tempdir();let source=t.path().join("source.pdf");fixture(&source);let original=fs::read(&source).unwrap();let mut p=plans(&e,&source);
  p[0].rotation=90;p[0].crop=Some(folio_engine::AnnotationRect{x:17.,y:34.,width:425.,height:561.});p[1].overlays=serde_json::from_value(serde_json::json!([{"type":"text","id":"edit","x":40,"y":50,"text":"Added text","fontSize":18,"color":"#0000ff"}])).unwrap();
  let mut r=request(p.clone());r.bookmarks=Some((0..4).map(|i|serde_json::from_value(serde_json::json!({"id":format!("b{i}"),"title":format!("Chapter {}",i+1),"level":0,"destination":{"kind":"array","value":[{"kind":"page","value":format!("p{i}")},{"kind":"name","value":[70,105,116]}]}})).unwrap()).collect());
  let result=export(&e,r,t.path()).unwrap().unwrap();assert_eq!(result.count,2);assert!(result.folder.file_name().unwrap().to_string_lossy().starts_with("Folio split-"));assert_eq!(fs::read_dir(&result.folder).unwrap().count(),2);
@@ -57,32 +51,32 @@ fn export(e:&PdfEngine,r:SplitPdfRequest,parent:&Path)->folio_engine::EngineResu
  assert_eq!(fs::read(source).unwrap(),original);
 }
 #[test]fn malformed_partitions_and_later_invalid_pages_create_no_folder(){
- let e=engine();let t=test_dir();let source=t.path().join("source.pdf");fixture(&source);let p=plans(&e,&source);let out=t.path().join("out");create_destination(&out);
+ let e=engine();let t=private_tempdir();let source=t.path().join("source.pdf");fixture(&source);let p=plans(&e,&source);let out=t.path().join("out");create_destination(&out);
  for bounds in [vec![],vec![(0,1),(2,4)],vec![(0,3),(2,4)],vec![(1,4)],vec![(0,5)],vec![(0,0),(0,4)]]{let mut r=request(p.clone());r.parts=bounds.into_iter().map(|(start,end)|SplitPdfPart{start,end}).collect();assert!(export(&e,r,&out).is_err());}
  let mut r=request(p);r.pages[3].width=1.;assert!(export(&e,r,&out).is_err());assert_eq!(fs::read_dir(out).unwrap().count(),0);
 }
 #[test]fn cancellation_after_first_part_rolls_back_only_owned_outputs(){
- let e=engine();let t=test_dir();let source=t.path().join("source.pdf");fixture(&source);let out=t.path().join("out");create_destination(&out);fs::write(out.join("keep.txt"),b"keep").unwrap();let c=Arc::new(PageImageControl::new());let cancel=c.clone();
+ let e=engine();let t=private_tempdir();let source=t.path().join("source.pdf");fixture(&source);let out=t.path().join("out");create_destination(&out);fs::write(out.join("keep.txt"),b"keep").unwrap();let c=Arc::new(PageImageControl::new());let cancel=c.clone();
  let result=e.split_pdf(request(plans(&e,&source)),&out,c,Arc::new(move|p|{if p.completed==1{cancel.cancel();}})).unwrap();assert!(result.is_none());assert_eq!(fs::read_dir(out).unwrap().count(),1);
 }
 #[path="support/protected_fixture.rs"]mod protected_fixture;
 #[test]fn assembly_denial_on_a_later_source_is_checked_before_publication(){
- let e=engine();let t=test_dir();let source=t.path().join("source.pdf");fixture(&source);let mut p=plans(&e,&source);let protected=t.path().join("protected.pdf");fs::write(&protected,protected_fixture::encrypt(&fs::read(&source).unwrap(),lopdf::encryption::Permissions::COPYABLE)).unwrap();let info=e.open_document_with_password(&protected,"reader").unwrap();p[3].source_id=info.id;
+ let e=engine();let t=private_tempdir();let source=t.path().join("source.pdf");fixture(&source);let mut p=plans(&e,&source);let protected=t.path().join("protected.pdf");fs::write(&protected,protected_fixture::encrypt(&fs::read(&source).unwrap(),lopdf::encryption::Permissions::COPYABLE)).unwrap();let info=e.open_document_with_password(&protected,"reader").unwrap();p[3].source_id=info.id;
  let out=t.path().join("out");create_destination(&out);assert!(matches!(export(&e,request(p.clone()),&out),Err(folio_engine::EngineError::PermissionDenied(_))));let r=SplitPdfRequest{metadata:None,pages:vec![p.pop().unwrap()],parts:vec![SplitPdfPart{start:0,end:1}],bookmarks:Some(vec![])};assert!(export(&e,r,&out).is_err());assert_eq!(fs::read_dir(out).unwrap().count(),0);
 }
 #[test]fn one_part_can_be_reopened_and_saved_as_an_editable_document(){
- let e=engine();let t=test_dir();let source=t.path().join("source.pdf");fixture(&source);let p=plans(&e,&source);let r=SplitPdfRequest{metadata:None,pages:p,parts:vec![SplitPdfPart{start:0,end:4}],bookmarks:Some(vec![])};let result=export(&e,r,t.path()).unwrap().unwrap();let p=plans(&e,&result.folder.join("part-0001.pdf"));e.export_pdf(ExportRequest{pages:p,flatten:false},t.path().join("resaved.pdf")).unwrap();
+ let e=engine();let t=private_tempdir();let source=t.path().join("source.pdf");fixture(&source);let p=plans(&e,&source);let r=SplitPdfRequest{metadata:None,pages:p,parts:vec![SplitPdfPart{start:0,end:4}],bookmarks:Some(vec![])};let result=export(&e,r,t.path()).unwrap().unwrap();let p=plans(&e,&result.folder.join("part-0001.pdf"));e.export_pdf(ExportRequest{pages:p,flatten:false},t.path().join("resaved.pdf")).unwrap();
 }
 #[test]fn excluded_link_targets_are_removed_and_late_cancel_cannot_remove_success(){
- let e=engine();let t=test_dir();let source=t.path().join("source.pdf");fixture(&source);let r=SplitPdfRequest{metadata:None,pages:plans(&e,&source),parts:(0..4).map(|start|SplitPdfPart{start,end:start+1}).collect(),bookmarks:Some(vec![])};let control=Arc::new(PageImageControl::new());let late=control.clone();let result=e.split_pdf(r,t.path(),control,Arc::new(move|p|{if p.stage=="completed"{assert!(!late.cancel());}})).unwrap().unwrap();
+ let e=engine();let t=private_tempdir();let source=t.path().join("source.pdf");fixture(&source);let r=SplitPdfRequest{metadata:None,pages:plans(&e,&source),parts:(0..4).map(|start|SplitPdfPart{start,end:start+1}).collect(),bookmarks:Some(vec![])};let control=Arc::new(PageImageControl::new());let late=control.clone();let result=e.split_pdf(r,t.path(),control,Arc::new(move|p|{if p.stage=="completed"{assert!(!late.cancel());}})).unwrap().unwrap();
  for i in 1..=4{let pdf=Document::load(result.folder.join(format!("part-{i:04}.pdf"))).unwrap();let id=*pdf.get_pages().values().next().unwrap();if let Ok(annots)=pdf.get_object(id).unwrap().as_dict().unwrap().get(b"Annots"){for a in annots.as_array().unwrap(){let(_,a)=pdf.dereference(a).unwrap();assert!(a.as_dict().unwrap().get(b"Dest").is_err());}}}
 }
 #[test]fn permitted_protected_parts_remain_encrypted(){
- let e=engine();let t=test_dir();let source=t.path().join("source.pdf");fixture(&source);let encrypted=t.path().join("protected.pdf");fs::write(&encrypted,protected_fixture::encrypt(&fs::read(&source).unwrap(),lopdf::encryption::Permissions::ASSEMBLABLE)).unwrap();let info=e.open_document_with_password(&encrypted,"reader").unwrap();let pages=info.pages.iter().enumerate().map(|(i,p)|serde_json::from_value(serde_json::json!({"id":format!("p{i}"),"sourceId":info.id,"pageIndex":i,"width":p.width,"height":p.height,"rotation":0,"overlays":p.overlays})).unwrap()).collect();let result=export(&e,request(pages),t.path()).unwrap().unwrap();
+ let e=engine();let t=private_tempdir();let source=t.path().join("source.pdf");fixture(&source);let encrypted=t.path().join("protected.pdf");fs::write(&encrypted,protected_fixture::encrypt(&fs::read(&source).unwrap(),lopdf::encryption::Permissions::ASSEMBLABLE)).unwrap();let info=e.open_document_with_password(&encrypted,"reader").unwrap();let pages=info.pages.iter().enumerate().map(|(i,p)|serde_json::from_value(serde_json::json!({"id":format!("p{i}"),"sourceId":info.id,"pageIndex":i,"width":p.width,"height":p.height,"rotation":0,"overlays":p.overlays})).unwrap()).collect();let result=export(&e,request(pages),t.path()).unwrap().unwrap();
  for i in 1..=2{let path=result.folder.join(format!("part-{i:04}.pdf"));assert!(e.open_document(&path).is_err());let info=e.open_document_with_password(&path,"reader").unwrap();assert_eq!(info.pages.len(),2);let protection=info.protection.unwrap();assert!(!protection.permissions.copy_content);assert!(protection.permissions.assemble);}
 }
 #[test]fn cancellation_preserves_foreign_files_and_reports_incomplete_output(){
- let e=engine();let t=test_dir();let source=t.path().join("source.pdf");fixture(&source);let out=t.path().join("out");create_destination(&out);let target=out.clone();let c=Arc::new(PageImageControl::new());let cancel=c.clone();
+ let e=engine();let t=private_tempdir();let source=t.path().join("source.pdf");fixture(&source);let out=t.path().join("out");create_destination(&out);let target=out.clone();let c=Arc::new(PageImageControl::new());let cancel=c.clone();
  let error=e.split_pdf(request(plans(&e,&source)),&out,c,Arc::new(move|p|{if p.completed==1&&p.stage=="writing"{let folder=fs::read_dir(&target).unwrap().next().unwrap().unwrap().path();fs::write(folder.join("foreign.txt"),b"retain").unwrap();cancel.cancel();}})).unwrap_err();assert!(error.to_string().contains("Incomplete export remains"));let folder=fs::read_dir(out).unwrap().next().unwrap().unwrap().path();assert_eq!(fs::read(folder.join("foreign.txt")).unwrap(),b"retain");assert!(folder.join("EXPORT-IN-PROGRESS.txt").exists());assert!(folder.join("part-0001.pdf").exists(),"The ownership protocol preserves the entire incomplete folder when unexpected files appear");
 }
 
@@ -90,7 +84,7 @@ fn export(e:&PdfEngine,r:SplitPdfRequest,parent:&Path)->folio_engine::EngineResu
 #[test]
 fn split_publication_collision_preserves_destination_and_cleans_up_staging() {
     let engine = engine();
-    let temp = test_dir();
+    let temp = private_tempdir();
     let source = temp.path().join("source.pdf");
     fixture(&source);
     let original = fs::read(&source).unwrap();

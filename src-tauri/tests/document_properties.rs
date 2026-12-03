@@ -1,3 +1,5 @@
+#[path = "support/private_tempdir.rs"]
+mod private_tempdir;
 use folio_engine::{DocumentInfo, ExportRequest, PagePlan, PdfEngine, DocumentMetadataEdit};
 use lopdf::{dictionary, Document, Object, Stream};
 use std::{fs, path::{Path, PathBuf}};
@@ -88,7 +90,7 @@ fn properties_respect_permissions_and_are_applied_before_password_protection(){
 #[test]
 fn metadata_drafts_reach_extracted_and_split_pdfs(){
  use std::sync::Arc;
- let engine=engine();let temp=tempfile::tempdir().unwrap();let input=temp.path().join("source.pdf");fixture(&input,true);let source=engine.open_document(&input).unwrap();let mut extract=request(&source);extract.pages.remove(0);let output=temp.path().join("extracted.pdf");engine.export_pdf_with_metadata(extract,None,changes(),&output).unwrap();let saved=engine.open_document(&output).unwrap();assert_eq!(saved.pages.len(),1);assert_eq!(engine.inspect_document_properties(&saved.id).unwrap().title,"Updated Résumé 文書");
+ let engine=engine();let temp=crate::private_tempdir::private_tempdir();let input=temp.path().join("source.pdf");fixture(&input,true);let source=engine.open_document(&input).unwrap();let mut extract=request(&source);extract.pages.remove(0);let output=temp.path().join("extracted.pdf");engine.export_pdf_with_metadata(extract,None,changes(),&output).unwrap();let saved=engine.open_document(&output).unwrap();assert_eq!(saved.pages.len(),1);assert_eq!(engine.inspect_document_properties(&saved.id).unwrap().title,"Updated Résumé 文書");
  let split=folio_engine::SplitPdfRequest{pages:request(&source).pages,parts:vec![folio_engine::SplitPdfPart{start:0,end:1},folio_engine::SplitPdfPart{start:1,end:2}],bookmarks:None,metadata:Some(changes())};
  let result=engine.split_pdf(split,temp.path(),Arc::new(folio_engine::PageImageControl::new()),Arc::new(|_|{})).unwrap().unwrap();for index in 1..=2{let saved=engine.open_document(result.folder.join(format!("part-{index:04}.pdf"))).unwrap();assert_eq!(engine.inspect_document_properties(&saved.id).unwrap().title,"Updated Résumé 文書");}
 }

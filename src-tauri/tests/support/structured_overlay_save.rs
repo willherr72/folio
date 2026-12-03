@@ -225,7 +225,7 @@ fn structured_overlay_save_preserves_protection_and_rejects_reader_edits() {
 #[test]
 fn structured_overlay_save_forms_navigation_recovery_and_png_share_visible_state() {
     use folio_engine::{RecoveryStore,PageImageExportRequest,PageImageOptions,PageImageFormat,PageImageControl,FillFormFieldRequest,FormFieldValue};
-    let e=engine();let dir=tempfile::tempdir().unwrap();let a=dir.path().join("form.pdf");let b=dir.path().join("plain.pdf");
+    let e=engine();let dir=crate::private_tempdir::private_tempdir();let a=dir.path().join("form.pdf");let b=dir.path().join("plain.pdf");
     let original_a=super::form_save::tagged_form(&a);let original_b=fixture(&b,false,"Plain");
     let form=e.open_document(&a).unwrap();let other=e.open_document(&b).unwrap();
     let mut plan=request(&[&form,&other]);let mut copy=plan.pages[0].clone();copy.id="copy".into();plan.pages.insert(1,copy);
