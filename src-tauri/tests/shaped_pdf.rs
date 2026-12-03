@@ -170,3 +170,77 @@ fn serializer_rejects_invalid_rotation_and_excessive_page_geometry() {
     )
     .is_err());
 }
+
+#[test]
+fn shaped_pdf_authors_supplementary_text_in_both_unicode_mappings() {
+    let font = font("corpus/fonts/DejaVuSerif.ttf");
+    let text = "A \u{1d434} B";
+    let shaped = create_shaped_pdf(&font, text, 24.0, TextDirection::Auto, true, 0).unwrap();
+    let pdf = lopdf::Document::load_mem(&shaped.bytes).unwrap();
+    let page = pdf.get_pages()[&1];
+    let content = lopdf::content::Content::decode(&pdf.get_page_content(page)).unwrap();
+    let actual = content
+        .operations
+        .iter()
+        .find(|operation| operation.operator == "BDC")
+        .unwrap()
+        .operands[1]
+        .as_dict()
+        .unwrap()
+        .get(b"ActualText")
+        .unwrap()
+        .as_str()
+        .unwrap();
+    assert_eq!(actual, b"\xfe\xff\x00A\x00 \xd8\x35\xdc\x34\x00 \x00B");
+    let codes: Vec<_> = content
+        .operations
+        .iter()
+        .filter(|operation| operation.operator == "Tj")
+        .map(|operation| operation.operands[0].as_str().unwrap())
+        .collect();
+    assert_eq!(
+        codes,
+        [
+            b"\x00\x01",
+            b"\x00\x02",
+            b"\x00\x03",
+            b"\x00\x04",
+            b"\x00\x05"
+        ]
+    );
+
+    let fonts = pdf.get_page_fonts(page).unwrap();
+    let font_dict = fonts[b"FolioShaped".as_slice()];
+    let stream_bytes = |dict: &lopdf::Dictionary, key: &[u8]| {
+        dict.get_deref(key, &pdf)
+            .unwrap()
+            .as_stream()
+            .unwrap()
+            .get_plain_content()
+            .unwrap()
+    };
+    let cmap = String::from_utf8(stream_bytes(font_dict, b"ToUnicode")).unwrap();
+    assert!(cmap.contains(
+        "<0001> <0041>\n<0002> <0020>\n<0003> <D835DC34>\n<0004> <0020>\n<0005> <0042>\n"
+    ));
+    let descendant = font_dict
+        .get(b"DescendantFonts")
+        .unwrap()
+        .as_array()
+        .unwrap()[0]
+        .as_reference()
+        .unwrap();
+    let descendant = pdf.get_dictionary(descendant).unwrap();
+    let cid_to_gid = stream_bytes(descendant, b"CIDToGIDMap");
+    let descriptor = descendant
+        .get_deref(b"FontDescriptor", &pdf)
+        .unwrap()
+        .as_dict()
+        .unwrap();
+    let program = stream_bytes(descriptor, b"FontFile2");
+    assert_eq!(program, font.bytes.as_ref());
+    let face = ttf_parser::Face::parse(&program, 0).unwrap();
+    let glyph_id = face.glyph_index('\u{1d434}').unwrap();
+    assert_eq!(cid_to_gid[6..8], glyph_id.0.to_be_bytes());
+    assert!(face.glyph_bounding_box(glyph_id).is_some());
+}

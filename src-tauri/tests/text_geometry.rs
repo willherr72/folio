@@ -627,6 +627,83 @@ fn page_text_combines_pdfium_surrogate_pairs_into_selectable_scalars() {
 }
 
 #[test]
+fn to_unicode_surrogate_pair_keeps_one_searchable_glyph_box() {
+    let temp = tempfile::tempdir().unwrap();
+    let engine = engine();
+    for rotation in [0, 90, 180, 270] {
+        let plain_path = temp.path().join(format!("plain-{rotation}.pdf"));
+        write_pdf(&plain_path, "BT /F1 20 Tf 60 300 Td (ABC) Tj ET", rotation);
+        let mut pdf = lopdf::Document::load(&plain_path).unwrap();
+        let cmap = br#"/CIDInit /ProcSet findresource begin
+12 dict begin
+begincmap
+/CIDSystemInfo << /Registry (Adobe) /Ordering (UCS) /Supplement 0 >> def
+/CMapName /SupplementaryTest def
+/CMapType 2 def
+1 begincodespacerange
+<00> <FF>
+endcodespacerange
+3 beginbfchar
+<41> <0041>
+<42> <D835DC34>
+<43> <0042>
+endbfchar
+endcmap
+CMapName currentdict /CMap defineresource pop
+end
+end"#;
+        let cmap = pdf.add_object(lopdf::Stream::new(lopdf::Dictionary::new(), cmap.to_vec()));
+        pdf.get_dictionary_mut((5, 0))
+            .unwrap()
+            .set("ToUnicode", cmap);
+        let path = temp.path().join(format!("to-unicode-{rotation}.pdf"));
+        pdf.save(&path).unwrap();
+        let plain = engine.open_document(&plain_path).unwrap();
+        let source = engine.open_document(&path).unwrap();
+        assert_eq!(engine.extract_text(&source.id, 0).unwrap(), "A\u{1d434}B");
+
+        let before = engine.page_text(&plain.id, 0).unwrap();
+        let after = engine.page_text(&source.id, 0).unwrap();
+        assert_eq!(before.characters.len(), 3);
+        assert_eq!(after.characters.len(), 3);
+        for ((original, mapped), expected) in
+            before
+                .characters
+                .iter()
+                .zip(&after.characters)
+                .zip(["A", "\u{1d434}", "B"])
+        {
+            assert_eq!(mapped.text, expected);
+            assert_eq!(
+                [mapped.x, mapped.y, mapped.width, mapped.height],
+                [original.x, original.y, original.width, original.height],
+                "rotation {rotation}"
+            );
+        }
+        let glyph = &after.characters[1];
+        assert!(glyph.width > 0.0 && glyph.height > 0.0);
+        let search = engine.search_page(&source.id, 0, "\u{1d434}").unwrap();
+        assert_eq!(search.matches.len(), 1);
+        assert_eq!(search.matches[0].len(), 1);
+        let hit = &search.matches[0][0];
+        for (actual, expected) in [hit.x, hit.y, hit.width, hit.height].into_iter().zip([
+            glyph.x,
+            glyph.y,
+            glyph.width,
+            glyph.height,
+        ]) {
+            assert!((actual - expected).abs() < 0.01, "rotation {rotation}");
+        }
+        assert_eq!(
+            engine.render_page(&source.id, 0, 600).unwrap(),
+            engine.render_page(&plain.id, 0, 600).unwrap()
+        );
+        engine.close_document(&source.id).unwrap();
+        engine.close_document(&plain.id).unwrap();
+    }
+}
+
+#[test]
 fn page_text_preserves_spaces_and_generated_line_breaks() {
     let temp = tempfile::tempdir().unwrap();
     let path = temp.path().join("words.pdf");
