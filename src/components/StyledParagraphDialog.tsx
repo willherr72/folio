@@ -215,7 +215,7 @@ export function StyledParagraphDialog({adapter:baseAdapter,occurrence,canvas,sou
  };
  // During adjustment the editor still holds the last checked draft.
  useEffect(()=>{
-  if(!loading&&onRecoveryDraft)onRecoveryDraft(editor?captureParagraphDraft(editor,automaticFit):null);
+  if(!loading&&onRecoveryDraft)onRecoveryDraft(editor?captureParagraphDraft(editor,automaticFit,fonts.current):null);
  },[editor,automaticFit,loading,onRecoveryDraft]);
  const snapshot=editor?.present;
  const text=snapshot?styledText(snapshot.draft):"";

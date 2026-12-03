@@ -15,6 +15,8 @@ pub(super) struct ParagraphDraft {
     text: String,
     #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "present_runs")]
     mixed_runs: Option<Vec<SourceRun>>,
+    #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "present_substitute")]
+    substitute_font: Option<SubstituteFont>,
     bounds: AnnotationRect,
     alignment: ParagraphAlignment,
     line_spacing: f64,
@@ -27,6 +29,18 @@ pub(super) struct ParagraphDraft {
 struct SourceRun {
     text: String,
     style_id: usize,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SubstituteFont {
+    digest: String,
+    // UTF-16 offsets into the draft text, as used by the paragraph editor.
+    ranges: Vec<[usize; 2]>,
+}
+
+fn present_substitute<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<Option<SubstituteFont>, D::Error> {
+    SubstituteFont::deserialize(deserializer).map(Some)
 }
 
 fn present_runs<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<Option<Vec<SourceRun>>, D::Error> {
@@ -74,6 +88,17 @@ impl ParagraphDraft {
         }
         if self.mixed_runs.as_ref().is_some_and(|runs| !valid_mixed_runs(runs, &self.text)) {
             return Err("Recovered paragraph draft has invalid source style runs".into());
+        }
+        if let Some(font) = &self.substitute_font {
+            let text_length = self.text.encode_utf16().count();
+            if self.mixed_runs.is_some() || font.digest.len() != 64
+                || !font.digest.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+                || font.ranges.is_empty() || font.ranges.len() > text_length
+                || font.ranges.iter().any(|[start, end]| start >= end || *end > text_length)
+                || font.ranges.windows(2).any(|pair| pair[0][1] >= pair[1][0])
+            {
+                return Err("Recovered paragraph draft has invalid substitute font ranges or digest".into());
+            }
         }
         Ok(())
     }

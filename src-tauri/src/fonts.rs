@@ -515,6 +515,8 @@ mod imports;
 #[cfg(target_os = "linux")]
 #[path = "linux_font_paths.rs"]
 mod linux_font_paths;
+#[cfg(target_os = "linux")]
+use linux_font_paths::installed_paths as installed_font_paths;
 
 /// Recovery owns only imports whose current registration still carries its marker.
 pub(crate) struct FontImportScope {
@@ -729,6 +731,24 @@ impl FontRegistry {
             })?;
         self.register(read_font(&path)?)
     }
+
+    pub(crate) fn rediscover_installed(&self, expected_digest: &str) -> EngineResult<FontInfo> {
+        if expected_digest.len() != 64
+            || !expected_digest.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+        {
+            return Err(invalid("Invalid substitute font digest."));
+        }
+        // Discover again so a relocated font or a retry after reinstall works.
+        // Compare and register the same buffer even if the file changes again.
+        for path in installed_font_paths() {
+            if let Ok(bytes) = read_font(&path) {
+                if digest(&bytes) == expected_digest {
+                    return self.register(bytes);
+                }
+            }
+        }
+        Err(invalid("The exact substitute font is unavailable or has changed."))
+    }
 }
 
 fn read_font(path: &Path) -> EngineResult<Vec<u8>> {
@@ -752,12 +772,7 @@ fn read_font(path: &Path) -> EngineResult<Vec<u8>> {
 }
 
 fn discover_fonts() -> BTreeMap<String, CatalogEntry> {
-    #[cfg(target_os = "linux")]
-    let paths = linux_font_paths::installed_paths();
-    #[cfg(not(target_os = "linux"))]
-    let paths = installed_font_paths();
-
-    paths
+    installed_font_paths()
         .into_iter()
         .map(|path| {
             #[cfg(target_os = "linux")]

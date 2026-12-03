@@ -126,3 +126,45 @@ it("excludes mixed overrides, missing styles and ambiguous source ownership from
  const ambiguous=fixture({...mixedSelection,styles:[mixedSelection.styles[0],{...mixedSelection.styles[1],objectIndices:[1,2]}]}).editor;
  for(const refused of [override,singleStyle,ambiguous])expect(captureParagraphDraft(refused,true)).toBeNull();
 });
+
+it("recovers the exact substitute ranges from a verified font without preparing a preview",async()=>{
+ const {workspace,draft,editor,inspect,preview}=fixture();
+ const digest="a".repeat(64);
+ const font={id:digest,name:"DejaVu Serif",weight:400,italic:false,coverage:[[32,255] as [number,number]]};
+ const edited=editStyledEditor(editor,{type:"format",patch:{fontId:digest},ranges:[{start:0,end:2},{start:5,end:6}]});
+ expect(captureParagraphDraft(edited,true)).toBeNull();
+ const content=captureParagraphDraft(edited,true,new Map([[digest,font]]));
+ expect(content?.substituteFont).toEqual({digest,ranges:[[0,2],[5,6]]});
+ const saved={...draft,...content!};
+ const resolve=vi.fn(async()=>font);
+ const request=await resumeParagraphDraft(workspace,saved,resolve);
+ expect(resolve).toHaveBeenCalledWith(digest);
+ expect(request.initialDraft.font).toBe(font);
+ expect(styledEditorRequest(request.initialDraft.editor)).toEqual(styledEditorRequest(edited));
+ expect(request.initialDraft.editor.past).toEqual([]);
+ expect(preview).not.toHaveBeenCalled();
+
+ await expect(resumeParagraphDraft(workspace,saved,async()=>({...font,id:"b".repeat(64)}))).rejects.toThrow(/exact substitute font/);
+ await expect(resumeParagraphDraft(workspace,saved)).rejects.toThrow(/exact substitute font/);
+ resolve.mockClear();
+ await expect(resumeParagraphDraft(workspace,{...saved,substituteFont:{digest,ranges:[[0,2],[1,6]]}},resolve)).rejects.toThrow(/original page/);
+ inspect.mockResolvedValueOnce({...selection,bounds:{...bounds,x:40}});
+ await expect(resumeParagraphDraft(workspace,saved,resolve)).rejects.toThrow(/original page/);
+ expect(resolve).not.toHaveBeenCalled();
+ expect(snapshotWorkspace(workspace,new Map(),saved).paragraphDraft?.text).toBe(draft.text);
+});
+
+it("keeps the original text copyable after a font-only edit with an unavailable substitute",async()=>{
+ const {workspace,draft,preview}=fixture();
+ const digest="c".repeat(64);
+ const font={id:digest,name:"Imported font",weight:400,italic:false,coverage:[]};
+ const edited=editStyledEditor(createStyledEditor(selection),{type:"format",patch:{fontId:digest},ranges:[{start:0,end:5}]});
+ const content=captureParagraphDraft(edited,false,new Map([[digest,font]]));
+ expect(content).toMatchObject({text:selection.text,substituteFont:{digest,ranges:[[0,5]]}});
+ const saved={...draft,...content!};
+ const resolve=vi.fn(async()=>{throw new Error("The exact substitute font is unavailable or has changed.");});
+ await expect(resumeParagraphDraft(workspace,saved,resolve)).rejects.toThrow(/exact substitute font/);
+ expect(resolve).toHaveBeenCalledWith(digest);
+ expect(snapshotWorkspace(workspace,new Map(),saved).paragraphDraft).toBe(saved);
+ expect(preview).not.toHaveBeenCalled();
+});

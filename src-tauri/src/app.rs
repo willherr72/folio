@@ -172,6 +172,13 @@ async fn load_installed_font(
     on_worker(move || fonts.load_installed(&id)).await
 }
 #[tauri::command]
+async fn rediscover_paragraph_font(
+    engine: State<'_, PdfEngine>, digest: String,
+) -> Result<crate::FontInfo, String> {
+    let fonts = engine.fonts();
+    on_worker(move || fonts.rediscover_installed(&digest)).await
+}
+#[tauri::command]
 async fn font_info(engine: State<'_, PdfEngine>, id: String) -> Result<crate::FontInfo, String> {
     let fonts = engine.fonts();
     on_worker(move || Ok(fonts.get(&id)?.info.clone())).await
@@ -786,6 +793,7 @@ pub fn run(context: tauri::Context<tauri::Wry>) {
             list_installed_fonts,
             prepare_text_overlay,
             load_installed_font,
+            rediscover_paragraph_font,
             import_font,
             font_info,
             image_info,

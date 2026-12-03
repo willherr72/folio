@@ -5,6 +5,7 @@ export interface InstalledFont { id: string; name: string; supported: boolean; r
 export const fontApi = {
   listInstalled: (sample?: string) => invoke<InstalledFont[]>("list_installed_fonts", { sample }),
   loadInstalled: (id: string) => invoke<FontInfo>("load_installed_font", { id }),
+  rediscoverParagraphFont: (digest: string) => invoke<FontInfo>("rediscover_paragraph_font", { digest }),
   importFont: () => invoke<FontInfo | null>("import_font"),
   info: (id: string) => invoke<FontInfo>("font_info", { id }),
   bytes: (id: string) => invoke<ArrayBuffer | number[]>("font_bytes", { id }),
@@ -29,9 +30,9 @@ export async function flushFontReleases() { await Promise.allSettled([...releasi
 // whole acquisition across dialogs so an older canceled response cannot delete
 // a newer registration before that dialog has installed its preview lease.
 let acquisitionQueue: Promise<void> = Promise.resolve();
-export function acquireFontInOrder(work: () => Promise<void>) {
+export function acquireFontInOrder<T>(work: () => Promise<T>) {
   const result = acquisitionQueue.then(work, work);
-  acquisitionQueue = result.catch(() => {});
+  acquisitionQueue = result.then(() => {}, () => {});
   return result;
 }
 export async function drainFontAcquisitions() {

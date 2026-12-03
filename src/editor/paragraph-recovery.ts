@@ -1,5 +1,6 @@
 import type {PreparedParagraphDraft} from "./paragraph-draft";
 import {isBoundedParagraphText} from "./paragraph-draft";
+import type {FontInfo} from "./custom-fonts";
 import {paragraphReadAdapter, supportsOccurrenceParagraph} from "./paragraph-transaction";
 import {MAX_PARAGRAPH_PIECES, validParagraphBounds} from "./paragraph-preview";
 import {pageAllows} from "./protection";
@@ -13,6 +14,7 @@ export interface ParagraphDraftContent {
  checkedSelection:string;
  text:string;
  mixedRuns?:StyledRun[];
+ substituteFont?:{digest:string;ranges:[number,number][]};
  bounds:AnnotationRect;
  alignment:ParagraphAlignment;
  lineSpacing:number;
@@ -64,24 +66,46 @@ function validMixedRuns(value:unknown,text:string):value is StyledRun[] {
  return offset===text.length;
 }
 
-export function captureParagraphDraft(editor:StyledEditorState,automaticFit:boolean):ParagraphDraftContent|null {
+export function captureParagraphDraft(editor:StyledEditorState,automaticFit:boolean,fonts?:ReadonlyMap<string,FontInfo>):ParagraphDraftContent|null {
  const {original,present}=editor;
  const text=styledText(present.draft);
  const mixed=original.styles.length!==1;
- const sourceIds=new Map(present.styles.map(style=>[style.id,style.sourceStyleId]));
  if(original.objectIndices.length>MAX_PARAGRAPH_PIECES
   ||(mixed&&!hasTwoProvenSourceStyles(original))
-  ||present.styles.length!==original.styles.length
-  ||present.styles.some(style=>!original.styles[style.sourceStyleId]||Object.keys(style).length!==2)
   ||JSON.stringify(point(present.baselineAnchor))!==JSON.stringify(point(original.baselineAnchor))
-  ||!isBoundedParagraphText(text)||text===original.text)return null;
+  ||!isBoundedParagraphText(text))return null;
+ const styles=new Map(present.styles.map(style=>[style.id,style]));
+ const fontIds=new Set(present.styles.flatMap(style=>style.fontId?[style.fontId]:[]));
+ if(present.styles.some(style=>!original.styles[style.sourceStyleId]
+  ||Object.keys(style).length!==(style.fontId?3:2))
+  ||(mixed&&(present.styles.length!==original.styles.length||fontIds.size)))return null;
+ let substituteFont:ParagraphDraftContent["substituteFont"];
+ if(fontIds.size){
+  const [digest]=fontIds;
+  if(fontIds.size!==1||fonts?.get(digest)?.id!==digest||!validDigest(digest))return null;
+  let offset=0;
+  const ranges:[number,number][]=[];
+  for(const run of present.draft.runs){
+   const end=offset+run.text.length;
+   if(styles.get(run.styleId)?.fontId&&end>offset){
+    const previous=ranges.at(-1);
+    if(previous?.[1]===offset)previous[1]=end;
+    else ranges.push([offset,end]);
+   }
+   offset=end;
+  }
+  if(!ranges.length)return null;
+  substituteFont={digest,ranges};
+ }
+ if(!substituteFont&&text===original.text)return null;
  const checked=checkedSelection(original);
  if(utf8.encode(checked).length>16*1024)return null;
- const mixedRuns=mixed?present.draft.runs.map(run=>({text:run.text,styleId:sourceIds.get(run.styleId)!})):undefined;
+ const mixedRuns=mixed?present.draft.runs.map(run=>({text:run.text,styleId:styles.get(run.styleId)!.sourceStyleId})):undefined;
  if(mixedRuns&&!validMixedRuns(mixedRuns,text))return null;
  return {
   objectIndices:[...original.objectIndices],checkedSelection:checked,text,bounds:{...present.bounds},
   ...(mixedRuns?{mixedRuns}:{}),
+  ...(substituteFont?{substituteFont}:{}),
   alignment:present.alignment,lineSpacing:present.lineSpacing,automaticFit,needsFit:present.needsFit,
  };
 }
@@ -94,8 +118,10 @@ export function paragraphDraftOwner(workspace:Workspace,draft:RecoveryParagraphD
 }
 
 const refused=()=>new Error("The recovered paragraph no longer matches an editable selection on its original page.");
+const validDigest=(value:unknown):value is string=>typeof value==="string"&&/^[a-f0-9]{64}$/.test(value);
 
-export async function resumeParagraphDraft(workspace:Workspace,draft:RecoveryParagraphDraft) {
+export async function resumeParagraphDraft(workspace:Workspace,draft:RecoveryParagraphDraft,
+ resolveFont?:(digest:string)=>Promise<FontInfo>) {
  const owner=paragraphDraftOwner(workspace,draft);
  if(!owner||workspace.activeId!==draft.tabId||!pageAllows(owner.page,"editContent")
   ||!supportsOccurrenceParagraph(owner.tab.adapter,"styled"))throw refused();
@@ -112,7 +138,8 @@ export async function resumeParagraphDraft(workspace:Workspace,draft:RecoveryPar
   adapter.listTextRuns!(page.sourceId,page.pageIndex),
  ]);
  const anchor=listed.runs.find(run=>run.objectIndex===draft.objectIndices[0]&&!run.objectPath);
- if(!anchor||checked.text===draft.text
+ const substitute=draft.substituteFont;
+ if(!anchor||(!substitute&&checked.text===draft.text)
   ||JSON.stringify(checked.objectIndices)!==JSON.stringify(draft.objectIndices)
   ||checkedSelection(checked)!==draft.checkedSelection)throw refused();
  let editor:StyledEditorState;
@@ -126,10 +153,27 @@ export async function resumeParagraphDraft(workspace:Workspace,draft:RecoveryPar
    editor=restoreSourceStyledRuns(editor,draft.mixedRuns);
   }
   if(styledText(editor.present.draft)!==draft.text)throw refused();
+  if(substitute!==undefined){
+   if(!substitute||draft.mixedRuns!==undefined||!validDigest(substitute.digest)
+    ||!Array.isArray(substitute.ranges)||!substitute.ranges.length||substitute.ranges.length>draft.text.length)throw refused();
+   const ranges=substitute.ranges.map((range,index)=>{
+    if(!Array.isArray(range)||range.length!==2)throw refused();
+    const [start,end]=range;
+    if(!Number.isSafeInteger(start)||!Number.isSafeInteger(end)||start<0||end>draft.text.length||start>=end
+     ||(index>0&&substitute.ranges[index-1][1]>=start))throw refused();
+    return {start,end};
+   });
+   editor=editStyledEditor(editor,{type:"format",patch:{fontId:substitute.digest},ranges});
+  }
   editor=editStyledEditor(editor,{type:"area",bounds:draft.bounds,intent:"resize"});
   editor=editStyledEditor(editor,{type:"paragraph",alignment:draft.alignment,lineSpacing:draft.lineSpacing});
  }catch{throw refused();}
+ let font:FontInfo|null=null;
+ if(substitute){
+  font=await resolveFont?.(substitute.digest)??null;
+  if(font?.id!==substitute.digest)throw new Error("The exact substitute font is unavailable or has changed.");
+ }
  editor=Object.freeze({...editor,present:Object.freeze({...editor.present,needsFit:draft.needsFit}),past:[],future:[]});
- const initialDraft:PreparedParagraphDraft={kind:"styled",editor,font:null,automaticFit:draft.automaticFit};
+ const initialDraft:PreparedParagraphDraft={kind:"styled",editor,font,automaticFit:draft.automaticFit};
  return {tabId:tab.id,document,page,run:anchor,adapter:tab.adapter,initialDraft};
 }

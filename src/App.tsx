@@ -53,7 +53,7 @@ import {cropPage} from "./editor/page-crop";
 import {TextParagraphDialog} from "./components/TextParagraphDialog";
 import {StyledParagraphDialog} from "./components/StyledParagraphDialog";
 import { FontPicker } from "./components/FontPicker";
-import { drainFontAcquisitions, flushFontReleases, retainCustomFonts, holdCustomFont, type FontInfo } from "./editor/custom-fonts";
+import { acquireFontInOrder, drainFontAcquisitions, flushFontReleases, fontApi, retainCustomFonts, holdCustomFont, type FontInfo } from "./editor/custom-fonts";
 import { useWorkspaceFonts, workspaceFontIds } from "./editor/use-font-resources";
 import { useCallback, useId, useMemo, useEffect, useLayoutEffect, useRef, useState, type SetStateAction, type KeyboardEvent as ReactKeyboardEvent } from "react";
 import {
@@ -1374,8 +1374,15 @@ export function App({ initialDemo = new URLSearchParams(location.search).get("de
     if(!recoveredParagraph||blocked||operation.current)return;
     operation.current=true;setBusy("Checking recovered paragraph…");setParagraphRecoveryError(undefined);
     const owner=paragraphDraftOwner(workspaceCurrent.current,recoveredParagraph);
+    const acquired:{release?:()=>Promise<void>}={};
     try{
-      const request=await resumeParagraphDraft(workspaceCurrent.current,recoveredParagraph);
+      const request=await resumeParagraphDraft(workspaceCurrent.current,recoveredParagraph,digest=>
+        acquireFontInOrder(async()=>{
+          await flushFontReleases();
+          const font=await fontApi.rediscoverParagraphFont(digest);
+          acquired.release=holdCustomFont(font.id);
+          return font;
+        }));
       const latest=workspaceCurrent.current;
       const currentOwner=paragraphDraftOwner(latest,recoveredParagraph);
       if(!mounted.current)return;
@@ -1384,10 +1391,13 @@ export function App({ initialDemo = new URLSearchParams(location.search).get("de
         throw new Error("The original page changed while checking the draft.");
       navigateToPage(request.page.id);
       setLiveParagraphDraft({owner:request,draft:recoveredParagraph});
+      paragraphDraftLease.current=acquired.release??null;
+      acquired.release=undefined;
       setTextParagraph(request);recovery.setRecoveredDraft(undefined);
     }catch(error){
       if(mounted.current)setParagraphRecoveryError(errorMessage(error));
     }finally{
+      void acquired.release?.();
       operation.current=false;
       if(mounted.current)setBusy(null);
     }

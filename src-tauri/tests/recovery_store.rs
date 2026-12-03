@@ -906,6 +906,26 @@ fn paragraph_draft_borrows_the_sealed_page_source_and_old_checkpoints_still_load
     assert_eq!(restored_mixed["paragraphDraft"]["sourceId"], mixed_id);
     assert_eq!(restored_mixed["paragraphDraft"]["mixedRuns"], mixed);
     engine.close_document(mixed_id).unwrap();
+    saved["paragraphDraft"].as_object_mut().unwrap().remove("mixedRuns");
+    let substitute = json!({"digest":"a".repeat(64), "ranges":[[1,3],[6,8]]});
+    saved["paragraphDraft"]["substituteFont"] = substitute.clone();
+    store.save(&engine, saved.clone()).unwrap();
+    for invalid in [
+        json!(null),
+        json!({"digest":"/some/font.ttf", "ranges":[[1,3]]}),
+        json!({"digest":"a".repeat(64), "ranges":[[1,3],[2,8]]}),
+        json!({"digest":"a".repeat(64), "ranges":[[1,500]]}),
+        json!({"digest":"a".repeat(64), "ranges":[[1,3]], "path":"/some/font.ttf"}),
+    ] {
+        let mut changed = saved.clone();
+        changed["paragraphDraft"]["substituteFont"] = invalid;
+        assert!(store.save(&engine, changed).unwrap_err().contains("paragraph draft"));
+    }
+    let restored_substitute = store.load(&engine).unwrap().unwrap();
+    let substitute_id = restored_substitute["tabs"][0]["document"]["pages"][0]["sourceId"].as_str().unwrap();
+    assert_eq!(restored_substitute["paragraphDraft"]["sourceId"], substitute_id);
+    assert_eq!(restored_substitute["paragraphDraft"]["substituteFont"], substitute);
+    engine.close_document(substitute_id).unwrap();
     engine.close_document(id).unwrap();
 
     saved.as_object_mut().unwrap().remove("paragraphDraft");
