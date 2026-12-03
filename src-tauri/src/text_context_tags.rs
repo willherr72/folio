@@ -54,6 +54,27 @@ fn no_stale_semantics(dict: &Dictionary) -> bool {
     .any(|key| dict.has(key))
 }
 
+// Block placement describes the paragraph's role in the flow and carries no
+// text or geometry to update. Admit only that exact layout attribute.
+fn paragraph_block_placement(root: &Dictionary, dict: &Dictionary, role: &[u8]) -> bool {
+    let Ok(Object::Dictionary(attributes)) = dict.get(b"A") else {
+        return false;
+    };
+    if attributes.len() != 2
+        || attributes.get(b"O").and_then(Object::as_name).ok() != Some(b"Layout")
+        || attributes.get(b"Placement").and_then(Object::as_name).ok() != Some(b"Block")
+    {
+        return false;
+    }
+    match root.get(b"RoleMap") {
+        Err(_) => role == b"P",
+        Ok(Object::Dictionary(map)) if !map.has(b"P") => {
+            role == b"P" || map.get(role).and_then(Object::as_name).ok() == Some(b"P")
+        }
+        _ => false,
+    }
+}
+
 // Table relationships do not depend on the cell's visible text. Preserve these
 // attributes verbatim; never admit layout geometry, summaries, or custom owners.
 // This is not a table-remediation pass: existing IDs/topology are not rewritten.
@@ -106,6 +127,7 @@ struct Element {
 }
 struct Structure<'a> {
     pdf: &'a Document,
+    root: &'a Dictionary,
     nodes: usize,
     seen: HashSet<ObjectId>,
     elements: HashMap<ObjectId, Element>,
@@ -193,7 +215,8 @@ impl Structure<'_> {
                     return Err(bad());
                 }
                 let safe = no_stale_semantics(dict)
-                    && table_relationship_attributes(self.pdf, dict, role, &mut self.attribute_budget)
+                    && (table_relationship_attributes(self.pdf, dict, role, &mut self.attribute_budget)
+                        || paragraph_block_placement(self.root, dict, role))
                     && dict.iter().all(|(key, _)| {
                         matches!(
                             key.as_slice(),
@@ -360,6 +383,7 @@ pub(super) fn read(pdf: &Document, page: ObjectId) -> EngineResult<Self> {
     }
     let mut structure = Structure {
         pdf,
+        root,
         nodes: 0,
         seen: HashSet::from([root_id]),
         elements: HashMap::new(),
