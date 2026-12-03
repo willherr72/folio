@@ -1,6 +1,13 @@
 use folio_engine::{DocumentInfo, ExportRequest, PagePlan, PdfEngine};
 use lopdf::{dictionary, Document, Object, Stream};
 use std::{fs, path::PathBuf};
+use std::sync::{Mutex, MutexGuard};
+
+fn lock_registered_fonts() -> MutexGuard<'static, ()> {
+    // PdfEngine::start shares the registry, and these tests remove the same font IDs.
+    static FONT_REGISTRY: Mutex<()> = Mutex::new(());
+    FONT_REGISTRY.lock().unwrap_or_else(|error| error.into_inner())
+}
 
 fn engine() -> PdfEngine {
     PdfEngine::start(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("resources/pdfium/pdfium.dll")).unwrap()
@@ -90,6 +97,7 @@ fn font_context_case(tagged:bool,state:&str,show:&str,dependent:bool) {
     font_context_case_at(tagged,state,show,dependent,0,1.);
 }
 fn font_context_case_at(tagged:bool,state:&str,show:&str,dependent:bool,rotation:i64,unit:f32) {
+    let _fonts = lock_registered_fonts();
     let engine=engine();let temp=tempfile::tempdir().unwrap();
     let font=engine.fonts().register(fs::read(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../tests/fixtures/corpus/fonts/DejaVuSerif.ttf")).unwrap()).unwrap();
     let mut pdf=fixture(tagged,"20 200 500 150 re W n",rotation,unit);
@@ -163,6 +171,7 @@ fn font_context_substitution_preserves_dependent_following_text() {
 
 #[test]
 fn saved_dependent_text_grows_without_external_font_and_keeps_following_text() {
+    let _fonts = lock_registered_fonts();
     let engine=engine();let temp=tempfile::tempdir().unwrap();
     let font=engine.fonts().register(fs::read(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../tests/fixtures/corpus/fonts/DejaVuSerif.ttf")).unwrap()).unwrap();
     let mut pdf=fixture(true,"20 200 500 150 re W n",0,1.);
@@ -300,6 +309,7 @@ fn font_context_quote_operators_retain_line_motion_and_spacing() {
 
 #[test]
 fn font_context_repeated_substitutions_reuse_resources_and_state() {
+    let _fonts = lock_registered_fonts();
     let engine=engine();let temp=tempfile::tempdir().unwrap();
     let font=engine.fonts().register(fs::read(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../tests/fixtures/corpus/fonts/DejaVuSerif.ttf")).unwrap()).unwrap();
     let source=opened(&engine,&temp,"repeat-font.pdf",&mut fixture(true,"20 200 500 150 re W n",0,1.));
@@ -474,6 +484,7 @@ fn styled_paragraph_preserves_clipped_highlights_and_refuses_cross_scope_or_outs
 
 #[test]
 fn clipped_styled_paragraph_keeps_separate_embedded_space_fragments() {
+    let _fonts = lock_registered_fonts();
     let engine=engine();let temp=tempfile::tempdir().unwrap();
     let mut pdf=fixture(true,"20 200 250 140 re W* n",0,1.);
     let source=opened(&engine,&temp,"clipped-space.pdf",&mut pdf);
@@ -655,6 +666,7 @@ fn original_word_single_insert_save_reopen_reedit() {
 
 #[test]
 fn font_context_alternating_fonts_preserve_saved_state_without_growth() {
+    let _fonts = lock_registered_fonts();
     let engine=engine();let temp=tempfile::tempdir().unwrap();
     let fonts=["corpus/fonts/DejaVuSerif.ttf","shaped-text/DejaVuSans.ttf"].map(|name|engine.fonts().register(fs::read(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../tests/fixtures").join(name)).unwrap()).unwrap());
     let source=opened(&engine,&temp,"alternate.pdf",&mut fixture(true,"20 200 500 150 re W n",0,1.));
@@ -687,6 +699,7 @@ fn font_context_alternating_fonts_preserve_saved_state_without_growth() {
 
 #[test]
 fn font_context_refuses_stale_clipped_overlapping_and_missing_glyph_edits() {
+    let _fonts = lock_registered_fonts();
     let engine=engine();let temp=tempfile::tempdir().unwrap();
     let font=engine.fonts().register(fs::read(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../tests/fixtures/corpus/fonts/DejaVuSerif.ttf")).unwrap()).unwrap();
     for case in ["stale","clip","overlap","glyph","unknown-font"] {
@@ -710,6 +723,7 @@ fn font_context_refuses_stale_clipped_overlapping_and_missing_glyph_edits() {
 
 #[test]
 fn font_context_substitution_preserves_passwords_and_edit_permissions() {
+    let _fonts = lock_registered_fonts();
     use lopdf::encryption::Permissions;
     let engine=engine();let temp=tempfile::tempdir().unwrap();
     let font=engine.fonts().register(fs::read(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../tests/fixtures/corpus/fonts/DejaVuSerif.ttf")).unwrap()).unwrap();
@@ -743,6 +757,7 @@ fn font_context_rotated_physical_pages_preserve_saved_glyphs_and_pixels() {
 
 #[test]
 fn source_font_edits_preserve_unused_large_spacing_assignments() {
+    let _fonts = lock_registered_fonts();
     let engine=engine();let temp=tempfile::tempdir().unwrap();
     let font=engine.fonts().register(fs::read(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../tests/fixtures/corpus/fonts/DejaVuSerif.ttf")).unwrap()).unwrap();
     for (case,unused) in [
