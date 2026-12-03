@@ -139,3 +139,39 @@ Border line widths use PDF decimal serialization, avoiding invalid scientific
 notation for tiny or large values. Public C signatures and the legacy integer setter
 are unchanged. It does not authorize rewriting custom appearances or relax
 Folio's conservative text-reflow admission checks.
+
+## Linux x86-64 ActualText staging
+
+The qualified supplementary-plane patch lives in
+`patches/pdfium/actualtext-supplementary-linux.patch`. It preserves supplementary
+scalars through line ordering, emits UTF-16 index pairs and keeps search and
+rectangle extraction pair-aware. It was qualified only for the pinned Linux
+32-bit wide-string path. The common source lock and seven-patch setup retain
+their existing scope.
+
+Use Python 3.11 or newer and the populated, qualified Linux `clean-rebuild`
+cache. On WillLinux, the cache is
+`/home/willlinux/Folio/artifacts/pdfium-linux/clean-rebuild`. The script checks
+its provenance, source and dependency revisions, patched input files and tool
+hashes. It makes a private source copy, applies the exact supplementary patch
+with zero fuzz and builds with the qualified GN arguments in an empty output
+tree. The cache supplies the pinned Linux tools and dependencies.
+
+```sh
+python3 scripts/stage-pdfium-actualtext-linux.py \
+  /home/willlinux/Folio/artifacts/pdfium-linux/clean-rebuild \
+  artifacts/pdfium-actualtext-stage
+```
+
+On success the new directory contains `libpdfium.so`, `provenance.json` and
+`build.log`. The staged library must match SHA-256
+`bcbb9fe48be16ae64e4cce35fba6059c7f4c60fcba334d680ae574eba335d908`.
+Use the staged library in an isolated Folio test source and runtime. The
+recipe performs no installation.
+
+The WillLinux inputs were recorded in
+`will-d739f656-90d25155ba3bcdf3/artifacts/actualtext-linux/provenance.json`
+(SHA-256 `2af6a1b6b0ecc457664baba3e9d2b838a63daf73ea95ffe9da82fe982d743d61`).
+The earlier test archive qualification is in
+`will-94868679-ffef645124ea3dc1/artifacts/actualtext-qualification/REPORT.md`
+(SHA-256 `89412b615a37a758cb5514a86580052851888584233667d247eaf5f16d8a6f9c`).
