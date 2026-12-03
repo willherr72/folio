@@ -1,5 +1,36 @@
 # Development build status
 
+## Linux automation reconciliation — 2026-12-02
+
+WillLinux source commit `f2e614842a8361219dd3c763f67dc875ef75da5e` captures
+the packaged Folio 0.74.0-dev.110 reconciliation on the local branch
+`will/linux-automation-reconciliation-source`. The package directory
+`artifacts/linux-automation-reconciliation` in the
+`will-856c25c3-bced21ff029a9b25` worktree contains `RESULTS.md`, `SHA256SUMS`,
+and the source archive with SHA-256
+`c0a88afacca408981bbbf7e4e71e6ef011c0c9aaa2d63032bcc013a28fd09ad3`.
+
+Check the archive from that directory with `sha256sum -c SHA256SUMS`.
+From a fresh source extraction, check
+`packaging/provenance/exact-source-archive-files.sha256` with `sha256sum -c`
+using the manifest's absolute path. The extraction contains the archived
+frontend, offline OCR assets and qualified PDFium. The Git source commit
+contains 4,616 matching source files and excludes those 31 build assets, the
+historical frontend report, 20 Python bytecode files and the TypeScript cache.
+
+Use `packaging/build.sh` and `packaging/toolchain-env.sh` as the WillLinux
+release recipe for a separate build directory. With the matching local
+toolchain and assets, the recorded Cargo command is
+`cargo build --manifest-path src-tauri/Cargo.toml --locked --offline --features tauri/custom-protocol --release --bin folio --bin folio-cli`.
+`packaging/provenance/build-assets.sha256` binds the assets, and
+`packaging/verification/verify-automation.py` records the packaged CLI and MCP
+checks. Copy the verifier into a separate `verification/` directory and pass
+the absolute CLI path as its argument. Keep the verified renderer under
+`resources/pdfium` beside the CLI and use `umask 022` for the export checks.
+See [Automation](automation.md) for the split and text batch interfaces.
+
+## Earlier development builds
+
 Repository status as of 2026-11-17. Documents inside an existing archive remain
 its integration-time snapshot; this guide does not alter those frozen bytes.
 
