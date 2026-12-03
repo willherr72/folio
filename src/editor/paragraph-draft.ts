@@ -12,6 +12,7 @@ import {diffParagraphText,MAX_PARAGRAPH_TEXT_BYTES,ParagraphReplacementCapacityE
 export interface ExistingTextDraft {
  readonly originalText:string;readonly replacement:string;
  readonly selection:StyledEditorRange;readonly font:FontInfo|null;
+ readonly preferAnchorOnOverlap?:true;
 }
 export function isTextEditLayoutRefusal(message:string|null|undefined):boolean {
  return /^(?:invalid request: )?(?:The replacement would (?:overlap (?:neighboring (?:text|graphics)|a neighboring annotation or form field)|extend outside the visible page)|The selected or replacement text extends outside its clipping path)\./.test(message??"");
@@ -48,7 +49,7 @@ export interface ParagraphDraftMapping {
 export interface PreparedParagraphDraft {
  readonly kind:"styled";
  readonly editor:StyledEditorState;
- readonly selectionOnly?:"capacity"|"fit"|"checked-group"|"matched-pieces"|"matched-batch";
+ readonly selectionOnly?:"capacity"|"fit"|"overlap"|"checked-group"|"matched-pieces"|"matched-batch";
  readonly beforeFit?:StyledEditorState;
  readonly font:FontInfo|null;
  readonly fitFeedback?:ParagraphDraftFitFeedback;
@@ -249,31 +250,39 @@ export async function prepareParagraphDraft(adapter:FolioAdapter,sourceId:string
  assertParagraphSetupCurrent(isCurrent);
  if(!ownedFitContext)return Object.freeze({kind,editor,selectionOnly,font:draft.font});
  const narrower=editor.original.objectIndices.length>indices.length?transferExact:undefined;
- const fitted=await fitDraftWithFallback(adapter,sourceId,pageIndex,editor,ownedFitContext,narrower);
+ const fitted=await fitDraftWithFallback(adapter,sourceId,pageIndex,editor,ownedFitContext,narrower,draft.preferAnchorOnOverlap);
  assertParagraphSetupCurrent(isCurrent);
  return Object.freeze({kind,selectionOnly,...fitted,font:draft.font});
 }
 
 async function fitDraftWithFallback(
  adapter:FolioAdapter,sourceId:string,pageIndex:number,editor:StyledEditorState,
- context:ParagraphDraftFitContext,narrower?:()=>Promise<StyledEditorState>,
+ context:ParagraphDraftFitContext,narrower?:()=>Promise<StyledEditorState>,preferNarrower=false,
 ):Promise<Pick<PreparedParagraphDraft,"editor"|"beforeFit"|"fitFeedback"|"selectionOnly">>{
- const fitted=await fitTransferredParagraphDraft(adapter,sourceId,pageIndex,editor,context);
- const feedback=fitted.fitFeedback;
- if(narrower&&context.isCurrent?.()!==false&&feedback?.kind==="unavailable"
-  &&isParagraphFitUnavailable(feedback.message)){
+ const fitNarrower=async(selectionOnly:"fit"|"overlap")=>{
+  if(!narrower||context.isCurrent?.()===false)return;
   try{
    const exact=await narrower();
    const fit=await fitTransferredParagraphDraft(adapter,sourceId,pageIndex,exact,context);
    if(fit.fitFeedback&&fit.fitFeedback.kind!=="unavailable"){
-    return {...fit,selectionOnly:"fit",beforeFit:fit.fitFeedback.kind==="fitted"?exact:undefined};
+    return {...fit,selectionOnly,beforeFit:fit.fitFeedback.kind==="fitted"?exact:undefined};
    }
   }catch{
    // Keep the original draft available for manual layout when the smaller
    // selection cannot be verified and fitted independently.
   }
+ };
+ if(preferNarrower){
+  const exact=await fitNarrower("overlap");
+  if(exact)return exact;
+  assertParagraphSetupCurrent(context.isCurrent);
  }
- return {...fitted,beforeFit:feedback?.kind==="fitted"?editor:undefined};
+ const fitted=await fitTransferredParagraphDraft(adapter,sourceId,pageIndex,editor,context);
+ if(!preferNarrower&&fitted.fitFeedback?.kind==="unavailable"&&isParagraphFitUnavailable(fitted.fitFeedback.message)){
+  const exact=await fitNarrower("fit");
+  if(exact)return exact;
+ }
+ return {...fitted,beforeFit:fitted.fitFeedback?.kind==="fitted"?editor:undefined};
 }
 
 function connectedMatchPieces(matches:readonly (readonly ReplacementParagraphSpan[])[], seed:number[]):number[] {

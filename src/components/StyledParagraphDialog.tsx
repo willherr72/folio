@@ -552,6 +552,7 @@ export function StyledParagraphDialog({adapter:baseAdapter,occurrence,canvas,sou
      : <p>Select the characters you want to change, then choose a substitute font.</p>}</div>}
     {selectionOnly&&<p role="status">{selectionOnly==="capacity"?"Only the selected text was opened because the full paragraph exceeds the text limit."
      :selectionOnly==="fit"?"Only the selected text was opened because the full paragraph would not fit."
+     :selectionOnly==="overlap"?"Nearby text was kept outside the paragraph."
      :selectionOnly==="matched-pieces"?"The paragraph editor opened the pieces containing this match."
      :selectionOnly==="matched-batch"?"The paragraph editor verified the pieces containing the selected matches.":"The paragraph editor opened the pieces you checked."}</p>}
     {working&&<p role="status">Checking the PDF…</p>}{fitNotice&&<p role="status">{fitNotice}</p>}

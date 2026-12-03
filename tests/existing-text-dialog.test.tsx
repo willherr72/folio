@@ -503,7 +503,8 @@ describe("existing text dialog", () => {
       expect(props.onPreview).toHaveBeenCalledOnce();
       expect(screen.getByRole("button",{name:"Wrap in paragraph…"})).toHaveAttribute("aria-keyshortcuts","Control+Enter");
     }else fireEvent.click(screen.getByRole("button",{name:"Wrap in paragraph…"}));
-    expect(onEditParagraph).toHaveBeenCalledWith({originalText:run.text,replacement:"Original this text",selection:{start:9,end:13,direction:"backward"},font:null},true);
+    expect(onEditParagraph).toHaveBeenCalledWith({originalText:run.text,replacement:"Original this text",selection:{start:9,end:13,direction:"backward"},font:null,
+      ...(refusal==="The replacement would overlap neighboring text."?{preferAnchorOnOverlap:true}:{})},true);
     view.rerender(<ExistingTextDialog {...props} suspended/>);
     view.rerender(<ExistingTextDialog {...props}/>);
     expect(screen.getByRole("alert")).toHaveTextContent(refusal);

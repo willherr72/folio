@@ -61,6 +61,30 @@ it("uses complete-source fitting when the prepared adapter supplies both routes"
  expect(complete).toHaveBeenCalledOnce();expect(fit).not.toHaveBeenCalled();expect(prepared.editor.present.bounds.width).toBe(140);
 });
 
+it.each([true,false])("tries the anchor before including nearby text after a collision (anchor fits=%s)",async anchorFits=>{
+ const exact=selection();
+ const suggested={...exact,objectIndices:[0,1],text:"Short [2 points]",
+  runs:[{text:"Short [2 points]",styleId:0}],styles:[{...exact.styles[0],objectIndices:[0,1]}]};
+ const fit=vi.fn(async(_source,_page,request)=>{
+  if(request.objectIndices.length===1&&!anchorFits)throw new Error("No clear area on this page can fit the paragraph at its current font sizes.");
+  return {x:20,y:29,width:104,height:23};
+ });
+ const {adapter,anchor}=setup(fit);
+ adapter.suggestStyledParagraph.mockResolvedValue(suggested);
+ const mapParagraphDraft=vi.fn(async(_source,_page,objectIndices,paragraphText)=>({
+  sourceId:"source",pageIndex:0,objectIndices,anchorIndex:0,sourceText:"Short",paragraphText,
+  sourceStart:0,sourceEnd:5,paragraphStart:0,paragraphEnd:5,
+ }));
+ const input={...changed(),preferAnchorOnOverlap:true as const};
+ const prepared=await prepareParagraphDraft({...adapter,mapParagraphDraft},"source",0,anchor,input,viewport);
+ const request=styledEditorRequest(prepared.editor);
+ expect(fit.mock.calls.map(([, , draft])=>draft.objectIndices)).toEqual(anchorFits?[[0]]:[[0],[0,1]]);
+ expect(request.runs.map(run=>run.text).join("")).toBe(anchorFits?input.replacement:`${input.replacement} [2 points]`);
+ expect(prepared.editor.present.selection).toEqual(input.selection);
+ expect(prepared.selectionOnly).toBe(anchorFits?"overlap":undefined);
+ expect(adapter.previewStyledParagraph).not.toHaveBeenCalled();
+});
+
 it.each(["fits", "exact fit refused", "wrong membership", "stale", "font refusal"])(
  "recovers a transferred draft from an obstructed suggested paragraph only with verified fit (%s)",
  async mode=>{

@@ -239,14 +239,14 @@ export function ExistingTextDialog({ run, busy, error, paragraphSetupError, onAp
     if(copied){Object.freeze(copied.coverage);if(copied.shapedCoverage)Object.freeze(copied.shapedCoverage);Object.freeze(copied);}
     return Object.freeze({originalText,replacement:paste?.replacement??replacement,selection:paste?.selection??replacementSelection(),font:copied});
   };
-  const editParagraph=(paste?:ParagraphPaste,previewOnOpen=false)=>{
+  const editParagraph=(paste?:ParagraphPaste,previewOnOpen=false,preferAnchorOnOverlap=false)=>{
     if(paragraphHandoffBlocked||composition.isComposing()||paragraphDraftTooLong)return;
     automaticPreview.consume();
     setPasteError(null);
     returnSelection.current=replacementSelection();
     if(!checkedPreview.current||(!paste&&!previewReady))invalidatePreview();
     const draft=snapshotDraft(paste);
-    if(previewOnOpen)onEditParagraph?.(draft,true);
+    if(previewOnOpen)onEditParagraph?.(preferAnchorOnOverlap?Object.freeze({...draft,preferAnchorOnOverlap:true}):draft,true);
     else onEditParagraph?.(draft);
   };
   const editTogether=()=>{
@@ -351,7 +351,7 @@ export function ExistingTextDialog({ run, busy, error, paragraphSetupError, onAp
           field.setSelectionRange(next.index,next.index+next.segment.length);
         }}>{refusals.length===1?"Select unsupported character":"Select next occurrence"}</button>}
         {offerCharacterFont && <div><button ref={shortcuts.previewButton} aria-keyshortcuts="Control+Enter" title="Ctrl+Enter" type="button" className="button" aria-describedby={errorId} disabled={paragraphHandoffBlocked} onClick={()=>editParagraph(undefined,true)}>Change font for individual characters…</button></div>}
-        {paragraphRecovery && <div><button ref={neighborRecoveryShortcut?undefined:shortcuts.previewButton} aria-keyshortcuts={neighborRecoveryShortcut?undefined:"Control+Enter"} title={neighborRecoveryShortcut?undefined:"Ctrl+Enter"} type="button" className="button" aria-describedby={errorId} disabled={paragraphHandoffBlocked} onClick={()=>editParagraph(undefined,true)}>{paragraphRecovery}</button></div>}
+        {paragraphRecovery && <div><button ref={neighborRecoveryShortcut?undefined:shortcuts.previewButton} aria-keyshortcuts={neighborRecoveryShortcut?undefined:"Control+Enter"} title={neighborRecoveryShortcut?undefined:"Ctrl+Enter"} type="button" className="button" aria-describedby={errorId} disabled={paragraphHandoffBlocked} onClick={()=>editParagraph(undefined,true,isTextEditNeighborRefusal(lineError))}>{paragraphRecovery}</button></div>}
         {font&&onEditTogether&&!run.objectPath&&<p>Edit together keeps the original font. Use original font, or Edit paragraph to keep your chosen substitute.</p>}
         {previewing&&!hasPreview&&<><p role="status">Rendering page preview… You can keep editing.</p>
           <button ref={stopRenderButton} type="button" className="button" disabled={busy} onClick={stopPreview}>Stop preview</button></>}
