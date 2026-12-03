@@ -197,7 +197,10 @@ mod tests {
 
     #[test]
     fn split_publication_refuses_a_late_empty_directory_collision() {
-        let root = tempfile::tempdir().unwrap();
+        let root = tempfile::Builder::new()
+            .permissions(Permissions::from_mode(0o700))
+            .tempdir()
+            .unwrap();
         let destination = root.path().join("split");
         let output = SplitOutput::new(&destination).unwrap();
         let stage = output.stage().unwrap();
