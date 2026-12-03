@@ -6,7 +6,7 @@ import {paragraphReadAdapter,previewStyledParagraph,type ParagraphOccurrence,typ
 import {useEffect,useMemo,useId,useRef,useState} from "react";
 import type {FolioAdapter} from "../editor/adapter";
 import {applyAutomaticParagraphFit,checkedParagraphFitBounds,fitEditedParagraphDraft} from "../editor/paragraph-draft-fit";
-import {isParagraphFitUnavailable,isParagraphFrameRefusal,isTextEditFontRefusal,textEditRefusedCharacter,type PreparedParagraphDraft} from "../editor/paragraph-draft";
+import {isParagraphFitUnavailable,isParagraphFrameRefusal,isTextEditFontRefusal,rebaseStyledParagraphDraft,textEditRefusedCharacter,type PreparedParagraphDraft} from "../editor/paragraph-draft";
 import type {AnnotationRect,DocumentInfo,PageContentReplacement,EditableTextRun,Overlay,ParagraphAlignment,StyledParagraphSelection} from "../editor/types";
 import {createStyledEditor,editStyledEditor,redoStyledEditor,styledEditorFontIds,styledEditorRequest,undoStyledEditor,type StyledEditorState,type StyledEditorTransaction} from "../editor/styled-paragraph-editor";
 import {matchingStyledGraphemes,snapStyledCaret,styledRangeStyle,styledText} from "../editor/styled-paragraph";
@@ -61,6 +61,7 @@ export function StyledParagraphDialog({adapter:baseAdapter,occurrence,canvas,sou
  const fontRecoveryHintId=useId();
  const [runs,setRuns]=useState<EditableTextRun[]>([]),[selected,setSelected]=useState([anchor.objectIndex]);
  const [editor,setEditor]=useState<StyledEditorState|null>(null),[loading,setLoading]=useState(true),[adjusting,setAdjusting]=useState(false);
+ const [unreconciledSelection,setUnreconciledSelection]=useState<StyledEditorState|null>(null);
  const [operationWorking,setWorking]=useState(false),[dragging,setDragging]=useState(false),[error,setError]=useState<string|null>(null);
  const [suggestionFailed,setSuggestionFailed]=useState(false);
  const [piecesError,setPiecesError]=useState<string|null>(null),[findingPieces,setFindingPieces]=useState(false);
@@ -87,7 +88,7 @@ export function StyledParagraphDialog({adapter:baseAdapter,occurrence,canvas,sou
   for(const [id,done] of leases.current)if(!needed.has(id)){leases.current.delete(id);void done();fonts.current.delete(id);}
  };
  const store=(next:StyledEditorState|null)=>{syncFonts(next);current.current=next;setEditor(next);};
- const stop=()=>{generation.current++;pending.current=false;setWorking(false);setError(null);setFitNotice(null);setFitRecovery(null);};
+ const stop=()=>{generation.current++;pending.current=false;setWorking(false);setError(null);setFitNotice(null);setFitRecovery(null);setUnreconciledSelection(null);};
  const invalidate=(keepTransferredFit=false)=>{
   stop();const owned=candidate.current;candidate.current=null;pendingFitPreview.current=null;
   if(!keepTransferredFit)transferredFit.current=null;
@@ -110,11 +111,11 @@ export function StyledParagraphDialog({adapter:baseAdapter,occurrence,canvas,sou
   store(next);
  };
  const transact=(transaction:StyledEditorTransaction)=>{if(!current.current)return;try{change(editStyledEditor(current.current,transaction),transaction.type==="format"||transaction.type==="paragraph"?"edit":"other");}catch(error){setError(message(error));}};
- const install=(selection:StyledParagraphSelection)=>{
-  const next=createStyledEditor(selection);
+ const installEditor=(next:StyledEditorState)=>{
   canvasPreview.consume();
-  setProvisionalInput(false);invalidate();store(next);setSelected([...selection.objectIndices]);setInvalid(new Set());setAdjusting(false);setPicker(null);setSuggestionFailed(false);
+  setProvisionalInput(false);invalidate();store(next);setSelected([...next.original.objectIndices]);setInvalid(new Set());setAdjusting(false);setPicker(null);setSuggestionFailed(false);
  };
+ const install=(selection:StyledParagraphSelection)=>installEditor(createStyledEditor(selection));
  const notePendingInput=(active:boolean)=>{
   if(!alive.current)return;
   setProvisionalInput(active);
@@ -128,7 +129,7 @@ export function StyledParagraphDialog({adapter:baseAdapter,occurrence,canvas,sou
  useEffect(()=>{
   alive.current=true;let active=true;const token=++generation.current;
   pending.current=false;setProvisionalInput(false);automaticFitEnabled.current=true;setAutomaticFit(true);setWorking(false);setLoading(true);setRuns([]);setSelected([anchor.objectIndex]);store(null);setAdjusting(false);setPreview(null);setError(null);setFitNotice(null);setFitRecovery(null);setPicker(null);setInvalid(new Set());
-  setPiecesError(null);setFindingPieces(false);setSuggestionFailed(false);
+  setPiecesError(null);setFindingPieces(false);setSuggestionFailed(false);setUnreconciledSelection(null);
   const prepared=initialDraft?.kind==="styled"?initialDraft:null;
   void Promise.allSettled([listPieces(),prepared?Promise.resolve(prepared.editor.original as StyledParagraphSelection):suggestParagraph()]).then(([listed,suggested])=>{
    if(!active||token!==generation.current)return;
@@ -180,7 +181,23 @@ export function StyledParagraphDialog({adapter:baseAdapter,occurrence,canvas,sou
   if(!suggest&&editor&&JSON.stringify(selected)===JSON.stringify(editor.original.objectIndices)){cancelAdjustment();return;}
   if(!suggest&&selected.length>MAX_PARAGRAPH_PIECES){setError(`Select at most ${MAX_PARAGRAPH_PIECES} pieces when changing the paragraph.`);return;}
   stop();const token=generation.current;pending.current=true;setWorking(true);
-  try{const result=await (suggest?suggestParagraph():adapter.inspectStyledParagraph!(sourceId,pageIndex,[...selected]));if(!alive.current||token!==generation.current)return;install(result);focusText();}
+  const isCurrent=()=>alive.current&&token===generation.current;
+  try{
+   const result=await (suggest?suggestParagraph():adapter.inspectStyledParagraph!(sourceId,pageIndex,[...selected]));
+   if(!isCurrent())return;
+   const checked=createStyledEditor(result);
+   if(!suggest&&(selected.length!==result.objectIndices.length||selected.some((index,i)=>index!==result.objectIndices[i])))throw new Error("The checked paragraph does not match the selected pieces.");
+   const adjusted=editor
+    ? !invalid.size&&!provisionalInput&&await rebaseStyledParagraphDraft(adapter,sourceId,pageIndex,runs,editor,checked,isCurrent).catch(()=>null)
+    : checked;
+   if(!isCurrent())return;
+   if(!adjusted){
+    setUnreconciledSelection(checked);
+    setError("The draft could not be carried into this selection. Cancel adjustment to return to your draft, or start a new draft for the checked pieces.");
+    return;
+   }
+   installEditor(adjusted);focusText();
+  }
   catch(error){if(alive.current&&token===generation.current)setError(message(error));}
   finally{if(alive.current&&token===generation.current){pending.current=false;setWorking(false);}}
  };
@@ -497,13 +514,13 @@ export function StyledParagraphDialog({adapter:baseAdapter,occurrence,canvas,sou
    </div>}
    {loading?<p role="status">Finding paragraph…</p>:choosing?<>
     <p>Select the pieces of one paragraph. Fonts, sizes, and colors can differ.</p>
-    {editor&&<p>Checking a different selection replaces this draft. Cancel adjustment to keep your edits and preview.</p>}
     <fieldset ref={pieceGroup} tabIndex={-1} className="text-group-pieces"><legend>Paragraph pieces · {selected.length} selected</legend>
      {runs.map(run=><label key={run.objectIndex}><input type="checkbox" checked={selected.includes(run.objectIndex)} disabled={working||dragging||(selected.length>=MAX_PARAGRAPH_PIECES&&!selected.includes(run.objectIndex))} onChange={()=>toggle(run.objectIndex)}/><span>{run.text.trim()?run.text:`Whitespace piece ${run.objectIndex+1}`}</span></label>)}
     </fieldset>
     <div className="paragraph-selection-actions"><button className="button" disabled={working||dragging||!selected.length} onClick={()=>void check()}>Check selection</button>
      {!editor&&suggestionFailed&&<button className="button" disabled={working||dragging} onClick={()=>void check(true)}>Retry paragraph suggestion</button>}
      {editor&&<button className="button" onClick={cancelAdjustment}>Cancel adjustment</button>}
+     {unreconciledSelection&&<button className="button" disabled={working||dragging} onClick={()=>{installEditor(unreconciledSelection);focusText();}}>Start new draft</button>}
     </div>
    </>:null}
    {editor&&snapshot&&<div key={editor.original.objectIndices.join(",")} className="paragraph-draft-fields" hidden={choosing}>

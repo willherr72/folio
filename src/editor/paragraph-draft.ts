@@ -7,8 +7,9 @@ import {paragraphEditorKind,supportsOccurrenceParagraph} from "./paragraph-trans
 import {normalizeSearchQuery} from "./search-matching";
 import {preserveParagraphCase} from "./paragraph-find";
 import type {ReplacementParagraphSpan,WorkspaceReplacementIntent} from "./workspace-replacement-transport";
-import {createStyledEditor,editStyledEditor,type StyledEditorRange,type StyledEditorState} from "./styled-paragraph-editor";
-import {diffParagraphText,MAX_PARAGRAPH_TEXT_BYTES,ParagraphReplacementCapacityError,snapStyledCaret,styledRangeStyle,type StyledRun} from "./styled-paragraph";
+import {createStyledEditor,editStyledEditor,styledEditorRequest,type StyledEditorRange,type StyledEditorState} from "./styled-paragraph-editor";
+import {diffParagraphText,MAX_PARAGRAPH_TEXT_BYTES,ParagraphReplacementCapacityError,snapStyledCaret,styledRangeStyle,styledText,type StyledRun} from "./styled-paragraph";
+import {MAX_PARAGRAPH_PIECES} from "./paragraph-preview";
 export interface ExistingTextDraft {
  readonly originalText:string;readonly replacement:string;
  readonly selection:StyledEditorRange;readonly font:FontInfo|null;
@@ -100,6 +101,57 @@ export function validateParagraphMapping(value:ParagraphDraftMapping,owner:Mappi
  if(value.sourceText.slice(value.sourceStart,value.sourceEnd)!==value.paragraphText.slice(value.paragraphStart,value.paragraphEnd)
   ||value.sourceText.slice(0,value.sourceStart).trim()||value.sourceText.slice(value.sourceEnd).trim())fail();
  return Object.freeze({...value,objectIndices:Object.freeze([...value.objectIndices])}) as ParagraphDraftMapping;
+}
+
+/** Carry a plain text edit inside one retained native piece. If equivalent
+ * placements of the edit reach a piece boundary, keep the old draft intact. */
+export async function rebaseStyledParagraphDraft(
+ adapter:FolioAdapter,sourceId:string,pageIndex:number,runs:readonly EditableTextRun[],
+ previous:StyledEditorState,next:StyledEditorState,isCurrent:()=>boolean,
+):Promise<StyledEditorState|null> {
+ const original=createStyledEditor(previous.original);
+ const {runs:_,...request}=styledEditorRequest(previous);
+ const {runs:__,...originalRequest}=styledEditorRequest(original);
+ if(JSON.stringify(request)!==JSON.stringify(originalRequest)||previous.present.typingStyleId!==null)return null;
+ const before=previous.original.text,after=styledText(previous.present.draft);
+ if(before===after)return JSON.stringify(original.present.draft.runs)===JSON.stringify(previous.present.draft.runs)?next:null;
+ if(!adapter.mapParagraphDraft||previous.original.objectIndices.length>MAX_PARAGRAPH_PIECES)return null;
+
+ const source=Array.from(segmenter.segment(before)),draft=Array.from(segmenter.segment(after));
+ const shared=Math.min(source.length,draft.length);
+ let prefix=0,suffix=0;
+ while(prefix<shared&&source[prefix].segment===draft[prefix].segment)prefix++;
+ while(suffix<shared&&source[source.length-1-suffix].segment===draft[draft.length-1-suffix].segment)suffix++;
+ const unchanged=Math.min(shared,prefix+suffix),removed=source.length-unchanged,inserted=draft.length-unchanged;
+ const earliest=source[unchanged-suffix]?.index??before.length;
+ const start=source[prefix]?.index??before.length,end=source[prefix+removed]?.index??before.length;
+ const text=after.slice(draft[prefix]?.index??after.length,draft[prefix+inserted]?.index??after.length);
+ const replay=editStyledEditor(original,{type:"replace",start,end,text});
+ if(JSON.stringify(replay.present.draft.runs)!==JSON.stringify(previous.present.draft.runs))return null;
+
+ const map=async(owner:MappingOwner)=>{
+  const {objectIndices,paragraphText,anchorIndex,sourceText}=owner;
+  return validateParagraphMapping(await adapter.mapParagraphDraft!(sourceId,pageIndex,[...objectIndices],paragraphText,anchorIndex,sourceText,"styled"),owner);
+ };
+ for(const anchorIndex of next.original.objectIndices){
+  if(!isCurrent())return null;
+  if(!previous.original.objectIndices.includes(anchorIndex))continue;
+  const pieces=runs.filter(run=>run.objectIndex===anchorIndex);
+  if(pieces.length!==1||pieces[0].objectPath)continue;
+  const sourceText=pieces[0].sourceText??pieces[0].text;
+  const owner={sourceId,pageIndex,anchorIndex,sourceText};
+  const from=await map({...owner,objectIndices:previous.original.objectIndices,paragraphText:before}).catch(()=>null);
+  if(!isCurrent())return null;
+  if(!from||earliest<=from.paragraphStart||end>=from.paragraphEnd)continue;
+  const to=await map({...owner,objectIndices:next.original.objectIndices,paragraphText:next.original.text}).catch(()=>null);
+  if(!isCurrent()||!to)return null;
+  const local=(offset:number)=>from.sourceStart+offset-from.paragraphStart;
+  if(local(earliest)<=to.sourceStart||local(end)>=to.sourceEnd)return null;
+  const project=(offset:number)=>to.paragraphStart+local(offset)-to.sourceStart;
+  const rebased=editStyledEditor(next,{type:"replace",start:project(start),end:project(end),text});
+  return Object.freeze({...rebased,present:Object.freeze({...rebased.present,needsFit:true})});
+ }
+ return null;
 }
 export function transferStyledDraft(selection:StyledParagraphSelection,mapping:ParagraphDraftMapping,draft:ExistingTextDraft):StyledEditorState {
  const map=validateParagraphMapping(mapping,{...mapping,objectIndices:selection.objectIndices,paragraphText:selection.text,sourceText:draft.originalText});

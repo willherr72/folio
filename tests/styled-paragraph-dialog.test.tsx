@@ -22,6 +22,79 @@ function setup(overrides:Partial<FolioAdapter>={},canvas?:ParagraphCanvasPresent
 }
 const click=(name:string)=>fireEvent.click(screen.getByRole("button",{name}));
 async function ready(){return screen.findByRole("textbox",{name:"Paragraph text"});}
+it("rebases a retained edit onto the checked palette and requires a fresh preview",async()=>{
+ const checked={...selection,objectIndices:[1,2],text:"two other",runs:[{text:"two ",styleId:0},{text:"other",styleId:1}],styles:[
+  {...selection.styles[1],styleId:0},{...selection.styles[0],styleId:1,objectIndices:[2]},
+ ]};
+ const map=vi.fn<NonNullable<FolioAdapter["mapParagraphDraft"]>>().mockImplementation(async(sourceId,pageIndex,objectIndices,paragraphText,anchorIndex,sourceText)=>{
+  const paragraphStart=objectIndices[0]===1?0:4;
+  return {sourceId,pageIndex,objectIndices,paragraphText,anchorIndex,sourceText,sourceStart:0,sourceEnd:3,paragraphStart,paragraphEnd:paragraphStart+3};
+ });
+ const h=setup({inspectStyledParagraph:vi.fn().mockResolvedValue(checked),mapParagraphDraft:map});
+ await ready();select(5,5);type("X");await preview();
+ click("Adjust selection");fireEvent.click(screen.getByRole("checkbox",{name:"one"}));fireEvent.click(screen.getByRole("checkbox",{name:"other"}));click("Check selection");
+ expect(await ready()).toHaveTextContent("tXwo other");
+ expect(map.mock.calls).toEqual([["source",0,[0,1],"one two",1,"two","styled"],["source",0,[1,2],"two other",1,"two","styled"]]);
+ expect(h.adapter.closeDocument).toHaveBeenCalledWith("preview");
+ expect(screen.getByRole("button",{name:"Apply paragraph"})).toBeDisabled();
+ click("Undo");expect(await ready()).toHaveTextContent("two other");click("Redo");
+ await preview();
+ expect(h.adapter.previewStyledParagraph).toHaveBeenLastCalledWith("source",0,expect.objectContaining({
+  objectIndices:[1,2],expectedText:"two other",runs:[{text:"tXwo ",styleId:0},{text:"other",styleId:1}],
+ }));
+});
+it("keeps an edited piece that was removed recoverable until starting a new draft",async()=>{
+ const checked={...selection,objectIndices:[0],text:"one",runs:[{text:"one",styleId:0}],styles:[selection.styles[0]]};
+ const map=vi.fn<NonNullable<FolioAdapter["mapParagraphDraft"]>>().mockImplementation(async(sourceId,pageIndex,objectIndices,paragraphText,anchorIndex,sourceText)=>
+  ({sourceId,pageIndex,objectIndices,paragraphText,anchorIndex,sourceText,sourceStart:0,sourceEnd:3,paragraphStart:0,paragraphEnd:3}));
+ const h=setup({inspectStyledParagraph:vi.fn().mockResolvedValue(checked),mapParagraphDraft:map});
+ await ready();select(5,5);type("X");await preview();
+ const adjust=()=>{click("Adjust selection");fireEvent.click(screen.getByRole("checkbox",{name:"two"}));click("Check selection");};
+ adjust();
+ expect(await screen.findByRole("alert")).toHaveTextContent("Cancel adjustment to return to your draft");
+ expect(screen.getByRole("button",{name:"Apply paragraph"})).toBeDisabled();
+ expect(h.adapter.closeDocument).not.toHaveBeenCalled();
+ click("Cancel adjustment");expect(await ready()).toHaveTextContent("one tXwo");
+ expect(screen.getByRole("button",{name:"Apply paragraph"})).toBeEnabled();
+ adjust();await screen.findByRole("button",{name:"Start new draft"});
+ fireEvent.click(screen.getByRole("checkbox",{name:"other"}));
+ expect(screen.queryByRole("button",{name:"Start new draft"})).toBeNull();
+ fireEvent.click(screen.getByRole("checkbox",{name:"other"}));click("Check selection");
+ await screen.findByRole("button",{name:"Start new draft"});click("Start new draft");
+ expect(await ready()).toHaveTextContent(/^one$/);
+ expect(screen.getByRole("button",{name:"Apply paragraph"})).toBeDisabled();
+ expect(h.adapter.closeDocument).toHaveBeenCalledWith("preview");
+});
+it("does not guess which repeated piece owns a text insertion",async()=>{
+ const repeated={...selection,text:"aaaa",runs:[{text:"aa",styleId:0},{text:"aa",styleId:1}]};
+ const checked={...selection,objectIndices:[0],text:"aa",runs:[{text:"aa",styleId:0}],styles:[selection.styles[0]]};
+ const map=vi.fn<NonNullable<FolioAdapter["mapParagraphDraft"]>>().mockImplementation(async(sourceId,pageIndex,objectIndices,paragraphText,anchorIndex,sourceText)=>
+  ({sourceId,pageIndex,objectIndices,paragraphText,anchorIndex,sourceText,sourceStart:0,sourceEnd:2,paragraphStart:0,paragraphEnd:2}));
+ const h=setup({
+  listTextRuns:vi.fn().mockResolvedValue({runs:[{...anchor,text:"aa"},{...anchor,objectIndex:1,text:"aa"}]}),
+  suggestStyledParagraph:vi.fn().mockResolvedValue(repeated),inspectStyledParagraph:vi.fn().mockResolvedValue(checked),mapParagraphDraft:map,
+ });
+ await ready();select(1,1);type("a");
+ click("Adjust selection");fireEvent.click(screen.getAllByRole("checkbox",{name:"aa"})[1]);click("Check selection");
+ expect(await screen.findByRole("alert")).toHaveTextContent("The draft could not be carried");
+ expect(h.adapter.previewStyledParagraph).not.toHaveBeenCalled();
+ click("Cancel adjustment");expect(await ready()).toHaveTextContent(/^aaaaa$/);
+});
+it("ignores a late draft mapping after the adjustment is canceled",async()=>{
+ const checked={...selection,objectIndices:[1],text:"two",runs:[{text:"two",styleId:0}],styles:[{...selection.styles[1],styleId:0}]};
+ const map=vi.fn<NonNullable<FolioAdapter["mapParagraphDraft"]>>();
+ let finish!: (mapping:Awaited<ReturnType<typeof map>>)=>void;
+ map.mockImplementationOnce(()=>new Promise(resolve=>{finish=resolve;}));
+ const h=setup({inspectStyledParagraph:vi.fn().mockResolvedValue(checked),mapParagraphDraft:map});
+ await ready();select(5,5);type("X");await preview();
+ click("Adjust selection");fireEvent.click(screen.getByRole("checkbox",{name:"one"}));click("Check selection");
+ await waitFor(()=>expect(map).toHaveBeenCalledTimes(1));
+ click("Cancel adjustment");expect(await ready()).toHaveTextContent("one tXwo");
+ await act(async()=>finish({sourceId:"source",pageIndex:0,objectIndices:[0,1],anchorIndex:1,paragraphText:"one two",sourceText:"two",sourceStart:0,sourceEnd:3,paragraphStart:4,paragraphEnd:7}));
+ expect(map).toHaveBeenCalledTimes(1);
+ expect(h.adapter.closeDocument).not.toHaveBeenCalled();
+ expect(screen.getByRole("button",{name:"Apply paragraph"})).toBeEnabled();
+});
 it("retries a failed paragraph suggestion in the current editor",async()=>{
  const suggest=vi.fn().mockRejectedValueOnce(new Error("Suggestion interrupted")).mockResolvedValue(selection);
  const h=setup({suggestStyledParagraph:suggest});

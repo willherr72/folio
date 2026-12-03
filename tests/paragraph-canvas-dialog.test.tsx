@@ -118,6 +118,11 @@ it.each([
  if(action==="different pieces"){
   fireEvent.click(screen.getByRole("checkbox",{name:"two"}));
   fireEvent.click(screen.getByRole("button",{name:"Check selection"}));
+  if(kind==="styled"){
+   const startFresh=await screen.findByRole("button",{name:"Start new draft"});
+   expect(preview).not.toHaveBeenCalled();
+   fireEvent.click(startFresh);
+  }
   const current=await screen.findByRole("textbox",{name:"Paragraph text"});
   expect(current).not.toBe(input);
   await act(async()=>{await new Promise(resolve=>setTimeout(resolve,400));});
