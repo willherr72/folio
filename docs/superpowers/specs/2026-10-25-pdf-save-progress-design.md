@@ -38,6 +38,8 @@ Terminating the worker is inappropriate because it owns other open documents.
   too-late cancel request. No silent conversion of publication errors to success.
 - Modal is keyboard accessible, restores focus, reports stages politely, and makes
   Escape/backdrop equivalent to requesting cancellation while work is cancellable.
+  A pointer press over a dimmed tab lands on the backdrop and requests cancellation.
+  The active tab stays selected. Losing window focus does not request cancellation.
   During the OS save dialog, tell the user to cancel that dialog to return.
 
 ## Progress
