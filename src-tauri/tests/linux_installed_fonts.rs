@@ -3,7 +3,7 @@
 use folio_engine::FontRegistry;
 use std::fs;
 use std::os::unix::fs::symlink;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 
 const FONT: &[u8] = include_bytes!("../../tests/fixtures/corpus/fonts/DejaVuSerif.ttf");
@@ -86,8 +86,12 @@ fn run_with_config(config: &Path, mode: &str) {
 
 fn check_catalog() {
     let registry = FontRegistry::new();
-    let catalog = registry.list_installed_for_sample(Some("café")).unwrap();
+    let catalog = registry.list_installed().unwrap();
     assert_eq!(catalog.len(), 3, "{catalog:?}");
+    assert!(catalog.iter().all(|face| face.covers_sample.is_none()));
+    assert!(catalog
+        .iter()
+        .all(|face| face.supported == face.reason.is_none()));
     assert!(registry.ids().unwrap().is_empty());
     for (name, reason) in [
         ("restricted", "restricted license"),
@@ -104,8 +108,37 @@ fn check_catalog() {
         .find(|font| font.name == "DejaVu Serif")
         .unwrap();
     assert!(serif.supported);
-    assert_eq!(serif.covers_sample, Some(true));
+    let digest = serif.id.strip_prefix("installed-").unwrap();
+    assert_eq!(digest.len(), 64);
+    assert!(digest
+        .bytes()
+        .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte)));
+    assert!(registry.get(&serif.id).is_err());
+    let config = PathBuf::from(std::env::var_os("FONTCONFIG_FILE").unwrap());
+    let font_file = config.with_file_name("fonts").join("DejaVu Serif.ttf");
+    assert!(font_file.is_file());
+    assert!(registry
+        .load_installed(font_file.to_str().unwrap())
+        .is_err());
+    for (sample, expected) in [("café\nΩ Ж", true), ("café🙂", false)] {
+        let checked = registry.list_installed_for_sample(Some(sample)).unwrap();
+        let face = checked.iter().find(|face| face.id == serif.id).unwrap();
+        assert_eq!(face.covers_sample, Some(expected));
+        assert!(checked
+            .iter()
+            .filter(|face| !face.supported)
+            .all(|face| face.covers_sample.is_none()));
+        assert!(registry.ids().unwrap().is_empty());
+    }
+    assert!(registry
+        .list_installed_for_sample(Some(&"Ω".repeat(2049)))
+        .is_err());
     let info = registry.load_installed(&serif.id).unwrap();
+    assert_eq!(info.name, serif.name);
+    assert_eq!(
+        info.id,
+        "107244956e9962b9e96faccdc551825e0ae0898ae13737133e1b921a2fd35ffa"
+    );
     let asset = registry.get(&info.id).unwrap();
     assert_eq!(asset.bytes.as_ref(), FONT);
     asset.validate_text("café").unwrap();

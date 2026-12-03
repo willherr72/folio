@@ -1,20 +1,36 @@
 use folio_engine::{FontAsset, FontRegistry};
 
-fn font() -> Vec<u8> {
+#[cfg(windows)]
+fn windows_arial(file: &str) -> Vec<u8> {
     std::fs::read(
         std::path::Path::new(&std::env::var_os("WINDIR").unwrap_or_else(|| "C:/Windows".into()))
-            .join("Fonts/arial.ttf"),
+            .join("Fonts")
+            .join(file),
     )
     .unwrap()
 }
 
-fn set_permissions(bytes: &mut [u8], flags: u16) {
+#[cfg(windows)]
+fn font() -> Vec<u8> {
+    windows_arial("arial.ttf")
+}
+
+#[cfg(not(windows))]
+fn font() -> Vec<u8> {
+    include_bytes!("../../tests/fixtures/corpus/fonts/DejaVuSerif.ttf").to_vec()
+}
+
+fn os2_offset(bytes: &[u8]) -> usize {
     let count = u16::from_be_bytes(bytes[4..6].try_into().unwrap()) as usize;
     let record = (0..count)
         .map(|index| 12 + index * 16)
         .find(|&offset| &bytes[offset..offset + 4] == b"OS/2")
         .unwrap();
-    let offset = u32::from_be_bytes(bytes[record + 8..record + 12].try_into().unwrap()) as usize;
+    u32::from_be_bytes(bytes[record + 8..record + 12].try_into().unwrap()) as usize
+}
+
+fn set_permissions(bytes: &mut [u8], flags: u16) {
+    let offset = os2_offset(bytes);
     bytes[offset + 8..offset + 10].copy_from_slice(&flags.to_be_bytes());
 }
 
@@ -23,7 +39,10 @@ fn registers_exact_bytes_deduplicates_and_validates_unicode_metrics() {
     let registry = FontRegistry::new();
     let bytes = font();
     let info = registry.register(bytes.clone()).unwrap();
+    #[cfg(windows)]
     assert!(info.name.contains("Arial"));
+    #[cfg(not(windows))]
+    assert_eq!(info.name, "DejaVu Serif");
     assert_eq!(info.weight, 400);
     assert!(!info.italic);
     assert_eq!(info.id.len(), 64);
@@ -38,6 +57,13 @@ fn registers_exact_bytes_deduplicates_and_validates_unicode_metrics() {
     assert!(asset.glyph_id('Ω').unwrap() > 0);
     assert!(asset.advance('W').unwrap() > asset.advance('i').unwrap());
     assert!(asset.advance('W').unwrap() < 2.0);
+    #[cfg(not(windows))]
+    {
+        // The checked-in fixture's cmap and unscaled FreeType advances.
+        assert_eq!(asset.glyph_id('Ω').unwrap(), 801);
+        assert_eq!(asset.advance('W').unwrap(), 2105.0 / 2048.0);
+        assert_eq!(asset.advance('i').unwrap(), 655.0 / 2048.0);
+    }
     for character in ['é', 'Ω', 'Ж'] {
         assert!(info
             .coverage
@@ -113,10 +139,19 @@ fn explains_unsupported_outline_variable_and_color_fonts_and_reports_style() {
         let error = FontAsset::parse(bytes).unwrap_err().to_string();
         assert!(error.contains(reason), "{error}");
     }
-    let path =
-        std::path::PathBuf::from(std::env::var_os("WINDIR").unwrap_or_else(|| "C:/Windows".into()))
-            .join("Fonts/arialbi.ttf");
-    let asset = FontAsset::parse(std::fs::read(path).unwrap()).unwrap();
+    #[cfg(windows)]
+    let styled = windows_arial("arialbi.ttf");
+    #[cfg(not(windows))]
+    let styled = {
+        // This check exercises reported metadata. Keep the project font's
+        // outlines and set the OS/2 weight and italic selection explicitly.
+        let mut bytes = font();
+        let offset = os2_offset(&bytes);
+        bytes[offset + 4..offset + 6].copy_from_slice(&700_u16.to_be_bytes());
+        bytes[offset + 62..offset + 64].copy_from_slice(&0x0021_u16.to_be_bytes());
+        bytes
+    };
+    let asset = FontAsset::parse(styled).unwrap();
     assert_eq!(asset.info.weight, 700);
     assert!(asset.info.italic);
 }
@@ -170,6 +205,7 @@ fn caps_individual_font_size_count_and_total_bytes_without_losing_existing_asset
     registry.register(bytes).unwrap();
 }
 
+#[cfg(windows)]
 #[test]
 fn installed_catalog_uses_bound_opaque_ids_and_loads_only_selected_fonts() {
     let registry = FontRegistry::new();
@@ -187,10 +223,15 @@ fn installed_catalog_uses_bound_opaque_ids_and_loads_only_selected_fonts() {
         let checked = registry.list_installed_for_sample(Some(sample)).unwrap();
         let face = checked.iter().find(|face| face.id == entry.id).unwrap();
         assert_eq!(face.covers_sample, Some(expected));
-        assert!(checked.iter().filter(|face| !face.supported).all(|face| face.covers_sample.is_none()));
+        assert!(checked
+            .iter()
+            .filter(|face| !face.supported)
+            .all(|face| face.covers_sample.is_none()));
         assert!(registry.ids().unwrap().is_empty());
     }
-    assert!(registry.list_installed_for_sample(Some(&"Ω".repeat(2049))).is_err());
+    assert!(registry
+        .list_installed_for_sample(Some(&"Ω".repeat(2049)))
+        .is_err());
     let info = registry.load_installed(&entry.id).unwrap();
     assert_eq!(info.name, "Arial");
     assert!(registry.get(&info.id).is_ok());
