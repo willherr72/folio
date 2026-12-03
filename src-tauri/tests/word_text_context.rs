@@ -365,6 +365,65 @@ fn styled_replay_keeps_paths_and_pending_clips_that_survive_graphics_restore() {
 }
 
 #[test]
+fn tagged_mixed_paragraph_keeps_adjacent_owners_out_of_the_fit() {
+    let engine = engine();
+    let temp = tempfile::tempdir().unwrap();
+    let mut pdf = fixture(true, "", 0, 1.);
+    let page = pdf.get_pages()[&1];
+    let bold = pdf.add_object(dictionary! {
+        "Type" => "Font", "Subtype" => "Type1", "BaseFont" => "Helvetica-Bold"
+    });
+    let stream = pdf.add_object(Stream::new(dictionary! {}, b"
+        /Span << /MCID 0 >> BDC
+        BT /F1 18 Tf 1 0 0 1 40 300 Tm (Old content) Tj ET
+        EMC
+        /Span << /MCID 1 >> BDC
+        BT /F2 18 Tf 1 0 0 1 140 300 Tm (Bold) Tj ET
+        BT /F1 18 Tf 1 0 0 1 40 280 Tm (Neighbor on the next line) Tj ET
+        EMC
+    ".to_vec()));
+    let page = pdf.get_dictionary_mut(page).unwrap();
+    page.set("Contents", stream);
+    page.get_mut(b"Resources").unwrap().as_dict_mut().unwrap()
+        .get_mut(b"Font").unwrap().as_dict_mut().unwrap().set("F2", bold);
+
+    let source = opened(&engine, &temp, "tagged-mixed-fit.pdf", &mut pdf);
+    let original = engine.source_bytes(&source.id).unwrap();
+    let runs = engine.list_occurrence_text_runs(&source.id, 0).unwrap().runs;
+    assert!(runs.iter().all(|run| run.supported));
+    let first = runs[0].object_index;
+    let bold = runs[1].object_index;
+    let selection = engine.suggest_occurrence_styled_paragraph(&source.id, 0, first, &runs[0].text).unwrap();
+    assert_eq!(selection.object_indices, [first]);
+    assert!(engine.inspect_occurrence_styled_paragraph(&source.id, 0, &[first, bold]).is_err());
+
+    let mut request = paragraph_request(&selection, "Old content Old content");
+    request.baseline_anchor = selection.baseline_anchor;
+    request.bounds = selection.bounds.clone();
+    assert!(matches!(
+        engine.fit_occurrence_styled_paragraph(&source.id, 0, &request),
+        Err(folio_engine::EngineError::ParagraphFitUnavailable { .. })
+    ));
+    request.runs[0].text = "Old".into();
+    request.bounds = engine.fit_occurrence_styled_paragraph(&source.id, 0, &request).unwrap();
+    let edited = engine.preview_styled_paragraph_occurrence(&source.id, &[0, 1], 0, &request).unwrap().document;
+    let updated = engine.list_occurrence_text_runs(&edited.id, 0).unwrap().runs;
+    assert_eq!(updated.len(), runs.len());
+    assert_eq!(updated[0].text.trim_end(), "Old");
+    for (before, after) in runs[1..].iter().zip(&updated[1..]) {
+        assert_eq!(before.text, after.text);
+        assert_eq!(before.bounds, after.bounds);
+    }
+    assert_graph(
+        &Document::load_mem(&original).unwrap(),
+        &Document::load_mem(&engine.source_bytes(&edited.id).unwrap()).unwrap(),
+    );
+    assert_eq!(engine.source_bytes(&source.id).unwrap(), original);
+    engine.close_document(&edited.id).unwrap();
+    engine.close_document(&source.id).unwrap();
+}
+
+#[test]
 fn clipped_styled_paragraph_growth_and_saved_reedits_preserve_context_without_wrapper_growth() {
     let engine=engine();let temp=tempfile::tempdir().unwrap();
     for tagged in [false,true] {
@@ -617,6 +676,67 @@ fn unsupported_selected_semantics_remain_ineligible_and_generic_replacement_stay
     assert!(engine.replace_text_occurrence(&source.id,&[0,1],0,0,"Old content","New",None).is_err());
     assert!(engine.replace_page_content(&source.id,0,&source.id,1).is_err());
     engine.close_document(&source.id).unwrap();
+}
+
+#[test]
+fn tagged_paragraph_block_placement_requires_exact_attributes_and_role_mapping() {
+    let engine = engine();
+    let temp = tempfile::tempdir().unwrap();
+    let block = dictionary! {"O" => "Layout", "Placement" => "Block"};
+    let cases = [
+        ("standard", "P", None, block.clone().into(), true),
+        ("mapped", "Standard", Some(dictionary! {"Standard" => "P"}.into()), block.clone().into(), true),
+        ("unmapped", "Standard", None, block.clone().into(), false),
+        ("heading", "H1", None, block.clone().into(), false),
+        ("shadowed", "P", Some(dictionary! {"P" => "Span"}.into()), block.clone().into(), false),
+        ("chain", "Standard", Some(dictionary! {"Standard" => "Alias", "Alias" => "P"}.into()), block.clone().into(), false),
+        ("malformed-map", "P", Some(Object::Null), block.clone().into(), false),
+        ("geometry", "P", None, dictionary! {"O" => "Layout", "Placement" => "Block", "SpaceBefore" => 2}.into(), false),
+        ("inline", "P", None, dictionary! {"O" => "Layout", "Placement" => "Inline"}.into(), false),
+        ("owner", "P", None, dictionary! {"O" => "Custom", "Placement" => "Block"}.into(), false),
+        ("string", "P", None, dictionary! {"O" => "Layout", "Placement" => Object::string_literal("Block")}.into(), false),
+        ("array", "P", None, Object::Array(vec![block.clone().into()]), false),
+        ("alternate-text", "P", None, block.clone().into(), false),
+        ("wrong-parent-slot", "P", None, block.clone().into(), false),
+    ];
+
+    for (name, role, role_map, attributes, supported) in cases {
+        let mut pdf = fixture(true, "0 0 600 400 re W n", 0, 1.);
+        let root = pdf.catalog().unwrap().get(b"StructTreeRoot").unwrap().as_reference().unwrap();
+        let parent_tree = pdf.get_dictionary(root).unwrap().get(b"ParentTree").unwrap().as_reference().unwrap();
+        let slots = pdf.get_dictionary(parent_tree).unwrap().get(b"Nums").unwrap().as_array().unwrap()[1]
+            .as_reference().unwrap();
+        let owner = pdf.get_object(slots).unwrap().as_array().unwrap()[0].as_reference().unwrap();
+        let element = pdf.get_dictionary_mut(owner).unwrap();
+        element.set("A", attributes);
+        element.set("S", role);
+        if let Some(map) = role_map {
+            pdf.get_dictionary_mut(root).unwrap().set("RoleMap", map);
+        }
+        if name == "alternate-text" {
+            pdf.get_dictionary_mut(owner).unwrap().set("ActualText", Object::string_literal("Old content"));
+        }
+        if name == "wrong-parent-slot" {
+            pdf.get_object_mut(slots).unwrap().as_array_mut().unwrap().swap(0, 1);
+        }
+
+        let source = opened(&engine, &temp, &format!("{name}.pdf"), &mut pdf);
+        let original = engine.source_bytes(&source.id).unwrap();
+        let runs = engine.list_occurrence_text_runs(&source.id, 0).unwrap().runs;
+        assert_eq!(runs[0].supported, supported, "{name}");
+        let edit = engine.replace_text_occurrence(&source.id, &[0, 1], 0, 0, "Old content", "Old this content", None);
+        if supported {
+            let edited = edit.unwrap().document;
+            let bytes = engine.source_bytes(&edited.id).unwrap();
+            assert_graph(&Document::load_mem(&original).unwrap(), &Document::load_mem(&bytes).unwrap());
+            assert_eq!(engine.list_occurrence_text_runs(&edited.id, 0).unwrap().runs[0].text, "Old this content");
+            engine.close_document(&edited.id).unwrap();
+        } else {
+            assert!(edit.is_err(), "{name}");
+        }
+        assert_eq!(engine.source_bytes(&source.id).unwrap(), original, "{name}");
+        engine.close_document(&source.id).unwrap();
+    }
 }
 
 #[path="support/protected_fixture.rs"]
