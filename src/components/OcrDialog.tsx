@@ -88,6 +88,7 @@ export function OcrDialog({document,adapter,knownSourceIds,onAdopt,onClose}:{doc
     </div>
     <div className="ocr-word-panel">
      <p>Corrections change searchable text. The scanned lettering stays unchanged.</p>
+     <p>If the scan is sideways, choose Cancel, use Rotate to turn the page upright, then choose Recognize text again.</p>
      <div className="ocr-word-summary"><span>{words.length} words · {excluded.size} already selectable · {uncertain.length} to review</span>
       <label>Filter recognized words<input type="search" value={wordFilter} disabled={busy||wordDirty} onChange={event=>{setWordFilter(event.target.value);setListPage(0);}}/></label>
       {!!query&&<p role="status">{visible.length} matching {visible.length===1?'word':'words'}</p>}
