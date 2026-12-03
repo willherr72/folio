@@ -133,6 +133,8 @@ impl SourceStore {
         let mut blocks: Vec<Block> = Vec::with_capacity(bytes.len().div_ceil(BLOCK_SIZE));
         let mut resident = 0usize;
         let mut file: Option<File> = None;
+        #[cfg(target_os = "linux")]
+        let mut spill_key_scope = None;
         for raw in bytes.chunks(BLOCK_SIZE) {
             let mut encoder = ZlibEncoder::new(Vec::new(), Compression::fast());
             encoder.write_all(raw)?;
@@ -147,6 +149,10 @@ impl SourceStore {
             } else { None };
             let additional = if shared.is_some() { 0 } else { payload.len() };
             if file.is_none() && additional > available.saturating_sub(resident) {
+                #[cfg(target_os = "linux")]
+                {
+                    spill_key_scope = Some(private_storage::history_spill_key_scope().map_err(io::Error::other)?);
+                }
                 let mut spill = self.spill_file()?;
                 for (index, block) in blocks.iter_mut().enumerate() {
                     let Payload::Memory(prior) = &block.payload else { return Err(invalid("Retained source backing is inconsistent")); };
@@ -170,6 +176,8 @@ impl SourceStore {
             };
             blocks.push(block);
         }
+        #[cfg(target_os = "linux")]
+        drop(spill_key_scope);
         let file_len = if let Some(spill) = &mut file { spill.flush()?; spill.metadata()?.len() } else { 0 };
         let entry = Rc::new(Entry { identity, blocks, file: file.map(RefCell::new), file_len,
                                    cache: RefCell::new(Some(bytes)), used: Cell::new(Instant::now()) });
@@ -286,3 +294,7 @@ impl SourceHandle {
 #[cfg(test)]
 #[path = "source_storage_tests.rs"]
 mod tests;
+
+#[cfg(all(test, target_os = "linux"))]
+#[path = "source_storage_linux_tests.rs"]
+mod linux_tests;

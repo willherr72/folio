@@ -8,7 +8,9 @@ mod linux;
 #[cfg(target_os = "linux")]
 use linux::platform_crypt;
 #[cfg(target_os = "linux")]
-pub(crate) use linux::{current_recovery_key, scope_recovery_key, with_recovery_key, WRONG_KEY};
+pub(crate) use linux::{
+    current_recovery_key, history_spill_key_scope, scope_recovery_key, with_recovery_key, WRONG_KEY,
+};
 
 #[cfg(not(target_os = "linux"))]
 const MAGIC: &[u8; 16] = b"FOLIO-SEALED-V1\0";

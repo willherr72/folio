@@ -50,6 +50,16 @@ pub(crate) fn with_recovery_key<T>(
     operation()
 }
 
+pub(crate) fn history_spill_key_scope() -> Result<impl Drop, String> {
+    // A spill may already be part of a recovery transaction. Otherwise read the
+    // existing key for this write only, with provisioning disabled.
+    let key = match current_recovery_key() {
+        Some(key) => key,
+        None => Arc::new(read_key(false)?),
+    };
+    Ok(scope_recovery_key(Some(key)))
+}
+
 fn read_key(allow_create: bool) -> Result<Sensitive, String> {
     // The timeout also bounds any prompt initiated by a provider if its
     // collection locks between the status check and CreateItem.

@@ -31,7 +31,7 @@ fn default_hot_cache_releases_decoded_bytes_without_losing_history_sources() {
     assert_eq!(store.usage().encoded_resident_bytes, 0);
 }
 
-fn noise(len: usize) -> Arc<[u8]> {
+pub(super) fn noise(len: usize) -> Arc<[u8]> {
     let mut seed = 0x913af71c_u32;
     (0..len).map(|_| { seed ^= seed << 13; seed ^= seed >> 17; seed ^= seed << 5; seed as u8 }).collect::<Vec<_>>().into()
 }
