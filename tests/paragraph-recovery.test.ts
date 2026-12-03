@@ -13,14 +13,19 @@ const selection:StyledParagraphSelection={
  styles:[{styleId:0,objectIndices:[1],fontName:run.fontName,fontDisplayName:null,fontSize:run.fontSize,color:"#000000",isEmbedded:false}],
  bounds,baselineAnchor:{x:20,y:72},alignment:null,lineSpacing:null,
 };
+const mixedSelection:StyledParagraphSelection={
+ ...selection,objectIndices:[1,2],text:run.text+" Look closer.",
+ runs:[{text:run.text+" ",styleId:0},{text:"Look closer.",styleId:1}],
+ styles:[selection.styles[0],{...selection.styles[0],styleId:1,objectIndices:[2],fontName:"Helvetica-Bold",color:"#003366"}],
+};
 
-function fixture(){
- const inspect=vi.fn(async()=>selection),preview=vi.fn();
+function fixture(checked=selection){
+ const inspect=vi.fn(async()=>checked),preview=vi.fn();
  const adapter={...nativeAdapter,inspectOccurrenceStyledParagraph:inspect,listOccurrenceTextRuns:vi.fn(async()=>({runs:[run]})),previewStyledParagraphOccurrence:preview};
  const tab=createSession({id:"restored-source",name:"Quiz.pdf",pages:[{width:300,height:400}]},adapter,110);
  const page=tab.history.present.pages[0];
  const workspace=addSession(emptyWorkspace(),tab),positions=new Map();
- const editor=editStyledEditor(createStyledEditor(selection),{type:"replace",start:6,end:6,text:"internal "});
+ const editor=editStyledEditor(createStyledEditor(checked),{type:"replace",start:6,end:6,text:"internal "});
  const draft={...captureParagraphDraft(editor,false)!,tabId:tab.id,pageId:page.id,sourceId:page.sourceId,pageIndex:page.pageIndex};
  return {workspace,positions,draft,inspect,preview,adapter,editor};
 }
@@ -67,11 +72,57 @@ it("refuses a stale occurrence or altered checked selection while leaving the bo
  expect(preview).not.toHaveBeenCalled();
 });
 
-it("keeps legacy checkpoints draft-free and excludes style edits from the first draft format",()=>{
+it("keeps legacy checkpoints draft-free and excludes style overrides",()=>{
  const {workspace,positions,adapter,editor}=fixture();
  const snapshot=snapshotWorkspace(workspace,positions);
  expect(snapshot.paragraphDraft).toBeUndefined();
  expect(restoreWorkspace(snapshot,adapter).workspace.tabs[0].history.past).toEqual([]);
  const formatted=editStyledEditor(editor,{type:"format",patch:{color:"#123456"}});
  expect(captureParagraphDraft(formatted,true)).toBeNull();
+});
+
+it("restores edited runs against both freshly checked source styles for a new preview",async()=>{
+ const {workspace,positions,adapter,draft,editor,inspect,preview}=fixture(mixedSelection);
+ const edited=editStyledEditor(editor,{type:"replace",start:draft.text.length-1,end:draft.text.length-1,text:" again"});
+ const saved={...draft,...captureParagraphDraft(edited,true)!};
+ const snapshot=JSON.parse(JSON.stringify(snapshotWorkspace(workspace,positions,saved)));
+ const restored=restoreWorkspace(snapshot,adapter);
+ const request=await resumeParagraphDraft(restored.workspace,snapshot.paragraphDraft);
+ const runs=[{text:"Which internal layer? ",styleId:0},{text:"Look closer again.",styleId:1}];
+ expect(snapshot.paragraphDraft.mixedRuns).toEqual(runs);
+ expect(inspect).toHaveBeenCalledWith(draft.sourceId,0,[1,2]);
+ expect(styledEditorRequest(request.initialDraft.editor)).toEqual(styledEditorRequest(edited));
+ expect(styledEditorRequest(request.initialDraft.editor)).not.toHaveProperty("styleChanges");
+ expect(request.initialDraft.editor).toMatchObject({past:[],future:[],present:{typingStyleId:null}});
+ expect(preview).not.toHaveBeenCalled();
+});
+
+it("refuses stale attribution and incomplete or malformed mixed run data",async()=>{
+ const {workspace,draft,inspect,preview}=fixture(mixedSelection);
+ const runs=draft.mixedRuns!;
+ for(const mixedRuns of [
+  undefined,[],[runs[0]],[{...runs[0],styleId:2},runs[1]],
+  [runs[0],{...runs[1],text:"Different text"}],[{...runs[0],fontId:"a".repeat(64)},runs[1]],
+  [{text:"Which internal layer? e",styleId:0},{text:"\u0301",styleId:1}],
+ ]){
+  const text=mixedRuns?.[1]?.text==="\u0301"?"Which internal layer? e\u0301":draft.text;
+  await expect(resumeParagraphDraft(workspace,{...draft,text,mixedRuns})).rejects.toThrow(/original page/);
+ }
+ for(const checked of [
+  {...mixedSelection,runs:mixedSelection.runs.map(run=>({...run,styleId:1-run.styleId}))},
+  {...mixedSelection,styles:[mixedSelection.styles[0],{...mixedSelection.styles[1],objectIndices:[1]}]},
+  {...mixedSelection,styles:[mixedSelection.styles[0],{...mixedSelection.styles[1],color:"#445566"}]},
+ ]){
+  inspect.mockResolvedValueOnce(checked);
+  await expect(resumeParagraphDraft(workspace,draft)).rejects.toThrow(/original page/);
+ }
+ expect(preview).not.toHaveBeenCalled();
+});
+
+it("excludes mixed overrides, missing styles and ambiguous source ownership from checkpoints",()=>{
+ const {editor,draft}=fixture(mixedSelection);
+ const override=editStyledEditor(editor,{type:"format",patch:{fontId:"a".repeat(64)}});
+ const singleStyle=editStyledEditor(editor,{type:"replace",start:0,end:draft.text.length,text:"One style"});
+ const ambiguous=fixture({...mixedSelection,styles:[mixedSelection.styles[0],{...mixedSelection.styles[1],objectIndices:[1,2]}]}).editor;
+ for(const refused of [override,singleStyle,ambiguous])expect(captureParagraphDraft(refused,true)).toBeNull();
 });

@@ -65,6 +65,12 @@ export function createStyledEditor(selection:StyledParagraphSelection):StyledEdi
  const present=snapshot({selection:{start:0,end:0,direction:"forward"},typingStyleId:null,bounds:selection.bounds,alignment:selection.alignment??"left",lineSpacing:selection.lineSpacing??1.2,needsFit:false,...(selection.baselineAnchor?{baselineAnchor:selection.baselineAnchor}:{})},draft.runs,styles);
  return freeze({original:selection,present,past:[],future:[],nextStyleId:styles.length,historyGroup:null});
 }
+/** Restore draft runs using definitions from the freshly checked source. */
+export function restoreSourceStyledRuns(state:StyledEditorState,runs:readonly StyledRun[]):StyledEditorState {
+ const {present}=state;
+ const styles=state.original.styles.map(style=>({id:style.styleId,sourceStyleId:style.styleId}));
+ return Object.freeze({...state,present:snapshot(present,runs,styles)});
+}
 function commit(state:StyledEditorState,present:StyledEditorSnapshot,nextStyleId=state.nextStyleId,historyGroup:string|null=null):StyledEditorState {
  if(JSON.stringify(present)===JSON.stringify(state.present))return state;
  // Snapshots already own frozen data. Reuse them rather than copying the entire

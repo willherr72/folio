@@ -91,17 +91,19 @@ it("keeps an edited piece that was removed recoverable until starting a new draf
  expect(screen.getByRole("button",{name:"Apply paragraph"})).toBeDisabled();
  expect(h.adapter.closeDocument).toHaveBeenCalledWith("preview");
 });
-it("captures the last checked draft during an unresolved selection adjustment",async()=>{
+it.each([false,true])("captures the last checked draft during an unresolved selection adjustment (mixed: %s)",async mixed=>{
  const singleStyle={...selection,runs:[{text:selection.text,styleId:0}],styles:[{...selection.styles[0],objectIndices:[0,1]}]};
  const narrower={...singleStyle,text:"one",objectIndices:[0],runs:[{text:"one",styleId:0}],styles:[{...singleStyle.styles[0],objectIndices:[0]}]};
  const record=vi.fn<(draft:ParagraphDraftContent|null)=>void>();
- setup({suggestStyledParagraph:vi.fn().mockResolvedValue(singleStyle),inspectStyledParagraph:vi.fn().mockResolvedValue(narrower)},undefined,record);
+ setup({suggestStyledParagraph:vi.fn().mockResolvedValue(mixed?selection:singleStyle),inspectStyledParagraph:vi.fn().mockResolvedValue(narrower)},undefined,record);
  await ready();select(5,5);type("X");
  expect(record).toHaveBeenLastCalledWith(expect.objectContaining({objectIndices:[0,1],text:"one tXwo"}));
+ const lastChecked=record.mock.lastCall?.[0];
+ expect(lastChecked?.mixedRuns).toEqual(mixed?[{text:"one ",styleId:0},{text:"tXwo",styleId:1}]:undefined);
  click("Adjust selection");
  fireEvent.click(screen.getByRole("checkbox",{name:"two"}));click("Check selection");
  await screen.findByRole("button",{name:"Start new draft"});
- expect(record).toHaveBeenLastCalledWith(expect.objectContaining({objectIndices:[0,1],text:"one tXwo"}));
+ expect(record).toHaveBeenLastCalledWith(lastChecked);
  click("Start new draft");
  await ready();
  expect(record).toHaveBeenLastCalledWith(null);

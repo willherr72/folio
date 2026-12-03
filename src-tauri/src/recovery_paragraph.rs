@@ -13,11 +13,42 @@ pub(super) struct ParagraphDraft {
     object_indices: Vec<usize>,
     checked_selection: String,
     text: String,
+    #[serde(default, skip_serializing_if = "Option::is_none", deserialize_with = "present_runs")]
+    mixed_runs: Option<Vec<SourceRun>>,
     bounds: AnnotationRect,
     alignment: ParagraphAlignment,
     line_spacing: f64,
     automatic_fit: bool,
     needs_fit: bool,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct SourceRun {
+    text: String,
+    style_id: usize,
+}
+
+fn present_runs<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<Option<Vec<SourceRun>>, D::Error> {
+    Vec::deserialize(deserializer).map(Some)
+}
+
+fn valid_mixed_runs(runs: &[SourceRun], mut text: &str) -> bool {
+    if !(2..=4096).contains(&runs.len()) {
+        return false;
+    }
+    let mut previous_style = None;
+    for run in runs {
+        if run.text.is_empty() || run.style_id > 1 || previous_style == Some(run.style_id) {
+            return false;
+        }
+        let Some(rest) = text.strip_prefix(run.text.as_str()) else {
+            return false;
+        };
+        text = rest;
+        previous_style = Some(run.style_id);
+    }
+    text.is_empty()
 }
 
 impl ParagraphDraft {
@@ -40,6 +71,9 @@ impl ParagraphDraft {
             || bounds.x < 0.0 || bounds.y < 0.0 || bounds.width <= 0.0 || bounds.height <= 0.0
             || !(0.6..=3.0).contains(&self.line_spacing) {
             return Err("Recovered paragraph draft exceeds its limits or has invalid layout".into());
+        }
+        if self.mixed_runs.as_ref().is_some_and(|runs| !valid_mixed_runs(runs, &self.text)) {
+            return Err("Recovered paragraph draft has invalid source style runs".into());
         }
         Ok(())
     }

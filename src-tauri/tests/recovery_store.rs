@@ -883,6 +883,29 @@ fn paragraph_draft_borrows_the_sealed_page_source_and_old_checkpoints_still_load
     assert_eq!(restored["tabs"][0]["dirty"], false);
     assert_eq!(engine.extract_text(id, 0).unwrap().trim(), "Checked paragraph");
     assert_eq!(fs::read(&original).unwrap(), original_bytes);
+
+    saved["tabs"][0]["document"]["pages"][0]["sourceId"] = json!(id);
+    saved["paragraphDraft"]["sourceId"] = json!(id);
+    let mixed = json!([{"text":"Unapplied ","styleId":0},{"text":"paragraph","styleId":1}]);
+    saved["paragraphDraft"]["mixedRuns"] = mixed.clone();
+    store.save(&engine, saved.clone()).unwrap();
+    for invalid in [
+        json!(null),
+        json!([]),
+        json!([{"text":"Unapplied ","styleId":0},{"text":"paragraph","styleId":0}]),
+        json!([{"text":"Unapplied ","styleId":0},{"text":"paragraph","styleId":2}]),
+        json!([{"text":"Unapplied ","styleId":0},{"text":"other","styleId":1}]),
+        json!([{"text":"Unapplied ","styleId":0,"fontId":"substitute"},{"text":"paragraph","styleId":1}]),
+    ] {
+        let mut changed = saved.clone();
+        changed["paragraphDraft"]["mixedRuns"] = invalid;
+        assert!(store.save(&engine, changed).unwrap_err().contains("paragraph draft"));
+    }
+    let restored_mixed = store.load(&engine).unwrap().unwrap();
+    let mixed_id = restored_mixed["tabs"][0]["document"]["pages"][0]["sourceId"].as_str().unwrap();
+    assert_eq!(restored_mixed["paragraphDraft"]["sourceId"], mixed_id);
+    assert_eq!(restored_mixed["paragraphDraft"]["mixedRuns"], mixed);
+    engine.close_document(mixed_id).unwrap();
     engine.close_document(id).unwrap();
 
     saved.as_object_mut().unwrap().remove("paragraphDraft");
