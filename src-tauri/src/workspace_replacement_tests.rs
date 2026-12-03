@@ -85,6 +85,28 @@ fn workspace_whole_text_piece_removal_exports_its_verified_paragraph_range() {
 }
 
 #[test]
+fn workspace_replacement_reports_the_reason_for_an_attributed_unsupported_run() {
+    let mut rt = runtime();
+    let mut pdf = Document::load_mem(&fixture("Alpha", 1.)).unwrap();
+    let page_id = pdf.get_pages()[&1];
+    let stream_id = pdf.get_page_contents(page_id)[0];
+    let stream = pdf.get_object_mut(stream_id).unwrap().as_stream_mut().unwrap();
+    let content = String::from_utf8(stream.get_plain_content().unwrap()).unwrap();
+    stream.set_plain_content(content.replacen("(Alpha) Tj", "1 Tr (Alpha) Tj", 1).into_bytes());
+    let bytes = crate::pdf_output::save(&mut pdf).unwrap();
+    let info = rt.register_generated_document(bytes, "Stroked.pdf").unwrap();
+    let pages = [page(&info.id, "page", 1.)];
+    let result = plan(&mut rt, &pages, &intent("Alpha", "Beta")).unwrap();
+    let [row] = result.pages[0].matches.as_slice() else {
+        panic!("Expected one visible match");
+    };
+    assert_eq!(row.blocker.as_deref(), Some("Invisible, clipped, stroked, or transparent text is not supported."));
+    assert!(row.blocker_code.is_none());
+    assert_eq!(result.blocked_count, 1);
+    assert!(!result.can_apply && result.native_edits.is_empty());
+}
+
+#[test]
 fn workspace_replacement_exports_font_blocker_and_routed_spans_for_checked_matches() {
     let mut rt=runtime();
     let info=rt.register_generated_document(fixture("Alpha Alpha",1.),"Authored.pdf").unwrap();

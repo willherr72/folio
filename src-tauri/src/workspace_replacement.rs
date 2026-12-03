@@ -334,9 +334,13 @@ impl WorkerRuntime {
                 rows.push(WorkspaceReplacementMatch {
                     match_index: ordinal, overlay_id: None, rects: found.rects, selected,
                     unchanged: selected && !clipped && found.source_range.is_some() && found.blocker.is_none() && !found.changes_source,
-                    blocker: if clipped { Some(CLIPPED_MATCH.into()) } else if blocker_code.is_some() {
-                        found.source_reason.or_else(||found.blocker.map(blocker))
-                    } else { found.blocker.map(blocker) },
+                    blocker: if clipped { Some(CLIPPED_MATCH.into()) } else {
+                        found.blocker.map(|code| match code {
+                            TextReplacementBlocker::Ineligible | TextReplacementBlocker::MissingFontCharacter =>
+                                found.source_reason.unwrap_or_else(|| blocker(code)),
+                            _ => blocker(code),
+                        })
+                    },
                     blocker_code,
                     paragraph_spans: if details.paragraph_spans() && !clipped { found.paragraph_spans } else { vec![] },
                     match_identity: if clipped { None } else { found.match_identity },
