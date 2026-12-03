@@ -1,5 +1,8 @@
 use folio_engine::{PdfEngine,StyledParagraphLayoutRequest,StyledParagraphSelection,ParagraphAlignment};
 use lopdf::{dictionary,Document,Object,Stream};
+use pdfium_render::prelude::{
+    PdfPageObjectCommon, PdfPageObjectsCommon, PdfPageTextObject, PdfPoints, Pdfium, ToPdfFontToken,
+};
 use std::path::{Path,PathBuf};
 
 fn engine()->PdfEngine{PdfEngine::start(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("resources/pdfium/pdfium.dll")).unwrap()}
@@ -12,6 +15,19 @@ fn fixture(path:&Path,rotation:i32,unit:f32){
 }
 fn request(s:StyledParagraphSelection)->StyledParagraphLayoutRequest{
  StyledParagraphLayoutRequest{baseline_anchor:s.baseline_anchor,object_indices:s.object_indices,expected_text:s.text,runs:s.runs,style_changes:vec![],bounds:s.bounds,alignment:s.alignment.unwrap_or(ParagraphAlignment::Left),line_spacing:s.line_spacing.unwrap_or(1.2)}
+}
+
+fn courier_ink_ascent(path: &Path, text: &str) -> f32 {
+    // Courier is unembedded. Measure a whole text object at the PDF origin
+    // with the actual source resource, independently of Folio's layout.
+    let pdfium = Pdfium::default();
+    let document = pdfium.load_pdf_from_file(path, None).unwrap();
+    let page = document.pages().get(0).unwrap();
+    let object = page.objects().get(0).unwrap();
+    let font = object.as_text_object().unwrap().font();
+    let size = PdfPoints::new(12.);
+    let probe = PdfPageTextObject::new(&document, text, font.token(), size).unwrap();
+    probe.bounds().unwrap().top().value
 }
 
 #[test]
@@ -73,11 +89,38 @@ fn movement_translates_the_anchor_and_legacy_requests_keep_their_old_policy(){
   assert!((e.layout_styled_paragraph(&source.id,0,&r).unwrap().lines[0].baseline-590.).abs()<0.0001);
   let edited=e.preview_styled_paragraph(&source.id,0,&r).unwrap();e.close_document(&edited.id).unwrap();
   let mut legacy=request(e.inspect_styled_paragraph(&source.id,0,&[0]).unwrap());legacy.baseline_anchor=None;legacy.runs[0].text="AA BB CC".into();legacy.bounds=e.fit_styled_paragraph(&source.id,0,&legacy).unwrap();
-  assert!((e.layout_styled_paragraph(&source.id,0,&legacy).unwrap().lines[0].baseline-599.844).abs()<0.0001);
+  let ascent = courier_ink_ascent(&path, &legacy.runs[0].text);
+  let frame = &legacy.bounds;
+  // Map the displayed frame to the authored CropBox in raw PDF coordinates.
+  let frame_top = match rotation {
+      0 => 680. - frame.y,
+      90 => 20. + frame.x + frame.width,
+      180 => 20. + frame.y + frame.height,
+      270 => 680. - frame.x,
+      _ => unreachable!(),
+  };
+  let layout = e.layout_styled_paragraph(&source.id, 0, &legacy).unwrap();
+  assert_eq!(layout.lines.len(), 1);
+  assert!((layout.lines[0].baseline - (frame_top - ascent)).abs() < 0.0001,
+      "rotation {rotation}: baseline {} must equal frame top {frame_top} minus ascent {ascent}",
+      layout.lines[0].baseline);
   if rotation==0{if let Some(root)=std::env::var_os("FOLIO_BASELINE_ANCHOR_OUTPUTS"){
    let dir=PathBuf::from(root).join("negative-control");std::fs::create_dir_all(&dir).unwrap();std::fs::copy(&path,dir.join("source.pdf")).unwrap();
    let shifted=e.preview_styled_paragraph(&source.id,0,&legacy).unwrap();std::fs::write(dir.join("shifted.pdf"),e.source_bytes(&shifted.id).unwrap()).unwrap();e.close_document(&shifted.id).unwrap();
   }}
+  // Grow only the raw PDF top edge. The legacy baseline follows it even
+  // when the original fitted frame happened to give the source baseline.
+  match rotation {
+      0 => { legacy.bounds.y -= 8.; legacy.bounds.height += 8.; }
+      90 => legacy.bounds.width += 8.,
+      180 => legacy.bounds.height += 8.,
+      270 => { legacy.bounds.x -= 8.; legacy.bounds.width += 8.; }
+      _ => unreachable!(),
+  }
+  let expanded = e.layout_styled_paragraph(&source.id, 0, &legacy).unwrap();
+  assert_eq!(expanded.lines.len(), 1);
+  assert!((expanded.lines[0].baseline - (frame_top + 8. - ascent)).abs() < 0.0001,
+      "rotation {rotation}: expanding the frame top must raise the baseline by 8 pt");
   e.close_document(&source.id).unwrap();
  }
 }
