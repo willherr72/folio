@@ -432,7 +432,7 @@ impl WorkerRuntime {
         let image = raster(&recognition_page, 0, layout.width, layout.height, false)?;
         let mut png = crate::pdf_output::BoundedWriter::new(32 * 1024 * 1024);
         // PNG encoding needs Seek; the image encoder itself can stream to a bounded writer.
-        let rgba = image.to_rgba8();
+        let rgba = image.into_rgba8();
         image::ImageEncoder::write_image(
             image::codecs::png::PngEncoder::new(&mut png),
             rgba.as_raw(),
