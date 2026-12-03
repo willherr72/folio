@@ -2,7 +2,7 @@ use super::*;
 use crate::{ExportRequest, PdfEngine};
 use std::path::Path;
 
-fn engine() -> PdfEngine {
+pub(super) fn engine() -> PdfEngine {
     let library = std::env::var_os("FOLIO_PDFIUM_PATH")
         .map(std::path::PathBuf::from)
         .unwrap_or_else(|| {
@@ -11,7 +11,7 @@ fn engine() -> PdfEngine {
     PdfEngine::start(library).unwrap()
 }
 
-fn fixture(path: &Path) {
+pub(super) fn fixture(path: &Path) {
     let objects = [
         "<< /Type /Catalog /Pages 2 0 R >>",
         "<< /Type /Pages /Kids [3 0 R 5 0 R] /Count 2 >>",

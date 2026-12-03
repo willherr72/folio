@@ -160,6 +160,10 @@ enum ReplacementEncoding {
 }
 
 impl ReplacementFont {
+    pub(super) fn supports_numeric_columns(&self) -> bool {
+        matches!(self.0, ReplacementEncoding::Standard(_))
+    }
+
     // The planner keeps every proof alive until these request-local keys are discarded.
     pub(super) fn key(&self) -> *const () {
         match &self.0 {
@@ -181,6 +185,10 @@ impl ReplacementFont {
             ReplacementEncoding::Standard(font) => font.first_unencodable_character(text),
         }
     }
+}
+
+pub(super) fn is_single_numeric_column_edit(original: &str, replacement: &str) -> bool {
+    text_substitution::ColumnEdit::find(original, replacement).is_some()
 }
 
 impl RunSnapshot {
@@ -1267,24 +1275,26 @@ impl WorkerRuntime {
         } else {false};
         let requires_stream = preserve_state || preserve_memory || preserve_encoding;
         let mut column_edit = None;
-        if complete_source && context.is_none() && substitute.is_none() && !selected.embedded
+        if complete_source && substitute.is_none() && !selected.embedded
             && replacement.contains("   ") {
             let value = source_text::selected(&baseline, &before, object_index);
             let source_run = source_edit_run(selected, value.as_deref());
             if let Some(column) = text_substitution::ColumnEdit::find(&source_run.text, replacement) {
-                match text_substitution::Plan::prepare_original_with_column(
-                    &baseline, &source_run, &before, replacement, Some((&column, gap_correction.unwrap_or(0.))),
-                ) {
-                    Ok(plan) => {
-                        planned = Some(plan);
-                        column_edit = Some((column, source_run.text));
+                if context.is_none() {
+                    match text_substitution::Plan::prepare_original_with_column(
+                        &baseline, &source_run, &before, replacement, Some((&column, gap_correction.unwrap_or(0.))),
+                    ) {
+                        Ok(plan) => planned = Some(plan),
+                        Err(EngineError::TableColumnFitUnavailable) => return Err(EngineError::TableColumnFitUnavailable),
+                        Err(_) => {}
                     }
-                    Err(EngineError::TableColumnFitUnavailable) => return Err(EngineError::TableColumnFitUnavailable),
-                    Err(_) => {}
                 }
+                // Check untouched glyph positions and ink even if editing uses
+                // the general text path instead of the dedicated column stream.
+                column_edit = Some((column, source_run.text));
             }
         }
-        if gap_correction.is_some() && column_edit.is_none() {
+        if gap_correction.is_some() && planned.is_none() {
             return Err(invalid("The replacement could not keep the neighboring columns in place."));
         }
         if complete_source && substitute.is_none() && planned.is_none() && (requires_stream || admission.font_in_nonpainting_block) {

@@ -69,6 +69,9 @@ mod form_choices;
 mod form_choice_draft;
 mod form_choice_probe;
 mod form_choice_appearance;
+#[cfg(test)]
+#[path = "../tests/support/choice_fixture_metrics.rs"]
+mod choice_fixture_metrics;
 mod form_choice_publish;
 mod choice_font;
 #[cfg(test)]

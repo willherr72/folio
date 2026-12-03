@@ -254,16 +254,70 @@ fn redaction_content_preview_initial_raster_requires_owned_prepared_source() {
 
 #[test]
 fn redaction_content_preview_refuses_even_one_changed_retained_text_pixel() {
-    // Leading removal splits the original Tj. At this viewport its different
-    // native float accumulation changes one retained pixel by one gray level.
+    // Leading removal splits the original Tj. On the original renderer the
+    // different float accumulation changes one retained pixel.
     let (mut rt, owner, source, marks) = fixture_text("SECRET keep", 20.1);
     let original = rt.document(&source.id).unwrap().bytes().unwrap();
     let preview = rt
         .preview_content_redaction(&owner, &source.id, &marks)
         .unwrap();
+    // Linux PDFium renders the retained glyphs identically after the split.
+    // Supply an explicit one-pixel change to the retained 'keep' text.
+    #[cfg(target_os = "linux")]
+    let preview = {
+        let control = rt
+            .render_content_redaction(&owner, &source.id, Some(&preview.preview_id), 0, 900)
+            .expect("the unmodified Linux fixture has no change outside disclosure");
+        let control_image = image::load_from_memory(control.candidate_png.as_ref().unwrap())
+            .unwrap()
+            .to_rgba8();
+        let disclosure = image::load_from_memory(control.disclosure_png.as_ref().unwrap())
+            .unwrap()
+            .to_rgba8();
+        let pixel = (330, 119);
+        assert_eq!(control_image.get_pixel(pixel.0, pixel.1).0, [0, 0, 0, 255]);
+        assert_eq!(disclosure.get_pixel(pixel.0, pixel.1)[3], 0);
+        // Start a fresh, unreviewed preview before substituting the test candidate.
+        rt.discard_redaction(&owner, &preview.preview_id).unwrap();
+        let mut preview = rt
+            .preview_content_redaction(&owner, &source.id, &marks)
+            .unwrap();
+        let bytes = rt.document(&preview.candidate.id).unwrap().bytes().unwrap();
+        let mut pdf = crate::pdf_output::load(&bytes).unwrap();
+        let page = pdf.get_pages()[&1];
+        // The 200x180 point page is rendered at 4.5 pixels per point.
+        pdf.add_page_contents(
+            page,
+            b"q 0.003921569 0 0 rg 73.333333 153.333333 0.222222 0.222222 re f Q".to_vec(),
+        )
+        .unwrap();
+        let changed = rt
+            .register_generated_document(
+                crate::pdf_output::save(&mut pdf).unwrap(),
+                "changed-retained-pixel.pdf",
+            )
+            .unwrap();
+        let changed_png = rt.render_page(&changed.id, 0, 900).unwrap();
+        let changed_image = image::load_from_memory(&changed_png).unwrap().to_rgba8();
+        assert_eq!(changed_image.dimensions(), control_image.dimensions());
+        assert_eq!(changed_image.get_pixel(pixel.0, pixel.1).0, [1, 0, 0, 255]);
+        assert_eq!(
+            changed_image.pixels().zip(control_image.pixels()).filter(|(a, b)| a != b).count(),
+            1
+        );
+        let allocation = rt.document(&changed.id).unwrap().source_bytes.identity().clone();
+        let pending = rt.redaction_previews.pending.get_mut(&preview.preview_id).unwrap();
+        pending.candidate = changed.clone();
+        pending.candidate_hash = *allocation.sha256();
+        pending.allocation = allocation;
+        rt.discard_unpublished_source(&preview.candidate.id);
+        preview.candidate = changed;
+        preview
+    };
     let error = rt
         .render_content_redaction(&owner, &source.id, Some(&preview.preview_id), 0, 900)
-        .unwrap_err();
+        .err()
+        .expect("an off-mask change must prevent review");
     assert!(error
         .to_string()
         .contains("outside the disclosed content bounds"));

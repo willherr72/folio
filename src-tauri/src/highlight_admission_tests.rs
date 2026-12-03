@@ -239,13 +239,21 @@ fn highlight_admission_custom_paint_stays_native_and_visible() {
     let reopened=open(&mut rt,edited,true);assert_eq!(reopened.pages[0].overlays.len(),1,"only the new standard highlight is editable");
     assert_eq!(rt.document(&info.id).unwrap().bytes().unwrap().as_ref(),bytes);
     // Exercise the public image-export worker, including its actual PNG encoder.
-    let temp=tempfile::tempdir().unwrap();let source=temp.path().join("custom.pdf");std::fs::write(&source,&bytes).unwrap();
+    let mut destination = tempfile::Builder::new();
+    #[cfg(target_os = "linux")]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        destination.permissions(std::fs::Permissions::from_mode(0o700));
+    }
+    let temp=destination.tempdir().unwrap();let source=temp.path().join("custom.pdf");std::fs::write(&source,&bytes).unwrap();
     let engine=PdfEngine::start(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("resources/pdfium/pdfium.dll")).unwrap();
     let info=engine.open_document(&source).unwrap();assert!(info.pages[0].overlays.is_empty());
     let plan=PagePlan{id:"image".into(),source_id:info.id,page_index:0,width:300.,height:400.,rotation:0,crop:None,overlays:vec![]};
     use crate::page_image_export::{PageImageExportRequest,PageImageOptions,PageImageFormat,PageImageControl};
     let exported=engine.export_page_images(PageImageExportRequest{pages:vec![plan],page_numbers:vec![1],workspace_page_count:1,options:PageImageOptions{format:PageImageFormat::Png,dpi:72,jpeg_quality:90}},temp.path(),Arc::new(PageImageControl::new()),Arc::new(|_|{})).unwrap().unwrap();
     let png=image::open(exported.folder.join("page-0001.png")).unwrap().into_rgb8();
+    assert_eq!(exported.count, 1);
+    assert_eq!(std::fs::read_dir(&exported.folder).unwrap().count(), 1);
     let expected=image::load_from_memory(&rt.render_page(&raw.id,0,300).unwrap()).unwrap().into_rgb8();
     assert_eq!(png,expected,"public PNG export preserves custom artwork");
     assert_eq!(std::fs::read(source).unwrap(),bytes);

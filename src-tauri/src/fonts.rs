@@ -512,6 +512,10 @@ struct RegistryState {
 #[path="font_imports.rs"]
 mod imports;
 
+#[cfg(target_os = "linux")]
+#[path = "linux_font_paths.rs"]
+mod linux_font_paths;
+
 /// Recovery owns only imports whose current registration still carries its marker.
 pub(crate) struct FontImportScope {
     registry: Arc<FontRegistry>,
@@ -748,36 +752,21 @@ fn read_font(path: &Path) -> EngineResult<Vec<u8>> {
 }
 
 fn discover_fonts() -> BTreeMap<String, CatalogEntry> {
-    let windows = PathBuf::from(std::env::var_os("WINDIR").unwrap_or_else(|| "C:/Windows".into()));
-    let system_fonts = windows.join("Fonts");
-    let mut paths = BTreeSet::new();
-    let mut directories = vec![system_fonts.clone()];
-    if let Some(local) = std::env::var_os("LOCALAPPDATA") {
-        directories.push(PathBuf::from(local).join("Microsoft/Windows/Fonts"));
-    }
-    for directory in directories {
-        if let Ok(entries) = std::fs::read_dir(directory) {
-            for entry in entries.flatten() {
-                let path = entry.path();
-                if path.is_file()
-                    && path.extension().is_some_and(|extension| {
-                        matches!(
-                            extension.to_string_lossy().to_ascii_lowercase().as_str(),
-                            "ttf" | "otf" | "ttc" | "otc" | "fon" | "fnt"
-                        )
-                    })
-                {
-                    paths.insert(path);
-                }
-            }
-        }
-    }
-    #[cfg(windows)]
-    registered_font_paths(&system_fonts, &mut paths);
+    #[cfg(target_os = "linux")]
+    let paths = linux_font_paths::installed_paths();
+    #[cfg(not(target_os = "linux"))]
+    let paths = installed_font_paths();
+
     paths
         .into_iter()
         .map(|path| {
-            let id = format!("installed-{}", digest(path.to_string_lossy().as_bytes()));
+            #[cfg(target_os = "linux")]
+            let path_bytes = path.as_os_str().as_encoded_bytes();
+            #[cfg(not(target_os = "linux"))]
+            let path_text = path.to_string_lossy();
+            #[cfg(not(target_os = "linux"))]
+            let path_bytes = path_text.as_bytes();
+            let id = format!("installed-{}", digest(path_bytes));
             let inspected = read_font(&path).and_then(|bytes| {
                 let face = checked_face(&bytes)?;
                 bounded_cmap_coverage(face.raw_face().table(ttf_parser::Tag::from_bytes(b"cmap"))
@@ -805,6 +794,37 @@ fn discover_fonts() -> BTreeMap<String, CatalogEntry> {
             (id, CatalogEntry { path, info, coverage })
         })
         .collect()
+}
+
+#[cfg(not(target_os = "linux"))]
+fn installed_font_paths() -> BTreeSet<PathBuf> {
+    let windows = PathBuf::from(std::env::var_os("WINDIR").unwrap_or_else(|| "C:/Windows".into()));
+    let system_fonts = windows.join("Fonts");
+    let mut paths = BTreeSet::new();
+    let mut directories = vec![system_fonts.clone()];
+    if let Some(local) = std::env::var_os("LOCALAPPDATA") {
+        directories.push(PathBuf::from(local).join("Microsoft/Windows/Fonts"));
+    }
+    for directory in directories {
+        if let Ok(entries) = std::fs::read_dir(directory) {
+            for entry in entries.flatten() {
+                let path = entry.path();
+                if path.is_file()
+                    && path.extension().is_some_and(|extension| {
+                        matches!(
+                            extension.to_string_lossy().to_ascii_lowercase().as_str(),
+                            "ttf" | "otf" | "ttc" | "otc" | "fon" | "fnt"
+                        )
+                    })
+                {
+                    paths.insert(path);
+                }
+            }
+        }
+    }
+    #[cfg(windows)]
+    registered_font_paths(&system_fonts, &mut paths);
+    paths
 }
 
 #[cfg(windows)]

@@ -18,7 +18,7 @@ mod native_residency;
 #[path = "native_residency_tests.rs"]
 mod native_residency_tests;
 
-#[cfg(test)]
+#[cfg(all(test, windows))]
 #[path = "retained_history_workload.rs"]
 mod retained_history_workload;
 
@@ -233,9 +233,28 @@ pub struct PdfEngine {
 }
 
 struct EngineInner {
-    sender: mpsc::Sender<WorkerRequest>,
+    sender: mpsc::Sender<WorkerMessage>,
     fonts: Arc<FontRegistry>,
     images: Arc<crate::ImageRegistry>,
+}
+
+#[cfg(not(target_os = "linux"))]
+type WorkerMessage = WorkerRequest;
+
+#[cfg(target_os = "linux")]
+struct WorkerMessage {
+    request: WorkerRequest,
+    recovery_key: Option<Arc<crate::private_storage::Sensitive>>,
+}
+
+#[cfg(target_os = "linux")]
+impl From<WorkerRequest> for WorkerMessage {
+    fn from(request: WorkerRequest) -> Self {
+        Self {
+            request,
+            recovery_key: crate::private_storage::current_recovery_key(),
+        }
+    }
 }
 
 static SHARED_ENGINE: OnceLock<Result<PdfEngine, String>> = OnceLock::new();
@@ -803,7 +822,7 @@ impl PdfEngine {
     fn send(&self, request: WorkerRequest) -> EngineResult<()> {
         self.inner
             .sender
-            .send(request)
+            .send(request.into())
             .map_err(|_| EngineError::WorkerStopped)
     }
 }
@@ -1277,8 +1296,14 @@ impl WorkerRuntime {
         })
     }
 
-    fn run(&mut self, receiver: mpsc::Receiver<WorkerRequest>) {
+    fn run(&mut self, receiver: mpsc::Receiver<impl Into<WorkerMessage>>) {
         while let Ok(request) = receiver.recv() {
+            let request = request.into();
+            #[cfg(target_os = "linux")]
+            let (request, _recovery_scope) = (
+                request.request,
+                crate::private_storage::scope_recovery_key(request.recovery_key),
+            );
             match request {
                 WorkerRequest::TextRedaction(request) => self.handle_text_redaction(request),
                 #[cfg(feature="shaped-text")]

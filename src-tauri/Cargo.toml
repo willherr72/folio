@@ -92,5 +92,16 @@ thiserror = "2"
 ttf-parser = "=0.25.1"
 uuid = { version = "1", features = ["v4"] }
 
+[target.'cfg(target_os = "linux")'.dependencies]
+async-io = "2"
+chacha20poly1305 = "0.10.1"
+futures-lite = "2"
+gtk = "0.18"
+hex = "0.4"
+libloading = "0.8.9"
+rustix = { version = "1.1", features = ["fs", "process"] }
+secret-service = { version = "5.1", features = ["rt-async-io-crypto-rust"] }
+zbus = "5.19"
+
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.61.2", features = ["Wdk_Foundation", "Wdk_Storage_FileSystem", "Win32_System_IO", "Win32_Foundation", "Win32_Graphics_Gdi", "Win32_Storage_FileSystem", "Win32_Storage_Xps", "Win32_System_Memory", "Win32_System_Registry", "Win32_UI_Controls_Dialogs", "Win32_System_Threading", "Win32_UI_WindowsAndMessaging", "Win32_Security_Cryptography"] }

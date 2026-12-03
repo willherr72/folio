@@ -358,8 +358,8 @@ Visual signatures do not provide certificate verification.
 ## Local recovery data
 
 Current source builds retain PDF versions in independent compressed blocks and can
-spill history data to Windows-account-encrypted temporary files. This preserves the
-100-action editing history. The backing is released when its retained source closes
+spill history data to account-encrypted temporary files on Windows and Linux. This
+preserves the 100-action editing history. The backing is released when its retained source closes
 or the application exits, and is separate from durable recovery checkpoints. The
 0.33 portable predates this storage change.
 
@@ -374,20 +374,23 @@ local data directory. A second instance using the same directory can continue wi
 recovery disabled; it cannot overwrite the first instance's checkpoints. Failed checkpoints
 show a visible warning. Checkpoints are limited to 32 MiB of edit/view metadata.
 
-Development builds protect recovery workspace, source and font payloads with Windows
-account encryption (DPAPI), including temporary writes. Restore decrypts in memory.
-These recovery files normally require the same Windows account/profile; copying the
-folder to another account is not a recovery backup. Account/profile loss may make
-recovery unavailable. Save a PDF copy for a portable document.
+Development builds encrypt recovery workspaces, sources, fonts and images, including
+temporary writes. Windows uses current-user DPAPI. Linux uses XChaCha20-Poly1305
+with a key stored in the user's persistent Secret Service key store. On first use,
+Linux needs an unlocked default collection on the desktop D-Bus session. If the key
+store is temporarily unavailable or locked, restore access and choose **Retry** in
+the recovery dialog. Folio keeps existing checkpoints while access is unavailable.
+Restore decrypts in memory. Recovery requires access to the original account's
+credential. Save a PDF copy for a portable document.
 
 Readable legacy checkpoints are upgraded automatically. Abandoned recovery temporary
 files are removed; damaged generations can fall back to a valid earlier checkpoint.
 Migration never rewrites the original PDFs. Filesystem access failures can prevent
 cleanup of old files, and this does not securely erase previously written disk sectors
-or protect against software running under your Windows account. Recovery retains
+or protect against software running under your account. Recovery retains
 authenticated PDF protection without storing your password.
-A restored owner-unlocked session keeps that access within the same Windows account;
-saved PDFs still require the original credentials and retain their original permissions.
+A restored owner-unlocked session keeps that access within the same account.
+Saved PDFs still require the original credentials and retain their original permissions.
 
 
 The separate **0.55 development candidate** integrates newer original-font

@@ -1,4 +1,6 @@
-use crate::printing::{print_document, PrintOptions};
+#[cfg(not(target_os = "linux"))]
+use crate::printing::print_document;
+use crate::printing::PrintOptions;
 use crate::TextGroupPreview;
 use crate::{
     DocumentInfo, EngineError, ExportRequest, PageText, PdfEngine, RecoveryStore, TextRuns,
@@ -638,14 +640,21 @@ async fn clear_recovery(recovery: State<'_, RecoveryState>) -> Result<(), String
 }
 #[tauri::command]
 async fn print_pdf(
+    window: tauri::Window,
     engine: State<'_, PdfEngine>,
     request: ExportRequest,
     options: PrintOptions,
 ) -> Result<bool, String> {
     let engine = engine.inner().clone();
-    tauri::async_runtime::spawn_blocking(move || print_document(engine, request, options))
-        .await
-        .map_err(|e| format!("Print task failed: {e}"))?
+    #[cfg(target_os = "linux")]
+    return crate::printing::print_document_linux(window, engine, request, options).await;
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = window;
+        tauri::async_runtime::spawn_blocking(move || print_document(engine, request, options))
+            .await
+            .map_err(|e| format!("Print task failed: {e}"))?
+    }
 }
 #[tauri::command]
 async fn close_document(host: State<'_, crate::redaction_host::RedactionHost>,replacement:State<'_,crate::workspace_replacement_host::WorkspaceReplacementHost>, source_id: String) -> Result<(), String> {

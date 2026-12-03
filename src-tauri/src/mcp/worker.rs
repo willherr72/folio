@@ -209,9 +209,16 @@ impl Worker {
         ) {
             tempfile::tempdir()
         } else {
-            tempfile::Builder::new()
-                .prefix("Folio export-")
-                .tempdir_in(&config.output)
+            let mut builder = tempfile::Builder::new();
+            builder.prefix("Folio export-");
+            #[cfg(target_os = "linux")]
+            if matches!(kind, Kind::Render) {
+                use std::{fs::Permissions, os::unix::fs::PermissionsExt};
+
+                // The image publisher requires a destination protected from other users.
+                builder.permissions(Permissions::from_mode(0o700));
+            }
+            builder.tempdir_in(&config.output)
         }
         .map_err(|_| "Cannot create a private operation folder.")?;
         let mut command = Command::new(&config.executable);

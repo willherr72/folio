@@ -402,11 +402,19 @@ impl ColumnEdit {
         let new_end = field_start + replacement_field.chars().count();
         let units = |text| -> EngineResult<f64> { Ok(f64::from(font.advance(text)?) * 1000.) };
         let delta = units(replacement_field)? - units(previous_field)?;
-        if old_end == new_end && delta.abs() <= 0.01 {
-            return Ok(None);
+        let show = &mapped.ops[mapped.index];
+        if old_end == new_end && delta.abs() <= 0.01 && rounding_correction == 0. {
+            // Keep the original positioning steps for equal-advance changes.
+            let operands = match (show.operator.as_str(), show.operands.as_slice()) {
+                ("Tj", [_]) => vec![Object::String(replacement.to_vec(), StringFormat::Hexadecimal)],
+                ("TJ", [Object::Array(values)]) => vec![Object::Array(positioned_text::rewrite(
+                    run, values, &mapped.encoded, replacement, replacement_text,
+                )?)],
+                _ => return Ok(None),
+            };
+            return Ok(Some(Operation::new(&show.operator, operands)));
         }
 
-        let show = &mapped.ops[mapped.index];
         let source_gap = old_end + 1..=old_end + self.spaces_after;
         let mut old_adjustment = 0.;
         let mut new_adjustments = Vec::new();

@@ -4,6 +4,7 @@ use crate::TextBatchEdit;
 use super::search_matching::{SearchMatches,whitespace};
 use serde::{Deserialize,Serialize};
 use sha2::{Digest,Sha256};
+use std::borrow::Cow;
 use std::collections::{BTreeMap,HashSet};
 use std::ops::Range;
 
@@ -251,8 +252,39 @@ fn validate_characters<'a>(characters:impl ExactSizeIterator<Item=&'a str>)->Eng
 /// A valid source byte range is never inferred from bounds or text similarity.
 fn valid_source(character:&OwnedCharacter,runs:&[PlanningRun])->bool {
     let Some(source)=&character.source else{return false};
-    source.start<source.end&&character.text.chars().count()==1&&runs.get(source.run_index)
-        .and_then(|run|run.text.get(source.start..source.end))==Some(character.text.as_str())
+    let Some(run) = runs.get(source.run_index) else { return false };
+    let Some(value) = run.text.get(source.start..source.end) else { return false };
+    character.text.chars().count() == 1 &&
+        (value == character.text || (run.object_path.len() == 1 &&
+            collapsed_space(character).is_some() && value.bytes().all(|byte| byte == b' ')))
+}
+
+fn collapsed_space(character: &OwnedCharacter) -> Option<&SourceRange> {
+    character.source.as_ref().filter(|source| {
+        character.text == " " && source.end.saturating_sub(source.start) >= 3
+    })
+}
+
+fn preserve_separator<'a>(insertion: &'a str, spaces: &str) -> Option<Cow<'a, str>> {
+    let (left, right) = insertion.split_once(' ')?;
+    let rest = right.trim_start_matches(' ');
+    let count = 1 + right.len() - rest.len();
+    if left.is_empty() || rest.is_empty() || rest.chars().any(whitespace) ||
+        left.chars().any(whitespace) {
+        return None;
+    }
+    match count {
+        count if count == spaces.len() => Some(Cow::Borrowed(insertion)),
+        1 => Some(Cow::Owned(format!("{left}{spaces}{rest}"))),
+        _ => None,
+    }
+}
+
+struct RunInsertion<'a> {
+    match_index: usize,
+    text: Cow<'a, str>,
+    template: &'a str,
+    preserves_separator: bool,
 }
 
 fn ownership_overlap(characters:&[OwnedCharacter],runs:&[PlanningRun])->Vec<bool> {
@@ -280,6 +312,7 @@ fn paragraph_ranges(entries:&[OwnedCharacter],runs:&[PlanningRun])->Option<Vec<S
             if entry.text.is_empty()||!entry.text.chars().all(whitespace){return None;}
             separator=true;continue;
         };
+        if collapsed_space(entry).is_some() { return None; }
         let run=runs.get(source.run_index)?;
         if run.object_path.len()!=1{return None;}
         if let Some(prior)=parts.last_mut(){
@@ -341,34 +374,67 @@ fn plan_page_matches<'a>(characters:&[OwnedCharacter],runs:&[PlanningRun],ranges
         let selected=selected_set.as_ref().is_none_or(|set|set.contains(&index));
         matches.push(map_match(range,characters,runs,&overlaps,selected));
     }
-    let mut grouped:BTreeMap<usize,Vec<(usize,&str)>>=BTreeMap::new();
+    let mut grouped = BTreeMap::<usize, Vec<RunInsertion<'_>>>::new();
     for (index,found) in matches.iter_mut().enumerate() {
         if !found.selected {continue;}
         let Some(source)=&found.source else {continue;};
         let matched=runs[source.run_index].text.get(source.start..source.end).ok_or_else(invalid)?;
-        let insertion=replacement.for_match(matched);
+        let template = replacement.for_match(matched);
+        let mut separators = characters[found.characters.clone()].iter().filter_map(collapsed_space);
+        let separator = separators.next();
+        let insertion = if let Some(gap) = separator {
+            let spaces = &runs[source.run_index].text[gap.start..gap.end];
+            let Some(insertion) = preserve_separator(template, spaces).filter(|_| separators.next().is_none()) else {
+                found.blocker = Some(Blocker::InvalidMapping);
+                continue;
+            };
+            insertion
+        } else {
+            Cow::Borrowed(template)
+        };
         if matched==insertion {
             // Exact no-ops require a verified source range, but no writable run.
             found.blocker=None;
         } else if found.blocker.is_none() {
             found.changes_source=true;
-            grouped.entry(source.run_index).or_default().push((index,insertion));
+            grouped.entry(source.run_index).or_default().push(RunInsertion {
+                match_index: index, text: insertion, template, preserves_separator: separator.is_some(),
+            });
         }
     }
     let mut edits=Vec::new();let mut batch_blocker=None;let mut bytes=0usize;
-    for(run_index,mut indices)in grouped {
-        indices.sort_unstable_by_key(|(i,_)|matches[*i].source.as_ref().unwrap().start);
+    for (run_index, mut insertions) in grouped {
+        let source = |index: usize| matches[index].source.as_ref().unwrap();
+        insertions.sort_unstable_by_key(|insertion| source(insertion.match_index).start);
+        let indices = || insertions.iter().map(|insertion| insertion.match_index);
         let run=&runs[run_index];let mut length=run.text.len();
-        for (index,insertion) in &indices{let source=matches[*index].source.as_ref().unwrap();length=length.checked_sub(source.end-source.start).and_then(|n|n.checked_add(insertion.len())).ok_or_else(invalid)?;}
-        if length>4096 {for (index,_) in indices{matches[index].blocker=Some(Blocker::ReplacementTooLong);}continue;}
+        for insertion in &insertions {
+            let range = source(insertion.match_index);
+            length = length.checked_sub(range.end - range.start)
+                .and_then(|n| n.checked_add(insertion.text.len())).ok_or_else(invalid)?;
+        }
+        if length>4096 {for index in indices(){matches[index].blocker=Some(Blocker::ReplacementTooLong);}continue;}
         let mut final_text=String::with_capacity(length);let mut at=0;
-        for (index,insertion) in &indices{let source=matches[*index].source.as_ref().unwrap();final_text.push_str(&run.text[at..source.start]);final_text.push_str(insertion);at=source.end;}
+        for insertion in &insertions {
+            let range = source(insertion.match_index);
+            final_text.push_str(&run.text[at..range.start]);
+            final_text.push_str(&insertion.text);
+            at = range.end;
+        }
         final_text.push_str(&run.text[at..]);
         if final_text==run.text {continue;}
-        if final_text.chars().any(|c|matches!(c,'\r'|'\n'|'\u{000b}'|'\u{000c}'|'\u{0085}'|'\u{2028}'|'\u{2029}')){for (index,_) in indices{matches[index].blocker=Some(Blocker::NeedsParagraphLayout);}continue;}
-        if final_text.trim().is_empty(){for (index,_) in indices{matches[index].blocker=Some(Blocker::NeedsRemoval);}continue;}
-        if let Some(character)=indices.iter().find_map(|(_,insertion)|missing_character(run_index,insertion)) {
-            for (index,_) in indices {
+        if insertions.iter().any(|insertion| insertion.preserves_separator) &&
+            !super::text_edit::is_single_numeric_column_edit(&run.text, &final_text) {
+            for index in indices() {
+                matches[index].blocker = Some(Blocker::InvalidMapping);
+            }
+            continue;
+        }
+        if final_text.chars().any(|c|matches!(c,'\r'|'\n'|'\u{000b}'|'\u{000c}'|'\u{0085}'|'\u{2028}'|'\u{2029}')){for index in indices(){matches[index].blocker=Some(Blocker::NeedsParagraphLayout);}continue;}
+        if final_text.trim().is_empty(){for index in indices(){matches[index].blocker=Some(Blocker::NeedsRemoval);}continue;}
+        // Expanded gaps only reuse an ASCII space already present in the template.
+        if let Some(character)=insertions.iter().find_map(|insertion|missing_character(run_index,insertion.template)) {
+            for index in indices() {
                 matches[index].blocker=Some(Blocker::MissingFontCharacter);
                 matches[index].missing_character=Some(character);
             }

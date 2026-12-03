@@ -33,7 +33,7 @@ function PrintPagePreview({adapter,pages,numbers,enabled,pageId,onPageChange}:{a
     <button type="button" className="button" onClick={()=>{surface.current?.focus({preventScroll:true});preview.retry();}}>Retry print preview</button>
    </div>}
   </div>
-  <p>Paper and margins are set in the Windows printer dialog.</p>
+  <p>Paper and margins are set in the system print dialog.</p>
  </section>;
 }
 
@@ -61,7 +61,7 @@ export function PrintDialog({pages,currentPageId,active=true,adapter,jobError,on
  }
  const canPreview=!!adapter?.renderPrintPage&&!error&&selected.length>0;
  const previewOpen=canPreview&&showPreview;
- return <Modal active={active} className={`release-dialog print-dialog${previewOpen?" has-print-preview":""}`} title="Print document" description="Print your current edits. Choose a printer and paper in the Windows dialog next." onClose={onClose}>
+ return <Modal active={active} className={`release-dialog print-dialog${previewOpen?" has-print-preview":""}`} title="Print document" description="Print your current edits. Choose a printer and paper in the system dialog next." onClose={onClose}>
  <div className="release-form">
  <label>Pages<select value={mode} onChange={event=>setMode(event.target.value as typeof mode)}><option value="all">All pages ({pages.length})</option><option value="current">Current page</option><option value="range">Page range</option></select></label>
  {mode==="range"&&<label>Page range<input autoFocus value={range} onChange={event=>setRange(event.target.value)} placeholder={PAGE_RANGE_EXAMPLE} aria-invalid={!!error}/></label>}

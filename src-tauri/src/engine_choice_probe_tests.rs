@@ -24,6 +24,13 @@ fn fixture(name: &str) -> Vec<u8> {
     )
     .unwrap()
 }
+fn portable_layout_fixture(name: &str) -> Vec<u8> {
+    let bytes = fixture(name);
+    if name == "embedded" {
+        return bytes;
+    }
+    crate::choice_fixture_metrics::pin_helvetica_layout(&bytes)
+}
 fn normal(d: &Document, id: lopdf::ObjectId) -> lopdf::Stream {
     let w = d.get_dictionary(id).unwrap();
     let ap = d
@@ -504,7 +511,7 @@ fn linked_widgets_prove_their_own_font_resource_even_with_the_same_name() {
 fn generated_choices_match_saved_no_op_text_and_preserve_source_artwork() {
     let r = runtime();
     for case in ["combo", "list", "empty", "free", "artwork", "embedded"] {
-        let raw = fixture(case);
+        let raw = portable_layout_fixture(case);
         let original = pixels(&r, &raw);
         record(&format!("{case}-original"), &raw);
         for changed in [false, true] {
@@ -794,7 +801,7 @@ fn replace_normal(doc: &mut Document, id: lopdf::ObjectId, appearance: lopdf::St
 fn clear_restore_preserves_choice_values_pixels_and_foreground_artwork() {
     let r = runtime();
     for case in ["combo", "list", "artwork", "embedded"] {
-        let mut raw = fixture(case);
+        let mut raw = portable_layout_fixture(case);
         if case == "artwork" {
             // Put foreground artwork directly across the text so incorrect layer
             // restoration cannot pass a crop-only or non-overlapping fixture.

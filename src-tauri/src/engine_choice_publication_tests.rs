@@ -61,7 +61,9 @@ fn choice_shifted_scaled_rotated_and_affine_sources_keep_native_noop_pixels() {
                 let name = format!("{kind}-{rotation}-{variant}");
                 let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
                     .join(format!("../tests/fixtures/choice-appearance/{name}-source.pdf"));
-                let bytes = std::fs::read(path).unwrap();
+                let bytes = crate::choice_fixture_metrics::pin_helvetica_layout(
+                    &std::fs::read(path).unwrap(),
+                );
                 let ctx = crate::form_properties::load(&bytes,0,0).unwrap();
                 let page = *ctx.doc.get_pages().values().next().unwrap();
                 let annots = ctx.doc.dereference(ctx.doc.get_dictionary(page).unwrap().get(b"Annots").unwrap()).unwrap().1.as_array().unwrap();

@@ -13,11 +13,12 @@ fn runtime() -> WorkerRuntime {
     .unwrap()
 }
 fn fixture(name: &str) -> Vec<u8> {
-    std::fs::read(
+    let bytes = std::fs::read(
         PathBuf::from(env!("CARGO_MANIFEST_DIR"))
             .join(format!("../tests/fixtures/choice-text/{name}-source.pdf")),
     )
-    .unwrap()
+    .unwrap();
+    crate::choice_fixture_metrics::pin_helvetica_layout(&bytes)
 }
 fn request(bytes: &[u8]) -> SetFormChoicesRequest {
     let info = crate::inspect_choice_pdf(bytes, 0, 0).unwrap();
@@ -144,6 +145,29 @@ fn choice_transaction_publishes_all_linked_widgets_and_returns_exact_noops() {
 }
 
 #[test]
+fn choice_transaction_refuses_saved_appearance_with_different_helvetica_metrics() {
+    let r = runtime();
+    let raw = fixture("list");
+    assert!(change(&r, &raw, &request(&raw)).unwrap() == raw);
+
+    // Simulate another producer's line metrics without touching any saved AP.
+    let mut doc = Document::load_mem(&raw).unwrap();
+    let resources = form(&doc).get(b"DR").unwrap().clone();
+    let resources = doc.dereference(&resources).unwrap().1.as_dict().unwrap();
+    let fonts = doc.dereference(resources.get(b"Font").unwrap()).unwrap().1.as_dict().unwrap();
+    let font = fonts.get(b"F1").unwrap().as_reference().unwrap();
+    let metrics = doc.get_dictionary_mut(font).unwrap().get_mut(b"FontDescriptor").unwrap();
+    let metrics = metrics.as_dict_mut().unwrap();
+    metrics.set("Ascent", 945);
+    metrics.set("Descent", -224);
+    let stale = crate::pdf_output::save(&mut doc).unwrap();
+    let mut edit = request(&stale);
+    edit.edit.options[1].display = "Updated label".into();
+    let error = change(&r, &stale, &edit).unwrap_err();
+    assert!(error.to_string().contains("saved appearance differs"), "{error}");
+}
+
+#[test]
 fn choice_transaction_metadata_defaults_leave_all_saved_appearance_bytes_intact() {
     let r = runtime();
     let raw = fixture("combo");
@@ -175,10 +199,11 @@ fn choice_transaction_transformed_text_keeps_artwork_and_repeated_edits_do_not_g
         for rotation in [0, 90] {
             for variant in ["canonical", "shift", "scale", "affine-matrix"] {
                 let name = format!("{kind}-{rotation}-{variant}");
-                let raw = std::fs::read(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(format!(
-                    "../tests/fixtures/choice-appearance/{name}-source.pdf"
-                )))
-                .unwrap();
+                let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+                    .join(format!("../tests/fixtures/choice-appearance/{name}-source.pdf"));
+                let raw = crate::choice_fixture_metrics::pin_helvetica_layout(
+                    &std::fs::read(path).unwrap(),
+                );
                 let info = crate::inspect_choice_pdf(&raw, 0, 0).unwrap();
                 let row = match &info.model.selection {
                     ChoiceSelection::Rows(rows) => rows[0],

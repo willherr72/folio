@@ -86,8 +86,8 @@ struct Manifest {
 
 impl RecoveryStore {
     /// Incompatible annotation ownership is stored beyond older builds' cleanup
-    /// paths. Migrate an existing draft once, before this store is published.
-    pub fn for_application(root:PathBuf,engine:&PdfEngine)->Result<Self,String> {
+    /// paths. Migrate an existing draft before using the new recovery directory.
+    pub fn for_application(root:PathBuf,_engine:&PdfEngine)->Result<Self,String> {
         let legacy=Box::new(Self::new(root)?);
         let path=legacy.root.join("comment-format-3");
         fs::create_dir_all(&path).map_err(io_error)?;
@@ -95,19 +95,41 @@ impl RecoveryStore {
             return Err("Recovery format folder must not be redirected".into());
         }
         let mut current=Self::new(path)?;
-        if current.generations()?.is_empty() && !current.root.join(CLEAR_MARKER).exists() {
-            if let Some((workspace, font_imports))=legacy.load_with_scope(engine, false)? {
-                let sources=validate_workspace(&workspace)?;
-                let saved=current.save(engine,workspace);
-                for id in sources {let _=engine.close_document(&id);}
+        current._compatibility_store=Some(legacy);
+        // Linux checks the desktop key store on the recovery worker so Retry
+        // can resume an interrupted migration after the collection is unlocked.
+        #[cfg(not(target_os = "linux"))]
+        {
+            let mut cached = current.state.lock().map_err(|_| "Recovery store lock failed")?;
+            current.migrate_compatibility(_engine, &mut cached)?;
+        }
+        Ok(current)
+    }
+
+    fn migrate_compatibility(
+        &self,
+        engine: &PdfEngine,
+        cached: &mut HashMap<String, SourceSnapshot>,
+    ) -> Result<(), String> {
+        let Some(legacy) = &self._compatibility_store else { return Ok(()); };
+        if self.generations()?.is_empty() && !self.root.join(CLEAR_MARKER).exists() {
+            #[cfg(target_os = "linux")]
+            if legacy.generations()?.is_empty() {
+                return Ok(());
+            }
+            if let Some((workspace, font_imports)) = legacy.load_with_scope(engine, false)? {
+                let sources = validate_workspace(&workspace)?;
+                let saved = self.save_with_cache(engine, workspace, cached);
+                for id in sources {
+                    let _ = engine.close_document(&id);
+                }
                 drop(font_imports);
                 saved?;
                 // Only retire the old slot after the private new checkpoint is durable.
                 legacy.clear()?;
             }
         }
-        current._compatibility_store=Some(legacy);
-        Ok(current)
+        Ok(())
     }
 
     pub fn new(root: PathBuf) -> Result<Self, String> {
@@ -147,6 +169,17 @@ impl RecoveryStore {
             .state
             .lock()
             .map_err(|_| "Recovery store lock failed")?;
+        #[cfg(target_os = "linux")]
+        self.migrate_compatibility(engine, &mut cached)?;
+        self.save_with_cache(engine, workspace, &mut cached)
+    }
+
+    fn save_with_cache(
+        &self,
+        engine: &PdfEngine,
+        workspace: Value,
+        cached: &mut HashMap<String, SourceSnapshot>,
+    ) -> Result<(), String> {
         let referenced = validate_workspace(&workspace)?;
         for tab in workspace["tabs"].as_array().ok_or("Invalid recovery tabs")? {
             for page in tab["document"]["pages"].as_array().ok_or("Invalid recovery pages")? {
@@ -156,6 +189,24 @@ impl RecoveryStore {
                 }
             }
         }
+        #[cfg(target_os = "linux")]
+        {
+            let allow_create = self.root.join(CLEAR_MARKER).exists() || self.generations()?.is_empty();
+            private_storage::with_recovery_key(allow_create, || {
+                self.save_checkpoint(engine, workspace, cached, referenced)
+            })
+        }
+        #[cfg(not(target_os = "linux"))]
+        self.save_checkpoint(engine, workspace, cached, referenced)
+    }
+
+    fn save_checkpoint(
+        &self,
+        engine: &PdfEngine,
+        workspace: Value,
+        cached: &mut HashMap<String, SourceSnapshot>,
+        referenced: BTreeSet<String>,
+    ) -> Result<(), String> {
         if !self.root.join(CLEAR_MARKER).exists(){self.ensure_supported_generations()?;}
         self.remove_abandoned_temporaries()?;
         if self.root.join(CLEAR_MARKER).exists() {
@@ -284,10 +335,29 @@ impl RecoveryStore {
             .state
             .lock()
             .map_err(|_| "Recovery store lock failed")?;
+        #[cfg(target_os = "linux")]
+        self.migrate_compatibility(engine, &mut cached)?;
         if self.root.join(CLEAR_MARKER).exists() {
             self.remove_abandoned_temporaries()?;
             return Ok(None);
         }
+        #[cfg(target_os = "linux")]
+        {
+            let allow_create = self.generations()?.is_empty();
+            private_storage::with_recovery_key(allow_create, || {
+                self.load_checkpoint(engine, adopt_fonts, &mut cached)
+            })
+        }
+        #[cfg(not(target_os = "linux"))]
+        self.load_checkpoint(engine, adopt_fonts, &mut cached)
+    }
+
+    fn load_checkpoint(
+        &self,
+        engine: &PdfEngine,
+        adopt_fonts: bool,
+        cached: &mut HashMap<String, SourceSnapshot>,
+    ) -> Result<Option<(Value, Arc<FontImportScope>)>, String> {
         self.ensure_supported_generations()?;
         self.remove_abandoned_temporaries()?;
         let migration_errors = self.migrate_legacy()?;
@@ -327,6 +397,10 @@ impl RecoveryStore {
             .map_err(|_| "Recovery store lock failed")?;
         // Commit discard before cleanup, so interrupted cleanup never exposes old work.
         atomic_write(&self.root.join(CLEAR_MARKER), b"1")?;
+        #[cfg(target_os = "linux")]
+        if let Some(legacy) = &self._compatibility_store {
+            legacy.clear()?;
+        }
         self.remove_abandoned_temporaries()?;
         for (_, path) in self.generations()? {
             remove_if_exists(&path)?;
@@ -360,8 +434,13 @@ impl RecoveryStore {
     }
 
     fn read_manifest(&self, path: &Path) -> Result<Manifest, String> {
-        let bytes = read_private(path, Purpose::Workspace, MAX_MANIFEST_BYTES)
-            .map_err(|error| format!("Recovery checkpoint is unreadable: {error}"))?;
+        let bytes = read_private(path, Purpose::Workspace, MAX_MANIFEST_BYTES).map_err(|error| {
+            #[cfg(target_os = "linux")]
+            if error == private_storage::WRONG_KEY {
+                return error;
+            }
+            format!("Recovery checkpoint is unreadable: {error}")
+        })?;
         let mut value:Value = serde_json::from_slice(&bytes)
             .map_err(|error| format!("Recovery checkpoint is corrupt: {error}"))?;
         // Inspect versions before the strict schema: future formats may add keys.
@@ -709,8 +788,14 @@ impl RecoveryStore {
 
     fn ensure_supported_generations(&self)->Result<(),String> {
         for (_,path) in self.generations()? {
-            if self.read_manifest(&path).is_err_and(|error|error==NEWER_RECOVERY) {
-                return Err(NEWER_RECOVERY.into());
+            if let Err(error) = self.read_manifest(&path) {
+                #[cfg(target_os = "linux")]
+                if error == private_storage::WRONG_KEY {
+                    return Err(error);
+                }
+                if error == NEWER_RECOVERY {
+                    return Err(error);
+                }
             }
         }
         Ok(())

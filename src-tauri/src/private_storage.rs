@@ -1,8 +1,19 @@
-//! Current-user Windows protection for private application payloads.
+//! Account protection for private application payloads.
 //! No plaintext fallback, disk I/O, frontend commands or retained passwords.
 use sha2::{Digest, Sha256};
 
+#[cfg(target_os = "linux")]
+#[path = "private_storage_linux.rs"]
+mod linux;
+#[cfg(target_os = "linux")]
+use linux::platform_crypt;
+#[cfg(target_os = "linux")]
+pub(crate) use linux::{current_recovery_key, scope_recovery_key, with_recovery_key, WRONG_KEY};
+
+#[cfg(not(target_os = "linux"))]
 const MAGIC: &[u8; 16] = b"FOLIO-SEALED-V1\0";
+#[cfg(target_os = "linux")]
+const MAGIC: &[u8; 16] = b"FOLIO-SEALED-L1\0";
 pub(crate) const FAMILY: &[u8] = b"FOLIO-SEALED-";
 pub(crate) const HEADER_LEN: usize = 65;
 pub(crate) const MAX_OVERHEAD: u64 = 64 * 1024;
@@ -209,10 +220,9 @@ fn platform_crypt(
     )
 }
 
-#[cfg(not(windows))]
+#[cfg(not(any(windows, target_os = "linux")))]
 fn platform_crypt(_: bool, _: Purpose, _: &[u8], _: usize) -> Result<Vec<u8>, String> {
     Err(
-        "Account-protected recovery currently requires Windows; plaintext storage is disabled"
-            .into(),
+        "Account-protected recovery is unavailable on this platform".into(),
     )
 }

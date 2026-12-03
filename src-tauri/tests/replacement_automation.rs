@@ -26,6 +26,88 @@ fn fixture()->Vec<u8>{
 fn execute(engine:&PdfEngine,request:Request,protected:bool)->serde_json::Value{
     automation::execute(engine,request,protected.then_some("reader")).unwrap()
 }
+
+#[test]
+fn replacement_automation_preserves_a_collapsed_dense_table_separator() {
+    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+    let engine = PdfEngine::start(root.join("resources/pdfium/pdfium.dll")).unwrap();
+    let temp = tempfile::tempdir().unwrap();
+    let source = root.join("../tests/fixtures/corpus/dense-tables.pdf");
+    let original = fs::read(&source).unwrap();
+    let intent = temp.path().join("intent.json");
+    let inspect = |input: &PathBuf| execute(&engine, Request::InspectText {
+        input: input.clone(), page: 1, offset: 0,
+    }, false);
+    let plan = |input: &PathBuf, request: &serde_json::Value| {
+        fs::write(&intent, serde_json::to_vec(request).unwrap()).unwrap();
+        execute(&engine, Request::PlanReplacement {
+            input: input.clone(), request_file: intent.clone(),
+        }, false)
+    };
+    let initial = inspect(&source);
+    let row = initial["runs"][1]["sourceText"].as_str().unwrap();
+    let span = "001-01-04   001-01-05";
+    let start = row.find(span).unwrap();
+    assert!(initial["runs"][1]["text"].as_str().unwrap().contains("001-01-04 001-01-05"));
+
+    let mut input = source.clone();
+    for (old, new) in [("001-01-04", "001-01-94"), ("001-01-94", "001-01-84")] {
+        let mut request = serde_json::json!({
+            "version": 1, "query": format!("{old} 001-01-05"),
+            "replacement": format!("{new} 001-01-05"), "pages": [1]
+        });
+        let planned = plan(&input, &request);
+        assert_eq!(planned["canApply"], true, "{planned}");
+        assert_eq!(planned["editCount"], 1);
+        let matched = &planned["pages"][0]["matches"][0]["sourceRange"];
+        assert_eq!(matched["start"], start);
+        assert_eq!(matched["end"], start + span.len());
+        request["expectedPlanId"] = planned["planId"].clone();
+        fs::write(&intent, serde_json::to_vec(&request).unwrap()).unwrap();
+        let preview = execute(&engine, Request::PreviewReplacement {
+            input, request_file: intent.clone(), parent: temp.path().into(),
+        }, false);
+        input = temp.path().join(format!("{new}.pdf"));
+        let folder = PathBuf::from(preview["folder"].as_str().unwrap());
+        execute(&engine, Request::SaveTextPreview {
+            input: folder.clone(),
+            manifest_hash: preview["manifestSha256"].as_str().unwrap().into(),
+            output: input.clone(),
+        }, false);
+        assert_eq!(fs::read(&input).unwrap(), fs::read(folder.join("candidate.pdf")).unwrap());
+        let reopened = inspect(&input);
+        assert_eq!(reopened["runs"][1]["sourceText"], row.replace("001-01-04", new));
+        assert_eq!(reopened["runs"][1]["bounds"], initial["runs"][1]["bounds"]);
+    }
+
+    for replacement in ["Merged", "001-01-94 001-01-95", "001-01-94  001-01-05"] {
+        let request = serde_json::json!({
+            "version": 1, "query": "001-01-04 001-01-05",
+            "replacement": replacement, "pages": [1]
+        });
+        let refused = plan(&source, &request);
+        assert_eq!(refused["canApply"], false);
+        assert_eq!(refused["pages"][0]["matches"][0]["blocker"], "invalidMapping");
+    }
+
+    let mut request = serde_json::json!({
+        "version": 1, "query": "001-01-04 001-01-05",
+        "replacement": "00000001-01-04 001-01-05", "pages": [1]
+    });
+    let planned = plan(&source, &request);
+    assert_eq!(planned["canApply"], true);
+    request["expectedPlanId"] = planned["planId"].clone();
+    fs::write(&intent, serde_json::to_vec(&request).unwrap()).unwrap();
+    let parent = temp.path().join("refused");
+    fs::create_dir(&parent).unwrap();
+    let error = automation::execute(&engine, Request::PreviewReplacement {
+        input: source.clone(), request_file: intent, parent: parent.clone(),
+    }, None).unwrap_err();
+    assert!(error.to_string().contains("would move the following column"), "{error}");
+    assert_eq!(fs::read_dir(parent).unwrap().count(), 0);
+    assert_eq!(fs::read(source).unwrap(), original);
+}
+
 #[test]
 fn replacement_automation_preserves_match_case_and_binds_it_to_the_preview() {
     let engine=PdfEngine::start(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("resources/pdfium/pdfium.dll")).unwrap();

@@ -552,7 +552,7 @@ export function App({ initialDemo = new URLSearchParams(location.search).get("de
   };
   const openPrint=useCallback(()=>{
     if(blocked||!current||!canPrint)return;
-    if(adapter.kind!=="native"||!isDesktop){setFailure("Printing is available for PDFs in the Windows desktop app.");return;}
+    if(adapter.kind!=="native"||!isDesktop){setFailure("Printing is available for PDFs in the desktop app.");return;}
     setPrintError(undefined);
     setPrintOpen(true);
   },[blocked,current,adapter.kind,isDesktop,canPrint]);

@@ -6,7 +6,7 @@ use pdfium_render::prelude::*;
 use std::collections::HashMap;
 use std::ops::Range;
 
-struct Binding {run:PlanningRun,expected:String,bounds:AnnotationRect,reason:Option<String>}
+struct Binding {run:PlanningRun,expected:String,bounds:AnnotationRect,reason:Option<String>,verified_source:bool}
 #[cfg(test)]
 thread_local!{pub(super) static LAST_DIRECT:std::cell::Cell<bool>=const{std::cell::Cell::new(true)};}
 #[cfg(test)]
@@ -115,6 +115,60 @@ fn intersects(character:&PdfTextCharacter,bounds:&AnnotationRect)->bool {
     character.x<=bounds.x+bounds.width&&right>=bounds.x&&character.y<=bounds.y+bounds.height&&bottom>=bounds.y
 }
 
+fn bind_collapsed_spaces(
+    original: &str,
+    expected: &str,
+    indices: &[usize],
+    raw: &[reading_characters::NativeReadingEntry],
+    run_index: usize,
+    numeric_columns: bool,
+) -> Option<Vec<(usize, SourceRange)>> {
+    fn words(text: &str) -> impl Iterator<Item = &str> {
+        text.split(' ').filter(|word| !word.is_empty())
+    }
+    if !words(original).eq(words(expected)) {
+        return None;
+    }
+    let is_space = |index: &usize| raw[*index].character.text == " ";
+    let first = indices.iter().position(|index| !is_space(index))?;
+    let last = indices.iter().rposition(|index| !is_space(index))?;
+    let mut owned = &indices[first..=last];
+    if !owned.windows(2).all(|pair| pair[0] + 1 == pair[1]) {
+        return None;
+    }
+    let mut mapped = Vec::with_capacity(owned.len());
+    let mut at = original.len() - original.trim_start_matches(' ').len();
+    for word in words(original) {
+        let spaces = original[at..].bytes().take_while(|&byte| byte == b' ').count();
+        let observed = owned.iter().take_while(|index| is_space(index)).count();
+        if spaces == observed {
+            for (offset, &index) in owned[..observed].iter().enumerate() {
+                let start = at + offset;
+                mapped.push((index, SourceRange { run_index, start, end: start + 1 }));
+            }
+        } else if observed != 1 || spaces < 2 {
+            return None;
+        } else if numeric_columns && spaces >= 3 {
+            // Both adjacent words and this space belong to the same text show.
+            // The whole gap is known even though no individual space is unique.
+            mapped.push((owned[0], SourceRange { run_index, start: at, end: at + spaces }));
+        }
+        owned = &owned[observed..];
+        at += spaces;
+        for character in word.chars() {
+            let (&index, remaining) = owned.split_first()?;
+            if !raw[index].character.text.chars().eq(std::iter::once(character)) {
+                return None;
+            }
+            let end = at + character.len_utf8();
+            mapped.push((index, SourceRange { run_index, start: at, end }));
+            owned = remaining;
+            at = end;
+        }
+    }
+    owned.is_empty().then_some(mapped)
+}
+
 impl WorkerRuntime {
     pub(in crate::engine) fn plan_text_replacement_page_raw(&mut self,source:&str,page_index:usize,query:&str,replacement:&str,options:PageSearchOptions,selected:Option<&[usize]>)->EngineResult<TextReplacementPagePlan>{
         if selected.is_some_and(|s|s.len()>1000){return Err(invalid());}
@@ -177,11 +231,13 @@ impl WorkerRuntime {
         })?;
         let mut bindings=Vec::with_capacity(roots.runs.len()+nested.runs.len());
         for run in roots.runs {
-            let expected=run.text;let text=run.source_text.unwrap_or_else(||expected.clone());
-            bindings.push(Binding{run:PlanningRun{object_path:vec![run.object_index],text,supported:run.supported},expected,bounds:run.bounds,reason:run.reason});
+            let expected=run.text;
+            let verified_source=run.source_text.is_some();
+            let text=run.source_text.unwrap_or_else(||expected.clone());
+            bindings.push(Binding{run:PlanningRun{object_path:vec![run.object_index],text,supported:run.supported},expected,bounds:run.bounds,reason:run.reason,verified_source});
         }
         for run in nested.runs {
-            bindings.push(Binding{run:PlanningRun{object_path:run.object_path,text:run.text.clone(),supported:run.supported},expected:run.text,bounds:run.bounds,reason:run.reason});
+            bindings.push(Binding{run:PlanningRun{object_path:run.object_path,text:run.text.clone(),supported:run.supported},expected:run.text,bounds:run.bounds,reason:run.reason,verified_source:false});
         }
         let runs=bindings.iter().map(|binding|binding.run.clone()).collect::<Vec<_>>();
         validate_runs(&runs)?;
@@ -228,6 +284,16 @@ impl WorkerRuntime {
                 false
             };
             if bind(indices,0,original.len()){continue;}
+            if binding.verified_source {
+                let numeric_columns = direct && fonts.get(&binding.run.object_path)
+                    .is_some_and(ReplacementFont::supports_numeric_columns);
+                if let Some(mapped) = bind_collapsed_spaces(original, &binding.expected, indices, &raw, run, numeric_columns) {
+                    for (index, range) in mapped {
+                        sources[index] = Some(range);
+                    }
+                    continue;
+                }
+            }
             // The reader can collapse encoded spaces at the edges of a root
             // operand. Bind the visible body only when the verified operand,
             // object text, and owned characters agree exactly there.

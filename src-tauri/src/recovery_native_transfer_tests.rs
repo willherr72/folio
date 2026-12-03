@@ -158,9 +158,13 @@ fn choice_fixture(path: &Path) {
         .unwrap()
         .as_array()
         .unwrap();
-    let mut pdf = Document::load(
+    let choice = fs::read(
         PathBuf::from(env!("CARGO_MANIFEST_DIR"))
             .join("../tests/fixtures/choice-text/combo-source.pdf"),
+    )
+    .unwrap();
+    let mut pdf = Document::load_mem(
+        &crate::choice_fixture_metrics::pin_helvetica_layout(&choice),
     )
     .unwrap();
     let page = pdf.get_pages()[&1];

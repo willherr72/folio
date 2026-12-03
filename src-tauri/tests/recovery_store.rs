@@ -750,3 +750,84 @@ fn recovery_retains_document_metadata_drafts_and_rejects_malformed_actions(){
  for invalid in [json!({"mode":"remove","title":"ignored"}),json!({"mode":"update","title":"x".repeat(16385)}),json!({"mode":"update"})]{state["tabs"][0]["document"]["metadata"]=invalid;assert!(store.save(&engine,state.clone()).is_err());}
  engine.close_document(&source.id).unwrap();let restored=store.load(&engine).unwrap().unwrap();assert_eq!(restored["tabs"][0]["document"]["metadata"],metadata);
 }
+
+#[cfg(target_os = "linux")]
+#[test]
+#[ignore = "requires an empty, unlocked, private Secret Service collection"]
+fn linux_recovery_keeps_checkpoints_when_credentials_cannot_be_used() {
+    use secret_service::{blocking::SecretService, EncryptionType};
+    use std::collections::{BTreeMap, HashMap};
+
+    assert_eq!(std::env::var("FOLIO_TEST_PRIVATE_KEYRING").as_deref(), Ok("1"));
+    let secrets = SecretService::connect(EncryptionType::Dh).unwrap();
+    let collection = secrets.get_default_collection().unwrap();
+    assert!(collection.get_all_items().unwrap().is_empty());
+    assert!(!collection.is_locked().unwrap());
+
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().join("recovery");
+    let original = temp.path().join("original.pdf");
+    write_pdf(&original, "Private source");
+    let source_bytes = fs::read(&original).unwrap();
+    let engine = engine();
+    let source = engine.open_document(&original).unwrap();
+    let saved = workspace(&source.id);
+    let store = RecoveryStore::for_application(root.clone(), &engine).unwrap();
+    assert!(store.load(&engine).unwrap().is_none());
+    store.save(&engine, saved.clone()).unwrap();
+
+    let active_root = root.join("comment-format-3");
+    let snapshot = || {
+        [&active_root, &active_root.join("sources")]
+            .into_iter()
+            .flat_map(|dir| fs::read_dir(dir).unwrap())
+            .map(|entry| entry.unwrap().path())
+            .filter(|path| path.is_file())
+            .map(|path| (path.clone(), fs::read(path).unwrap()))
+            .collect::<BTreeMap<_, _>>()
+    };
+    let before = snapshot();
+    assert_eq!(manifests(&active_root).len(), 1);
+    assert!(before.values().filter(|bytes| !bytes.is_empty()).all(|bytes| {
+        bytes.starts_with(b"FOLIO-SEALED-L1\0")
+            && !bytes.windows(b"Editable note".len()).any(|part| part == b"Editable note")
+            && !bytes.windows(b"%PDF".len()).any(|part| part == b"%PDF")
+    }));
+    let assert_refused = |message: &str| {
+        let load_error = store.load(&engine).unwrap_err();
+        assert!(load_error.contains(message), "{load_error}");
+        let save_error = store.save(&engine, saved.clone()).unwrap_err();
+        assert!(save_error.contains(message), "{save_error}");
+        assert_eq!(snapshot(), before);
+        assert_eq!(fs::read(&original).unwrap(), source_bytes);
+    };
+
+    let attributes = HashMap::from([
+        ("application", "com.folio.desktop"),
+        ("purpose", "workspace-recovery-key-v1"),
+    ]);
+    let matches = secrets.search_items(attributes.clone()).unwrap();
+    let [item] = matches.unlocked.as_slice() else {
+        panic!("expected one newly provisioned recovery item");
+    };
+    let key = item.get_secret().unwrap();
+    let key_type = "text/plain";
+    assert!(key.starts_with(b"folio-recovery-key-v1:"));
+    item.set_secret(b"malformed fixture", key_type).unwrap();
+    assert_refused("invalid or ambiguous");
+    let wrong_key = format!("folio-recovery-key-v1:{}", "36".repeat(32));
+    item.set_secret(wrong_key.as_bytes(), key_type).unwrap();
+    assert_refused("different Linux recovery key");
+    item.delete().unwrap();
+    assert_refused("missing from the Secret Service");
+    let found = secrets.search_items(attributes.clone()).unwrap();
+    assert!(found.unlocked.is_empty() && found.locked.is_empty());
+
+    collection.create_item("Recovery test credential", attributes, &key, false, key_type).unwrap();
+    let restored = store.load(&engine).unwrap().unwrap();
+    assert_eq!(restored["tabs"][0]["document"]["pages"][0]["overlays"][0]["text"], "Editable note");
+    assert_eq!(fs::read(&original).unwrap(), source_bytes);
+    collection.lock().unwrap();
+    assert!(collection.is_locked().unwrap());
+    assert_refused("Unlock the Secret Service");
+}

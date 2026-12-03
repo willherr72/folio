@@ -7,8 +7,12 @@ mod protected_fixture;
 use lopdf::encryption::Permissions;
 
 fn engine() -> PdfEngine {
-    PdfEngine::start(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("resources/pdfium/pdfium.dll"))
-        .unwrap()
+    let path = std::env::var_os("FOLIO_PDFIUM_PATH")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| {
+            PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("resources/pdfium/pdfium.dll")
+        });
+    PdfEngine::start(path).unwrap()
 }
 fn fixture(name: &str) -> Vec<u8> {
     fs::read(

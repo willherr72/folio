@@ -1,6 +1,15 @@
-//! Exclusive output ownership and nonrecursive, handle-bound Windows rollback.
+//! Exclusive export publication and nonrecursive rollback.
+#[cfg(target_os = "linux")]
+#[path = "image_export_folder_linux.rs"]
+mod linux;
+#[cfg(target_os = "linux")]
+pub(crate) use linux::OwnedImageFolder;
+
+#[cfg(not(target_os = "linux"))]
 use crate::page_image_export::io_error;
+#[cfg(not(target_os = "linux"))]
 use crate::{EngineError, EngineResult};
+#[cfg(not(target_os = "linux"))]
 use std::{
     fs::{self, File, OpenOptions},
     io::Write,
@@ -9,13 +18,16 @@ use std::{
 const MARKER: &str = "EXPORT-IN-PROGRESS.txt";
 const MARKER_TEXT: &[u8] =
     b"This export is incomplete. Do not treat these files as a completed export.\n";
+#[cfg(not(target_os = "linux"))]
 enum Purpose{Images,Split}
+#[cfg(not(target_os = "linux"))]
 pub(crate) struct OwnedImageFolder {
     path: PathBuf,
     identity: Option<same_file::Handle>,
     lock: Option<File>,
     files: Vec<(String, same_file::Handle)>,
 }
+#[cfg(not(target_os = "linux"))]
 impl OwnedImageFolder {
     pub(crate) fn create(parent: &Path) -> EngineResult<Self> {
         Self::create_for(parent,Purpose::Images)
@@ -281,7 +293,7 @@ fn create_directory_handle(path: &Path) -> EngineResult<File> {
     }
     Ok(unsafe { File::from_raw_handle(handle) })
 }
-#[cfg(not(windows))]
+#[cfg(not(any(windows, target_os = "linux")))]
 fn create_directory_handle(_path: &Path) -> EngineResult<File> {
     Err(io_error("Page image export currently requires Windows."))
 }
@@ -308,7 +320,7 @@ fn delete_by_handle(file: &File) -> EngineResult<()> {
         Ok(())
     }
 }
-#[cfg(not(windows))]
+#[cfg(not(any(windows, target_os = "linux")))]
 fn delete_by_handle(_file: &File) -> EngineResult<()> {
     Err(io_error(
         "Handle-bound image export cleanup is unavailable on this platform.",

@@ -318,6 +318,7 @@ mod pipeline_tests;
 
 /// Opens the native printer dialog and prints the edited selected pages.
 /// Run on a blocking thread. Returns false when the user cancels.
+#[cfg(not(target_os = "linux"))]
 pub fn print_document(
     engine: crate::PdfEngine,
     request: crate::ExportRequest,
@@ -331,9 +332,14 @@ pub fn print_document(
     #[cfg(not(windows))]
     {
         let _ = (engine, request, options);
-        Err("Native printing is currently available on Windows.".into())
+        Err("Native printing is unavailable on this platform.".into())
     }
 }
+
+#[cfg(target_os = "linux")]
+mod linux;
+#[cfg(target_os = "linux")]
+pub(crate) use linux::print_document_linux;
 
 #[cfg(windows)]
 mod windows {
