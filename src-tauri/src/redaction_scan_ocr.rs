@@ -79,13 +79,19 @@ pub(super) fn take(
     *budget = budget.checked_sub(metadata.len()).ok_or_else(invalid)?;
     let record = ocr_pdf::verify_form(doc, id, metadata).map_err(|_| invalid())?;
     let mapping = &record.mapping;
-    require(
-        mapping.origin == [0., size[1] as f32]
-            && mapping.right[0] > 0.
-            && mapping.down[1] < 0.
-            && mapping.point(record.page.width as f32, record.page.height as f32)
-                == [size[0] as f32, 0.],
-    )?;
+    let [width, height] = size.map(|value| value as f32);
+    let opposite = mapping.point(record.page.width as f32, record.page.height as f32);
+    // verify_form has already proved an orthogonal, axis-aligned mapping.
+    // Admit the upright and clockwise OCR rasters only when they cover the scan exactly.
+    let upright = mapping.origin == [0., height]
+        && mapping.right[0] > 0.
+        && mapping.down[1] < 0.
+        && opposite == [width, 0.];
+    let clockwise = mapping.origin == [0., 0.]
+        && mapping.right[1] > 0.
+        && mapping.down[0] > 0.
+        && opposite == [width, height];
+    require(upright || clockwise)?;
     require(record.page.lines().any(|line| !line.words.is_empty()))?;
     operations.truncate(body.len());
     Ok(Some(record))
@@ -121,13 +127,13 @@ pub(super) fn remove_words(
                 let mut kept = Vec::with_capacity(line.words.len());
                 for word in std::mem::take(&mut line.words) {
                     let b = &word.bounds;
-                    let top_left = record.mapping.point(b.x, b.y);
-                    let bottom_right = record.mapping.point(b.x + b.width, b.y + b.height);
+                    let [x1, y1] = record.mapping.point(b.x, b.y);
+                    let [x2, y2] = record.mapping.point(b.x + b.width, b.y + b.height);
                     let bounds = AreaRect {
-                        left: f64::from(top_left[0]),
-                        bottom: f64::from(bottom_right[1]),
-                        right: f64::from(bottom_right[0]),
-                        top: f64::from(top_left[1]),
+                        left: f64::from(x1.min(x2)),
+                        bottom: f64::from(y1.min(y2)),
+                        right: f64::from(x1.max(x2)),
+                        top: f64::from(y1.max(y2)),
                     };
                     require(bounds.valid_mark())?;
                     if marks.iter().any(|mark| mark.touches(bounds)) {
@@ -178,6 +184,17 @@ mod tests {
     use lopdf::{dictionary, Stream};
 
     fn fixture() -> (Document, ObjectId) {
+        fixture_with_ocr(
+            OcrMapping {
+                origin: [0., 40.],
+                right: [1., 0.],
+                down: [0., -1.],
+            },
+            [60, 40],
+        )
+    }
+
+    fn fixture_with_ocr(mapping: OcrMapping, [width, height]: [u32; 2]) -> (Document, ObjectId) {
         let mut pdf = Document::with_version("1.7");
         let tree = pdf.new_object_id();
         let image = pdf.add_object(Stream::new(
@@ -201,11 +218,6 @@ mod tests {
         );
         let root = pdf.add_object(dictionary! {"Type"=>"Catalog", "Pages"=>tree});
         pdf.trailer.set("Root", root);
-        let mapping = OcrMapping {
-            origin: [0., 40.],
-            right: [1., 0.],
-            down: [0., -1.],
-        };
         let words: Vec<_> = [
             (2, 12, 6, "Left"),
             (22, 11, 11, "Target"),
@@ -219,7 +231,7 @@ mod tests {
         })
         .collect();
         let ocr = serde_json::from_value(serde_json::json!({
-            "width":60, "height":40, "blocks":[{"paragraphs":[{"lines":[{"words":words}]}]}]
+            "width":width, "height":height, "blocks":[{"paragraphs":[{"lines":[{"words":words}]}]}]
         }))
         .unwrap();
         ocr_pdf::replace(&mut pdf, page, mapping, &ocr).unwrap();
@@ -333,6 +345,56 @@ mod tests {
         let mut after = Vec::new();
         pdf.clone().save_to(&mut after).unwrap();
         assert!(before == after, "source PDF changed");
+    }
+
+    #[test]
+    fn scan_redaction_uses_clockwise_ocr_bounds_in_the_original_page() {
+        let mapping = OcrMapping {
+            origin: [0., 0.],
+            right: [0., 0.5],
+            down: [1., 0.],
+        };
+        let (pdf, _) = fixture_with_ocr(mapping.clone(), [80, 60]);
+
+        let result = remove_planned_content(&pdf, &[], &[mark([13., 13., 17., 17.])]).unwrap();
+        let [word] = result.ocr_words.as_slice() else {
+            panic!("expected exactly the marked OCR word");
+        };
+        assert_eq!(word.characters, "Target".len());
+        let b = word.bounds;
+        assert_eq!([b.left, b.bottom, b.right, b.top], [11., 11., 22., 16.]);
+
+        let output = crate::redaction_numbers::load_pdf(&result.bytes).unwrap();
+        let prepared = prepare_area(&output).unwrap();
+        let page = &prepared.pages[0];
+        let kept = page.ocr.as_ref().unwrap();
+        assert_eq!(kept.mapping, mapping);
+        let words: Vec<_> = kept
+            .page
+            .lines()
+            .next()
+            .unwrap()
+            .words
+            .iter()
+            .map(|word| word.text.as_str())
+            .collect();
+        assert_eq!(words, ["Left", "Right"]);
+        let mut expected = vec![200; 6 * 4 * 3];
+        expected[39..42].fill(0);
+        assert_eq!(page.images[0].pixel_samples().unwrap(), expected);
+
+        let wrong = remove_planned_content(&pdf, &[], &[mark([24., 25., 27., 28.])]).unwrap();
+        assert!(wrong.ocr_words.is_empty());
+        assert_eq!(wrong.images[0].pixels, 1);
+
+        let (shifted, _) = fixture_with_ocr(
+            OcrMapping {
+                origin: [1., 0.],
+                ..mapping
+            },
+            [80, 60],
+        );
+        assert!(remove_planned_content(&shifted, &[], &[mark([13., 13., 17., 17.])]).is_err());
     }
 
     #[test]
