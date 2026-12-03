@@ -89,9 +89,20 @@ fn fixture(path: &Path, stream: &str, rotation: u16) {
 fn helvetica_subgroups_with_generated_separators_only_apply_when_merge_is_faithful() {
     let temp = tempfile::tempdir().unwrap();
     let engine = engine();
-    for (name, x, cropped) in [("page", 40, false), ("crop", 60, true)] {
+    // At 15.625 pt the Helvetica advances in this line are multiples of
+    // 1/64 pt. This origin also yields identical split and merged pixels on
+    // Linux. Keep the existing Windows geometry and the cropped refusal case.
+    let (page_x, page_size) = if cfg!(target_os = "linux") {
+        (48, "15.625")
+    } else {
+        (40, "18")
+    };
+    for (name, x, size, cropped) in [
+        ("page", page_x, page_size, false),
+        ("crop", 60, "18", true),
+    ] {
         let path = temp.path().join(format!("{name}.pdf"));
-        fixture(&path, &format!("BT /F1 18 Tf {x} 255 Td (Old) Tj ( words) Tj ( again) Tj 0 -50 Td (Neighbor stays.) Tj ET"), 0);
+        fixture(&path, &format!("BT /F1 {size} Tf {x} 255 Td (Old) Tj ( words) Tj ( again) Tj 0 -50 Td (Neighbor stays.) Tj ET"), 0);
         let mut pdf = lopdf::Document::load(&path).unwrap();
         let page = pdf.get_pages()[&1];
         let resources = pdf.get_dictionary(page).unwrap().get(b"Resources").unwrap().as_dict().unwrap();
@@ -116,6 +127,33 @@ fn helvetica_subgroups_with_generated_separators_only_apply_when_merge_is_faithf
             assert_eq!(changed.split_whitespace().collect::<Vec<_>>(), ["Ed", "words", "again", "Neighbor", "stays."]);
             let expanded = engine.inspect_occurrence_text_group(&source.id, 0, &[0, 1, 2]).unwrap();
             assert_eq!(expanded.text, "Old words again");
+            if cfg!(target_os = "linux") {
+                // Anchor both unselected runs at their original text origins.
+                let reference = temp.path().join("reference.pdf");
+                let stream = pdf.add_object(lopdf::Stream::new(
+                    lopdf::dictionary! {},
+                    b"BT /F1 15.625 Tf 48 255 Td (Ed words) Tj
+                      1 0 0 1 118.328125 255 Tm ( again) Tj
+                      1 0 0 1 48 205 Tm (Neighbor stays.) Tj ET".to_vec(),
+                ));
+                pdf.get_dictionary_mut(page).unwrap().set("Contents", stream);
+                pdf.save(&reference).unwrap();
+                let reference = engine.open_document(&reference).unwrap();
+                let output = temp.path().join("edited.pdf");
+                engine.export_pdf(export_plan(&result.document), &output).unwrap();
+                let reopened = engine.open_document(&output).unwrap();
+                assert_eq!(engine.extract_text(&reopened.id, 0).unwrap(), changed);
+                assert_eq!(
+                    engine.list_occurrence_text_runs(&reopened.id, 0).unwrap().runs,
+                    engine.list_occurrence_text_runs(&reference.id, 0).unwrap().runs,
+                );
+                assert_eq!(
+                    engine.render_page(&reopened.id, 0, 1000).unwrap(),
+                    engine.render_page(&reference.id, 0, 1000).unwrap(),
+                );
+                engine.close_document(&reopened.id).unwrap();
+                engine.close_document(&reference.id).unwrap();
+            }
             engine.close_document(&result.document.id).unwrap();
         }
         assert_eq!(engine.source_bytes(&source.id).unwrap(), original);
