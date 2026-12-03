@@ -562,8 +562,11 @@ fn replace_impl(
         return Err(bad("unbalanced incoming content"));
     }
     retain_appearance_contexts(&mut target, target_page)?;
-    let resources =
-        crate::page_resources::import_page_resources(&source, source_page, &mut target)?;
+    let resources = if context.is_some_and(|proof| proof.keeps_source_resources()) {
+        None
+    } else {
+        Some(crate::page_resources::import_page_resources(&source, source_page, &mut target)?)
+    };
     let mut content = Vec::new();
     if matrix == [1., 0., 0., 1., 0., 0.] && !clip {
         content = source_content;
@@ -593,7 +596,9 @@ fn replace_impl(
     let contents = target.add_object(Stream::new(dictionary! {}, content));
     let page = target.get_dictionary_mut(target_page).map_err(bad)?;
     page.set("Contents", contents);
-    page.set("Resources", resources);
+    if let Some(resources) = resources {
+        page.set("Resources", resources);
+    }
     for key in [
         b"FolioParagraphs".as_slice(),
         b"FolioStyledParagraphs",

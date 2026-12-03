@@ -4,6 +4,74 @@ mod review_inspection;
 #[path = "support/group_text_automation.rs"]
 mod group_text_automation;
 
+#[cfg(feature = "shaped-text")]
+#[test]
+fn mcp_edits_an_ordinary_neighbor_of_an_embedded_actual_text_span() {
+    use folio_engine::{create_shaped_pdf, FontAsset, PdfEngine, TextDirection};
+    use lopdf::{dictionary, Document, Stream};
+    use std::{fs, path::Path};
+
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let font = FontAsset::parse_for_shaping(
+        fs::read(root.join("../tests/fixtures/corpus/fonts/DejaVuSerif.ttf")).unwrap(),
+    ).unwrap();
+    let shaped = create_shaped_pdf(&font, "A 𝐴 B", 24., TextDirection::Auto, true, 0).unwrap();
+    let mut pdf = Document::load_mem(&shaped.bytes).unwrap();
+    let page = pdf.get_pages()[&1];
+    let courier = pdf.add_object(dictionary! {"Type"=>"Font","Subtype"=>"Type1","BaseFont"=>"Courier"});
+    pdf.get_dictionary_mut(page).unwrap().get_mut(b"Resources").unwrap().as_dict_mut().unwrap()
+        .get_mut(b"Font").unwrap().as_dict_mut().unwrap().set("Neighbor", courier);
+    let mut content = pdf.get_page_content_with_limit(page, 16 * 1024 * 1024).unwrap();
+    content.extend_from_slice(b"\nBT /Neighbor 16 Tf 48 86 Td (Old) Tj ET\nBT /Neighbor 16 Tf 100 86 Td (Guard) Tj ET\n");
+    let stream = pdf.add_object(Stream::new(dictionary! {}, content));
+    pdf.get_dictionary_mut(page).unwrap().set("Contents", stream);
+    let dir = tempfile::tempdir().unwrap();
+    let input = dir.path().join("source.pdf");
+    pdf.save(&input).unwrap();
+    let original = fs::read(&input).unwrap();
+
+    let mut session = Session::start(&input, dir.path());
+    let inspected = success(call(&mut session, 1, "folio_inspect_text", json!({"documentId":"document-1","page":1})));
+    let runs = inspected["runs"].as_array().unwrap();
+    let shaped = runs.iter().find(|run| run["text"] == "A 𝐴 B").unwrap();
+    let courier = runs.iter().find(|run| run["text"].as_str().is_some_and(|text| text.trim_end() == "Old")).unwrap();
+    assert_eq!(shaped["supported"], false);
+    assert_eq!(courier["supported"], true, "{courier}");
+    assert_eq!(courier["canSubstitute"], false);
+    let refused = call(&mut session, 2, "folio_preview_text", json!({
+        "documentId":"document-1","page":1,"selectionId":shaped["selectionId"],"replacement":"Other",
+    }));
+    assert_eq!(refused["result"]["isError"], true);
+    let collision = call(&mut session, 3, "folio_preview_text", json!({
+        "documentId":"document-1","page":1,"selectionId":courier["selectionId"],"replacement":"New guard",
+    }));
+    assert_eq!(collision["result"]["isError"], true);
+    assert!(collision.to_string().contains("overlap neighboring text"), "{collision}");
+    let preview = success(call(&mut session, 4, "folio_preview_text", json!({
+        "documentId":"document-1","page":1,"selectionId":courier["selectionId"],"replacement":"New",
+    })));
+    let request = json!({"previewId":preview["previewId"]});
+    let applied = success(call(&mut session, 5, "folio_apply_preview", request.clone()));
+    let saved = success(call(&mut session, 6, "folio_save_preview", request));
+    let next = success(call(&mut session, 7, "folio_inspect_text", json!({"documentId":applied["documentId"],"page":1})));
+    assert!(next["runs"].as_array().unwrap().iter().any(|run| run["text"].as_str().is_some_and(|text| text.trim_end() == "New")));
+    assert_eq!(saved["sha256"], preview["candidateSha256"]);
+    session.stop();
+
+    let engine = PdfEngine::start(root.join("resources/pdfium/pdfium.dll")).unwrap();
+    let before = engine.open_document(&input).unwrap();
+    let reopened = engine.open_document(Path::new(saved["path"].as_str().unwrap())).unwrap();
+    let search = |id| engine.search_page(id, 0, "𝐴").unwrap().matches;
+    let original_hit = search(&before.id);
+    assert_eq!(original_hit.len(), 1);
+    assert!(!original_hit[0].is_empty());
+    assert_eq!(search(&reopened.id), original_hit);
+    assert_eq!(engine.search_page(&reopened.id, 0, "New").unwrap().matches.len(), 1);
+    assert!(engine.search_page(&reopened.id, 0, "Old").unwrap().matches.is_empty());
+    assert_eq!(engine.search_page(&reopened.id, 0, "Guard").unwrap().matches.len(), 1);
+    assert_eq!(fs::read(input).unwrap(), original);
+}
+
 #[test]
 fn group_preview_can_save_apply_and_chain_through_mcp() {
     let dir = tempfile::tempdir().unwrap();

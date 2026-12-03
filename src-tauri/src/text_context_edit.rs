@@ -37,6 +37,7 @@ pub(in crate::engine) struct SourcePage {
     source_values:Vec<Option<String>>,
     glyphs:HashMap<usize,Vec<Glyph>>,
     group:Option<text_context_group::Group>,
+    has_actual_text: bool,
 }
 impl SourcePage {
     pub(in crate::engine) fn read(bytes:&[u8],page_index:usize,native:&PdfPage<'_>)->EngineResult<Option<Self>> {
@@ -50,15 +51,22 @@ impl SourcePage {
                 || (o.operator=="Tr" && o.operands.first().is_some_and(|v|v.as_float().is_ok_and(|n|n>=4.))));
         if !required {return Ok(None);}
         let context=text_context::inspect(&operations)?;
-        let runs=snapshot(native,None)?;
+        let mut runs=snapshot(native,None)?;
         if context.shows.len()!=runs.len() {return Err(bad());}
         // Font names/sizes and show ordinal must map to actual native objects;
         // unsupported text decoding remains unavailable, never guessed.
         let source_values=decoded_values(&pdf,page,bytes,&runs)?;
+        let has_actual_text = context.marked_events.iter().any(|op| {
+            op.operator == "BDC" && op.operands.get(1).and_then(|value| value.as_dict().ok())
+                .is_some_and(|dict| dict.has(b"ActualText"))
+        });
+        if has_actual_text {
+            source_text::bind_standard_on_page(&pdf, page, &mut runs)?;
+        }
         let ownership=Ownership::read(&pdf,page)?;
         let glyphs=text_paragraph::page_object_glyphs(native)?;
         let group=text_context_group::descriptor(&pdf,page)?;
-        Ok(Some(Self {page,operations:Arc::new(operations),context:Arc::new(context),ownership,runs:Arc::new(runs),source_values,glyphs,group}))
+        Ok(Some(Self {page,operations:Arc::new(operations),context:Arc::new(context),ownership,runs:Arc::new(runs),source_values,glyphs,group,has_actual_text}))
     }
     pub(in crate::engine) fn paragraph(&self,indices:&[usize],mixed:bool)->EngineResult<PublicationProof> {
         if indices.is_empty() || indices.len()>4096 || indices.windows(2).any(|p|p[0]>=p[1]) {return Err(bad());}
@@ -74,15 +82,24 @@ impl SourcePage {
         let first=ordinals[0];
         Ok(PublicationProof {page:self.page,operations:self.operations.clone(),runs:self.runs.clone(),ordinal:first,
             show:self.context.shows[first].0,context:contexts.remove(0),group:self.group.clone(),tagged:self.ownership.tagged(),
-            substitution:None,paragraph:Some(ParagraphProof{source:self.context.clone(),ordinals})})
+            substitution:None,paragraph:Some(ParagraphProof{source:self.context.clone(),ordinals}),
+            ordinary_actual_text_neighbor:false, keep_source_resources:false})
     }
     pub(super) fn proof(&self,index:usize)->EngineResult<PublicationProof> {
         let ordinal=self.runs.iter().position(|r|r.index==index).ok_or_else(bad)?;
         let context=&self.context.shows[ordinal].1;
         self.ownership.check(std::slice::from_ref(context))?;
         check_ink(context,&self.runs[ordinal],self.glyphs.get(&index).ok_or_else(bad)?,self.source_values[ordinal].as_deref())?;
+        let show = self.context.shows[ordinal].0;
+        // Ending the text object after this show makes its cursor advance local.
+        let ordinary_actual_text_neighbor = self.has_actual_text && !self.ownership.tagged()
+            && !context.requires_binding() && self.runs[ordinal].standard.is_some()
+            && self.operations[show].operator == "Tj"
+            && matches!(self.operations[show].operands.as_slice(), [lopdf::Object::String(..)])
+            && self.operations.get(show + 1).is_some_and(|op| op.operator == "ET");
         Ok(PublicationProof {page:self.page,operations:self.operations.clone(),runs:self.runs.clone(),ordinal,
-            show:self.context.shows[ordinal].0,context:context.clone(),paragraph:None,substitution:None,group:self.group.clone(),tagged:self.ownership.tagged()})
+            show,context:context.clone(),paragraph:None,substitution:None,group:self.group.clone(),tagged:self.ownership.tagged(),
+            ordinary_actual_text_neighbor, keep_source_resources:false})
     }
 }
 fn check_ink(context:&ShowContext,run:&RunSnapshot,glyphs:&[Glyph],source:Option<&str>)->EngineResult<()> {
@@ -117,8 +134,36 @@ pub(in crate::engine) struct PublicationProof {
     tagged:bool,
     paragraph:Option<ParagraphProof>,
     substitution:Option<Arc<Vec<Operation>>>,
+    ordinary_actual_text_neighbor: bool,
+    keep_source_resources: bool,
 }
 impl PublicationProof {
+    pub(super) fn ordinary_actual_text_neighbor(&self, run: &RunSnapshot) -> bool {
+        self.ordinary_actual_text_neighbor && self.runs[self.ordinal].standard == run.standard
+    }
+    pub(super) fn bind_original(&mut self, plan: &text_substitution::Plan, run: &RunSnapshot) -> EngineResult<()> {
+        self.bind_substitution(plan)?;
+        if self.ordinary_actual_text_neighbor(run) {
+            let candidate = plan.candidate();
+            // The original graph can be reused only for a single show operand edit.
+            if candidate.len() != self.operations.len() || !candidate.iter().zip(self.operations.iter())
+                .enumerate().all(|(index, (new, old))| {
+                    if index == self.show {
+                        new.operator == "Tj"
+                            && matches!(new.operands.as_slice(), [lopdf::Object::String(..)])
+                    } else {
+                        equal(new, old)
+                    }
+                })
+            {
+                return Err(bad());
+            }
+            self.keep_source_resources = true;
+        }
+        Ok(())
+    }
+    pub(in crate::engine) fn keeps_source_resources(&self) -> bool { self.keep_source_resources }
+
     pub(super) fn bind_substitution(&mut self,plan:&text_substitution::Plan)->EngineResult<()> {
         if self.paragraph.is_some()||!plan.matches_source(&self.operations,self.ordinal){return Err(bad());}
         self.substitution=Some(plan.candidate());Ok(())
@@ -228,7 +273,11 @@ impl WorkerRuntime {
             } else {
                 text_substitution::Plan::prepare_original(&bytes,&selected,&runs,replacement)?
             };
-            context.bind_substitution(&plan)?;
+            if font_id.is_some() {
+                context.bind_substitution(&plan)?;
+            } else {
+                context.bind_original(&plan, &selected)?;
+            }
         }
         Ok(context)
     }

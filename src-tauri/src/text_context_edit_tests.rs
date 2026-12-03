@@ -71,6 +71,42 @@ fn context_publication_refuses_pixel_equivalent_context_changes_and_cleans_candi
 }
 
 #[test]
+fn editing_an_actual_text_neighbor_requires_the_original_mark_and_association() {
+    let mut rt = runtime();
+    let mut pdf = crate::pdf_output::load(&super::super::text_context_projection_tests::source(
+        dictionary! {"Type"=>"Group","S"=>"Transparency","CS"=>"DeviceRGB"},
+    )).unwrap();
+    let page = pdf.get_pages()[&1];
+    let stream = pdf.add_object(Stream::new(dictionary! {}, b"
+        /Span << /ActualText (Alternate) >> BDC BT /F1 18 Tf 30 300 Td (Visual) Tj ET EMC
+        BT /F1 18 Tf 30 200 Td (Old) Tj ET
+    ".to_vec()));
+    pdf.get_dictionary_mut(page).unwrap().set("Contents", stream);
+    let original = rt.register_generated_document(crate::pdf_output::save(&mut pdf).unwrap(), "Neighbor.pdf").unwrap();
+    assert!(rt.single_text_context(&original.id, 0, 0).is_err());
+    let proof = rt.single_font_text_context(&original.id, 0, 1, "Old", "New", None).unwrap().unwrap();
+    assert!(proof.keeps_source_resources());
+    let edited = rt.replace_transaction_text(&original.id, 0, 1, "Old", "New", None, true, None).unwrap();
+    let bytes = rt.editing_document(&edited.id).unwrap().bytes().unwrap();
+    let mut pdf = crate::pdf_output::load(bytes.as_ref()).unwrap();
+    let page = pdf.get_pages()[&1];
+    let original_ops = operations(&pdf, page).unwrap();
+    for change_association in [false, true] {
+        let mut ops = original_ops.clone();
+        if change_association {
+            let end = ops.iter().position(|op| op.operator == "EMC").unwrap();
+            let mark_end = ops.remove(end);
+            ops.push(mark_end);
+        } else {
+            ops[0].operands[1].as_dict_mut().unwrap().set("ActualText", Object::string_literal("Different"));
+        }
+        let stream = pdf.add_object(Stream::new(dictionary! {}, Content {operations: ops}.encode().unwrap()));
+        pdf.get_dictionary_mut(page).unwrap().set("Contents", stream);
+        assert!(proof.page_context(&pdf, page, true).is_err());
+    }
+}
+
+#[test]
 fn context_transaction_abandoned_reply_discards_complete_source_candidate() {
     let mut rt=runtime();let original=rt.register_generated_document(source(),"Context.pdf").unwrap();
     let before=rt.documents.len();

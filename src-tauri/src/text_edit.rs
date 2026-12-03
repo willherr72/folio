@@ -776,6 +776,10 @@ struct TextPreflight {
 }
 
 fn preflight_with_context(bytes: &[u8], proofs: &FontProofs, substitution: bool, context: Option<&PublicationProof>) -> EngineResult<TextPreflight> {
+    preflight_page(bytes, proofs, substitution, context, false)
+}
+
+fn preflight_page(bytes: &[u8], proofs: &FontProofs, substitution: bool, context: Option<&PublicationProof>, preserve_resources: bool) -> EngineResult<TextPreflight> {
     if substitution && context.is_some() {
         return Err(invalid("Font substitution within preserved clipping or tagged text is not supported yet."));
     }
@@ -849,7 +853,12 @@ fn preflight_with_context(bytes: &[u8], proofs: &FontProofs, substitution: bool,
                 let (_, encoding) = pdf
                     .dereference(encoding)
                     .map_err(|_| invalid("This page has an unsupported font encoding."))?;
-                if !proofs.allows_resource(*id)
+                // The exact source-stream route leaves an unselected composite
+                // font in its original resource graph, without encoding text in it.
+                let opaque = preserve_resources && context.is_some() && !substitution
+                    && encoding.as_name().ok() == Some(b"Identity-H")
+                    && dict.get(b"Subtype").and_then(lopdf::Object::as_name).ok() == Some(b"Type0");
+                if !opaque && !proofs.allows_resource(*id)
                     && equivalent_encoding::name(&pdf, encoding).is_none()
                 {
                     return Err(invalid(
@@ -1147,16 +1156,26 @@ impl WorkerRuntime {
         let page_reason = preflight_with_context(&baseline, &proofs, false, page_proof.as_ref()).err().map(|e| match e {
             EngineError::InvalidRequest(s) => s,
             _ => "This page could not be validated for editing.".into(),
-        }).or(copy_context_reason);
+        });
+        let mut neighbor_preflight = None;
         let mut runs = Vec::new();
         for (ordinal, run) in before.iter().enumerate() {
             let value = source_values.get(ordinal).and_then(|v|v.as_deref());
-            let context_reason = match &contexts {
-                Ok(Some(contexts))=>contexts.proof(run.index).err().map(|e|e.to_string()),
-                Err(error)=>Some(error.to_string()),
-                Ok(None)=>None,
+            let proof = match &contexts {
+                Ok(Some(contexts)) => contexts.proof(run.index).map(Some).map_err(|e| e.to_string()),
+                Err(error) => Err(error.to_string()),
+                Ok(None) => Ok(None),
             };
-            let reason = source_edit_run(run, value).reason.or(context_reason).or_else(|| page_reason.clone());
+            let neighbor = page_reason.is_some() && value.is_some()
+                && proof.as_ref().ok().and_then(Option::as_ref).is_some_and(|proof| {
+                    proof.ordinary_actual_text_neighbor(run)
+                        && *neighbor_preflight.get_or_insert_with(|| {
+                            preflight_page(&baseline, &proofs, false, Some(proof), true).is_ok()
+                        })
+                });
+            let reason = source_edit_run(run, value).reason.or_else(|| proof.err())
+                .or_else(|| page_reason.as_ref().filter(|_| !neighbor).cloned())
+                .or_else(|| copy_context_reason.clone());
             if reason.is_none() {
                 observe(run.index, run);
             }
@@ -1178,7 +1197,7 @@ impl WorkerRuntime {
                 },
                 supported: reason.is_none(),
                 is_embedded: run.embedded,
-                can_substitute: reason.is_none() && if complete_source {
+                can_substitute: reason.is_none() && !neighbor && if complete_source {
                     substitution_admission.get(ordinal).copied().unwrap_or(false)
                 } else {can_substitute_page},
                 reason,
@@ -1258,7 +1277,9 @@ impl WorkerRuntime {
         }).transpose()?}else{None};
         let planned_substitution=planned.is_some();
         if let (Some(context),Some(plan))=(&mut context,&planned){context.bind_substitution(plan)?;}
-        let admission = preflight_with_context(&baseline, &proofs, substitute.is_some()&&planned.is_none(), context.as_ref())?;
+        let preserve_resources = substitute.is_none() && context.as_ref()
+            .is_some_and(|proof| proof.ordinary_actual_text_neighbor(selected));
+        let admission = preflight_page(&baseline, &proofs, substitute.is_some()&&planned.is_none(), context.as_ref(), preserve_resources)?;
         let preserve_state = admission.preserve_state;
         let preserve_encoding = selected.direct_embedded || selected.standard.as_ref().is_some_and(|font|
             font.has_declared_widths() || selected.source_encoding.is_some() || !selected.text.is_ascii() || !replacement.is_ascii())
@@ -1302,7 +1323,7 @@ impl WorkerRuntime {
             let source_run = source_edit_run(selected, source_value.as_deref());
             match text_substitution::Plan::prepare_original(&baseline, &source_run, &before, replacement) {
                 Ok(plan) => {
-                    if let Some(context) = &mut context { context.bind_substitution(&plan)?; }
+                    if let Some(context) = &mut context { context.bind_original(&plan, &source_run)?; }
                     planned = Some(plan);
                 }
                 Err(error) if requires_stream => return Err(error),
@@ -1310,6 +1331,9 @@ impl WorkerRuntime {
                 // when their operators cannot be bound to the selected run.
                 Err(_) => {}
             }
+        }
+        if preserve_resources && !context.as_ref().is_some_and(PublicationProof::keeps_source_resources) {
+            return Err(invalid("The replacement could not preserve the original page resources."));
         }
         // A no-op cannot expose dormant Tc/Tw or a trailing TJ gap. Retain
         // those operators even when their current string shows no displacement.
