@@ -79,13 +79,27 @@ impl PdfEngine {
 }
 
 impl WorkerRuntime {
+    fn read_paragraph_context(
+        &self, source: &str, page: usize,
+    ) -> EngineResult<Option<Arc<text_edit::ParagraphSourcePage>>> {
+        let original = self.editing_document(source)?;
+        let native = original.pdf()?.pages().get(page_index_i32(page)?)?;
+        Ok(text_edit::ParagraphSourcePage::read(original.bytes()?.as_ref(), page, &native)?.map(Arc::new))
+    }
+
+    fn with_paragraph_projection<T>(
+        &mut self, source: &str, page: usize, use_page: impl FnOnce(&mut Self, &str) -> EngineResult<T>,
+    ) -> EngineResult<T> {
+        let context = self.read_paragraph_context(source, page)?;
+        self.with_paragraph_context_projection(source, page, context, use_page)
+    }
+
     // Original ownership lives only for this synchronous, private projection.
     // Generic form/group/image projections never receive paragraph authority.
-    fn with_paragraph_projection<T>(&mut self,source:&str,page:usize,use_page:impl FnOnce(&mut Self,&str)->EngineResult<T>)->EngineResult<T> {
-        let original=self.editing_document(source)?;
-        let native=original.pdf()?.pages().get(page_index_i32(page)?)?;
-        let context=text_edit::ParagraphSourcePage::read(original.bytes()?.as_ref(),page,&native)?.map(Arc::new);
-        drop(native);
+    fn with_paragraph_context_projection<T>(
+        &mut self, source: &str, page: usize, context: Option<Arc<text_edit::ParagraphSourcePage>>,
+        use_page: impl FnOnce(&mut Self, &str) -> EngineResult<T>,
+    ) -> EngineResult<T> {
         let origin=(source.to_owned(),page);
         self.with_text_projection(source,page,move|rt,id|{
             if let Some(context)=context {rt.paragraph_contexts.insert(id.into(),context);}
@@ -94,6 +108,18 @@ impl WorkerRuntime {
             rt.paragraph_contexts.remove(id);
             rt.paragraph_origins.remove(id);
             result
+        })
+    }
+
+    fn publish_paragraph_preview(
+        &mut self, source: &str, occurrences: &[usize], selected: usize, indices: &[usize], mixed: bool,
+        preview: impl FnOnce(&mut Self, &str) -> EngineResult<DocumentInfo>,
+    ) -> EngineResult<PageContentReplacement> {
+        let page = selected_page(occurrences, selected)?;
+        let context = self.read_paragraph_context(source, page)?;
+        let proof = context.as_ref().map(|context| context.paragraph(indices, mixed)).transpose()?;
+        self.publish_context_text_occurrence(source, occurrences, selected, proof.as_ref(), |rt, page| {
+            rt.with_paragraph_context_projection(source, page, context, preview)
         })
     }
 
@@ -111,19 +137,13 @@ impl WorkerRuntime {
             Request::Layout{source,page,request,reply}=>{let _=reply.send(self.with_paragraph_projection(&source,page,|rt,id|rt.layout_styled_paragraph(id,0,&request)));}
             Request::Fit{source,page,request,crop,reply}=>{let _=reply.send(self.with_paragraph_projection(&source,page,|rt,id|rt.fit_styled_paragraph(id,0,&request,crop.as_ref())));}
             Request::PreviewText{source,occurrences,selected,indices,expected,replacement,bounds,formatting,reply}=>{
-                let result=(|| {
-                    let proof=self.paragraph_text_context(&source,selected_page(&occurrences,selected)?,&indices,false)?;
-                    self.publish_context_text_occurrence(&source,&occurrences,selected,proof.as_ref(),|rt,page|
-                        rt.with_paragraph_projection(&source,page,|rt,id|rt.preview_text_paragraph(id,0,&indices,&expected,&replacement,&bounds,&formatting)))
-                })();
+                let result = self.publish_paragraph_preview(&source, &occurrences, selected, &indices, false,
+                    |rt, id| rt.preview_text_paragraph(id, 0, &indices, &expected, &replacement, &bounds, &formatting));
                 if let Err(mpsc::SendError(Ok(result)))=reply.send(result){self.discard_unpublished_source(&result.document.id);}
             }
             Request::PreviewStyled{source,occurrences,selected,request,reply}=>{
-                let result=(|| {
-                    let proof=self.paragraph_text_context(&source,selected_page(&occurrences,selected)?,&request.object_indices,true)?;
-                    self.publish_context_text_occurrence(&source,&occurrences,selected,proof.as_ref(),|rt,page|
-                        rt.with_paragraph_projection(&source,page,|rt,id|rt.preview_styled_paragraph(id,0,&request)))
-                })();
+                let result = self.publish_paragraph_preview(&source, &occurrences, selected, &request.object_indices, true,
+                    |rt, id| rt.preview_styled_paragraph(id, 0, &request));
                 if let Err(mpsc::SendError(Ok(result)))=reply.send(result){self.discard_unpublished_source(&result.document.id);}
             }
         }

@@ -206,12 +206,6 @@ impl PublicationProof {
 }
 
 impl WorkerRuntime {
-    pub(in crate::engine) fn paragraph_text_context(&self,source_id:&str,page_index:usize,indices:&[usize],mixed:bool)->EngineResult<Option<PublicationProof>> {
-        let source=self.editing_document(source_id)?;
-        let native=source.pdf()?.pages().get(page_index_i32(page_index)?)?;
-        SourcePage::read(source.bytes()?.as_ref(),page_index,&native)?.map(|page|page.paragraph(indices,mixed)).transpose()
-    }
-
     pub(in crate::engine) fn single_text_context(&self,source_id:&str,page_index:usize,index:usize)->EngineResult<Option<PublicationProof>> {
         let source=self.editing_document(source_id)?;
         let native=source.pdf()?.pages().get(page_index_i32(page_index)?)?;
