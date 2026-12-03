@@ -25,6 +25,8 @@ enum Kind {
     ExportComposition,
     OrganizePages,
     ExportPages,
+    #[cfg(target_os = "linux")]
+    SplitPages(usize),
     Info,
     InspectText,
     InspectNestedText,
@@ -52,6 +54,8 @@ pub(super) struct Worker {
     stdout: File,
     stderr: File,
     directory: Option<TempDir>,
+    #[cfg(target_os = "linux")]
+    split_output: Option<crate::automation::page_split::SplitOutput>,
     started: Instant,
     kind: Kind,
     name: String,
@@ -139,6 +143,8 @@ impl Worker {
             Call::ExportComposition {documents,..}=>(*documents.first().ok_or("Select at least one document.")?,Kind::ExportComposition),
             Call::OrganizePages {document,..}=>(*document,Kind::OrganizePages),
             Call::ExportPages {document,..}=>(*document,Kind::ExportPages),
+            #[cfg(target_os = "linux")]
+            Call::SplitPages { document, selection } => (*document, Kind::SplitPages(selection.groups.len())),
             Call::InspectForms {document,..}=>(*document,Kind::InspectForms),
             Call::InspectComments {document,..}=>(*document,Kind::InspectComments),
             Call::InspectImages {document,..}=>(*document,Kind::InspectImages),
@@ -203,7 +209,15 @@ impl Worker {
             let document = &config.documents[document];
             (document.path.as_path(), document.name.clone())
         };
-        let directory = if matches!(
+        #[cfg(target_os = "linux")]
+        let split_output = if matches!(kind, Kind::SplitPages(_)) {
+            Some(crate::automation::page_split::SplitOutput::new(
+                &config.output.join(format!("Folio split-{}", uuid::Uuid::new_v4())),
+            ).map_err(|_| "Cannot prepare a split output folder.")?)
+        } else {
+            None
+        };
+        let general_stage = || if matches!(
             kind,
             Kind::PlanReplacement | Kind::PreviewReplacement | Kind::Info | Kind::InspectForms | Kind::InspectComments | Kind::PreviewForm | Kind::PreviewComment | Kind::InspectImages | Kind::PreviewImage | Kind::InspectText | Kind::InspectNestedText | Kind::InspectParagraph | Kind::InspectTextGroup | Kind::Preview | Kind::PreviewGroup | Kind::PreviewBatch | Kind::PreviewParagraph | Kind::Apply | Kind::OrganizePages | Kind::MergeDocuments
         ) {
@@ -219,14 +233,23 @@ impl Worker {
                 builder.permissions(Permissions::from_mode(0o700));
             }
             builder.tempdir_in(&config.output)
-        }
-        .map_err(|_| "Cannot create a private operation folder.")?;
+        };
+        #[cfg(target_os = "linux")]
+        let directory = if let Some(output) = &split_output {
+            output.stage().map_err(|_| "Cannot create a private split worker folder.")?
+        } else {
+            general_stage().map_err(|_| "Cannot create a private operation folder.")?
+        };
+        #[cfg(not(target_os = "linux"))]
+        let directory = general_stage().map_err(|_| "Cannot create a private operation folder.")?;
         let mut command = Command::new(&config.executable);
         let verb = match kind {
             Kind::PlanReplacement=>"plan-replacement",
             Kind::PreviewReplacement=>"preview-replacement",
             Kind::MergeDocuments|Kind::ExportComposition=>"compose-pages",
             Kind::OrganizePages | Kind::ExportPages=>"export-pages",
+            #[cfg(target_os = "linux")]
+            Kind::SplitPages(_) => "split-pages",
             Kind::Info => "info",
             Kind::InspectForms => "inspect-forms",
             Kind::InspectComments => "inspect-comments",
@@ -278,6 +301,19 @@ impl Worker {
                     let path=directory.path().join("composition.json");std::fs::write(&path,bytes).map_err(|_|"Cannot store the composition selection.")?;command.arg("--request").arg(path);
                 }
                 command.arg("--out").arg(directory.path().join(if matches!(kind,Kind::MergeDocuments){"Edited.pdf"}else{"Pages.pdf"}));
+            }
+            #[cfg(target_os = "linux")]
+            Call::SplitPages { selection, .. } => {
+                let bytes = serde_json::to_vec(&selection).map_err(|_| "Cannot serialize the split selection.")?;
+                if bytes.len() as u64 > crate::automation::page_organization::MAX_REQUEST {
+                    return Err("Split selection exceeds its byte limit.");
+                }
+                let path = directory.path().join("groups.json");
+                std::fs::write(&path, bytes).map_err(|_| "Cannot store the split selection.")?;
+                command.arg("--request").arg(path)
+                    .arg("--out").arg(directory.path().join("batch"))
+                    // Killing a worker skips destructors. Put its snapshots under the owned stage.
+                    .env("TMPDIR", directory.path());
             }
             Call::OrganizePages {organization,..}|Call::ExportPages {organization,..}=>{
                 if let Some(organization)=organization{
@@ -426,6 +462,8 @@ impl Worker {
             stdout,
             stderr,
             directory: Some(directory),
+            #[cfg(target_os = "linux")]
+            split_output,
             started: Instant::now(),
             kind,
             name,
@@ -484,6 +522,24 @@ impl Worker {
             let response=match protocol::page_response(self.id.clone(),self.modern,summary){Ok(value)=>value,Err(message)=>return self.failure("limit_exceeded",message)};
             let _=self.directory.take().unwrap().keep();response
         }
+    }
+    #[cfg(target_os = "linux")]
+    fn split_completed(&self, result: Value, count: usize) -> Value {
+        let candidate = self.directory.as_ref().unwrap().path().join("batch");
+        if result["count"].as_u64() != Some(count as u64)
+            || crate::automation::page_split::verify_parts(&candidate, count).is_err()
+        {
+            return self.failure("worker_failed", "The split worker did not produce the expected PDF parts.");
+        }
+        let output = self.split_output.as_ref().unwrap();
+        let response = match protocol::page_response(self.id.clone(), self.modern, output.summary(count)) {
+            Ok(response) => response,
+            Err(message) => return self.failure("limit_exceeded", message),
+        };
+        if output.publish(&candidate).is_err() {
+            return self.failure("io_error", "Cannot publish the split PDFs to a new output folder.");
+        }
+        response
     }
     pub fn poll(&mut self, previews: &mut PreviewStore, config: &mut Config) -> Option<Value> {
         if self.started.elapsed() > DEADLINE {
@@ -574,6 +630,8 @@ impl Worker {
                 }
                 if matches!(self.kind,Kind::OrganizePages|Kind::ExportPages|Kind::MergeDocuments|Kind::ExportComposition){return Some(self.pages_completed(result,config));}
                 match self.kind {
+                    #[cfg(target_os = "linux")]
+                    Kind::SplitPages(count) => return Some(self.split_completed(result, count)),
                     Kind::Info => result["name"] = json!(self.name),
                     Kind::Text => {
                         match excerpt(&self.directory.as_ref().unwrap().path().join("text.txt")) {

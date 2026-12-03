@@ -317,6 +317,33 @@ open desktop tabs. The same executable provides these workflows through local MC
 
 
 
+### Editable batch split on Linux
+
+`split-pages` writes one editable PDF per group in the requested order. Use a
+version 1 UTF-8 request with 1–1,000 nonempty groups and at most 10,000 page
+entries across them. Reordering, duplication and clockwise rotation use the same
+page entries as `export-pages`.
+
+```json
+{"version":1,"groups":[[{"page":3},{"page":1}],[{"page":2,"rotation":90}]]}
+```
+
+```sh
+folio-cli split-pages report.pdf --request groups.json --out ./split-report
+```
+
+The destination must be a new directory inside an existing parent protected
+against replacement of its entries by other users. The batch is capped at 1 GiB.
+Folio publishes the complete set of numbered files (`part-0001.pdf`,
+`part-0002.pdf`, and so on) together and returns `folder` (or `folderNative` for
+a non-Unicode path) and `count`. Native assembly permissions apply. Use
+`--password-stdin` for a protected CLI input.
+
+The MCP tool `folio_split_pages` accepts an authorized `documentId`, `version`
+and `groups`. It chooses a new child of the configured output directory and
+returns the same result fields. It leaves the session document list intact.
+Cancellation handled before publication discards the staged batch.
+
 ## Commands
 
 

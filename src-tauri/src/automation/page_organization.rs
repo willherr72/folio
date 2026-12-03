@@ -16,6 +16,26 @@ pub(crate) struct PageSelection{
  pub page:u32,
  #[serde(default)]pub rotation:u16,
 }
+impl PageSelection {
+    pub(super) fn valid(&self) -> bool {
+        (1..=10_000).contains(&self.page) && matches!(self.rotation, 0 | 90 | 180 | 270)
+    }
+
+    pub(super) fn plan(&self, info: &DocumentInfo, position: usize) -> EngineResult<PagePlan> {
+        let index = self.page as usize - 1;
+        let source = info.pages.get(index).ok_or_else(|| invalid("A selected page is outside this PDF."))?;
+        Ok(PagePlan {
+            id: format!("page-{}", position + 1),
+            source_id: info.id.clone(),
+            page_index: index,
+            width: source.width,
+            height: source.height,
+            rotation: self.rotation,
+            crop: None,
+            overlays: source.overlays.clone(),
+        })
+    }
+}
 #[derive(Debug,Clone,Serialize,Deserialize)]
 #[serde(rename_all="camelCase",deny_unknown_fields)]
 pub(crate) struct PageOrganization{
@@ -24,7 +44,7 @@ pub(crate) struct PageOrganization{
 }
 impl PageOrganization{
  pub fn validate(&self)->EngineResult<()>{
-  if self.version!=1||self.pages.is_empty()||self.pages.len()>10000||self.pages.iter().any(|p|!(1..=10000).contains(&p.page)||!matches!(p.rotation,0|90|180|270)){
+  if self.version!=1||self.pages.is_empty()||self.pages.len()>10000||self.pages.iter().any(|p|!p.valid()){
    return Err(invalid("Use version 1 with 1 to 10,000 pages, 1-based page numbers and rotations of 0, 90, 180 or 270 degrees."));
   }
   Ok(())
@@ -50,10 +70,9 @@ pub(super) fn export(engine:&PdfEngine,info:&DocumentInfo,organization:Option<&P
  super::ensure_absent(output)?;
  if info.pages.is_empty()||info.pages.len()>10000{return Err(invalid("Choose a PDF with 1 to 10,000 pages."));}
  let selections=if let Some(request)=organization{request.validate()?;request.pages.clone()}else{(1..=info.pages.len()).map(|page|PageSelection{page:page as u32,rotation:0}).collect()};
- let pages:Vec<PagePlan>=selections.iter().enumerate().map(|(i,selected)|{
-  let index=selected.page as usize-1;let source=info.pages.get(index).ok_or_else(||invalid("A selected page is outside this PDF."))?;
-  Ok(PagePlan{id:format!("page-{}",i+1),source_id:info.id.clone(),page_index:index,width:source.width,height:source.height,rotation:selected.rotation,crop:None,overlays:source.overlays.clone()})
- }).collect::<EngineResult<_>>()?;
+ let pages: Vec<PagePlan> = selections.iter().enumerate()
+     .map(|(i, selected)| selected.plan(info, i))
+     .collect::<EngineResult<_>>()?;
  let count=pages.len();
  let parent=output.parent().filter(|p|!p.as_os_str().is_empty()).unwrap_or(Path::new(".")).canonicalize().map_err(io)?;
  let output=parent.join(output.file_name().ok_or_else(||invalid("Choose a PDF output filename."))?);

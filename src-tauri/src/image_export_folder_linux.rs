@@ -34,19 +34,7 @@ impl OwnedImageFolder {
 
     fn create_for(parent: &Path, kind: &str) -> EngineResult<Self> {
         let parent_path = parent.canonicalize().map_err(io_error)?;
-        let parent = open_parent(&parent_path)?;
-        // Linux cannot unlink a directory by handle. Only create a staging entry where
-        // a different unprivileged UID cannot replace it between a check and a syscall.
-        let metadata = fs::fstat(&parent).map_err(io_error)?;
-        let uid = geteuid().as_raw();
-        let mode = Mode::from_raw_mode(metadata.st_mode);
-        if (metadata.st_uid != uid && metadata.st_uid != 0)
-            || (mode.intersects(Mode::WGRP | Mode::WOTH) && !mode.contains(Mode::SVTX))
-        {
-            return Err(io_error(
-                "Choose a destination protected against other users replacing export entries.",
-            ));
-        }
+        let parent = open_export_parent(&parent_path)?;
 
         let id = uuid::Uuid::new_v4();
         let staging_name = format!(".folio-{kind}-{id}");
@@ -60,7 +48,7 @@ impl OwnedImageFolder {
         )
         .and_then(|fd| {
             let metadata = fs::fstat(&fd)?;
-            if metadata.st_uid != uid || metadata.st_mode & 0o077 != 0 {
+            if metadata.st_uid != geteuid().as_raw() || metadata.st_mode & 0o077 != 0 {
                 return Err(rustix::io::Errno::PERM);
             }
             Ok(File::from(fd))
@@ -246,7 +234,24 @@ impl OwnedImageFolder {
     }
 }
 
-fn open_parent(path: &Path) -> EngineResult<File> {
+pub(crate) fn open_export_parent(path: &Path) -> EngineResult<File> {
+    let parent = open_parent(path)?;
+    // Linux cannot unlink a directory by handle. Only create a staging entry where
+    // a different unprivileged UID cannot replace it between a check and a syscall.
+    let metadata = fs::fstat(&parent).map_err(io_error)?;
+    let uid = geteuid().as_raw();
+    let mode = Mode::from_raw_mode(metadata.st_mode);
+    if (metadata.st_uid != uid && metadata.st_uid != 0)
+        || (mode.intersects(Mode::WGRP | Mode::WOTH) && !mode.contains(Mode::SVTX))
+    {
+        return Err(io_error(
+            "Choose a destination protected against other users replacing export entries.",
+        ));
+    }
+    Ok(parent)
+}
+
+pub(crate) fn open_parent(path: &Path) -> EngineResult<File> {
     // The caller may choose a symlink. After canonicalizing that choice, refuse
     // new symlinks in any component and resolve subsequent changes from the fd.
     let flags = OFlags::PATH | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC;
@@ -268,7 +273,7 @@ fn check_entry(parent: &File, name: &str, file: &File) -> EngineResult<()> {
     Ok(())
 }
 
-fn same_entry(a: &Stat, b: &Stat) -> bool {
+pub(crate) fn same_entry(a: &Stat, b: &Stat) -> bool {
     a.st_dev == b.st_dev && a.st_ino == b.st_ino
 }
 

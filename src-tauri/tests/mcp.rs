@@ -597,7 +597,15 @@ fn current_discovery_tools_and_metadata_validation() {
         .contains(&json!("2026-07-28")));
     let v = s.request(2, "tools/list", json!({}));
     let tools = v["result"]["tools"].as_array().unwrap();
-    assert_eq!(tools.len(), 30);
+    assert_eq!(tools.len(), 30 + usize::from(cfg!(target_os = "linux")));
+    #[cfg(target_os = "linux")]
+    {
+        let split = tools.iter().find(|tool| tool["name"] == "folio_split_pages").unwrap();
+        assert_eq!(split["inputSchema"]["required"], json!(["documentId", "version", "groups"]));
+        assert_eq!(split["inputSchema"]["properties"]["groups"]["minItems"], 1);
+        assert_eq!(split["inputSchema"]["properties"]["groups"]["maxItems"], 1000);
+        assert_eq!(split["annotations"]["destructiveHint"], false);
+    }
     let inspect_group = tools.iter().find(|tool| tool["name"] == "folio_inspect_text_group").unwrap();
     assert_eq!(inspect_group["annotations"]["readOnlyHint"], true);
     assert_eq!(inspect_group["inputSchema"]["required"], json!(["documentId","page","selectionIds"]));
@@ -651,7 +659,7 @@ fn legacy_handshake_and_modern_requests_do_not_share_version_state() {
     s.send(json!({"jsonrpc":"2.0","method":"notifications/initialized"}));
     s.send(json!({"jsonrpc":"2.0","id":2,"method":"tools/list"}));
     let v = s.receive();
-    assert_eq!(v["result"]["tools"].as_array().unwrap().len(), 30);
+    assert_eq!(v["result"]["tools"].as_array().unwrap().len(), 30 + usize::from(cfg!(target_os = "linux")));
     assert!(v["result"]["tools"].as_array().unwrap().iter().any(|tool|tool["name"]=="folio_preview_text_batch"));
     assert!(v["result"].get("resultType").is_none());
     let v = s.request(3, "tools/list", json!({}));

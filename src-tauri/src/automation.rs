@@ -16,6 +16,8 @@ pub(crate) mod text_batch_preview;
 pub(crate) mod text_group_preview;
 pub(crate) mod replacement;
 pub(crate) mod page_organization;
+#[cfg(target_os = "linux")]
+pub(crate) mod page_split;
 pub(crate) mod composition;
 pub(crate) mod credentials;
 use crate::{
@@ -35,6 +37,8 @@ pub enum Request {
     PlanReplacement{input:PathBuf,request_file:PathBuf},
     PreviewReplacement{input:PathBuf,request_file:PathBuf,parent:PathBuf},
     ExportPages {input:PathBuf,request_file:Option<PathBuf>,output:PathBuf},
+    #[cfg(target_os = "linux")]
+    SplitPages { input: PathBuf, request_file: PathBuf, output: PathBuf },
     InspectNestedText {input:PathBuf,page:u32,offset:usize},
     InspectForms {input:PathBuf,page:u32,offset:usize},
     InspectComments {input:PathBuf,page:u32,offset:usize},
@@ -76,6 +80,8 @@ impl Request {
             Self::PlanReplacement{..}=>"plan-replacement",
             Self::PreviewReplacement{..}=>"preview-replacement",
             Self::ExportPages {..}=>"export-pages",
+            #[cfg(target_os = "linux")]
+            Self::SplitPages { .. } => "split-pages",
             Self::InspectNestedText {..}=>"inspect-nested-text",
             Self::InspectForms {..}=>"inspect-forms",
             Self::InspectComments {..}=>"inspect-comments",
@@ -100,6 +106,8 @@ impl Request {
             Self::InspectImages{input,..}=>input,
             Self::PlanReplacement{input,..}|Self::PreviewReplacement{input,..}=>input,
             Self::ExportPages {input,..}=>input,
+            #[cfg(target_os = "linux")]
+            Self::SplitPages { input, .. } => input,
             Self::InspectNestedText {input,..} | Self::InspectForms {input,..} | Self::PreviewForm {input,..} | Self::Info { input } | Self::Text { input, .. } | Self::Render { input, .. }
             | Self::InspectText { input, .. } | Self::InspectParagraph {input,..} | Self::InspectTextGroup {input,..}
             | Self::InspectComments {input,..} | Self::PreviewComment {input,..} => input,
@@ -175,10 +183,15 @@ pub(crate) fn execute_with_assets(
         return text_preview::save(input,manifest_hash,output);
     }
     let organization=if let Request::ExportPages {request_file:Some(path),..}=&request {Some(page_organization::PageOrganization::read(path)?)}else{None};
+    #[cfg(target_os = "linux")]
+    let split = match &request {
+        Request::SplitPages { request_file, .. } => Some(page_split::SplitSelection::read(request_file)?),
+        _ => None,
+    };
     let image_edit=if let Request::PreviewImage{request_file,..}=&request{Some(image_automation::ImageEdit::read(request_file)?)}else{None};
     // Keep the exact input (including ciphertext) for a validated no-op. Native
     // opening and eventual no-op publication use the same private snapshot.
-    let original = if matches!(&request, Request::PreviewImage{..} | Request::PreviewReplacement{..} | Request::PreviewText { .. } | Request::PreviewTextBatch {..} | Request::PreviewTextGroup {..} | Request::PreviewParagraph { .. } | Request::PreviewComment {..} | Request::ExportPages {..}) {
+    let original = if matches!(&request, Request::PreviewImage{..} | Request::PreviewReplacement{..} | Request::PreviewText { .. } | Request::PreviewTextBatch {..} | Request::PreviewTextGroup {..} | Request::PreviewParagraph { .. } | Request::PreviewComment {..} | Request::ExportPages {..}) || request.command() == "split-pages" {
         Some(original_snapshot::OriginalSnapshot::capture(request.input())?)
     } else {
         None
@@ -199,6 +212,8 @@ pub(crate) fn execute_with_assets(
         Request::PlanReplacement{request_file,..}=>replacement::plan(engine,info,replacement::ReplacementRequest::read(&request_file,false)?),
         Request::PreviewReplacement{request_file,parent,..}=>replacement::preview(engine,info,replacement::ReplacementRequest::read(&request_file,true)?,&parent,password,original.as_ref().ok_or_else(||invalid("Missing immutable replacement input."))?,fonts),
         Request::ExportPages {output,..}=>page_organization::export(engine,info,organization.as_ref(),original.as_ref().ok_or_else(||invalid("Missing immutable page-organization input."))?,&output,password),
+        #[cfg(target_os = "linux")]
+        Request::SplitPages { output, .. } => page_split::export(engine, info, split.expect("split request was parsed"), &output),
         Request::InspectNestedText {page,offset,..}=>nested_inspection::inspect(engine,info,page,offset),
         Request::InspectForms {page,offset,..}=>form_automation::inspect(engine,info,page,offset),
         Request::InspectComments {page,offset,..}=>comment_inspection::inspect(engine,info,page,offset),

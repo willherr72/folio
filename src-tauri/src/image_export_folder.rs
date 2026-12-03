@@ -3,7 +3,7 @@
 #[path = "image_export_folder_linux.rs"]
 mod linux;
 #[cfg(target_os = "linux")]
-pub(crate) use linux::OwnedImageFolder;
+pub(crate) use linux::{open_export_parent, open_parent, same_entry, OwnedImageFolder};
 
 #[cfg(not(target_os = "linux"))]
 use crate::page_image_export::io_error;

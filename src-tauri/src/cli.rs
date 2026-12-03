@@ -18,6 +18,7 @@ folio-cli info INPUT.pdf [options]\n\
 folio-cli plan-replacement INPUT.pdf --request INTENT.json [options]\n\
 folio-cli preview-replacement INPUT.pdf --request INTENT.json --out-dir EXISTING_DIR [options]\n\
 folio-cli export-pages INPUT.pdf --out NEW.pdf [--request PAGES.json] [options]\n\
+folio-cli split-pages INPUT.pdf --out NEW_DIR --request GROUPS.json [options] (Linux)\n\
 folio-cli compose-pages --input PDF [--input PDF ...] --out NEW.pdf [--request PLAN.json] [--passwords-stdin] [--engine PATH]\n\
 folio-cli fonts --font FONT [--font FONT ...]\n\
 folio-cli images --image IMAGE [--image IMAGE ...]\n\
@@ -45,6 +46,7 @@ Options: --engine PATH, --password-stdin\n\
 Pages are 1-based; text/render omit --page for all pages. PNG defaults to 150 DPI and a new child folder.\n\
 Inspection requires --page; --offset defaults to 0 and returns up to 100 text runs.\n\
 Text uses the desktop UTF-8 export, with a BOM. Existing files are never overwritten.\n\
+split-pages writes part-0001.pdf, part-0002.pdf, and so on. Request example: {\"version\":1,\"groups\":[[{\"page\":3},{\"page\":1}],[{\"page\":2,\"rotation\":90}]]}.\n\
 export-pages omits --request for an exact copy. Request example: {\"version\":1,\"pages\":[{\"page\":1,\"rotation\":90}]}.\n\
 Passwords are read as one UTF-8 line from stdin only when requested (maximum 1024 bytes).\n\
 Success JSON goes to stdout; error JSON to stderr. Exit codes: 0 success, 2 arguments, 1 operation.\n\
@@ -99,7 +101,7 @@ fn parse(args: Vec<OsString>) -> Result<Action, &'static str> {
     }
     if (args.len() == 1 && args[0] == "--help")
         || (args.len() == 2
-            && matches!(args[0].to_str(), Some("preview-image" | "images" | "inspect-images" | "plan-replacement" | "preview-replacement" | "fonts" | "info" | "export-pages" | "compose-pages" | "text" | "render" | "inspect-nested-text" | "inspect-text" | "inspect-paragraph" | "inspect-text-group" | "preview-text" | "preview-text-batch" | "preview-text-group" | "preview-paragraph" | "preview-form" | "preview-comment" | "inspect-forms" | "inspect-comments" | "save-text-preview"))
+            && ((args[0] == "split-pages" && cfg!(target_os = "linux")) || matches!(args[0].to_str(), Some("preview-image" | "images" | "inspect-images" | "plan-replacement" | "preview-replacement" | "fonts" | "info" | "export-pages" | "compose-pages" | "text" | "render" | "inspect-nested-text" | "inspect-text" | "inspect-paragraph" | "inspect-text-group" | "preview-text" | "preview-text-batch" | "preview-text-group" | "preview-paragraph" | "preview-form" | "preview-comment" | "inspect-forms" | "inspect-comments" | "save-text-preview")))
             && args[1] == "--help")
     {
         return Ok(Action::Help);
@@ -131,7 +133,8 @@ fn parse(args: Vec<OsString>) -> Result<Action, &'static str> {
         return Ok(Action::Fonts(paths));
     }
     if command=="compose-pages"{return parse_compose(&args);}
-    if !matches!(command, "preview-image" | "inspect-images" | "plan-replacement" | "preview-replacement" | "info" | "export-pages" | "text" | "render" | "inspect-nested-text" | "inspect-text" | "inspect-paragraph" | "inspect-text-group" | "preview-text" | "preview-text-batch" | "preview-text-group" | "preview-paragraph" | "preview-form" | "preview-comment" | "inspect-forms" | "inspect-comments" | "save-text-preview") {
+    let split = cfg!(target_os = "linux") && command == "split-pages";
+    if !split && !matches!(command, "preview-image" | "inspect-images" | "plan-replacement" | "preview-replacement" | "info" | "export-pages" | "text" | "render" | "inspect-nested-text" | "inspect-text" | "inspect-paragraph" | "inspect-text-group" | "preview-text" | "preview-text-batch" | "preview-text-group" | "preview-paragraph" | "preview-form" | "preview-comment" | "inspect-forms" | "inspect-comments" | "save-text-preview") {
         return Err("Unknown command. See --help.");
     }
     let input = args
@@ -166,9 +169,9 @@ fn parse(args: Vec<OsString>) -> Result<Action, &'static str> {
         if !(flag == "--engine"
             || (flag=="--image" && command=="preview-image")
             || (flag=="--font" && matches!(command,"preview-text"|"preview-text-batch"|"preview-paragraph"))
-            || (flag == "--out" && matches!(command,"text"|"save-text-preview"|"export-pages"))
+            || (flag == "--out" && (split || matches!(command,"text"|"save-text-preview"|"export-pages")))
             || (flag == "--out-dir" && matches!(command,"preview-image"|"preview-replacement"|"render"|"preview-text"|"preview-text-batch" | "preview-text-group"|"preview-paragraph"|"preview-form"|"preview-comment"))
-            || (flag == "--request" && matches!(command,"preview-image"|"plan-replacement"|"preview-replacement"|"preview-text"|"preview-text-batch" | "preview-text-group"|"preview-paragraph"|"preview-form"|"preview-comment"|"export-pages"))
+            || (flag == "--request" && (split || matches!(command,"preview-image"|"plan-replacement"|"preview-replacement"|"preview-text"|"preview-text-batch" | "preview-text-group"|"preview-paragraph"|"preview-form"|"preview-comment"|"export-pages")))
             || (flag == "--manifest-sha256" && command=="save-text-preview")
             || (flag == "--page" && matches!(command,"inspect-images"|"text"|"render"|"inspect-nested-text"|"inspect-text"|"inspect-paragraph"|"inspect-text-group"|"inspect-forms"|"inspect-comments"))
             || (flag == "--selection-id" && matches!(command,"inspect-paragraph"|"inspect-text-group"))
@@ -230,6 +233,12 @@ fn parse(args: Vec<OsString>) -> Result<Action, &'static str> {
         "plan-replacement"=>Request::PlanReplacement{input,request_file:request_file.ok_or("Replacement planning requires --request INTENT.json.")?},
         "preview-replacement"=>Request::PreviewReplacement{input,request_file:request_file.ok_or("Replacement preview requires --request INTENT.json.")?,parent:parent.ok_or("Replacement preview requires --out-dir EXISTING_DIR.")?},
         "info" => Request::Info { input },
+        #[cfg(target_os = "linux")]
+        "split-pages" => Request::SplitPages {
+            input,
+            request_file: request_file.ok_or("PDF split requires --request GROUPS.json.")?,
+            output: out.ok_or("PDF split requires --out NEW_DIR.")?,
+        },
         "export-pages"=>Request::ExportPages {input,request_file,output:out.ok_or("Page export requires --out NEW.pdf.")?},
         "preview-image"=>Request::PreviewImage{input,request_file:request_file.ok_or("Image preview requires --request EDIT.json.")?,parent:parent.ok_or("Image preview requires --out-dir EXISTING_DIR.")?},
         "inspect-images"=>Request::InspectImages{input,page:page.ok_or("Image inspection requires --page N.")?,offset:offset as usize},
@@ -363,7 +372,7 @@ fn success_response(command: &str, result: Value) -> Result<Value, EngineError> 
     if matches!(command,"inspect-images"|"preview-image"|"images") {automation::image_automation::check_response(&response)?;}
     if command=="inspect-forms" {automation::form_automation::check_response(&response)?;}
     if command=="inspect-comments" {automation::comment_inspection::check_response(&response)?;}
-    if matches!(command,"export-pages"|"compose-pages") {automation::page_organization::check_cli_response(&response)?;}
+    if matches!(command,"export-pages"|"compose-pages"|"split-pages") {automation::page_organization::check_cli_response(&response)?;}
     Ok(response)
 }
 #[cfg(test)]
