@@ -2,6 +2,7 @@
 mod inspection;
 pub(crate) mod comment_inspection;
 pub(crate) mod content_removal;
+mod content_removal_pages;
 pub(crate) mod image_automation;
 pub(crate) mod image_inputs;
 mod original_snapshot;

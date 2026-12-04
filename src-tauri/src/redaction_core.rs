@@ -432,48 +432,8 @@ fn prepare_mode(
     }
     let mut h = Sha256::new();
     h.update(b"Folio private whole-block redaction v1");
-    for p in &b.pages {
-        hash_piece(&mut h, &number(&p.width)?.to_be_bytes());
-        hash_piece(&mut h, &number(&p.height)?.to_be_bytes());
-        if p.auxiliary_boxes.iter().any(Option::is_some) {
-            h.update(b"Folio auxiliary page boxes v1");
-        }
-        for (key, coordinates) in AUXILIARY_BOXES.iter().zip(&p.auxiliary_boxes) {
-            if let Some(coordinates) = coordinates {
-                hash_piece(&mut h, key.as_bytes());
-                for coordinate in coordinates {
-                    hash_piece(&mut h, &number(coordinate)?.to_be_bytes());
-                }
-            }
-        }
-        h.update((p.fonts.len() as u64).to_be_bytes());
-        for f in &p.fonts {
-            hash_piece(&mut h, &f.digest);
-        }
-        h.update((p.graphics.len() as u64).to_be_bytes());
-        for state in &p.graphics {
-            hash_piece(&mut h, &state.digest);
-        }
-        // Preserve existing text selection identities when images are absent.
-        if !p.images.is_empty() {
-            h.update(b"Folio area image resources v1");
-            h.update((p.images.len() as u64).to_be_bytes());
-            for image in &p.images {
-                hash_piece(&mut h, &image.digest);
-            }
-        }
-        if let Some(record) = &p.ocr {
-            h.update(b"Folio scan OCR redaction v1");
-            hash_piece(&mut h, &serde_json::to_vec(record).map_err(|_| invalid())?);
-        }
-        hash_piece(
-            &mut h,
-            &Content {
-                operations: &p.program.operations,
-            }
-            .encode()
-            .map_err(|_| invalid())?,
-        );
+    for page in &b.pages {
+        hash_page(&mut h, page)?;
     }
     Ok(Prepared {
         pages: b.pages,
@@ -481,6 +441,79 @@ fn prepare_mode(
         omitted: b.omitted,
     })
 }
+fn hash_page(h: &mut Sha256, p: &Page) -> EngineResult<()> {
+    hash_piece(h, &number(&p.width)?.to_be_bytes());
+    hash_piece(h, &number(&p.height)?.to_be_bytes());
+    if p.auxiliary_boxes.iter().any(Option::is_some) {
+        h.update(b"Folio auxiliary page boxes v1");
+    }
+    for (key, coordinates) in AUXILIARY_BOXES.iter().zip(&p.auxiliary_boxes) {
+        if let Some(coordinates) = coordinates {
+            hash_piece(h, key.as_bytes());
+            for coordinate in coordinates {
+                hash_piece(h, &number(coordinate)?.to_be_bytes());
+            }
+        }
+    }
+    h.update((p.fonts.len() as u64).to_be_bytes());
+    for f in &p.fonts {
+        hash_piece(h, &f.digest);
+    }
+    h.update((p.graphics.len() as u64).to_be_bytes());
+    for state in &p.graphics {
+        hash_piece(h, &state.digest);
+    }
+    // Preserve existing text selection identities when images are absent.
+    if !p.images.is_empty() {
+        h.update(b"Folio area image resources v1");
+        h.update((p.images.len() as u64).to_be_bytes());
+        for image in &p.images {
+            hash_piece(h, &image.digest);
+        }
+    }
+    if let Some(record) = &p.ocr {
+        h.update(b"Folio scan OCR redaction v1");
+        hash_piece(h, &serde_json::to_vec(record).map_err(|_| invalid())?);
+    }
+    hash_piece(
+        h,
+        &Content {
+            operations: &p.program.operations,
+        }
+        .encode()
+        .map_err(|_| invalid())?,
+    );
+    Ok(())
+}
+
+/// Canonical content and resources, independent of aliases and object numbers.
+pub(crate) fn area_page_fingerprints(
+    doc: &Document,
+    require_single_image_paints: bool,
+) -> EngineResult<Vec<[u8; 32]>> {
+    let prepared = prepare_area(doc)?;
+    let mut source_images = HashSet::new();
+    prepared
+        .pages
+        .iter()
+        .map(|page| {
+            if require_single_image_paints {
+                // Canonicalization merges aliases for the same image on a page.
+                // Another paint could leave the original samples recoverable.
+                let paints = page.program.operations.iter()
+                    .filter(|op| op.operator == "Do")
+                    .count();
+                require(page.images.len() == paints)?;
+                require(page.images.iter().all(|image| source_images.insert(image.digest)))?;
+            }
+            let mut h = Sha256::new();
+            h.update(b"Folio CLI multi-page content preservation v1");
+            hash_page(&mut h, page)?;
+            Ok(h.finalize().into())
+        })
+        .collect()
+}
+
 pub(super) fn selection_id(p: &Prepared, page: usize, block: usize) -> String {
     let mut h = Sha256::new();
     h.update(&p.digest);

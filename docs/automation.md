@@ -388,9 +388,24 @@ and candidate PDF bytes. It writes a separate PDF at a new destination. If the
 review changes, run it again and acknowledge the new receipt. The CLI accepts
 the same `--password-stdin` option and preserves the desktop admission checks.
 
+For reviewed CLI export across pages, use the same mark format with
+`"version": 2` and the commands above. The PDF must have 2 to 8 pages, and at
+least two pages must be marked. Every marked page must contribute a checked
+removal. Page content and resources must be independently owned. This workflow
+admits native-supported text, paths, and lossless images with unique samples
+and one paint per image. JPEG and shared page resources are refused.
+
+The version 2 receipt lists the checked removal footprints in `pages` and the
+structural and raster fingerprints of unmarked pages in `unchangedPages`. The
+same `--acknowledge-review` hash covers all these pages. Export repeats the
+checks on the complete candidate and publishes one new PDF only after every
+page passes.
+
+### Export reviewed content removal through MCP
+
 On Linux, call `folio_review_content_removal` with `forExport: true` to
-receive `reviewId` and a nested `receipt` with the same fields as the CLI
-review-for-export result. Inspect the marks, checked footprints and disclosures,
+receive `reviewId` and a nested `receipt` with the same fields as the version 1
+CLI review-for-export result for one-page PDFs. Inspect the marks, checked footprints and disclosures,
 then call `folio_export_content_removal` with the same live `documentId`,
 `reviewId`, `acknowledgeReviewSha256` set to the receipt's `reviewSha256`,
 and a new `filename`. Pass `acknowledgeExpansion: true` and
