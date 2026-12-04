@@ -322,118 +322,166 @@ open desktop tabs. The same executable provides these workflows through local MC
 
 
 
-### Review content removal
+### Reviewed Remove content on Linux
 
-```sh
-folio-cli review-content-removal report.pdf --request marks.json
-```
+These examples use the Linux archive associated with Debian build .110.19
+(`2c033a66`). Keep the extracted resources next to `folio-cli` and put the
+executable on your `PATH`. The examples use the authored qualification PDFs
+`444-ocr.pdf` and `mixed-with-text.pdf`. Use coordinates from your own PDF when
+adapting the examples. A request can contain 1–64 rectangles in a UTF-8 JSON file
+up to 16 KiB. Use 1-based page numbers and displayed PDF points measured from
+the top-left. Each rectangle must fit within its page.
+
+#### CLI review and export
+
+For one page, set `source=444-ocr.pdf` and save this as `marks.json`.
 
 ```json
 {"version":1,"marks":[{"page":1,"rect":{"x":36,"y":106,"width":187.5,"height":56}}]}
 ```
 
-Use a JSON file up to 16 KiB with 1 to 64 rectangles. Page numbers are 1-based.
-Rectangles use displayed PDF points measured from the top-left of the page and
-must lie within it. The source is subject to desktop Remove content admission,
-including the refusal of protected PDFs. Authentication uses the standard
-`--password-stdin` option.
+For 2–8 pages, set `source=mixed-with-text.pdf` and use version 2. Mark at least
+two pages. Each marked page must contribute a checked removal. This four-page
+example marks pages 1–3 and leaves page 4 unmarked.
 
-The response reports aggregate removal counts and affected pages in page
-order. Each page reports its dimensions, removal counts, the number of source
-image pixels selected for removal, and `extent`, the bounding rectangle of
-disclosed removal geometry in the same coordinate system as the marks.
-The native raster check also accounts for rendering influence outside that
-geometry. The result's `acknowledgmentRequired.expansionBeyondMarks` and
-`acknowledgmentRequired.metadataOmissions` flags describe the disclosures a
-desktop user would acknowledge. `omittedMetadata` lists the affected metadata
-categories.
-
-The command returns JSON on stdout and writes no preview or document files.
-For an otherwise admitted 4:2:0 JPEG scan, stderr reports `invalid_request`
-with reason `content-removal-subsampled-jpeg`. An ambiguous image ownership
-refusal uses `invalid_request` without a reason.
-
-The MCP tool `folio_review_content_removal` takes the same version 1 request
-plus a live `documentId` from `folio_list_documents`. It uses
-the session's immutable document snapshot and launch credentials. The complete
-MCP reply is limited to 256 KiB and carries the same review fields as the CLI.
-Review creates no preview ID, session document, or exported file.
-
-### Export reviewed content removal
-
-```sh
-folio-cli review-content-removal report.pdf --request marks.json --for-export > review.json
-# Inspect review.json and use its result.reviewSha256 value.
-folio-cli export-content-removal report.pdf --request marks.json --review review.json \
-  --acknowledge-review REVIEW_SHA256 --out redacted.pdf \
-  --acknowledge-expansion --acknowledge-metadata-omissions
+```json
+{
+  "version": 2,
+  "marks": [
+    {"page":1,"rect":{"x":36,"y":106,"width":187.5,"height":56}},
+    {"page":2,"rect":{"x":36,"y":106,"width":187.5,"height":56}},
+    {"page":3,"rect":{"x":16,"y":40,"width":78,"height":68}}
+  ]
+}
 ```
 
-Reviewed export on Linux supports one-page PDFs within the native removal and
-in-memory source budgets. The destination filesystem must support anonymous
-temporary files, and the CLI publishes through `/proc/self/fd`.
-Keep the review response as emitted. It includes the normalized
-request, the source and candidate PDF fingerprints, and the checked footprint.
-The footprint reports the raster dimensions and bounding boxes for source
-removal and renderer influence as `[left, top, right, bottom]` in top-left raster
-pixels, with exclusive right and bottom edges. The mask fingerprint binds the
-full checked footprint. The receipt includes raster fingerprints and contains
-no extracted text, image data, or PDF bytes.
+Run the same commands for either request, using a fresh working directory for
+each example.
 
-Pass the reviewed fingerprint to explicitly acknowledge the request and checked
-footprint. Each flag shown in the example is required when its corresponding
-`acknowledgmentRequired` field is true. Export repeats the native content and
-raster checks and requires the same source bytes, normalized marks, receipt,
-and candidate PDF bytes. It writes a separate PDF at a new destination. If the
-review changes, run it again and acknowledge the new receipt. The CLI accepts
-the same `--password-stdin` option and preserves the desktop admission checks.
+```sh
+folio-cli review-content-removal "$source" --request marks.json --for-export > review.json
+jq '.result | {request, pages, unchangedPages, acknowledgmentRequired, omittedMetadata}' review.json
+```
 
-For reviewed CLI export across pages, use the same mark format with
-`"version": 2` and the commands above. The PDF must have 2 to 8 pages, and at
-least two pages must be marked. Every marked page must contribute a checked
-removal. Page content and resources must be independently owned. This workflow
-admits native-supported text, paths, and images with unique samples and one
-paint per image. JPEG is limited to full-page grayscale and baseline 4:4:4
-color scans with verified Folio OCR. Use one mark per JPEG scan being redacted.
-Subsampled JPEG and shared or ambiguous page resources are refused.
+Review creates no PDF. Keep `review.json` as emitted. It binds the normalized
+request and the source and candidate PDF hashes. In `pages`, inspect the
+removal counts and `extent` in displayed points. Within each
+`checkedFootprint`, `mask.sourceBounds` bounds the removal and
+`mask.influenceBounds` bounds the allowed renderer influence.
+Both boxes are `[left, top, right, bottom]` in top-left raster pixels at the
+reported raster size, with exclusive right and bottom edges. The mask hash
+binds the full checked footprint. Whole paths and JPEG blocks can extend
+beyond the marks. Version 2 also lists structural and raster fingerprints
+for unmarked pages in `unchangedPages`.
 
-The version 2 receipt lists the checked removal footprints in `pages` and the
-structural and raster fingerprints of unmarked pages in `unchangedPages`. The
-same `--acknowledge-review` hash covers all these pages. Export repeats the
-checks on the complete candidate and publishes one new PDF only after every
-page passes.
+Once you accept the actual receipt, use its `reviewSha256` to acknowledge
+the complete checked plan. Both fixtures report `true` for
+`acknowledgmentRequired.expansionBeyondMarks` and
+`acknowledgmentRequired.metadataOmissions`. After accepting the expansion and
+the categories in `omittedMetadata`, pass both flags as shown. For other
+receipts, pass each flag when its corresponding field is true.
 
-### Export reviewed content removal through MCP
+```sh
+review_sha=$(jq -er '.result.reviewSha256' review.json)
+folio-cli export-content-removal "$source" --request marks.json --review review.json \
+  --acknowledge-review "$review_sha" --acknowledge-expansion \
+  --acknowledge-metadata-omissions --out redacted.pdf
+```
 
-On Linux, call `folio_review_content_removal` with `forExport: true` to
-receive `reviewId` and a nested `receipt` matching the CLI review-for-export
-result. Use `"version": 1` for a one-page PDF or `"version": 2` for a PDF
-with 2 to 8 pages and marks on at least two pages. Version 2 uses the same
-native admission as reviewed CLI export, including the JPEG scan limits and
-independent ownership of page content and resources. Every marked page must
-contribute a checked removal.
+Export repeats the checks against the source bytes, normalized marks, receipt and
+candidate PDF. Changed inputs require a fresh review and acknowledgment. To
+test a refusal with either fixture, repeat the export with a fresh filename and
+omit `--acknowledge-expansion`. It returns `invalid_request` and leaves the
+destination absent.
 
-Inspect the marks, checked footprints, unmarked-page fingerprints in
-`unchangedPages` for version 2, and disclosures. Then call
-`folio_export_content_removal` with the same live `documentId`,
-`reviewId`, `acknowledgeReviewSha256` set to the receipt's `reviewSha256`,
-and a new `filename`. That hash acknowledges the complete checked plan for
-all pages. Pass `acknowledgeExpansion: true` and
-`acknowledgeMetadataOmissions: true` when the corresponding
-`acknowledgmentRequired` fields are true. A successful review with a different
-receipt supersedes the previous review on that document. Closing the document
-or ending the session releases the review. An alias or a newly applied version
-requires its own review.
+For a version 1 summary without an export receipt, omit `--for-export`.
+Version 2 requires it. The CLI accepts the standard `--password-stdin` option.
+Protected PDFs are refused even with owner credentials.
 
-The filename must be a single basename of at most 127 characters with a
-lowercase `.pdf` extension. Start it with an ASCII letter or digit and use only
-ASCII letters, digits, spaces, periods, hyphens and underscores. The tool
-permanently removes the reviewed content from a new PDF in the configured
-output directory and returns the path, byte count and hashes. The source
-remains unchanged. The worker writes the checked copy to an anonymous file.
-The supervisor handles pending cancellation or stdin EOF before committing
-the new filename. Once committed, the PDF persists even if the client cancels
-or disconnects before receiving the reply.
+#### MCP review and export
+
+In your MCP client, start a local server with the same source and a separate,
+existing output directory.
+
+```sh
+folio-cli mcp --input "$source" --out-dir Exports
+```
+
+Call `folio_list_documents` with `{}` and set `document_id` to the `id` of
+the intended entry in `documents`. Submit the generated JSON as the
+`tools/call` parameters for either version of `marks.json`.
+
+```sh
+jq --arg doc "$document_id" \
+  '{name:"folio_review_content_removal", arguments:(. + {documentId:$doc, forExport:true})}' marks.json
+```
+
+The tool returns `reviewId` and a nested `receipt` with the same disclosures
+as the CLI. Review creates no preview ID or exported file. Save the returned
+`{reviewId, receipt}` object as
+`mcp-review.json`. After reviewing and accepting both disclosures for these
+fixtures, submit the generated export parameters in the **same live session**.
+
+```sh
+jq --arg doc "$document_id" '{
+  name:"folio_export_content_removal",
+  arguments:{
+    documentId:$doc, reviewId:.reviewId,
+    acknowledgeReviewSha256:.receipt.reviewSha256,
+    acknowledgeExpansion:true, acknowledgeMetadataOmissions:true,
+    filename:"redacted.pdf"
+  }
+}' mcp-review.json
+```
+
+Use the acknowledgment booleans when their corresponding receipt fields are
+true. A different successful review supersedes the old handle on that
+document. Closing the document or ending the session releases the handle.
+An alias or a newly applied document version requires its own review.
+
+MCP accepts a new basename of at most 127 ASCII characters, starting with a
+letter or digit and ending in lowercase `.pdf`. Use letters, digits, spaces,
+periods, hyphens and underscores. The result includes the output path, byte
+count and hashes. Once the output is committed, it persists across disconnects.
+
+#### Admission, output and reopen checks
+
+Reviewed export admits native-supported text, paths and image content.
+Version 2 requires independently owned page content and resources, unique image
+samples and one paint per image. Shared or ambiguous ownership is refused.
+Supported JPEG input is a single
+full-page 8-bit grayscale or baseline 4:4:4 color scan on an upright page with
+verified Folio OCR. Use one mark per scan and cover each selected OCR word in
+full. Subsampled scans such as 4:2:0 are refused with
+`invalid_request` and reason `content-removal-subsampled-jpeg` when that
+condition is reached. A refusal on any marked page prevents the entire export.
+
+Both exporters require a writable, existing destination directory on a Linux
+filesystem that supports anonymous staging with `O_TMPFILE` and publication
+by linking through `/proc/self/fd`. Choose a new output name. The source and
+existing files are preserved.
+
+Reopen the exported PDF from disk and inspect the marked pages and nearby
+retained content. For these fixtures, the following commands reopen the CLI
+output, extract text with Poppler and compare the file hash with the receipt.
+For MCP, use the returned output path and the nested receipt's
+`candidateSha256`.
+
+```sh
+folio-cli info redacted.pdf
+pdftotext -layout redacted.pdf -
+printf '%s  %s\n' "$(jq -er '.result.candidateSha256' review.json)" redacted.pdf | sha256sum -c -
+```
+
+Expect one or four pages respectively. `Quartz` disappears from the marked
+scan pages while `Cobalt` and `Harbor` remain. In the batch, `Private2`
+disappears from page 3 and page 4 retains `Private3`.
+
+These checks cover reviewed occurrences within the defined page content scope.
+Copies elsewhere and other document data, such as attachments or metadata outside
+the receipt’s disclosures, require separate review.
+A visual cover leaves underlying content in place. Use **Remove content** for
+destructive removal of admitted page content.
 
 ### Editable batch split on Linux
 

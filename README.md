@@ -316,6 +316,7 @@ not separate applications needed for individual features.
   PDFs or edits that disturb retained content are refused. **Remove text…** remains
   available for text-only removal. This workflow is new in 0.31 development builds;
   older packages remain available.
+  [Reviewed Remove content in the Linux CLI and MCP](docs/automation.md#reviewed-remove-content-on-linux).
 - **Save a copy:** save a portable PDF with editable text, images, drawings and signatures,
   alongside highlights and comments. Reopening in Folio restores their controls,
   including on rotated or reorganized pages. No original files or sidecars are needed.
