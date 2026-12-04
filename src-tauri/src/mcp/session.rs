@@ -114,7 +114,23 @@ impl Session {
         if matches!(&call,Call::OrganizePages {..}|Call::MergeDocuments {..})&&!self.config.can_add(1){
             return Some(protocol::tool_error(id,modern,"document_limit","Session document storage is full. Close an unused document before organizing pages."));
         }
-        match Worker::start(&self.config, id.clone(), modern, call, preview) {
+        #[cfg(target_os = "linux")]
+        let (call, removal_export) = match call {
+            Call::ExportContentRemoval { document, arguments } => {
+                match super::content_removal::Export::prepare(&self.config, document, arguments) {
+                    Ok(export) => (Call::StageContentRemoval { document }, Some(export)),
+                    Err(error) => {
+                        let (code, message) = super::content_removal::publication_error(&error);
+                        return Some(protocol::tool_error(id, modern, code, message));
+                    }
+                }
+            }
+            call => (call, None),
+        };
+        match Worker::start(&self.config, id.clone(), modern, call, preview,
+            #[cfg(target_os = "linux")]
+            removal_export,
+        ) {
             Ok(worker) => {
                 self.active = Some(worker);
                 None
@@ -122,11 +138,11 @@ impl Session {
             Err(message) => Some(protocol::tool_error(id, modern, "worker_failed", message)),
         }
     }
-    pub fn poll(&mut self) -> Option<Value> {
+    pub fn poll(&mut self, idle: bool, permit_commit: impl FnOnce() -> bool) -> Option<Value> {
         let result = self
             .active
             .as_mut()
-            .and_then(|worker| worker.poll(&mut self.previews, &mut self.config));
+            .and_then(|worker| worker.poll(&mut self.previews, &mut self.config, idle, permit_commit));
         if result.is_some() {
             drop(self.active.take());
         }

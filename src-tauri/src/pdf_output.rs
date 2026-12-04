@@ -165,44 +165,108 @@ pub(crate) fn publish(path: &Path, bytes: &[u8]) -> EngineResult<()> {
 }
 
 #[cfg(target_os = "linux")]
-pub(crate) fn publish_new_checked(path: &Path, bytes: &[u8], check: impl FnOnce() -> EngineResult<()>) -> EngineResult<()> {
-    use rustix::fs::{self, AtFlags, Mode, OFlags, CWD};
-    use std::os::fd::AsRawFd;
+pub(crate) fn open_pdf_output_directory(path: &Path) -> EngineResult<std::fs::File> {
+    use rustix::fs::{self, Mode, OFlags};
 
+    fs::open(path, OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC, Mode::empty())
+        .map(std::fs::File::from)
+        .map_err(|error| io_error(error.into()))
+}
+
+#[cfg(target_os = "linux")]
+pub(crate) struct NewPdfOutput {
+    path: std::path::PathBuf,
+    directory: std::fs::File,
+    file: std::fs::File,
+}
+
+#[cfg(target_os = "linux")]
+impl NewPdfOutput {
+    pub(crate) fn prepare(path: &Path, directory: std::fs::File) -> EngineResult<Self> {
+        use rustix::fs::{self, AtFlags, Mode, OFlags};
+        use rustix::io::Errno;
+
+        let name = path.file_name().ok_or_else(|| EngineError::InvalidRequest("Choose a PDF output filename.".into()))?;
+        Self::check_directory(path, &directory)?;
+        match fs::statat(&directory, name, AtFlags::SYMLINK_NOFOLLOW) {
+            Ok(_) => return Err(Self::exists()),
+            Err(Errno::NOENT) => {}
+            Err(error) => return Err(io_error(error.into())),
+        }
+        // Keep the inode anonymous until the caller authorizes publication.
+        let file = fs::openat(&directory, ".", OFlags::TMPFILE | OFlags::WRONLY | OFlags::CLOEXEC, Mode::RUSR | Mode::WUSR)
+            .map_err(|error| {
+                if matches!(error, Errno::OPNOTSUPP | Errno::NOSYS | Errno::ISDIR) {
+                    EngineError::InvalidRequest("Choose a destination filesystem that supports anonymous PDF staging.".into())
+                } else {
+                    io_error(error.into())
+                }
+            })?;
+        Ok(Self { path: path.to_owned(), directory, file: file.into() })
+    }
+
+    pub(crate) fn file(&self) -> &std::fs::File {
+        &self.file
+    }
+
+    pub(crate) fn path(&self) -> &Path {
+        &self.path
+    }
+
+    fn check_directory(path: &Path, directory: &std::fs::File) -> EngineResult<()> {
+        use rustix::fs;
+
+        let parent = path.parent().ok_or_else(|| EngineError::InvalidRequest("The PDF output has no parent directory.".into()))?;
+        let opened = fs::fstat(directory).map_err(|error| io_error(error.into()))?;
+        let current = open_pdf_output_directory(parent)?;
+        let current = fs::fstat(&current).map_err(|error| io_error(error.into()))?;
+        if (opened.st_dev, opened.st_ino) != (current.st_dev, current.st_ino) {
+            return Err(EngineError::InvalidRequest("The PDF output directory changed during publication.".into()));
+        }
+        Ok(())
+    }
+
+    fn exists() -> EngineError {
+        EngineError::InvalidRequest("Choose a new file. A PDF already exists at this destination.".into())
+    }
+
+    pub(crate) fn publish_if(&self, permit_commit: impl FnOnce() -> bool) -> EngineResult<bool> {
+        use rustix::fs::{self, AtFlags, CWD};
+        use std::os::fd::AsRawFd;
+
+        Self::check_directory(&self.path, &self.directory)?;
+        let fd_path = format!("/proc/self/fd/{}", self.file.as_raw_fd());
+        if !permit_commit() {
+            return Ok(false);
+        }
+        fs::linkat(CWD, fd_path.as_str(), &self.directory, self.path.file_name().unwrap(), AtFlags::SYMLINK_FOLLOW)
+            .map(|()| true)
+            .map_err(|error| {
+                if error == rustix::io::Errno::EXIST {
+                    Self::exists()
+                } else {
+                    io_error(error.into())
+                }
+            })
+    }
+}
+
+#[cfg(target_os = "linux")]
+pub(crate) fn write_checked_pdf(mut file: &std::fs::File, bytes: &[u8]) -> EngineResult<()> {
     if bytes.is_empty() || bytes.len() > LIMIT {
         return Err(EngineError::InvalidRequest("PDF output must be between 1 byte and 512 MiB".into()));
     }
-    let parent = path.parent().ok_or_else(|| EngineError::InvalidRequest("destination has no parent".into()))?;
-    let name = path.file_name().ok_or_else(|| EngineError::InvalidRequest("destination has no filename".into()))?;
-    let directory = fs::open(parent, OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC, Mode::empty())
-        .map_err(|e| io_error(e.into()))?;
-    // Link the checked file descriptor into the held destination directory.
-    // Until then there is no name that another directory writer could replace.
-    let temporary = fs::openat(&directory, ".", OFlags::TMPFILE | OFlags::WRONLY | OFlags::CLOEXEC, Mode::RUSR | Mode::WUSR)
-        .map_err(|e| {
-            if matches!(e, rustix::io::Errno::OPNOTSUPP | rustix::io::Errno::NOSYS | rustix::io::Errno::ISDIR) {
-                EngineError::InvalidRequest("Choose a destination filesystem that supports anonymous PDF staging.".into())
-            } else {
-                io_error(e.into())
-            }
-        })?;
-    let mut temporary = std::fs::File::from(temporary);
-    temporary.write_all(bytes).map_err(io_error)?;
-    temporary.sync_all().map_err(io_error)?;
+    file.write_all(bytes).map_err(io_error)?;
+    file.sync_all().map_err(io_error)
+}
+
+#[cfg(target_os = "linux")]
+pub(crate) fn publish_new_checked(path: &Path, bytes: &[u8], check: impl FnOnce() -> EngineResult<()>) -> EngineResult<()> {
+    let parent = path.parent().ok_or_else(|| EngineError::InvalidRequest("The PDF output has no parent directory.".into()))?;
+    let output = NewPdfOutput::prepare(path, open_pdf_output_directory(parent)?)?;
+    write_checked_pdf(output.file(), bytes)?;
     check()?;
-    let opened = fs::fstat(&directory).map_err(|e| io_error(e.into()))?;
-    let current = fs::stat(parent).map_err(|e| io_error(e.into()))?;
-    if (opened.st_dev, opened.st_ino) != (current.st_dev, current.st_ino) {
-        return Err(EngineError::InvalidRequest("The PDF output directory changed during publication.".into()));
-    }
-    let fd_path = format!("/proc/self/fd/{}", temporary.as_raw_fd());
-    fs::linkat(CWD, fd_path.as_str(), &directory, name, AtFlags::SYMLINK_FOLLOW).map_err(|e| {
-        if e == rustix::io::Errno::EXIST {
-            EngineError::InvalidRequest("Choose a new file. A PDF already exists at this destination.".into())
-        } else {
-            io_error(e.into())
-        }
-    })
+    output.publish_if(|| true).map(|_| ())
 }
 
 #[cfg(not(target_os = "linux"))]

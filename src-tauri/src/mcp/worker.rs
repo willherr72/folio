@@ -20,7 +20,12 @@ use tempfile::TempDir;
 const MAX_REPLY: u64 = 16 * 1024 * 1024;
 const DEADLINE: Duration = Duration::from_secs(120);
 enum Kind {
-    ReviewContentRemoval,
+    ReviewContentRemoval {
+        #[cfg(target_os = "linux")]
+        export_document: Option<usize>,
+    },
+    #[cfg(target_os = "linux")]
+    StageContentRemoval,
     PlanReplacement,
     PreviewReplacement,
     MergeDocuments,
@@ -58,6 +63,8 @@ pub(super) struct Worker {
     directory: Option<TempDir>,
     #[cfg(target_os = "linux")]
     split_output: Option<crate::automation::page_split::SplitOutput>,
+    #[cfg(target_os = "linux")]
+    removal_export: Option<super::content_removal::Export>,
     started: Instant,
     kind: Kind,
     name: String,
@@ -146,9 +153,22 @@ impl Worker {
         modern: bool,
         call: Call,
         preview: Option<&Preview>,
+        #[cfg(target_os = "linux")]
+        removal_export: Option<super::content_removal::Export>,
     ) -> Result<Self, &'static str> {
         let (document, kind) = match &call {
-            Call::ReviewContentRemoval { document, .. } => (*document, Kind::ReviewContentRemoval),
+            Call::ReviewContentRemoval { document, for_export, .. } => {
+                #[cfg(not(target_os = "linux"))]
+                let _ = for_export;
+                (*document, Kind::ReviewContentRemoval {
+                    #[cfg(target_os = "linux")]
+                    export_document: for_export.then_some(*document),
+                })
+            }
+            #[cfg(target_os = "linux")]
+            Call::StageContentRemoval { document } => (*document, Kind::StageContentRemoval),
+            #[cfg(target_os = "linux")]
+            Call::ExportContentRemoval { .. } => return Err("Authorize the reviewed export before starting the PDF worker."),
             Call::PlanReplacement{document,..}=>(*document,Kind::PlanReplacement),
             Call::PreviewReplacement{document,..}=>(*document,Kind::PreviewReplacement),
             Call::MergeDocuments {documents,..}=>(*documents.first().ok_or("Select at least one document.")?,Kind::MergeDocuments),
@@ -233,7 +253,13 @@ impl Worker {
         } else {
             None
         };
-        let general_stage = || if matches!(kind, Kind::ReviewContentRemoval) {
+        let removal_operation = match kind {
+            Kind::ReviewContentRemoval { .. } => true,
+            #[cfg(target_os = "linux")]
+            Kind::StageContentRemoval => true,
+            _ => false,
+        };
+        let general_stage = || if removal_operation {
             let mut builder = tempfile::Builder::new();
             builder.prefix("folio-content-review-");
             #[cfg(unix)]
@@ -270,7 +296,9 @@ impl Worker {
         let directory = general_stage().map_err(|_| "Cannot create a private operation folder.")?;
         let mut command = Command::new(&config.executable);
         let verb = match kind {
-            Kind::ReviewContentRemoval => "review-content-removal",
+            Kind::ReviewContentRemoval { .. } => "review-content-removal",
+            #[cfg(target_os = "linux")]
+            Kind::StageContentRemoval => "mcp-stage-content-removal",
             Kind::PlanReplacement=>"plan-replacement",
             Kind::PreviewReplacement=>"preview-replacement",
             Kind::MergeDocuments|Kind::ExportComposition=>"compose-pages",
@@ -312,7 +340,7 @@ impl Worker {
             command.arg("--image").arg(file.path());image_files.push(file);
         }
         match call {
-            Call::ReviewContentRemoval { request, .. } => {
+            Call::ReviewContentRemoval { request, for_export, .. } => {
                 let bytes = serde_json::to_vec(&request).map_err(|_| "Cannot encode content removal marks.")?;
                 if bytes.len() as u64 > content_removal::MAX_REQUEST_BYTES {
                     return Err("Content removal marks exceed their byte limit.");
@@ -320,6 +348,15 @@ impl Worker {
                 let path = directory.path().join("marks.json");
                 std::fs::write(&path, bytes).map_err(|_| "Cannot stage content removal marks.")?;
                 command.arg("--request").arg(path);
+                if for_export {
+                    command.arg("--for-export").env("TMPDIR", directory.path());
+                }
+            }
+            #[cfg(target_os = "linux")]
+            Call::StageContentRemoval { document } => {
+                removal_export.as_ref().ok_or("The content removal export is unavailable.")?
+                    .configure_worker(&mut command, directory.path(), &config.documents[document])?;
+                command.env("TMPDIR", directory.path());
             }
             Call::PlanReplacement{intent,..}|Call::PreviewReplacement{intent,..}=>{
                 let preview=matches!(kind,Kind::PreviewReplacement);intent.validate(preview).map_err(|_|"Invalid replacement intent.")?;
@@ -467,13 +504,15 @@ impl Worker {
         }else if credential.is_some()&&!matches!(kind,Kind::Save|Kind::Apply){let secret=&credential.as_ref().unwrap().0;let mut payload=crate::private_storage::Sensitive(Vec::with_capacity(secret.len()+1));payload.0.extend_from_slice(secret);payload.0.push(b'\n');Some(payload)}else{None};
         let feed_password=payload.is_some();
         if feed_password{command.arg(if composition_documents.is_some(){"--passwords-stdin"}else{"--password-stdin"});}
+        let child_stdout = stdout.try_clone().map_err(|_| "Cannot connect worker output.")?;
+        #[cfg(target_os = "linux")]
+        let child_stdout = match &removal_export {
+            Some(export) => export.stdout().map_err(|_| "Cannot connect the anonymous PDF stage.")?,
+            None => child_stdout,
+        };
         command
             .stdin(if feed_password{Stdio::piped()}else{Stdio::null()})
-            .stdout(
-                stdout
-                    .try_clone()
-                    .map_err(|_| "Cannot connect worker output.")?,
-            )
+            .stdout(child_stdout)
             .stderr(
                 stderr
                     .try_clone()
@@ -500,6 +539,8 @@ impl Worker {
             directory: Some(directory),
             #[cfg(target_os = "linux")]
             split_output,
+            #[cfg(target_os = "linux")]
+            removal_export,
             started: Instant::now(),
             kind,
             name,
@@ -520,11 +561,19 @@ impl Worker {
         let _=self.finish_stdin();
     }
     fn finish_stdin(&mut self)->Result<(),()>{if let Some(thread)=self.feeder.take(){thread.join().map_err(|_|())?}else{Ok(())}}
+    fn is_content_removal(&self) -> bool {
+        match self.kind {
+            Kind::ReviewContentRemoval { .. } => true,
+            #[cfg(target_os = "linux")]
+            Kind::StageContentRemoval => true,
+            _ => false,
+        }
+    }
     fn failure(&self, code: &str, message: &str) -> Value {
         let reply=protocol::tool_error(self.id.clone(), self.modern, code, message);
         match self.kind {
             Kind::InspectImages | Kind::PreviewImage => protocol::image_wire_reply(reply),
-            Kind::ReviewContentRemoval => protocol::content_removal_wire_reply(reply),
+            _ if self.is_content_removal() => protocol::content_removal_wire_reply(reply),
             _ => reply,
         }
     }
@@ -582,7 +631,19 @@ impl Worker {
         }
         response
     }
-    pub fn poll(&mut self, previews: &mut PreviewStore, config: &mut Config) -> Option<Value> {
+    pub fn poll(
+        &mut self,
+        previews: &mut PreviewStore,
+        config: &mut Config,
+        idle: bool,
+        permit_commit: impl FnOnce() -> bool,
+    ) -> Option<Value> {
+        #[cfg(not(target_os = "linux"))]
+        let _ = (idle, permit_commit);
+        #[cfg(target_os = "linux")]
+        let staging_removal = matches!(self.kind, Kind::StageContentRemoval);
+        #[cfg(not(target_os = "linux"))]
+        let staging_removal = false;
         if self.started.elapsed() > DEADLINE {
             self.stop();
             return Some(self.failure("timeout", "PDF operation exceeded the 120-second limit."));
@@ -600,9 +661,10 @@ impl Worker {
                 self.stop();
                 Some(self.failure("worker_failed", "Cannot wait for the PDF worker."))
             }
+            Ok(Some(_)) if staging_removal && !idle => None,
             Ok(Some(status)) => {
                 if self.finish_stdin().is_err()&&status.success(){return Some(self.failure("worker_failed","Cannot deliver the configured PDF credential."));}
-                let parsed = read_json(if status.success() {
+                let parsed = read_json(if status.success() && !staging_removal {
                     &mut self.stdout
                 } else {
                     &mut self.stderr
@@ -616,7 +678,7 @@ impl Worker {
                 if !status.success() || value["ok"] != true {
                     let code = value["error"]["code"].as_str().unwrap_or("worker_failed");
                     let reason = value["error"]["reason"].as_str().unwrap_or_default();
-                    if matches!(self.kind, Kind::ReviewContentRemoval) && code == "invalid_request" {
+                    if self.is_content_removal() && code == "invalid_request" {
                         if reason == content_removal::SUBSAMPLED_JPEG_REASON {
                             return Some(protocol::content_removal_wire_reply(protocol::tool_result(
                                 self.id.clone(), self.modern, json!({"error": {
@@ -689,9 +751,17 @@ impl Worker {
                 }
                 if matches!(self.kind,Kind::OrganizePages|Kind::ExportPages|Kind::MergeDocuments|Kind::ExportComposition){return Some(self.pages_completed(result,config));}
                 match self.kind {
-                    Kind::ReviewContentRemoval => return Some(protocol::content_removal_wire_reply(
+                    #[cfg(target_os = "linux")]
+                    Kind::ReviewContentRemoval { export_document: Some(document) } => return Some(
+                        super::content_removal::retain_review(&mut config.documents[document], result, self.id.clone(), self.modern),
+                    ),
+                    Kind::ReviewContentRemoval { .. } => return Some(protocol::content_removal_wire_reply(
                         protocol::tool_result(self.id.clone(), self.modern, result, false),
                     )),
+                    #[cfg(target_os = "linux")]
+                    Kind::StageContentRemoval => return self.removal_export.as_ref()?.complete(
+                        result, self.id.clone(), self.modern, permit_commit,
+                    ),
                     #[cfg(target_os = "linux")]
                     Kind::SplitPages(count) => return Some(self.split_completed(result, count)),
                     Kind::Info => result["name"] = json!(self.name),
@@ -929,7 +999,7 @@ mod tests {
         ])
         .unwrap();
         let response = worker
-            .poll(&mut PreviewStore::default(), &mut config)
+            .poll(&mut PreviewStore::default(), &mut config, true, || true)
             .unwrap();
         assert_eq!(
             response["result"]["structuredContent"]["error"]["code"],
@@ -943,7 +1013,7 @@ mod tests {
     fn image_deadline_refusal_has_a_bounded_final_envelope(){
         let mut worker=sleeping_worker();worker.kind=Kind::InspectImages;worker.id=json!("x".repeat(300000));worker.started=Instant::now()-DEADLINE-Duration::from_secs(1);
         let dir=tempfile::tempdir().unwrap();let source=dir.path().join("source.pdf");std::fs::write(&source,b"source").unwrap();let mut config=Config::load(vec!["--input".into(),source.into_os_string(),"--out-dir".into(),dir.path().as_os_str().to_owned()]).unwrap();
-        let reply=worker.poll(&mut PreviewStore::default(),&mut config).unwrap();assert!(reply["id"].is_null());assert_eq!(reply["error"]["code"],-32600);assert!(serde_json::to_vec(&reply).unwrap().len()+1<=256*1024);assert!(worker.child.try_wait().unwrap().is_some());
+        let reply=worker.poll(&mut PreviewStore::default(),&mut config,true,||true).unwrap();assert!(reply["id"].is_null());assert_eq!(reply["error"]["code"],-32600);assert!(serde_json::to_vec(&reply).unwrap().len()+1<=256*1024);assert!(worker.child.try_wait().unwrap().is_some());
     }
 
     #[cfg(windows)]
@@ -958,7 +1028,7 @@ mod tests {
         let mut child=Command::new("cmd.exe").args(["/c","exit","0"]).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).creation_flags(0x08000000).spawn().unwrap();assert!(child.wait().unwrap().success());
         let mut stdout=tempfile::tempfile().unwrap();stdout.write_all(&serde_json::to_vec(&json!({"ok":true,"result":{"bundleName":"Folio preview-test","manifestSha256":hash,"protected":false}})).unwrap()).unwrap();
         let mut worker=Worker{id:json!("x".repeat(300000)),modern:true,child,stdout,stderr:tempfile::tempfile().unwrap(),directory:Some(stage),started:Instant::now(),kind:Kind::PreviewImage,name:"test".into(),candidate:None,expected_pages:None,batch_pages:vec![],credential:None,feeder:None,composition_credentials:vec![],composition_selected:vec![],_font_files:vec![],_image_files:vec![]};
-        let mut previews=PreviewStore::default();let reply=worker.poll(&mut previews,&mut config).unwrap();assert!(reply["id"].is_null());assert_eq!(reply["error"]["code"],-32600);assert!(serde_json::to_vec(&reply).unwrap().len()+1<=256*1024);assert_eq!(previews.list(),json!([]));assert!(!bundle.exists());assert!(!stage_path.exists());assert!(worker.directory.is_none());
+        let mut previews=PreviewStore::default();let reply=worker.poll(&mut previews,&mut config,true,||true).unwrap();assert!(reply["id"].is_null());assert_eq!(reply["error"]["code"],-32600);assert!(serde_json::to_vec(&reply).unwrap().len()+1<=256*1024);assert_eq!(previews.list(),json!([]));assert!(!bundle.exists());assert!(!stage_path.exists());assert!(worker.directory.is_none());
     }
 
     #[cfg(windows)]
@@ -1003,7 +1073,7 @@ mod tests {
         worker.child=Command::new("powershell.exe").args(["-NoProfile","-NonInteractive","-Command","exit 0"]).stdin(Stdio::piped()).stdout(Stdio::null()).stderr(Stdio::null()).creation_flags(0x08000000).spawn().unwrap();
         worker.feeder=Some(feed_stdin(&mut worker.child,crate::private_storage::Sensitive(vec![b'x';128*1024])).unwrap());
         let mut previews=PreviewStore::default();let deadline=Instant::now();let result=loop{
-            if let Some(result)=worker.poll(&mut previews,&mut config){break result;}
+            if let Some(result)=worker.poll(&mut previews,&mut config,true,||true){break result;}
             assert!(deadline.elapsed()<Duration::from_secs(5));std::thread::sleep(Duration::from_millis(10));
         };
         assert_eq!(result["result"]["isError"],true);assert_eq!(result["result"]["structuredContent"]["error"]["code"],"worker_failed");

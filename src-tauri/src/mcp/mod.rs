@@ -1,5 +1,7 @@
 //! Local stdio MCP. Only launch-authorized snapshots are addressable by tools.
 mod config;
+#[cfg(target_os = "linux")]
+mod content_removal;
 mod previews;
 mod protocol;
 mod session;
@@ -23,7 +25,7 @@ enum Frame {
     Oversize,
     Eof,
 }
-fn read_frames(reader: impl Read, tx: mpsc::SyncSender<Frame>) {
+fn read_frames(reader: impl Read, tx: mpsc::SyncSender<Frame>, eof: Arc<AtomicBool>) {
     let mut reader = io::BufReader::new(reader);
     loop {
         let mut line = Vec::new();
@@ -32,11 +34,13 @@ fn read_frames(reader: impl Read, tx: mpsc::SyncSender<Frame>) {
             let available = match reader.fill_buf() {
                 Ok(b) => b,
                 Err(_) => {
+                    eof.store(true, Ordering::Release);
                     let _ = tx.send(Frame::Eof);
                     return;
                 }
             };
             if available.is_empty() {
+                eof.store(true, Ordering::Release);
                 if !line.is_empty() || oversized {
                     let _ = tx.send(if oversized {
                         Frame::Oversize
@@ -115,7 +119,7 @@ impl Output {
 }
 pub fn run(args: Vec<OsString>) -> i32 {
     if args == [OsString::from("--help")] {
-        println!("Folio MCP — local stdio PDF tools\nfolio-cli mcp --input PDF [--input PDF ...] --out-dir EXISTING_DIR [--engine PATH] [--font FONT ...] [--image PNG_OR_JPEG ...] [--credentials FILE]\nLaunch inputs are immutable snapshots (1–64 PDFs, 512 MiB total). Tool calls use document IDs. Optional fonts are immutable launch-authorized inputs: at most16 files,16 MiB each,64 MiB total. Use folio_list_fonts and paragraph fontOverrides. Images are immutable launch inputs: at most 16 files, 64 MiB each, 128 MiB total; use folio_list_images, folio_inspect_images and folio_preview_image.\nExports create new child folders. Inspect text and preview replacements. Apply for further edits, save exact PDF copies, or discard. Close unused session documents to free capacity. Optional launch credentials are a bounded JSON array aligned with inputs; passwords never enter tools. Interactive password entry and unsaved desktop tabs are not supported.\nSupports MCP 2026-07-28 and legacy initialization. stdout is reserved for JSON-RPC.");
+        println!("Folio MCP — local stdio PDF tools\nfolio-cli mcp --input PDF [--input PDF ...] --out-dir EXISTING_DIR [--engine PATH] [--font FONT ...] [--image PNG_OR_JPEG ...] [--credentials FILE]\nLaunch inputs are immutable snapshots (1–64 PDFs, 512 MiB total). Tool calls use document IDs. Optional fonts are immutable launch-authorized inputs: at most16 files,16 MiB each,64 MiB total. Use folio_list_fonts and paragraph fontOverrides. Images are immutable launch inputs: at most 16 files, 64 MiB each, 128 MiB total; use folio_list_images, folio_inspect_images and folio_preview_image.\nExports create new files in the configured output directory. Inspect text and preview replacements. Apply for further edits, save exact PDF copies, or discard. Close unused session documents to free capacity. Optional launch credentials are a bounded JSON array aligned with inputs; passwords never enter tools. Interactive password entry and unsaved desktop tabs are not supported.\nSupports MCP 2026-07-28 and legacy initialization. stdout is reserved for JSON-RPC.");
         return 0;
     }
     let config = match Config::load(args) {
@@ -126,15 +130,23 @@ pub fn run(args: Vec<OsString>) -> i32 {
         }
     };
     let (tx, rx) = mpsc::sync_channel(32);
-    std::thread::spawn(move || read_frames(io::stdin().lock(), tx));
+    let eof = Arc::new(AtomicBool::new(false));
+    let reader_eof = eof.clone();
+    std::thread::spawn(move || read_frames(io::stdin().lock(), tx, reader_eof));
     let output = Output::start();
     let mut session = Session::new(config);
+    let mut pending = None;
     loop {
         session.prune();
         if output.failed.load(Ordering::Acquire) {
             return 1;
         }
-        let message = match rx.recv_timeout(Duration::from_millis(25)) {
+        let frame = pending.take().map_or_else(
+            || rx.recv_timeout(Duration::from_millis(25)),
+            Ok,
+        );
+        let idle = matches!(frame, Err(mpsc::RecvTimeoutError::Timeout));
+        let message = match frame {
             Ok(Frame::Eof) | Err(mpsc::RecvTimeoutError::Disconnected) => return 0,
             Err(mpsc::RecvTimeoutError::Timeout) => None,
             Ok(Frame::Oversize) => Some(protocol::error(
@@ -152,7 +164,21 @@ pub fn run(args: Vec<OsString>) -> i32 {
                 return 1;
             }
         }
-        if let Some(reply) = session.poll() {
+        // Drain pending input before committing a reviewed PDF. The worker
+        // cannot publish, so cancel and EOF can still discard the synced inode.
+        if let Some(reply) = session.poll(idle, || {
+            if eof.load(Ordering::Acquire) || output.failed.load(Ordering::Acquire) {
+                return false;
+            }
+            match rx.try_recv() {
+                Err(mpsc::TryRecvError::Empty) => true,
+                Ok(frame) => {
+                    pending = Some(frame);
+                    false
+                }
+                Err(mpsc::TryRecvError::Disconnected) => false,
+            }
+        }) {
             if output.send(reply).is_err() {
                 return 1;
             }

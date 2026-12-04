@@ -37,6 +37,8 @@ pub(super) struct Document {
     pub path: PathBuf,
     pub bytes: u64,
     pub credential:Credential,
+    #[cfg(target_os = "linux")]
+    pub removal_review: Option<super::content_removal::Review>,
     _snapshot: Snapshot,
 }
 enum Snapshot {
@@ -49,6 +51,8 @@ pub(super) struct Config {
     pub images: crate::automation::image_inputs::ImageInputs,
     pub documents: Vec<Document>,
     pub output: PathBuf,
+    #[cfg(target_os = "linux")]
+    pub removal_directory: Option<File>,
     pub engine: PathBuf,
     pub executable: PathBuf,
     next_document_id: u64,
@@ -139,6 +143,8 @@ impl Config {
                 path,
                 bytes,
                 credential:credentials.secret(index),
+                #[cfg(target_os = "linux")]
+                removal_review: None,
                 _snapshot: Snapshot::Launch { _file: destination },
             });
         }
@@ -147,6 +153,8 @@ impl Config {
             images,
             next_document_id: documents.len() as u64 + 1,
             documents,
+            #[cfg(target_os = "linux")]
+            removal_directory: crate::pdf_output::open_pdf_output_directory(&output).ok(),
             output,
             engine,
             executable,
@@ -197,6 +205,8 @@ impl Config {
             path,
             bytes: proof.bytes,
             credential,
+            #[cfg(target_os = "linux")]
+            removal_review: None,
             _snapshot: Snapshot::Derived {
                 _file: file,
                 _directory: directory,

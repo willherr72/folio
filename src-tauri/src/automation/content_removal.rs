@@ -1,6 +1,6 @@
 //! One-shot review and export using the desktop's private content-removal transaction.
 use super::{
-    ensure_absent, invalid, io, path_result, selected, success_envelope,
+    ensure_absent, invalid, io, selected, success_envelope,
     text_preview::{copy_hash, hex, read_bounded},
     Source,
 };
@@ -16,7 +16,7 @@ pub(crate) const MAX_MARKS: usize = 64;
 pub(crate) const MAX_PAGES: usize = 1000;
 // Match the viewport requested by the desktop removal dialog.
 const REVIEW_WIDTH: u32 = 900;
-const MAX_RECEIPT_BYTES: u64 = 32 * 1024;
+pub(crate) const MAX_RECEIPT_BYTES: u64 = 32 * 1024;
 const STALE: &str =
     "The reviewed source, marks, or result changed. Run a new content removal review.";
 pub(crate) const REFUSED: &str =
@@ -68,7 +68,7 @@ impl ReviewRequest {
     }
 }
 
-pub(super) struct Approval<'a> {
+pub(crate) struct Approval<'a> {
     pub receipt: &'a Path,
     pub sha256: &'a str,
     pub expansion: bool,
@@ -132,6 +132,53 @@ pub(super) fn export(
         .ok_or_else(|| invalid("Choose a PDF output filename."))?;
     let output = parent.join(name);
     ensure_absent(&output)?;
+    export_checked(engine, input, request_file, password, approval, |receipt, bytes, check| {
+        let result = super::path_result(
+            json!({"bytes": bytes.len(), "reviewSha256": receipt["reviewSha256"]}),
+            "path",
+            &output,
+        );
+        crate::pdf_output::publish_new_checked(&output, bytes, check)?;
+        Ok(result)
+    })
+}
+
+#[cfg(target_os = "linux")]
+pub(crate) fn stage(
+    engine: &PdfEngine,
+    input: &Path,
+    request_file: &Path,
+    password: Option<&str>,
+    approval: Approval<'_>,
+) -> EngineResult<Value> {
+    use std::os::{fd::AsFd, unix::fs::MetadataExt};
+
+    // The supervisor passes its anonymous destination inode as stdout.
+    // Never send candidate bytes to a terminal, pipe, or named file.
+    let file = std::fs::File::from(std::io::stdout().as_fd().try_clone_to_owned().map_err(io)?);
+    let metadata = file.metadata().map_err(io)?;
+    if !metadata.is_file() || metadata.nlink() != 0 || metadata.len() != 0 {
+        return Err(invalid("The content removal worker requires an empty anonymous output file."));
+    }
+    export_checked(engine, input, request_file, password, approval, |receipt, bytes, check| {
+        crate::pdf_output::write_checked_pdf(&file, bytes)?;
+        check()?;
+        Ok(json!({
+            "bytes": bytes.len(),
+            "reviewSha256": receipt["reviewSha256"],
+            "sha256": receipt["candidateSha256"],
+        }))
+    })
+}
+
+fn export_checked(
+    engine: &PdfEngine,
+    input: &Path,
+    request_file: &Path,
+    password: Option<&str>,
+    approval: Approval<'_>,
+    finish: impl FnOnce(&Value, &[u8], &dyn Fn() -> EngineResult<()>) -> EngineResult<Value>,
+) -> EngineResult<Value> {
     let supplied = read_bounded(approval.receipt, MAX_RECEIPT_BYTES)?;
     let request = ReviewRequest::read(request_file)?;
     let (receipt, bytes) = with_preview(
@@ -160,19 +207,13 @@ pub(super) fn export(
             Ok((receipt, bytes))
         },
     )?;
-    let result = path_result(
-        json!({"bytes": bytes.len(), "reviewSha256": receipt["reviewSha256"]}),
-        "path",
-        &output,
-    );
-    crate::pdf_output::publish_new_checked(&output, &bytes, || {
+    finish(&receipt, &bytes, &|| {
         check_current(input, request_file, &receipt)?;
         if read_bounded(approval.receipt, MAX_RECEIPT_BYTES)? != supplied {
             return Err(invalid(STALE));
         }
         Ok(())
-    })?;
-    Ok(result)
+    })
 }
 
 fn receipt(

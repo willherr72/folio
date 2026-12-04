@@ -388,6 +388,28 @@ and candidate PDF bytes. It writes a separate PDF at a new destination. If the
 review changes, run it again and acknowledge the new receipt. The CLI accepts
 the same `--password-stdin` option and preserves the desktop admission checks.
 
+On Linux, call `folio_review_content_removal` with `forExport: true` to
+receive `reviewId` and a nested `receipt` with the same fields as the CLI
+review-for-export result. Inspect the marks, checked footprints and disclosures,
+then call `folio_export_content_removal` with the same live `documentId`,
+`reviewId`, `acknowledgeReviewSha256` set to the receipt's `reviewSha256`,
+and a new `filename`. Pass `acknowledgeExpansion: true` and
+`acknowledgeMetadataOmissions: true` when the corresponding
+`acknowledgmentRequired` fields are true. A successful review with a different
+receipt supersedes the previous review on that document. Closing the document
+or ending the session releases the review. An alias or a newly applied version
+requires its own review.
+
+The filename must be a single basename of at most 127 characters with a
+lowercase `.pdf` extension. Start it with an ASCII letter or digit and use only
+ASCII letters, digits, spaces, periods, hyphens and underscores. The tool
+permanently removes the reviewed content from a new PDF in the configured
+output directory and returns the path, byte count and hashes. The source
+remains unchanged. The worker writes the checked copy to an anonymous file.
+The supervisor handles pending cancellation or stdin EOF before committing
+the new filename. Once committed, the PDF persists even if the client cancels
+or disconnects before receiving the reply.
+
 ### Editable batch split on Linux
 
 `split-pages` writes one editable PDF per group in the requested order. Use a

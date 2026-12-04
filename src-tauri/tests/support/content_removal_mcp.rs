@@ -37,8 +37,11 @@ fn content_removal_tool_lists_in_all_protocols_with_strict_read_only_schema() {
             .iter()
             .filter(|tool| tool["name"].as_str().unwrap().contains("content_removal"))
             .collect();
-        assert_eq!(removals.len(), 1);
-        let tool = removals[0];
+        assert_eq!(
+            removals.len(),
+            if cfg!(target_os = "linux") { 2 } else { 1 }
+        );
+        let tool = removals.iter().find(|tool| tool["name"] == TOOL).unwrap();
         assert_eq!(tool["name"], TOOL);
         assert_eq!(
             tool["annotations"],
@@ -61,6 +64,19 @@ fn content_removal_tool_lists_in_all_protocols_with_strict_read_only_schema() {
             marks["items"]["properties"]["rect"]["additionalProperties"],
             false
         );
+        #[cfg(target_os = "linux")]
+        {
+            assert_eq!(schema["properties"]["forExport"]["type"], "boolean");
+            let export = removals.iter().find(|tool| tool["name"] == EXPORT).unwrap();
+            assert_eq!(export["inputSchema"]["additionalProperties"], false);
+            assert_eq!(
+                export["annotations"],
+                json!({
+                    "readOnlyHint":false, "destructiveHint":true,
+                    "idempotentHint":false, "openWorldHint":false
+                })
+            );
+        }
         session.stop();
     }
 }
@@ -187,6 +203,7 @@ fn content_removal_observes_launch_authentication_and_native_protection_refusal(
     for (password, expected) in [
         (None, "password_required"),
         (Some("PRIVATE_WRONG_CREDENTIAL"), "incorrect_password"),
+        (Some("reader"), "permission_denied"),
         (Some("owner"), "invalid_request"),
     ] {
         fs::write(&credentials, json!([password]).to_string()).unwrap();
@@ -203,8 +220,134 @@ fn content_removal_observes_launch_authentication_and_native_protection_refusal(
         assert!(reply["result"]["structuredContent"]["error"]
             .get("reason")
             .is_none());
+        #[cfg(target_os = "linux")]
+        {
+            let mut marks = arguments();
+            marks["forExport"] = json!(true);
+            let reply = call(&mut session, 2, TOOL, marks);
+            assert_eq!(error_code(&reply), expected);
+            if let Some(password) = password {
+                assert!(!reply.to_string().contains(password));
+            }
+        }
         session.stop();
     }
     assert_eq!(fs::read(&source).unwrap(), original);
     assert_eq!(fs::read_dir(output).unwrap().count(), 0);
+}
+
+#[cfg(target_os = "linux")]
+const EXPORT: &str = "folio_export_content_removal";
+
+#[cfg(target_os = "linux")]
+#[test]
+fn content_removal_export_checks_session_revision_receipt_and_destination() {
+    let dir = tempfile::tempdir().unwrap();
+    let source = dir.path().join("source.pdf");
+    pdf(&source);
+    let original = fs::read(&source).unwrap();
+    let output = dir.path().join("out");
+    fs::create_dir(&output).unwrap();
+    let mut session = Session::start_many(&[&source, &source], &output);
+
+    let mut marks = arguments();
+    marks["forExport"] = json!(true);
+    let reviewed = success(call(&mut session, 1, TOOL, marks.clone()));
+    assert_eq!(
+        reviewed,
+        success(call(&mut session, 2, TOOL, marks.clone()))
+    );
+    let mut args = json!({
+        "documentId":"document-1",
+        "reviewId":reviewed["reviewId"],
+        "acknowledgeReviewSha256":reviewed["receipt"]["reviewSha256"],
+        "acknowledgeExpansion":true,
+        "acknowledgeMetadataOmissions":true,
+        "filename":"redacted.pdf"
+    });
+
+    for (index, (field, value, expected)) in [
+        ("documentId", json!("document-2"), "invalid_request"),
+        ("documentId", json!("document-999"), "invalid_arguments"),
+        (
+            "reviewId",
+            json!("removal-review-0123456789abcdef0123456789abcdef"),
+            "invalid_request",
+        ),
+        (
+            "acknowledgeReviewSha256",
+            json!("a".repeat(64)),
+            "invalid_request",
+        ),
+        ("acknowledgeReviewSha256", Value::Null, "invalid_arguments"),
+        ("filename", json!("../redacted.pdf"), "invalid_arguments"),
+        ("filename", json!("/tmp/redacted.pdf"), "invalid_arguments"),
+        ("filename", json!("redacted.Pdf"), "invalid_arguments"),
+        (
+            "password",
+            json!("credential must never appear"),
+            "invalid_arguments",
+        ),
+        ("marks", marks["marks"].clone(), "invalid_arguments"),
+        ("receipt", reviewed["receipt"].clone(), "invalid_arguments"),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let mut invalid = args.clone();
+        invalid[field] = value;
+        let refused = call(&mut session, 10 + index as u32, EXPORT, invalid);
+        assert_eq!(error_code(&refused), expected, "{field}: {refused}");
+        assert!(!refused.to_string().contains("credential must never appear"));
+        assert_eq!(fs::read_dir(&output).unwrap().count(), 0);
+    }
+    let mut absent = args.clone();
+    absent
+        .as_object_mut()
+        .unwrap()
+        .remove("acknowledgeReviewSha256");
+    assert_eq!(
+        error_code(&call(&mut session, 30, EXPORT, absent)),
+        "invalid_arguments"
+    );
+
+    marks["marks"][0]["rect"]["x"] = json!(30);
+    let updated = success(call(&mut session, 31, TOOL, marks.clone()));
+    assert_ne!(reviewed["reviewId"], updated["reviewId"]);
+    assert_eq!(
+        error_code(&call(&mut session, 32, EXPORT, args.clone())),
+        "invalid_request"
+    );
+    args["reviewId"] = updated["reviewId"].clone();
+    args["acknowledgeReviewSha256"] = updated["receipt"]["reviewSha256"].clone();
+
+    let destination = output.join("redacted.pdf");
+    fs::write(&destination, b"existing output").unwrap();
+    assert_eq!(
+        error_code(&call(&mut session, 33, EXPORT, args.clone())),
+        "invalid_request"
+    );
+    assert_eq!(fs::read(&destination).unwrap(), b"existing output");
+    fs::remove_file(&destination).unwrap();
+
+    let exported = success(call(&mut session, 34, EXPORT, args.clone()));
+    assert_eq!(exported["path"], destination.to_str().unwrap());
+    assert_eq!(exported["sha256"], updated["receipt"]["candidateSha256"]);
+    assert_eq!(exported["bytes"], fs::metadata(&destination).unwrap().len());
+    assert_eq!(fs::read_dir(&output).unwrap().count(), 1);
+
+    success(call(
+        &mut session,
+        35,
+        "folio_close_document",
+        json!({"documentId":"document-1"}),
+    ));
+    args["filename"] = json!("closed.pdf");
+    assert_eq!(
+        error_code(&call(&mut session, 36, EXPORT, args)),
+        "invalid_arguments"
+    );
+    session.stop();
+    assert_eq!(fs::read(&source).unwrap(), original);
+    assert_eq!(fs::read_dir(&output).unwrap().count(), 1);
 }

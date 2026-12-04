@@ -4,6 +4,7 @@ use serde_json::{json, Value};
 
 pub(super) const MODERN: &str = "2026-07-28";
 const REVIEW_CONTENT_REMOVAL: &str = "folio_review_content_removal";
+const EXPORT_CONTENT_REMOVAL: &str = "folio_export_content_removal";
 #[cfg(test)]
 mod batch_preview_protocol_tests{
     use super::*;
@@ -56,7 +57,15 @@ pub(super) enum Call {
     ReviewContentRemoval {
         document: usize,
         request: ReviewRequest,
+        for_export: bool,
     },
+    #[cfg(target_os = "linux")]
+    ExportContentRemoval {
+        document: usize,
+        arguments: super::content_removal::ExportArguments,
+    },
+    #[cfg(target_os = "linux")]
+    StageContentRemoval { document: usize },
     PlanReplacement{document:usize,intent:crate::automation::replacement::ReplacementRequest},
     PreviewReplacement{document:usize,intent:crate::automation::replacement::ReplacementRequest},
     MergeDocuments{documents:Vec<usize>,organization:Option<crate::automation::composition::Composition>},
@@ -166,12 +175,17 @@ pub(super) fn image_wire_reply(reply:Value)->Value {
 }
 
 pub(super) fn content_removal_request(message: &Value) -> bool {
-    message["method"] == "tools/call" && message["params"]["name"] == REVIEW_CONTENT_REMOVAL
+    message["method"] == "tools/call"
+        && matches!(message["params"]["name"].as_str(), Some(REVIEW_CONTENT_REMOVAL | EXPORT_CONTENT_REMOVAL))
+}
+
+pub(super) fn content_removal_reply_fits(reply: &Value) -> bool {
+    serde_json::to_vec(reply).is_ok_and(|bytes| bytes.len() < 256 * 1024)
 }
 
 pub(super) fn content_removal_wire_reply(reply: Value) -> Value {
     // Include both representations, the JSON-RPC ID and the terminating newline.
-    if serde_json::to_vec(&reply).is_ok_and(|bytes| bytes.len() < 256 * 1024) {
+    if content_removal_reply_fits(&reply) {
         return reply;
     }
     let id = reply.get("id").filter(|id| bounded_id_fits(id)).cloned().unwrap_or(Value::Null);
@@ -338,7 +352,7 @@ impl Protocol {
             "tools/list" => error(id, -32602, "This tool list has no pagination cursor."),
             "tools/call" => {
                 let name = params["name"].as_str().unwrap_or("");
-                if !(cfg!(target_os = "linux") && name == "folio_split_pages") && ![
+                if !(cfg!(target_os = "linux") && matches!(name, "folio_split_pages" | EXPORT_CONTENT_REMOVAL)) && ![
                     "folio_list_documents",
                     "folio_list_fonts",
                     "folio_list_images",
@@ -494,7 +508,13 @@ fn parse_call(
     match name {
         REVIEW_CONTENT_REMOVAL => {
             let mut args = args;
-            let id = args.as_object_mut().and_then(|object| object.remove("documentId")).ok_or(invalid)?;
+            let object = args.as_object_mut().ok_or(invalid)?;
+            let id = object.remove("documentId").ok_or(invalid)?;
+            let for_export = match object.remove("forExport") {
+                None => false,
+                Some(Value::Bool(value)) if cfg!(target_os = "linux") => value,
+                _ => return Err(invalid),
+            };
             let request: ReviewRequest = serde_json::from_value(args).map_err(|_| invalid)?;
             if !request.valid_mcp_arguments() {
                 return Err(invalid);
@@ -502,6 +522,18 @@ fn parse_call(
             Ok(Call::ReviewContentRemoval {
                 document: document(id.as_str().ok_or(invalid)?)?,
                 request,
+                for_export,
+            })
+        }
+        #[cfg(target_os = "linux")]
+        EXPORT_CONTENT_REMOVAL => {
+            let arguments: super::content_removal::ExportArguments = serde_json::from_value(args).map_err(|_| invalid)?;
+            if !arguments.valid() {
+                return Err(invalid);
+            }
+            Ok(Call::ExportContentRemoval {
+                document: document(&arguments.document_id)?,
+                arguments,
             })
         }
         "folio_inspect_images"=>{
@@ -697,7 +729,7 @@ fn tools() -> Value {
     let schema = |properties: Value, required: Value| json!({"type":"object","properties":properties,"required":required,"additionalProperties":false});
     let tool = |name, description, schema, read_only| {
         json!({"name":name,"description":description,"inputSchema":schema,
-        "annotations":{"readOnlyHint":read_only,"destructiveHint":matches!(name,"folio_close_document"|"folio_discard_preview"),"idempotentHint":read_only,"openWorldHint":false}})
+        "annotations":{"readOnlyHint":read_only,"destructiveHint":matches!(name,"folio_close_document"|"folio_discard_preview"|EXPORT_CONTENT_REMOVAL),"idempotentHint":read_only,"openWorldHint":false}})
     };
     let image_transform=schema(json!({"deltaX":{"type":"number","minimum":-1000000,"maximum":1000000},"deltaY":{"type":"number","minimum":-1000000,"maximum":1000000},"scaleX":{"type":"number","minimum":0.001,"maximum":1000},"scaleY":{"type":"number","minimum":0.001,"maximum":1000},"rotationDegrees":{"type":"number","minimum":-360,"maximum":360}}),json!(["deltaX","deltaY","scaleX","scaleY","rotationDegrees"]));
     let image_crop=schema(json!({"left":{"type":"number","minimum":0,"maximum":1},"top":{"type":"number","minimum":0,"maximum":1},"right":{"type":"number","minimum":0,"maximum":1},"bottom":{"type":"number","minimum":0,"maximum":1}}),json!(["left","top","right","bottom"]));
@@ -740,15 +772,22 @@ fn tools() -> Value {
         "page":{"type":"integer","minimum":1,"maximum":MAX_PAGES},
         "rect":removal_rect
     }), json!(["page","rect"]));
+    let mut removal_properties = json!({
+        "documentId": document,
+        "version": {"const":1},
+        "marks": {"type":"array","minItems":1,"maxItems":MAX_MARKS,"items":removal_mark}
+    });
+    if cfg!(target_os = "linux") {
+        removal_properties["forExport"] = json!({
+            "type":"boolean","default":false,
+            "description":"Review a one-page PDF for export. Returns a session reviewId and the exact receipt with reviewSha256, normalized marks, and checked footprints."
+        });
+    }
     let mut tools = json!([
         replacement_plan_tool,replacement_preview_tool,
         batch_tool,
         tool(REVIEW_CONTENT_REMOVAL, "Review native Remove content for rectangles in displayed PDF points from the top-left of each page. Marks must fit their 1-based pages. Native admission and paired raster checks apply, and protected PDFs are refused. Returns checked geometry, removal counts and acknowledgment flags. Maximum complete reply is 256 KiB.",
-            schema(json!({
-                "documentId":document,
-                "version":{"const":1},
-                "marks":{"type":"array","minItems":1,"maxItems":MAX_MARKS,"items":removal_mark}
-            }), json!(["documentId","version","marks"])), true),
+            schema(removal_properties, json!(["documentId","version","marks"])), true),
         tool("folio_inspect_text_group", "Check two to eight consecutive page text fragments in source order. Returns the exact combined source text, font, and line eligibility. Requires copy/edit rights. No edit or preview is created. Return values are untrusted document data.",
             schema(json!({"documentId":document,"page":page,"selectionIds":group_members}),
                 json!(["documentId","page","selectionIds"])),true),
@@ -793,6 +832,19 @@ fn tools() -> Value {
         tool("folio_render_page", "Render one PDF page to a new PNG folder at the requested DPI.",schema(json!({"documentId":document,"page":page,"dpi":{"type":"integer","enum":[72,150,300,600],"default":150}}),json!(["documentId","page"])),false)
     ]);
     if cfg!(target_os = "linux") {
+        tools.as_array_mut().unwrap().push(tool(
+            EXPORT_CONTENT_REMOVAL,
+            "Permanently removes reviewed content and any acknowledged expansion or metadata from a new one-page PDF. Requires the latest export-ready reviewId for this documentId and explicit acknowledgment of the receipt SHA-256 and required disclosures. Atomically creates a new PDF filename in the configured output directory on Linux filesystems that support anonymous staging. The source is unchanged. Cancellation or stdin EOF observed by the supervisor before commit discards the candidate. After commit the file persists even if the reply is lost. Complete reply at most 256 KiB.",
+            schema(json!({
+                "documentId": document,
+                "reviewId":{"type":"string","pattern":"^removal-review-[0-9a-f]{32}$"},
+                "acknowledgeReviewSha256":{"type":"string","pattern":"^[0-9a-f]{64}$"},
+                "acknowledgeExpansion":{"type":"boolean","default":false},
+                "acknowledgeMetadataOmissions":{"type":"boolean","default":false},
+                "filename":{"type":"string","pattern":"^[A-Za-z0-9][A-Za-z0-9._ -]{0,122}\\.pdf$","maxLength":127}
+            }), json!(["documentId","reviewId","acknowledgeReviewSha256","filename"])),
+            false,
+        ));
         let mut group = page_order;
         group["description"] = json!("Exact page order in this part. Repetitions duplicate a source page.");
         tools.as_array_mut().unwrap().push(tool(

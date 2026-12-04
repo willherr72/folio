@@ -61,6 +61,17 @@ struct Invocation {
     images:Vec<PathBuf>,
 }
 struct ComposeInvocation{request:automation::composition::ComposeRequest,engine:Option<PathBuf>,passwords:bool}
+#[cfg(target_os = "linux")]
+struct RemovalWorkerInvocation {
+    input: PathBuf,
+    marks: PathBuf,
+    receipt: PathBuf,
+    review_sha256: String,
+    expansion: bool,
+    metadata: bool,
+    engine: Option<PathBuf>,
+    password: bool,
+}
 enum Action {
     Help,
     Version,
@@ -68,6 +79,8 @@ enum Action {
     Images(Vec<PathBuf>),
     Execute(Invocation),
     Compose(ComposeInvocation),
+    #[cfg(target_os = "linux")]
+    StageContentRemoval(RemovalWorkerInvocation),
 }
 #[cfg(test)]
 mod batch_preview_cli_tests{
@@ -108,10 +121,12 @@ fn parse(args: Vec<OsString>) -> Result<Action, &'static str> {
     {
         return Ok(Action::Help);
     }
-    let command = args
+    let verb = args
         .first()
         .and_then(|s| s.to_str())
         .ok_or("Choose info, inspect-text, text or render. See --help.")?;
+    let stage_removal = cfg!(target_os = "linux") && verb == "mcp-stage-content-removal";
+    let command = if stage_removal { "export-content-removal" } else { verb };
     if command=="images" {
         if args.len()<3 || (args.len()-1)%2!=0 {return Err("Supply images with --image PATH. See images --help.");}
         let mut paths=Vec::new();
@@ -184,7 +199,7 @@ fn parse(args: Vec<OsString>) -> Result<Action, &'static str> {
         if !(flag == "--engine"
             || (flag=="--image" && command=="preview-image")
             || (flag=="--font" && matches!(command,"preview-text"|"preview-text-batch"|"preview-paragraph"))
-            || (flag == "--out" && (split || matches!(command,"text"|"save-text-preview"|"export-pages"|"export-content-removal")))
+            || (flag == "--out" && !stage_removal && (split || matches!(command,"text"|"save-text-preview"|"export-pages"|"export-content-removal")))
             || (flag == "--out-dir" && matches!(command,"preview-image"|"preview-replacement"|"render"|"preview-text"|"preview-text-batch" | "preview-text-group"|"preview-paragraph"|"preview-form"|"preview-comment"))
             || (flag == "--request" && (split || matches!(command,"review-content-removal"|"export-content-removal"|"preview-image"|"plan-replacement"|"preview-replacement"|"preview-text"|"preview-text-batch" | "preview-text-group"|"preview-paragraph"|"preview-form"|"preview-comment"|"export-pages")))
             || (matches!(flag, "--review" | "--acknowledge-review") && command == "export-content-removal")
@@ -251,6 +266,20 @@ fn parse(args: Vec<OsString>) -> Result<Action, &'static str> {
         i += 2;
     }
     let input = PathBuf::from(input);
+    #[cfg(target_os = "linux")]
+    if stage_removal {
+        return Ok(Action::StageContentRemoval(RemovalWorkerInvocation {
+            input,
+            marks: request_file.ok_or("Content removal export requires --request MARKS.json.")?,
+            receipt: review_file.ok_or("Content removal export requires --review RECEIPT.json.")?,
+            review_sha256: review_sha256.ok_or("Content removal export requires --acknowledge-review SHA256.")?,
+            expansion: acknowledge_expansion,
+            metadata: acknowledge_metadata,
+            engine,
+            password,
+        }));
+    }
+
     let request = match command {
         "review-content-removal" if for_export => Request::ReviewContentRemovalForExport {
             input,
@@ -457,6 +486,23 @@ pub fn run(
         Ok(a) => a,
         Err(e) => return report(&mut error, "invalid_arguments", e, 2, None),
     };
+    #[cfg(target_os = "linux")]
+    let stage_removal = matches!(&action, Action::StageContentRemoval(_));
+    let password_requested = match &action {
+        Action::Execute(invocation) => invocation.password,
+        #[cfg(target_os = "linux")]
+        Action::StageContentRemoval(invocation) => invocation.password,
+        _ => false,
+    };
+    let password = if password_requested {
+        match password(&mut input) {
+            Ok(password) => Some(password),
+            Err(message) => return report(&mut error, "invalid_arguments", message, 2, None),
+        }
+    } else {
+        None
+    };
+    let password = password.as_ref().map(|value| std::str::from_utf8(&value.0).expect("password validated"));
     let result: Result<Value, EngineError> = match action {
         Action::Compose(invocation)=>{
             let credentials=if invocation.passwords{
@@ -483,15 +529,22 @@ pub fn run(
                 report(&mut error, "io_error", "Cannot write stdout.", 1, None)
             };
         }
-        Action::Execute(invocation) => {
-            let password = if invocation.password {
-                match password(&mut input) {
-                    Ok(p) => Some(p),
-                    Err(e) => return report(&mut error, "invalid_arguments", e, 2, None),
-                }
-            } else {
-                None
+        #[cfg(target_os = "linux")]
+        Action::StageContentRemoval(invocation) => {
+            use automation::content_removal::{self, Approval};
+
+            let approval = Approval {
+                receipt: &invocation.receipt,
+                sha256: &invocation.review_sha256,
+                expansion: invocation.expansion,
+                metadata: invocation.metadata,
             };
+            invocation.engine.map(Ok).unwrap_or_else(engine_path)
+                .and_then(PdfEngine::start_with_memory_only_sources)
+                .and_then(|engine| content_removal::stage(&engine, &invocation.input, &invocation.marks, password, approval))
+                .and_then(|result| success_response("export-content-removal", result))
+        }
+        Action::Execute(invocation) => {
             let command = invocation.request.command();
             let start: fn(PathBuf) -> Result<PdfEngine, EngineError> = match &invocation.request {
                 Request::ReviewContentRemovalForExport { .. } | Request::ExportContentRemoval { .. } =>
@@ -504,9 +557,7 @@ pub fn run(
                     automation::execute_with_assets(
                         &engine,
                         invocation.request,
-                        password
-                            .as_ref()
-                            .map(|p| std::str::from_utf8(&p.0).expect("password validated")),
+                        password,
                         &fonts,
                         &images,
                     )
@@ -516,6 +567,10 @@ pub fn run(
     };
     match result {
         Ok(value) => {
+            #[cfg(target_os = "linux")]
+            if stage_removal {
+                return i32::from(writeln!(error, "{value}").is_err());
+            }
             if writeln!(output, "{value}").is_ok() {
                 0
             } else {
