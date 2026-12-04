@@ -308,6 +308,9 @@ not separate applications needed for individual features.
   then preview the revised marks. Use **Review next page** to go to the next
   affected page that still needs review. Acknowledge any disclosed expansion or
   omitted document information before applying.
+  An upright page containing only one verified 8-bit grayscale JPEG scan and
+  Folio OCR supports a single mark that fully covers each selected OCR word.
+  The preview shows the JPEG block footprint, which can extend beyond the mark.
   Other copies elsewhere in the PDF remain. Apply supports Undo/Redo; **Save a copy**
   writes the result, preserving supported trim, bleed and art boxes. Unsupported
   PDFs or edits that disturb retained content are refused. **Remove text…** remains

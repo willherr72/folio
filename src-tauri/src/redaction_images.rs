@@ -617,6 +617,22 @@ impl<'a, 'b> PageImages<'a, 'b> {
         self.images.push(image);
         Ok(index)
     }
+
+    pub(crate) fn scan_image(
+        &mut self,
+        alias: &[u8],
+        following: &[lopdf::content::Operation],
+    ) -> EngineResult<(bool, usize)> {
+        let index = self.select(alias)?;
+        let image = &self.images[index];
+        if let Some(header) = image.jpeg_header() {
+            // A grayscale MCU has no neighboring chroma samples to reconstruct.
+            require(header.components == 1 && header.mcu_width == 8 && header.mcu_height == 8)?;
+            Ok((true, image.verify_paint_prefix(following, &mut self.registry.coverage_budget)?))
+        } else {
+            Ok((false, 0))
+        }
+    }
     pub fn normalize_operations(
         &mut self,
         mut operations: Vec<lopdf::content::Operation>,

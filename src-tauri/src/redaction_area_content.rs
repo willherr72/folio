@@ -123,13 +123,20 @@ pub(crate) fn remove_planned_content_with_context(
             .zip(keep)
             .filter_map(|(op, keep)| keep.then_some(op))
             .collect();
-        images.extend(image_work.page(page, page_index, &selected, image_context)?);
+        let page_images = image_work.page(page, page_index, &selected, image_context)?;
         if let Some(record) = &mut page.ocr {
-            remove_words(record, page_index, &selected, &mut ocr_words)?;
+            let jpeg_bounds = page_images
+                .iter()
+                .find_map(|image| image.jpeg.as_ref().map(|_| image.bounds));
+            // A single mark on this full-page scan gives one contiguous MCU
+            // rectangle. Its bounds can be used to check the OCR word coverage.
+            require(jpeg_bounds.is_none() || selected.len() == 1)?;
+            remove_words(record, page_index, &selected, jpeg_bounds, &mut ocr_words)?;
             if record.page.blocks.is_empty() {
                 page.ocr = None;
             }
         }
+        images.extend(page_images);
         expected_ocr.push(ocr_digest(&page.ocr)?);
     }
     require(

@@ -134,6 +134,7 @@ struct Builder<'a, 'images> {
     bytes: usize,
     omitted: BTreeSet<&'static str>,
     ocr_forms: HashSet<ObjectId>,
+    jpeg_scan: Option<[ObjectId; 2]>,
     ocr_budget: usize,
 }
 impl<'a> Builder<'a, '_> {
@@ -280,6 +281,12 @@ impl<'a> Builder<'a, '_> {
         }
         let data = page_content(self.doc, d, &mut self.bytes)?;
         let mut operations = decode(&data, &mut self.budget)?;
+        let mut images = crate::redaction_images::PageImages::new(
+            self.doc,
+            resources,
+            self.images,
+            self.allow_images,
+        );
         let ocr = if let Some(xobjects) = resources
             .and_then(|r| r.get(b"XObject").ok())
             .filter(|_| self.allow_images)
@@ -288,8 +295,10 @@ impl<'a> Builder<'a, '_> {
                 self.doc,
                 xobjects,
                 &mut operations,
+                &mut images,
                 [media[2], media[3]],
                 &mut self.ocr_forms,
+                &mut self.jpeg_scan,
                 &mut self.ocr_budget,
             )?
         } else {
@@ -299,12 +308,6 @@ impl<'a> Builder<'a, '_> {
             crate::redaction_fonts::PageFonts::new(self.doc, resources, &mut self.fonts);
         let mut graphics =
             crate::redaction_graphics::PageStates::new(self.doc, resources, &mut self.graphics);
-        let mut images = crate::redaction_images::PageImages::new(
-            self.doc,
-            resources,
-            self.images,
-            self.allow_images,
-        );
         let program = canonicalize(
             operations,
             &mut resolver,
@@ -314,7 +317,10 @@ impl<'a> Builder<'a, '_> {
         )?;
         let fonts = resolver.fonts;
         if ocr.is_some() {
-            require(images.images.len() == 1 && images.images[0].jpeg_header().is_none())?;
+            require(images.images.len() == 1)?;
+            if images.images[0].jpeg_header().is_some() {
+                require(matches!(d.get(b"Resources"), Ok(Object::Dictionary(_))))?;
+            }
         }
         self.pages.push(Page {
             width: media_operands[2].clone(),
@@ -390,6 +396,7 @@ fn prepare_mode(
         bytes: 0,
         omitted: BTreeSet::new(),
         ocr_forms: HashSet::new(),
+        jpeg_scan: None,
         ocr_budget: crate::ocr_pdf::RECORD_LIMIT,
     };
     b.omitted
@@ -415,6 +422,11 @@ fn prepare_mode(
         0,
     )?;
     require(!b.pages.is_empty())?;
+    // The JPEG/OCR case is confined to a single scan, with no other page
+    // that could retain a second occurrence of the source.
+    if let Some(ids) = b.jpeg_scan {
+        require(b.pages.len() == 1 && crate::redaction_scan_ocr::unshared(doc, ids)?)?;
+    }
     let mut h = Sha256::new();
     h.update(b"Folio private whole-block redaction v1");
     for p in &b.pages {

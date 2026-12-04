@@ -1,4 +1,4 @@
-//! Admission and word selection for Folio OCR over a single lossless scan.
+//! Admission and word selection for Folio OCR over a single scan.
 use crate::{
     ocr_font::LineMetrics,
     ocr_pdf::{self, OcrRecord},
@@ -14,8 +14,10 @@ pub(super) fn take(
     doc: &Document,
     xobjects: &Object,
     operations: &mut Vec<Operation>,
+    images: &mut crate::redaction_images::PageImages<'_, '_>,
     size: [f64; 2],
     forms: &mut std::collections::HashSet<ObjectId>,
+    jpeg_scan: &mut Option<[ObjectId; 2]>,
     budget: &mut usize,
 ) -> EngineResult<Option<OcrRecord>> {
     let [body @ .., save, invoke, restore] = operations.as_slice() else {
@@ -24,6 +26,7 @@ pub(super) fn take(
     if invoke.operator != "Do" || invoke.operands.len() != 1 {
         return Ok(None);
     }
+    let direct_xobjects = matches!(xobjects, Object::Dictionary(_));
     let xobjects = doc
         .dereference(xobjects)
         .map_err(|_| invalid())?
@@ -31,8 +34,8 @@ pub(super) fn take(
         .as_dict()
         .map_err(|_| invalid())?;
     let alias = invoke.operands[0].as_name().map_err(|_| invalid())?;
-    let value = xobjects.get(alias).map_err(|_| invalid())?;
-    let (id, value) = doc.dereference(value).map_err(|_| invalid())?;
+    let form_value = xobjects.get(alias).map_err(|_| invalid())?;
+    let (id, value) = doc.dereference(form_value).map_err(|_| invalid())?;
     let stream = value.as_stream().map_err(|_| invalid())?;
     let Ok(metadata) = stream.dict.get(b"FolioOCR") else {
         return Ok(None);
@@ -49,8 +52,9 @@ pub(super) fn take(
     )?;
     let mut stack = Vec::new();
     let mut scaled = false;
-    let mut image_seen = false;
-    for op in body {
+    let mut scan = None;
+    let mut body_operations = body.iter();
+    while let Some(op) = body_operations.next() {
         match op.operator.as_str() {
             "q" if op.operands.is_empty() => {
                 require(stack.len() < 64)?;
@@ -65,14 +69,32 @@ pub(super) fn take(
                 require(matrix == [size[0], 0., 0., size[1], 0., 0.])?;
                 scaled = true;
             }
-            "Do" if scaled && !image_seen && op.operands.len() == 1 => {
-                require(op.operands[0].as_name().map_err(|_| invalid())? != alias)?;
-                image_seen = true;
+            "Do" if scaled && scan.is_none() && op.operands.len() == 1 => {
+                let scan_alias = op.operands[0].as_name().map_err(|_| invalid())?;
+                require(scan_alias != alias)?;
+                let (jpeg, paint) = images.scan_image(scan_alias, body_operations.as_slice())?;
+                scan = Some(jpeg);
+                if paint > 0 {
+                    body_operations.nth(paint - 1).ok_or_else(invalid)?;
+                }
+                if jpeg {
+                    let scan_value = xobjects.get(scan_alias).map_err(|_| invalid())?;
+                    let scan_id = scan_value.as_reference().map_err(|_| invalid())?;
+                    let form_id = form_value.as_reference().map_err(|_| invalid())?;
+                    require(
+                        direct_xobjects
+                            && id == Some(form_id)
+                            && matches!(doc.objects.get(&scan_id), Some(Object::Stream(_)))
+                            && jpeg_scan.is_none(),
+                    )?;
+                    *jpeg_scan = Some([scan_id, form_id]);
+                }
             }
             _ => return Err(invalid()),
         }
     }
-    require(stack.is_empty() && !scaled && image_seen)?;
+    require(stack.is_empty() && !scaled)?;
+    let jpeg = scan.ok_or_else(invalid)?;
     let id = id.ok_or_else(invalid)?;
     require(forms.insert(id))?;
     let metadata = metadata.as_str().map_err(|_| invalid())?;
@@ -91,10 +113,38 @@ pub(super) fn take(
         && mapping.right[1] > 0.
         && mapping.down[0] > 0.
         && opposite == [width, height];
-    require(upright || clockwise)?;
+    require(upright || (!jpeg && clockwise))?;
     require(record.page.lines().any(|line| !line.words.is_empty()))?;
     operations.truncate(body.len());
     Ok(Some(record))
+}
+
+pub(super) fn unshared(doc: &Document, ids: [ObjectId; 2]) -> EngineResult<bool> {
+    // Inspect references without following them. Every indirect object is
+    // visited once, including unused aliases and references in stream dictionaries.
+    let mut stack: Vec<_> = doc.objects.values().collect();
+    stack.extend(doc.trailer.iter().map(|(_, object)| object));
+    let mut counts = [0; 2];
+    let mut remaining = 1_000_000usize;
+    while let Some(object) = stack.pop() {
+        remaining = remaining.checked_sub(1).ok_or_else(invalid)?;
+        match object {
+            Object::Reference(id) => {
+                if let Some(index) = ids.iter().position(|candidate| candidate == id) {
+                    counts[index] += 1;
+                    if counts[index] > 1 {
+                        return Ok(false);
+                    }
+                }
+            }
+            Object::Array(items) => stack.extend(items),
+            Object::Dictionary(dict) => stack.extend(dict.iter().map(|(_, object)| object)),
+            Object::Stream(stream) => stack.extend(stream.dict.iter().map(|(_, object)| object)),
+            _ => {}
+        }
+        require(stack.len() <= remaining)?;
+    }
+    Ok(counts == [1, 1])
 }
 
 pub(crate) struct RemovedWord {
@@ -107,6 +157,7 @@ pub(super) fn remove_words(
     record: &mut OcrRecord,
     page_index: usize,
     marks: &[AreaRect],
+    jpeg_bounds: Option<AreaRect>,
     removed: &mut Vec<RemovedWord>,
 ) -> EngineResult<()> {
     if marks.is_empty() {
@@ -136,7 +187,20 @@ pub(super) fn remove_words(
                         top: f64::from(y1.max(y2)),
                     };
                     require(bounds.valid_mark())?;
-                    if marks.iter().any(|mark| mark.touches(bounds)) {
+                    let selected = marks.iter().any(|mark| mark.touches(bounds));
+                    if let Some(footprint) = jpeg_bounds {
+                        if selected {
+                            // Every removed OCR word must also be covered by
+                            // the user's mark and the rewritten image.
+                            require(
+                                footprint.contains(bounds)
+                                    && marks.iter().any(|mark| mark.contains(bounds)),
+                            )?;
+                        } else {
+                            require(!footprint.touches(bounds))?;
+                        }
+                    }
+                    if selected {
                         require(removed.len() < 20_000)?;
                         removed.push(RemovedWord {
                             page_index,
@@ -266,6 +330,68 @@ mod tests {
             .unwrap()
             .as_reference()
             .unwrap()
+    }
+
+    fn jpeg_scan(jpeg: &[u8], color: &str) -> (Document, ObjectId) {
+        let (mut doc, _) = fixture();
+        let (&id, _) = doc
+            .objects
+            .iter()
+            .find(|(_, object)| {
+                object.as_stream().is_ok_and(|stream| {
+                    stream.dict.get(b"Subtype").and_then(Object::as_name).ok() == Some(b"Image")
+                })
+            })
+            .unwrap();
+        doc.objects.insert(
+            id,
+            Stream::new(
+                dictionary! {
+                    "Type"=>"XObject", "Subtype"=>"Image", "Width"=>64, "Height"=>48,
+                    "ColorSpace"=>color, "BitsPerComponent"=>8, "Filter"=>"DCTDecode",
+                },
+                jpeg.to_vec(),
+            )
+            .into(),
+        );
+        (doc, id)
+    }
+
+    #[test]
+    fn grayscale_jpeg_scan_rewrites_samples_and_reopens_verified_ocr() {
+        let gray = include_bytes!("../tests/fixtures/redaction-jpeg/gray-sub0-progressive0.jpg");
+        let rgb = include_bytes!("../tests/fixtures/redaction-jpeg/rgb-sub2-progressive0.jpg");
+        let (mut doc, id) = jpeg_scan(gray, "DeviceGray");
+        let remove = |doc: &Document, rect| {
+            crate::redaction_area_content::remove_planned_content_with_context(
+                doc,
+                &[],
+                &[mark(rect)],
+                &mut crate::redaction_images::ImageContext::for_jpeg_validation(),
+            )
+        };
+        let target = [20., 16., 34., 32.];
+        let changed = remove(&doc, target).unwrap();
+        assert_eq!(changed.ocr_words.len(), 1);
+        assert!(changed.images[0].jpeg.is_some());
+        let reopened = crate::redaction_numbers::load_pdf(&changed.bytes).unwrap();
+        assert!(reopened.objects.values().all(|object| {
+            object
+                .as_stream()
+                .map_or(true, |stream| stream.content != gray)
+        }));
+        let wrong = remove(&reopened, [34., 4., 39., 8.]).unwrap();
+        assert!(wrong.ocr_words.is_empty());
+        assert!(remove(&doc, [24., 25., 27., 28.]).is_err());
+        assert!(remove(&jpeg_scan(rgb, "DeviceRGB").0, target).is_err());
+
+        let stream = doc.objects.get_mut(&id).unwrap().as_stream_mut().unwrap();
+        stream.dict.set("Mask", vec![0.into(), 0.into()]);
+        assert!(remove(&doc, target).is_err());
+        let stream = doc.objects.get_mut(&id).unwrap().as_stream_mut().unwrap();
+        stream.dict.remove(b"Mask");
+        doc.add_object(dictionary! {"UnusedAlias"=>id});
+        assert!(remove(&doc, target).is_err());
     }
 
     #[test]
