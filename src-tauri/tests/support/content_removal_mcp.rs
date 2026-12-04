@@ -68,6 +68,15 @@ fn content_removal_tool_lists_in_all_protocols_with_strict_read_only_schema() {
         #[cfg(target_os = "linux")]
         {
             assert_eq!(schema["properties"]["version"]["enum"], json!([1, 2]));
+            let description = schema["properties"]["version"]["description"]
+                .as_str()
+                .unwrap();
+            for term in ["8-bit grayscale", "baseline 4:4:4", "verified Folio OCR"] {
+                assert!(description.contains(term), "{description}");
+            }
+            assert!(description.contains("Shared image samples"));
+            assert!(description.contains("subsampled JPEG such as 4:2:0 are refused"));
+            assert!(!description.contains("Version 2 refuses JPEG"));
             assert_eq!(schema["if"]["properties"]["version"]["const"], 2);
             assert_eq!(schema["then"]["required"], json!(["forExport"]));
             assert_eq!(schema["then"]["properties"]["forExport"]["const"], true);
@@ -75,6 +84,17 @@ fn content_removal_tool_lists_in_all_protocols_with_strict_read_only_schema() {
             assert_eq!(schema["properties"]["forExport"]["default"], false);
             let export = removals.iter().find(|tool| tool["name"] == EXPORT).unwrap();
             assert_eq!(export["inputSchema"]["additionalProperties"], false);
+            let approval = &export["inputSchema"]["properties"];
+            for (argument, field) in [
+                ("acknowledgeReviewSha256", "reviewSha256"),
+                ("acknowledgeExpansion", "expansionBeyondMarks"),
+                ("acknowledgeMetadataOmissions", "metadataOmissions"),
+            ] {
+                assert!(approval[argument]["description"]
+                    .as_str()
+                    .unwrap()
+                    .contains(field));
+            }
             assert_eq!(
                 export["annotations"],
                 json!({

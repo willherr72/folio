@@ -782,11 +782,11 @@ fn tools() -> Value {
     if cfg!(target_os = "linux") {
         removal_properties["version"] = json!({
             "enum":[SINGLE_PAGE_VERSION,MULTI_PAGE_VERSION],
-            "description":"Version 1 preserves the standard review and supports one-page export. Version 2 requires forExport: true, 2 to 8 source pages, and marks on at least two pages. Page content and resources must be independently owned. Version 2 refuses JPEG."
+            "description":"Version 1 preserves the standard review and supports one-page export. Version 2 requires forExport to be true, 2 to 8 source pages, and marks on at least two pages. Page content and resources must be independently owned. Eligible JPEG input is a single full-page 8-bit grayscale or baseline 4:4:4 color scan on an upright page with verified Folio OCR. Use one mark per scan and fully cover each selected OCR word. Shared image samples, repeated image paints, and subsampled JPEG such as 4:2:0 are refused."
         });
         removal_properties["forExport"] = json!({
             "type":"boolean","default":false,
-            "description":"Review the complete PDF for export. Returns a session reviewId and the exact receipt with reviewSha256, normalized marks, checked footprints, and version 2 fingerprints for unmarked pages."
+            "description":"Review the complete PDF for export. Returns a session reviewId and the exact receipt with reviewSha256, normalized marks, checked footprints, required acknowledgments, and version 2 fingerprints for unmarked pages. A refusal on any marked page prevents export of the entire plan."
         });
     }
     let mut removal_schema = schema(removal_properties, json!(["documentId","version","marks"]));
@@ -848,13 +848,13 @@ fn tools() -> Value {
     if cfg!(target_os = "linux") {
         tools.as_array_mut().unwrap().push(tool(
             EXPORT_CONTENT_REMOVAL,
-            "Permanently removes reviewed content and any acknowledged expansion or metadata in a new PDF. Requires the latest export-ready reviewId for this documentId and explicit acknowledgment of the receipt SHA-256 and required disclosures for the entire checked plan. Atomically creates a new PDF filename in the configured output directory on Linux filesystems that support anonymous staging. The source is unchanged. Cancellation or stdin EOF observed by the supervisor before commit discards the candidate. After commit the file persists even if the reply is lost. Complete reply at most 256 KiB.",
+            "Permanently applies the entire checked removal plan to a new PDF, including any acknowledged expansion or metadata omissions. Requires the latest export-ready reviewId for this documentId, the exact receipt SHA-256, and acknowledgment of every required disclosure. Atomically creates a new PDF filename in the configured output directory on Linux filesystems that support anonymous staging. The source is unchanged. Cancellation or stdin EOF observed by the supervisor before commit discards the candidate. After commit the file persists even if the reply is lost. Complete reply at most 256 KiB.",
             schema(json!({
                 "documentId": document,
                 "reviewId":{"type":"string","pattern":"^removal-review-[0-9a-f]{32}$"},
-                "acknowledgeReviewSha256":{"type":"string","pattern":"^[0-9a-f]{64}$"},
-                "acknowledgeExpansion":{"type":"boolean","default":false},
-                "acknowledgeMetadataOmissions":{"type":"boolean","default":false},
+                "acknowledgeReviewSha256":{"type":"string","pattern":"^[0-9a-f]{64}$","description":"Exact reviewSha256 from the receipt."},
+                "acknowledgeExpansion":{"type":"boolean","default":false,"description":"Set to true when receipt.acknowledgmentRequired.expansionBeyondMarks is true."},
+                "acknowledgeMetadataOmissions":{"type":"boolean","default":false,"description":"Set to true when receipt.acknowledgmentRequired.metadataOmissions is true."},
                 "filename":{"type":"string","pattern":"^[A-Za-z0-9][A-Za-z0-9._ -]{0,122}\\.pdf$","maxLength":127}
             }), json!(["documentId","reviewId","acknowledgeReviewSha256","filename"])),
             false,
