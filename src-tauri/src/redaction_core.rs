@@ -3,7 +3,7 @@
 use crate::redaction_content::{
     canonicalize, decode, invalid, number, require, ContentBudget, Program,
 };
-use crate::EngineResult;
+use crate::{redaction_scan_ocr::JpegScan, EngineError, EngineResult};
 use lopdf::{content::Content, dictionary, Dictionary, Document, Object, ObjectId, Stream};
 use sha2::{Digest, Sha256};
 use std::{
@@ -134,7 +134,7 @@ struct Builder<'a, 'images> {
     bytes: usize,
     omitted: BTreeSet<&'static str>,
     ocr_forms: HashSet<ObjectId>,
-    jpeg_scan: Option<[ObjectId; 2]>,
+    jpeg_scan: Option<JpegScan>,
     ocr_budget: usize,
 }
 impl<'a> Builder<'a, '_> {
@@ -424,8 +424,11 @@ fn prepare_mode(
     require(!b.pages.is_empty())?;
     // The JPEG/OCR case is confined to a single scan, with no other page
     // that could retain a second occurrence of the source.
-    if let Some(ids) = b.jpeg_scan {
-        require(b.pages.len() == 1 && crate::redaction_scan_ocr::unshared(doc, ids)?)?;
+    if let Some(scan) = b.jpeg_scan {
+        require(b.pages.len() == 1 && crate::redaction_scan_ocr::unshared(doc, scan.ids)?)?;
+        if scan.subsampled_color {
+            return Err(EngineError::ContentRemovalSubsampledJpeg);
+        }
     }
     let mut h = Sha256::new();
     h.update(b"Folio private whole-block redaction v1");

@@ -88,12 +88,17 @@ pub(crate) fn inspect(
 ) -> EngineResult<Header> {
     Ok(format::parse(bytes, expected, transform)?.header)
 }
-pub(crate) fn is_ocr_ycbcr_444(
+pub(crate) enum OcrColorSampling {
+    Full,
+    Subsampled420,
+}
+
+pub(crate) fn ocr_color_sampling(
     bytes: &[u8],
     expected: (u32, u32, u32),
     transform: Transform,
-) -> EngineResult<bool> {
-    Ok(format::parse(bytes, expected, transform)?.ocr_ycbcr_444)
+) -> EngineResult<Option<OcrColorSampling>> {
+    Ok(format::parse(bytes, expected, transform)?.ocr_color_sampling)
 }
 pub(crate) fn rewrite(
     bytes: &[u8],

@@ -1,5 +1,5 @@
 //! Bounded marker framing before the native entropy decoder sees any input.
-use super::{invalid, EngineResult, Header, Limits, Transform};
+use super::{invalid, EngineResult, Header, Limits, OcrColorSampling, Transform};
 
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
 struct Component {
@@ -10,7 +10,7 @@ struct Component {
 }
 pub(super) struct Parsed {
     pub header: Header,
-    pub ocr_ycbcr_444: bool,
+    pub ocr_color_sampling: Option<OcrColorSampling>,
     components: Vec<Component>,
     tables: [Option<[u8; 64]>; 4],
 }
@@ -322,16 +322,21 @@ pub(super) fn parse(
     if work > Limits::default().coefficient_work {
         return Err(invalid());
     }
+    let ocr_color_sampling =
+        if canonical_jfif_only && jfif && transform != Transform::Rgb && !progressive && scans == 1 {
+            let sampling = components.iter().map(|c| (c.id, c.h, c.v));
+            if sampling.clone().eq([(1, 1, 1), (2, 1, 1), (3, 1, 1)]) {
+                Some(OcrColorSampling::Full)
+            } else if sampling.eq([(1, 2, 2), (2, 1, 1), (3, 1, 1)]) {
+                Some(OcrColorSampling::Subsampled420)
+            } else {
+                None
+            }
+        } else {
+            None
+        };
     Ok(Parsed {
-        ocr_ycbcr_444: canonical_jfif_only
-            && jfif
-            && transform != Transform::Rgb
-            && !progressive
-            && scans == 1
-            && components
-                .iter()
-                .map(|c| (c.id, c.h, c.v))
-                .eq([(1, 1, 1), (2, 1, 1), (3, 1, 1)]),
+        ocr_color_sampling,
         header: Header {
             width,
             height,

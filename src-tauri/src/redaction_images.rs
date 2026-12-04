@@ -1,7 +1,7 @@
 //! Bounded immutable pixel/JPEG payloads for private structural redaction.
 use crate::{
     redaction_content::{invalid, require},
-    redaction_jpeg::{self as jpeg, Header as JpegHeader, Transform},
+    redaction_jpeg::{self as jpeg, Header as JpegHeader, OcrColorSampling, Transform},
     redaction_jpeg_coverage::{Coverage, CoverageBudget, PaintVersion},
     EngineResult,
 };
@@ -586,6 +586,11 @@ pub(crate) struct PageImages<'a, 'b> {
     enabled: bool,
     pub images: Vec<Arc<Image>>,
 }
+pub(crate) struct ScanJpeg {
+    pub paint: usize,
+    pub subsampled_color: bool,
+}
+
 impl<'a, 'b> PageImages<'a, 'b> {
     pub fn new(
         pdf: &'a Document,
@@ -625,14 +630,14 @@ impl<'a, 'b> PageImages<'a, 'b> {
         &mut self,
         alias: &[u8],
         following: &[lopdf::content::Operation],
-    ) -> EngineResult<(bool, usize)> {
+    ) -> EngineResult<Option<ScanJpeg>> {
         let index = self.select(alias)?;
         let image = &self.images[index];
         if let Some(header) = image.jpeg_header() {
-            // Grayscale and 4:4:4 have one independent 8 × 8 block per
-            // component in each MCU. Subsampled chroma can use neighboring MCUs.
-            require(header.mcu_width == 8 && header.mcu_height == 8)?;
-            if header.components != 1 {
+            let subsampled_color = if header.components == 1 {
+                require(header.mcu_width == 8 && header.mcu_height == 8)?;
+                false
+            } else {
                 // Inspect the original stream. Canonical images can share a
                 // cache entry after the codec removes source metadata.
                 let id = self.resource(alias)?.as_reference().map_err(|_| invalid())?;
@@ -642,15 +647,23 @@ impl<'a, 'b> PageImages<'a, 'b> {
                     .get(&id)
                     .and_then(|object| object.as_stream().ok())
                     .ok_or_else(invalid)?;
-                require(jpeg::is_ocr_ycbcr_444(
+                match jpeg::ocr_color_sampling(
                     &stream.content,
                     (header.width, header.height, header.components),
                     jpeg_transform(&stream.dict)?,
-                )?)?;
-            }
-            Ok((true, image.verify_paint_prefix(following, &mut self.registry.coverage_budget)?))
+                )? {
+                    Some(OcrColorSampling::Full) => false,
+                    // Carry this refusal through the remaining ownership checks.
+                    Some(OcrColorSampling::Subsampled420) => true,
+                    None => return Err(invalid()),
+                }
+            };
+            Ok(Some(ScanJpeg {
+                paint: image.verify_paint_prefix(following, &mut self.registry.coverage_budget)?,
+                subsampled_color,
+            }))
         } else {
-            Ok((false, 0))
+            Ok(None)
         }
     }
     pub fn normalize_operations(

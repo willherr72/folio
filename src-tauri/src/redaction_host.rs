@@ -3,7 +3,7 @@ use crate::engine::{
     TextRedactionBounds, TextRedactionMark, TextRedactionPreview, TextRedactionSource,ContentRedactionPreview,ContentRedactionRaster,
     TEXT_REMOVAL_SESSION_LIMIT_MESSAGE,
 };
-use crate::{DocumentInfo, PdfEngine};
+use crate::{DocumentInfo, EngineError, PdfEngine};
 use std::collections::{HashMap, HashSet};
 use std::sync::{
     atomic::{AtomicBool, Ordering},
@@ -114,7 +114,14 @@ impl RedactionHost {
 }
 impl WindowHandle {
     pub(crate) fn preview_content(&self,session:&str,source:&str,marks:&[TextRedactionMark]) -> Result<ContentRedactionPreview> {
-        self.run(|data|self.engine.preview_content_redaction(data.owner(session)?,source,marks).map_err(|e|e.to_string()))
+        self.run(|data| {
+            self.engine
+                .preview_content_redaction(data.owner(session)?, source, marks)
+                .map_err(|error| match error {
+                    EngineError::ContentRemovalSubsampledJpeg => "content-removal-subsampled-jpeg".into(),
+                    error => error.to_string(),
+                })
+        })
     }
     pub(crate) fn render_content(&self,session:&str,source:&str,preview:Option<&str>,page:usize,width:u32) -> Result<ContentRedactionRaster> {
         self.run(|data|self.engine.render_content_redaction(data.owner(session)?,source,preview,page,width).map_err(|e|e.to_string()))

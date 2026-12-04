@@ -198,7 +198,9 @@ export function TextRemovalDialog(props:TextRemovalDialogProps){
   </div>
   {busy&&<p role="status">{busy==='prepare'?'Preparing your current edits…':busy==='preview'?'Preparing removal preview…':'Applying removal…'}</p>}
   {props.request.initialMarks&&<p>Check the highlighted glyphs on each affected page before applying.</p>}
-  {error&&<p role="alert" className="error-note">{error} Refresh the working copy if it has expired.</p>}
+  {error&&<p role="alert" className="error-note">{error==='content-removal-subsampled-jpeg'
+   ?'This JPEG shares color samples across neighboring pixels. Folio cannot verify removal from the selected area. No changes were applied.'
+   :`${error} Refresh the working copy if it has expired.`}</p>}
   <div ref={comparison} role="group" aria-label="Removal page comparison" tabIndex={-1} className="text-removal-views">
    <figure><figcaption>{editing===null?`Current page · drag to select ${combined?'content':'text'}`:'Current page · drag the selection to move it or drag its corner to resize'}</figcaption><div className="text-removal-page" style={viewStyle}>
     {original.key&&original.url&&<img key={original.key} src={original.url} alt="Current edited page" onLoad={()=>recordImage('source',original.key!,true)} onError={()=>recordImage('source',original.key!,false)}/>}

@@ -30,6 +30,18 @@ async function prepare(){
  fireEvent.click(screen.getByRole('button',{name:'Next page'}));await loadPage();fireEvent.click(screen.getByRole('button',{name:'Add selection'}));
  fireEvent.click(screen.getByRole('button',{name:'Preview removal'}));await loadPage(true);
 }
+it('explains a verified subsampled JPEG refusal and keeps Apply disabled',async()=>{
+ const {adapter,props}=fixture(1);
+ adapter.previewSourceContentRemoval.mockRejectedValue('content-removal-subsampled-jpeg');
+ render(<TextRemovalDialog {...props}/>);
+ await loadPage();
+ fireEvent.click(screen.getByRole('button',{name:'Add selection'}));
+ fireEvent.click(screen.getByRole('button',{name:'Preview removal'}));
+ expect(await screen.findByRole('alert')).toHaveTextContent('This JPEG shares color samples across neighboring pixels. Folio cannot verify removal from the selected area. No changes were applied.');
+ expect(screen.getByRole('button',{name:'Apply removal'})).toBeDisabled();
+ expect(screen.queryByAltText('Page after content removal')).toBeNull();
+ expect(adapter.applyTextRemovalPreview).not.toHaveBeenCalled();
+});
 it('discloses whole-content expansion and waits for all affected pages to load',async()=>{
  const {adapter,props}=fixture();render(<TextRemovalDialog {...props}/>);
  expect(screen.getByRole('dialog')).toHaveAccessibleName('Remove content');await prepare();

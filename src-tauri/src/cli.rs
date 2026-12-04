@@ -323,6 +323,7 @@ fn error_code(error: &EngineError) -> &'static str {
         EngineError::Initialization(_) => "engine_unavailable",
         EngineError::WorkerStopped => "engine_stopped",
         EngineError::InvalidRequest(_)
+        | EngineError::ContentRemovalSubsampledJpeg
         | EngineError::TableColumnFitUnavailable
         | EngineError::TextNeighborOverlap
         | EngineError::TextBatchNeighborOverlap { .. }

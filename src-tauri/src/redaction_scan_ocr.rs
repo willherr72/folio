@@ -10,6 +10,11 @@ use lopdf::{content::Operation, Document, Object, ObjectId};
 
 pub(super) const ALIAS: &[u8] = b"FolioOCR";
 
+pub(super) struct JpegScan {
+    pub ids: [ObjectId; 2],
+    pub subsampled_color: bool,
+}
+
 pub(super) fn take(
     doc: &Document,
     xobjects: &Object,
@@ -17,7 +22,7 @@ pub(super) fn take(
     images: &mut crate::redaction_images::PageImages<'_, '_>,
     size: [f64; 2],
     forms: &mut std::collections::HashSet<ObjectId>,
-    jpeg_scan: &mut Option<[ObjectId; 2]>,
+    jpeg_scan: &mut Option<JpegScan>,
     budget: &mut usize,
 ) -> EngineResult<Option<OcrRecord>> {
     let [body @ .., save, invoke, restore] = operations.as_slice() else {
@@ -72,12 +77,12 @@ pub(super) fn take(
             "Do" if scaled && scan.is_none() && op.operands.len() == 1 => {
                 let scan_alias = op.operands[0].as_name().map_err(|_| invalid())?;
                 require(scan_alias != alias)?;
-                let (jpeg, paint) = images.scan_image(scan_alias, body_operations.as_slice())?;
-                scan = Some(jpeg);
-                if paint > 0 {
-                    body_operations.nth(paint - 1).ok_or_else(invalid)?;
-                }
-                if jpeg {
+                let jpeg = images.scan_image(scan_alias, body_operations.as_slice())?;
+                scan = Some(jpeg.is_some());
+                if let Some(jpeg) = jpeg {
+                    if jpeg.paint > 0 {
+                        body_operations.nth(jpeg.paint - 1).ok_or_else(invalid)?;
+                    }
                     let scan_value = xobjects.get(scan_alias).map_err(|_| invalid())?;
                     let scan_id = scan_value.as_reference().map_err(|_| invalid())?;
                     let form_id = form_value.as_reference().map_err(|_| invalid())?;
@@ -87,7 +92,10 @@ pub(super) fn take(
                             && matches!(doc.objects.get(&scan_id), Some(Object::Stream(_)))
                             && jpeg_scan.is_none(),
                     )?;
-                    *jpeg_scan = Some([scan_id, form_id]);
+                    *jpeg_scan = Some(JpegScan {
+                        ids: [scan_id, form_id],
+                        subsampled_color: jpeg.subsampled_color,
+                    });
                 }
             }
             _ => return Err(invalid()),
@@ -427,6 +435,31 @@ mod tests {
         let progressive =
             include_bytes!("../tests/fixtures/redaction-jpeg/rgb-sub0-progressive1.jpg");
         assert!(remove(&jpeg_scan(progressive, "DeviceRGB").0).is_err());
+    }
+
+    #[test]
+    fn subsampled_jpeg_refusal_requires_verified_scan_and_ownership() {
+        let rgb = include_bytes!("../tests/fixtures/redaction-jpeg/rgb-sub2-progressive0.jpg");
+        let (doc, id) = jpeg_scan(rgb, "DeviceRGB");
+        let prepare = |doc: &Document| {
+            crate::redaction_core::prepare_area_with_context(
+                doc,
+                &mut crate::redaction_images::ImageContext::for_jpeg_validation(),
+            )
+        };
+        assert!(matches!(
+            prepare(&doc),
+            Err(crate::EngineError::ContentRemovalSubsampledJpeg)
+        ));
+
+        let mut shared = doc.clone();
+        shared.add_object(dictionary! {"UnusedAlias"=>id});
+        assert!(matches!(prepare(&shared), Err(crate::EngineError::InvalidRequest(_))));
+
+        let mut malformed = doc;
+        let stream = malformed.objects.get_mut(&id).unwrap().as_stream_mut().unwrap();
+        stream.content.pop();
+        assert!(matches!(prepare(&malformed), Err(crate::EngineError::InvalidRequest(_))));
     }
 
     #[test]

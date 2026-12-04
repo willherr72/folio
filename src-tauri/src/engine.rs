@@ -195,6 +195,8 @@ pub enum EngineError {
     WorkerStopped,
     #[error("invalid request: {0}")]
     InvalidRequest(String),
+    #[error("Content removal cannot be verified for this subsampled JPEG scan.")]
+    ContentRemovalSubsampledJpeg,
     #[error("invalid request: {}", TABLE_COLUMN_FIT_MESSAGE)]
     TableColumnFitUnavailable,
     #[error("invalid request: {}", TEXT_NEIGHBOR_OVERLAP_MESSAGE)]
