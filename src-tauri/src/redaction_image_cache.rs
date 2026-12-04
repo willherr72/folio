@@ -5,6 +5,7 @@ pub(crate) struct ImageContext {
     registry: Registry,
     variant_bytes: usize,
     variants: HashMap<[u8; 32], Arc<Image>>,
+    reviewed_batch: bool,
 }
 impl Default for ImageContext {
     fn default() -> Self {
@@ -15,6 +16,7 @@ impl Default for ImageContext {
             },
             variant_bytes: 0,
             variants: HashMap::new(),
+            reviewed_batch: false,
         }
     }
 }
@@ -25,6 +27,15 @@ impl ImageContext {
         let mut context = Self::default();
         context.registry.jpeg_pages = true;
         context
+    }
+    pub(crate) fn for_reviewed_batch() -> Self {
+        Self {
+            reviewed_batch: true,
+            ..Self::for_content_preview()
+        }
+    }
+    pub(crate) fn is_reviewed_batch(&self) -> bool {
+        self.reviewed_batch
     }
     #[cfg(test)]
     pub(crate) fn for_jpeg_validation() -> Self {

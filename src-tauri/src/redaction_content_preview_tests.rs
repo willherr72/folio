@@ -337,6 +337,7 @@ fn redaction_content_preview_dropped_replies_close_candidates_and_do_not_review_
         owner: owner.clone(),
         source: source.id.clone(),
         marks: marks.clone(),
+        reviewed_batch: false,
         reply,
     });
     assert_eq!(rt.documents.len(), count);

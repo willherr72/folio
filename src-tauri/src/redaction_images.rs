@@ -464,6 +464,12 @@ impl Image {
             _ => None,
         }
     }
+    pub(super) fn sample_digest(&self) -> [u8; 32] {
+        match &self.payload {
+            Payload::Jpeg { base_digest, .. } => *base_digest,
+            Payload::Pixels(_) => self.digest,
+        }
+    }
     pub fn jpeg_variant_key(&self, mask: &[u8]) -> EngineResult<[u8; 32]> {
         let h = self.jpeg_header().ok_or_else(invalid)?;
         require(mask.len() == (h.columns * h.rows) as usize && mask.iter().all(|v| *v <= 1))?;

@@ -86,11 +86,22 @@ impl WorkerRuntime {
                 )
             })
     }
+    #[cfg(test)]
     pub(super) fn preview_content_redaction(
         &mut self,
         owner: &str,
         source: &str,
         marks: &[TextRedactionMark],
+    ) -> EngineResult<ContentRedactionPreview> {
+        self.preview_content_redaction_with_batch(owner, source, marks, false)
+    }
+
+    pub(super) fn preview_content_redaction_with_batch(
+        &mut self,
+        owner: &str,
+        source: &str,
+        marks: &[TextRedactionMark],
+        reviewed_batch: bool,
     ) -> EngineResult<ContentRedactionPreview> {
         checked_id(owner)?;
         checked_id(source)?;
@@ -129,7 +140,12 @@ impl WorkerRuntime {
                 );
             }
         }
-        let mut context = crate::redaction_images::ImageContext::for_content_preview();
+        use crate::redaction_images::ImageContext;
+        let mut context = if reviewed_batch {
+            ImageContext::for_reviewed_batch()
+        } else {
+            ImageContext::for_content_preview()
+        };
         let result = self.redact_content_areas_with_context(source, marks, &mut context)?;
         require(result.source_id == source && result.source_hash == source_hash)?;
         // The kernel's source/variant pool is temporary; pending previews retain

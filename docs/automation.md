@@ -392,8 +392,10 @@ For reviewed CLI export across pages, use the same mark format with
 `"version": 2` and the commands above. The PDF must have 2 to 8 pages, and at
 least two pages must be marked. Every marked page must contribute a checked
 removal. Page content and resources must be independently owned. This workflow
-admits native-supported text, paths, and lossless images with unique samples
-and one paint per image. JPEG and shared page resources are refused.
+admits native-supported text, paths, and images with unique samples and one
+paint per image. JPEG is limited to full-page grayscale and baseline 4:4:4
+color scans with verified Folio OCR. Use one mark per JPEG scan being redacted.
+Subsampled JPEG and shared or ambiguous page resources are refused.
 
 The version 2 receipt lists the checked removal footprints in `pages` and the
 structural and raster fingerprints of unmarked pages in `unchangedPages`. The
@@ -407,8 +409,8 @@ On Linux, call `folio_review_content_removal` with `forExport: true` to
 receive `reviewId` and a nested `receipt` matching the CLI review-for-export
 result. Use `"version": 1` for a one-page PDF or `"version": 2` for a PDF
 with 2 to 8 pages and marks on at least two pages. Version 2 uses the same
-native admission as reviewed CLI export, including independent ownership of
-page content and resources and refusal of JPEG. Every marked page must
+native admission as reviewed CLI export, including the JPEG scan limits and
+independent ownership of page content and resources. Every marked page must
 contribute a checked removal.
 
 Inspect the marks, checked footprints, unmarked-page fingerprints in

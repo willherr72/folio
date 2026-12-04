@@ -83,6 +83,7 @@ impl Default for PreviewStore {
 pub(super) enum Request {
     PreviewContent {
         owner: String, source: String, marks: Vec<TextRedactionMark>,
+        reviewed_batch: bool,
         reply: mpsc::Sender<EngineResult<ContentRedactionPreview>>,
     },
     RenderContent {
@@ -158,9 +159,9 @@ fn checked_marks(marks: &[TextRedactionMark]) -> EngineResult<()> {
     )
 }
 impl PdfEngine {
-    pub(crate) fn preview_content_redaction(&self, owner: &str, source: &str, marks: &[TextRedactionMark]) -> EngineResult<ContentRedactionPreview> {
+    pub(crate) fn preview_content_redaction(&self, owner: &str, source: &str, marks: &[TextRedactionMark], reviewed_batch: bool) -> EngineResult<ContentRedactionPreview> {
         checked_id(owner)?;checked_id(source)?;checked_marks(marks)?;
-        self.text_redaction_request(|reply| Request::PreviewContent {owner:owner.into(),source:source.into(),marks:marks.to_vec(),reply})
+        self.text_redaction_request(|reply| Request::PreviewContent {owner:owner.into(),source:source.into(),marks:marks.to_vec(),reviewed_batch,reply})
     }
     pub(crate) fn render_content_redaction(&self,owner:&str,source:&str,preview:Option<&str>,page:usize,width:u32) -> EngineResult<ContentRedactionRaster> {
         checked_id(owner)?;checked_id(source)?;if let Some(preview)=preview {checked_id(preview)?;}
@@ -512,8 +513,8 @@ impl WorkerRuntime {
     }
     pub(super) fn handle_text_redaction(&mut self, request: Request) {
         match request {
-            Request::PreviewContent {owner,source,marks,reply}=>{
-                let result=self.preview_content_redaction(&owner,&source,&marks);
+            Request::PreviewContent {owner,source,marks,reviewed_batch,reply}=>{
+                let result=self.preview_content_redaction_with_batch(&owner,&source,&marks,reviewed_batch);
                 if let Err(mpsc::SendError(Ok(p)))=reply.send(result) {let _=self.discard_redaction(&owner,&p.preview_id);}
             },
             Request::RenderContent {owner,source,preview,page,width,reply}=>{

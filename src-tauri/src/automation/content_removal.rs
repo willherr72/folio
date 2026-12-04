@@ -409,7 +409,7 @@ fn review_owned(
     } else {
         None
     };
-    let preview = engine.preview_content_redaction(owner, source_id, marks)?;
+    let preview = engine.preview_content_redaction(owner, source_id, marks, multi_page_marks.is_some())?;
     let mut unchanged = Vec::new();
     if let (Some(marked), Some(original_fingerprints)) = (multi_page_marks, original_fingerprints) {
         if !preview

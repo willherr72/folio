@@ -116,7 +116,7 @@ impl WindowHandle {
     pub(crate) fn preview_content(&self,session:&str,source:&str,marks:&[TextRedactionMark]) -> Result<ContentRedactionPreview> {
         self.run(|data| {
             self.engine
-                .preview_content_redaction(data.owner(session)?, source, marks)
+                .preview_content_redaction(data.owner(session)?, source, marks, false)
                 .map_err(|error| match error {
                     EngineError::ContentRemovalSubsampledJpeg => "content-removal-subsampled-jpeg".into(),
                     error => error.to_string(),

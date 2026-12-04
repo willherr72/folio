@@ -7,6 +7,7 @@ use crate::{
     EngineResult,
 };
 use lopdf::{content::Operation, Document, Object, ObjectId};
+use std::collections::HashSet;
 
 pub(super) const ALIAS: &[u8] = b"FolioOCR";
 
@@ -21,7 +22,7 @@ pub(super) fn take(
     operations: &mut Vec<Operation>,
     images: &mut crate::redaction_images::PageImages<'_, '_>,
     size: [f64; 2],
-    forms: &mut std::collections::HashSet<ObjectId>,
+    forms: &mut HashSet<ObjectId>,
     jpeg_scan: &mut Option<JpegScan>,
     budget: &mut usize,
 ) -> EngineResult<Option<OcrRecord>> {
@@ -89,8 +90,7 @@ pub(super) fn take(
                     require(
                         direct_xobjects
                             && id == Some(form_id)
-                            && matches!(doc.objects.get(&scan_id), Some(Object::Stream(_)))
-                            && jpeg_scan.is_none(),
+                            && matches!(doc.objects.get(&scan_id), Some(Object::Stream(_))),
                     )?;
                     *jpeg_scan = Some(JpegScan {
                         ids: [scan_id, form_id],
@@ -127,24 +127,21 @@ pub(super) fn take(
     Ok(Some(record))
 }
 
-pub(super) fn unshared(doc: &Document, ids: [ObjectId; 2]) -> EngineResult<bool> {
+pub(super) fn require_unshared(doc: &Document, scans: &[JpegScan]) -> EngineResult<()> {
     // Inspect references without following them. Every indirect object is
     // visited once, including unused aliases and references in stream dictionaries.
     let mut stack: Vec<_> = doc.objects.values().collect();
     stack.extend(doc.trailer.iter().map(|(_, object)| object));
-    let mut counts = [0; 2];
+    let mut ids = HashSet::new();
+    for id in scans.iter().flat_map(|scan| scan.ids) {
+        require(ids.insert(id))?;
+    }
+    let mut seen = HashSet::new();
     let mut remaining = 1_000_000usize;
     while let Some(object) = stack.pop() {
         remaining = remaining.checked_sub(1).ok_or_else(invalid)?;
         match object {
-            Object::Reference(id) => {
-                if let Some(index) = ids.iter().position(|candidate| candidate == id) {
-                    counts[index] += 1;
-                    if counts[index] > 1 {
-                        return Ok(false);
-                    }
-                }
-            }
+            Object::Reference(id) if ids.contains(id) => require(seen.insert(*id))?,
             Object::Array(items) => stack.extend(items),
             Object::Dictionary(dict) => stack.extend(dict.iter().map(|(_, object)| object)),
             Object::Stream(stream) => stack.extend(stream.dict.iter().map(|(_, object)| object)),
@@ -152,7 +149,7 @@ pub(super) fn unshared(doc: &Document, ids: [ObjectId; 2]) -> EngineResult<bool>
         }
         require(stack.len() <= remaining)?;
     }
-    Ok(counts == [1, 1])
+    require(seen == ids)
 }
 
 pub(crate) struct RemovedWord {
@@ -435,6 +432,64 @@ mod tests {
         let progressive =
             include_bytes!("../tests/fixtures/redaction-jpeg/rgb-sub0-progressive1.jpg");
         assert!(remove(&jpeg_scan(progressive, "DeviceRGB").0).is_err());
+    }
+
+    #[test]
+    fn reviewed_batch_checks_each_scan_and_reopens_with_or_without_ocr() {
+        use crate::{
+            redaction_area_content::remove_planned_content_with_context,
+            redaction_core::area_page_fingerprints,
+            redaction_images::ImageContext,
+        };
+
+        let gray = include_bytes!("../tests/fixtures/redaction-jpeg/gray-sub0-progressive0.jpg");
+        let full_color = include_bytes!("../tests/fixtures/redaction-jpeg/rgb-sub0-progressive0.jpg");
+        let subsampled = include_bytes!("../tests/fixtures/redaction-jpeg/rgb-sub2-progressive0.jpg");
+        let (mut doc, gray_image) = jpeg_scan(gray, "DeviceGray");
+        let (mut color, _) = jpeg_scan(full_color, "DeviceRGB");
+        color.renumber_objects_with(doc.max_id + 1);
+        let color_page = color.get_pages()[&1];
+        let gray_page = doc.get_pages()[&1];
+        let tree = doc.get_dictionary(gray_page).unwrap()
+            .get(b"Parent").unwrap().as_reference().unwrap();
+        color.get_dictionary_mut(color_page).unwrap().set("Parent", tree);
+        doc.max_id = color.max_id;
+        doc.objects.extend(color.objects);
+        let pages = doc.get_dictionary_mut(tree).unwrap();
+        pages.set("Kids", vec![Object::Reference(gray_page), Object::Reference(color_page)]);
+        pages.set("Count", 2);
+
+        assert!(crate::redaction_core::prepare_area_with_context(
+            &doc, &mut ImageContext::for_content_preview()
+        ).is_err());
+        assert_eq!(area_page_fingerprints(&doc, true).unwrap().len(), 2);
+        let target = mark([20., 16., 34., 32.]);
+        let mut whole_page = mark([0., 0., 60., 40.]);
+        whole_page.page_index = 1;
+        let output = remove_planned_content_with_context(
+            &doc, &[], &[target, whole_page], &mut ImageContext::for_reviewed_batch()
+        ).unwrap();
+        assert_eq!(output.images.len(), 2);
+        let reopened = crate::redaction_numbers::load_pdf(&output.bytes).unwrap();
+        assert_eq!(area_page_fingerprints(&reopened, false).unwrap().len(), 2);
+        let verified = crate::redaction_core::prepare_area_with_context(
+            &reopened, &mut ImageContext::for_reviewed_batch()
+        ).unwrap();
+        assert!(verified.pages[0].ocr.is_some());
+        assert!(verified.pages[1].ocr.is_none());
+
+        let mut shared = doc.clone();
+        shared.add_object(dictionary! {"UnusedAlias"=>gray_image});
+        assert!(area_page_fingerprints(&shared, true).is_err());
+
+        let stream = doc.objects.values_mut().find_map(|object| {
+            object.as_stream_mut().ok().filter(|stream| stream.content == full_color)
+        }).unwrap();
+        stream.content = subsampled.to_vec();
+        assert!(matches!(
+            area_page_fingerprints(&doc, true),
+            Err(crate::EngineError::ContentRemovalSubsampledJpeg)
+        ));
     }
 
     #[test]

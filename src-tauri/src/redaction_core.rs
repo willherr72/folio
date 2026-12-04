@@ -134,7 +134,7 @@ struct Builder<'a, 'images> {
     bytes: usize,
     omitted: BTreeSet<&'static str>,
     ocr_forms: HashSet<ObjectId>,
-    jpeg_scan: Option<JpegScan>,
+    jpeg_scans: Vec<JpegScan>,
     ocr_budget: usize,
 }
 impl<'a> Builder<'a, '_> {
@@ -287,6 +287,7 @@ impl<'a> Builder<'a, '_> {
             self.images,
             self.allow_images,
         );
+        let mut jpeg_scan = None;
         let ocr = if let Some(xobjects) = resources
             .and_then(|r| r.get(b"XObject").ok())
             .filter(|_| self.allow_images)
@@ -298,12 +299,13 @@ impl<'a> Builder<'a, '_> {
                 &mut images,
                 [media[2], media[3]],
                 &mut self.ocr_forms,
-                &mut self.jpeg_scan,
+                &mut jpeg_scan,
                 &mut self.ocr_budget,
             )?
         } else {
             None
         };
+        self.jpeg_scans.extend(jpeg_scan);
         let mut resolver =
             crate::redaction_fonts::PageFonts::new(self.doc, resources, &mut self.fonts);
         let mut graphics =
@@ -340,7 +342,7 @@ fn hash_piece(h: &mut Sha256, data: &[u8]) {
     h.update(data);
 }
 pub(super) fn prepare(doc: &Document) -> EngineResult<Prepared> {
-    prepare_mode(doc, false, &mut Default::default())
+    prepare_mode(doc, false, false, &mut Default::default())
 }
 pub(super) fn prepare_area(doc: &Document) -> EngineResult<Prepared> {
     prepare_area_with_context(doc, &mut Default::default())
@@ -349,11 +351,12 @@ pub(super) fn prepare_area_with_context(
     doc: &Document,
     images: &mut crate::redaction_images::ImageContext,
 ) -> EngineResult<Prepared> {
-    prepare_mode(doc, true, images.begin_document())
+    prepare_mode(doc, true, images.is_reviewed_batch(), images.begin_document())
 }
 fn prepare_mode(
     doc: &Document,
     allow_images: bool,
+    reviewed_batch: bool,
     images: &mut crate::redaction_images::Registry,
 ) -> EngineResult<Prepared> {
     // Raw sources enter through redaction_numbers::load_pdf. An arbitrary
@@ -396,7 +399,7 @@ fn prepare_mode(
         bytes: 0,
         omitted: BTreeSet::new(),
         ocr_forms: HashSet::new(),
-        jpeg_scan: None,
+        jpeg_scans: Vec::new(),
         ocr_budget: crate::ocr_pdf::RECORD_LIMIT,
     };
     b.omitted
@@ -422,11 +425,12 @@ fn prepare_mode(
         0,
     )?;
     require(!b.pages.is_empty())?;
-    // The JPEG/OCR case is confined to a single scan, with no other page
-    // that could retain a second occurrence of the source.
-    if let Some(scan) = b.jpeg_scan {
-        require(b.pages.len() == 1 && crate::redaction_scan_ocr::unshared(doc, scan.ids)?)?;
-        if scan.subsampled_color {
+    // Only the reviewed batch path has the additional source ownership and
+    // all-page preservation checks needed to admit multiple pages.
+    if !b.jpeg_scans.is_empty() {
+        require(reviewed_batch || b.pages.len() == 1)?;
+        crate::redaction_scan_ocr::require_unshared(doc, &b.jpeg_scans)?;
+        if b.jpeg_scans.iter().any(|scan| scan.subsampled_color) {
             return Err(EngineError::ContentRemovalSubsampledJpeg);
         }
     }
@@ -491,12 +495,22 @@ pub(crate) fn area_page_fingerprints(
     doc: &Document,
     require_single_image_paints: bool,
 ) -> EngineResult<Vec<[u8; 32]>> {
-    let prepared = prepare_area(doc)?;
+    let prepared = prepare_area_with_context(
+        doc,
+        &mut crate::redaction_images::ImageContext::for_reviewed_batch(),
+    )?;
     let mut source_images = HashSet::new();
     prepared
         .pages
         .iter()
         .map(|page| {
+            // A scan's verified OCR is part of v2 source admission. Publication
+            // can discard the whole OCR form, leaving verified owned JPEG paint.
+            require(page.images.iter().all(|image| {
+                image.jpeg_header().is_none()
+                    || page.ocr.is_some()
+                    || (!require_single_image_paints && image.jpeg_coverage().is_some())
+            }))?;
             if require_single_image_paints {
                 // Canonicalization merges aliases for the same image on a page.
                 // Another paint could leave the original samples recoverable.
@@ -504,7 +518,7 @@ pub(crate) fn area_page_fingerprints(
                     .filter(|op| op.operator == "Do")
                     .count();
                 require(page.images.len() == paints)?;
-                require(page.images.iter().all(|image| source_images.insert(image.digest)))?;
+                require(page.images.iter().all(|image| source_images.insert(image.sample_digest())))?;
             }
             let mut h = Sha256::new();
             h.update(b"Folio CLI multi-page content preservation v1");
