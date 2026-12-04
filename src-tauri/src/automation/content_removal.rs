@@ -13,8 +13,8 @@ use std::{collections::BTreeSet, path::Path, sync::Arc};
 
 pub(crate) const MAX_REQUEST_BYTES: u64 = 16 * 1024;
 pub(crate) const MAX_MARKS: usize = 64;
-const SINGLE_PAGE_VERSION: u8 = 1;
-const MULTI_PAGE_VERSION: u8 = 2;
+pub(crate) const SINGLE_PAGE_VERSION: u8 = 1;
+pub(crate) const MULTI_PAGE_VERSION: u8 = 2;
 pub(crate) const MAX_PAGES: usize = 1000;
 // Match the viewport requested by the desktop removal dialog.
 const REVIEW_WIDTH: u32 = 900;
@@ -40,8 +40,9 @@ struct Mark {
 }
 
 impl ReviewRequest {
-    pub(crate) fn valid_mcp_arguments(&self) -> bool {
-        self.version == SINGLE_PAGE_VERSION
+    pub(crate) fn valid_mcp_arguments(&self, for_export: bool) -> bool {
+        (self.version == SINGLE_PAGE_VERSION
+            || (self.version == MULTI_PAGE_VERSION && for_export && cfg!(target_os = "linux")))
             && (1..=MAX_MARKS).contains(&self.marks.len())
             && self
                 .marks
@@ -145,7 +146,6 @@ pub(super) fn export(
         request_file,
         password,
         approval,
-        true,
         |receipt, bytes, check| {
             let result = super::path_result(
                 json!({"bytes": bytes.len(), "reviewSha256": receipt["reviewSha256"]}),
@@ -183,7 +183,6 @@ pub(crate) fn stage(
         request_file,
         password,
         approval,
-        false,
         |receipt, bytes, check| {
             crate::pdf_output::write_checked_pdf(&file, bytes)?;
             check()?;
@@ -202,16 +201,10 @@ fn export_checked(
     request_file: &Path,
     password: Option<&str>,
     approval: Approval<'_>,
-    allow_multi_page: bool,
     finish: impl FnOnce(&Value, &[u8], &dyn Fn() -> EngineResult<()>) -> EngineResult<Value>,
 ) -> EngineResult<Value> {
     let supplied = read_bounded(approval.receipt, MAX_RECEIPT_BYTES)?;
     let request = ReviewRequest::read(request_file)?;
-    if !allow_multi_page && request.version != SINGLE_PAGE_VERSION {
-        return Err(invalid(
-            "Reviewed content removal export requires a one-page PDF.",
-        ));
-    }
     let (receipt, bytes) = with_preview(
         engine,
         input,

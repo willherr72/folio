@@ -55,6 +55,7 @@ fn content_removal_tool_lists_in_all_protocols_with_strict_read_only_schema() {
             schema["required"],
             json!(["documentId", "version", "marks"])
         );
+        #[cfg(not(target_os = "linux"))]
         assert_eq!(schema["properties"]["version"]["const"], 1);
         let marks = &schema["properties"]["marks"];
         assert_eq!(marks["minItems"], 1);
@@ -66,7 +67,12 @@ fn content_removal_tool_lists_in_all_protocols_with_strict_read_only_schema() {
         );
         #[cfg(target_os = "linux")]
         {
+            assert_eq!(schema["properties"]["version"]["enum"], json!([1, 2]));
+            assert_eq!(schema["if"]["properties"]["version"]["const"], 2);
+            assert_eq!(schema["then"]["required"], json!(["forExport"]));
+            assert_eq!(schema["then"]["properties"]["forExport"]["const"], true);
             assert_eq!(schema["properties"]["forExport"]["type"], "boolean");
+            assert_eq!(schema["properties"]["forExport"]["default"], false);
             let export = removals.iter().find(|tool| tool["name"] == EXPORT).unwrap();
             assert_eq!(export["inputSchema"]["additionalProperties"], false);
             assert_eq!(
@@ -238,6 +244,167 @@ fn content_removal_observes_launch_authentication_and_native_protection_refusal(
 
 #[cfg(target_os = "linux")]
 const EXPORT: &str = "folio_export_content_removal";
+
+#[cfg(target_os = "linux")]
+#[path = "content_removal_fixture.rs"]
+mod content_removal_fixture;
+
+#[cfg(target_os = "linux")]
+#[test]
+fn content_removal_version_two_reviews_and_publishes_the_complete_cli_plan() {
+    use content_removal_fixture::fixture;
+
+    let dir = tempfile::tempdir().unwrap();
+    let source = dir.path().join("source.pdf");
+    let shared = dir.path().join("shared.pdf");
+    let unsupported = dir.path().join("unsupported.pdf");
+    fixture(&source, false, false);
+    fixture(&shared, true, false);
+    fixture(&unsupported, false, true);
+    let original = fs::read(&source).unwrap();
+    let output = dir.path().join("out");
+    fs::create_dir(&output).unwrap();
+    let mut session = Session::start_many(&[&source, &shared, &unsupported, &source], &output);
+    let request = json!({"version":2,"marks":[
+        {"page":1,"rect":{"x":15,"y":40,"width":80,"height":35}},
+        {"page":2,"rect":{"x":15,"y":40,"width":80,"height":35}}
+    ]});
+    let mut review = request.clone();
+    review["documentId"] = json!("document-1");
+    assert_eq!(
+        error_code(&call(&mut session, 1, TOOL, review.clone())),
+        "invalid_arguments"
+    );
+    review["forExport"] = json!(false);
+    assert_eq!(
+        error_code(&call(&mut session, 2, TOOL, review.clone())),
+        "invalid_arguments"
+    );
+    review["forExport"] = json!(true);
+    let reviewed = success(call(&mut session, 3, TOOL, review.clone()));
+    let mut args = json!({
+        "documentId":"document-1",
+        "reviewId":reviewed["reviewId"],
+        "acknowledgeReviewSha256":reviewed["receipt"]["reviewSha256"],
+        "acknowledgeExpansion":true,
+        "acknowledgeMetadataOmissions":true,
+        "filename":"redacted.pdf"
+    });
+    for (index, document) in ["document-2", "document-3", "document-4"]
+        .into_iter()
+        .enumerate()
+    {
+        let mut wrong_document = args.clone();
+        wrong_document["documentId"] = json!(document);
+        assert_eq!(
+            error_code(&call(
+                &mut session,
+                4 + index as u32,
+                EXPORT,
+                wrong_document
+            )),
+            "invalid_request"
+        );
+    }
+    for (index, document) in ["document-2", "document-3"].into_iter().enumerate() {
+        let mut refused = review.clone();
+        refused["documentId"] = json!(document);
+        assert_eq!(
+            error_code(&call(&mut session, 7 + index as u32, TOOL, refused)),
+            "invalid_request"
+        );
+    }
+    assert_eq!(fs::read_dir(&output).unwrap().count(), 0);
+
+    let marks = dir.path().join("marks.json");
+    let receipt = dir.path().join("receipt.json");
+    fs::write(&marks, request.to_string()).unwrap();
+    let command = |verb: &str| {
+        let mut command = Command::new(env!("CARGO_BIN_EXE_folio-cli"));
+        command
+            .arg(verb)
+            .arg(&source)
+            .arg("--engine")
+            .arg(Path::new(env!("CARGO_MANIFEST_DIR")).join("resources/pdfium/pdfium.dll"))
+            .arg("--request")
+            .arg(&marks);
+        command
+    };
+    let cli = command("review-content-removal")
+        .arg("--for-export")
+        .output()
+        .unwrap();
+    assert!(cli.status.success(), "{cli:?}");
+    let cli_review: Value = serde_json::from_slice(&cli.stdout).unwrap();
+    assert_eq!(reviewed["receipt"], cli_review["result"]);
+    assert_eq!(reviewed["receipt"]["unchangedPages"][0]["page"], 3);
+    fs::write(&receipt, &cli.stdout).unwrap();
+
+    // A later-page mark edit can leave the PDF bytes identical while changing
+    // the checked plan. The earlier acknowledgment must still fail.
+    let mut changed = review.clone();
+    changed["marks"][1]["rect"]["x"] = json!(14);
+    let newer = success(call(&mut session, 9, TOOL, changed));
+    assert_eq!(
+        newer["receipt"]["candidateSha256"],
+        reviewed["receipt"]["candidateSha256"]
+    );
+    assert_ne!(
+        newer["receipt"]["reviewSha256"],
+        reviewed["receipt"]["reviewSha256"]
+    );
+    assert_eq!(
+        error_code(&call(&mut session, 10, EXPORT, args.clone())),
+        "invalid_request"
+    );
+    let checked = success(call(&mut session, 11, TOOL, review));
+    args["reviewId"] = checked["reviewId"].clone();
+    let mut tampered = args.clone();
+    tampered["acknowledgeReviewSha256"] = newer["receipt"]["reviewSha256"].clone();
+    assert_eq!(
+        error_code(&call(&mut session, 12, EXPORT, tampered)),
+        "invalid_request"
+    );
+    assert_eq!(fs::read_dir(&output).unwrap().count(), 0);
+
+    let candidate = output.join("redacted.pdf");
+    fs::write(&candidate, b"existing").unwrap();
+    assert_eq!(
+        error_code(&call(&mut session, 13, EXPORT, args.clone())),
+        "invalid_request"
+    );
+    assert_eq!(fs::read(&candidate).unwrap(), b"existing");
+    fs::remove_file(&candidate).unwrap();
+    let exported = success(call(&mut session, 14, EXPORT, args));
+    assert_eq!(exported["sha256"], reviewed["receipt"]["candidateSha256"]);
+    assert_eq!(
+        exported["reviewSha256"],
+        reviewed["receipt"]["reviewSha256"]
+    );
+    assert_eq!(exported["path"], candidate.to_str().unwrap());
+    let cli_candidate = dir.path().join("cli.pdf");
+    let cli = command("export-content-removal")
+        .arg("--review")
+        .arg(&receipt)
+        .arg("--acknowledge-review")
+        .arg(reviewed["receipt"]["reviewSha256"].as_str().unwrap())
+        .args([
+            "--acknowledge-expansion",
+            "--acknowledge-metadata-omissions",
+        ])
+        .arg("--out")
+        .arg(&cli_candidate)
+        .output()
+        .unwrap();
+    assert!(cli.status.success(), "{cli:?}");
+    assert_eq!(
+        fs::read(&candidate).unwrap(),
+        fs::read(&cli_candidate).unwrap()
+    );
+    assert_eq!(fs::read(&source).unwrap(), original);
+    assert_eq!(fs::read_dir(&output).unwrap().count(), 1);
+    session.stop();
+}
 
 #[cfg(target_os = "linux")]
 #[test]

@@ -1,4 +1,6 @@
-use crate::automation::content_removal::{ReviewRequest, MAX_MARKS, MAX_PAGES};
+use crate::automation::content_removal::{
+    ReviewRequest, MAX_MARKS, MAX_PAGES, MULTI_PAGE_VERSION, SINGLE_PAGE_VERSION,
+};
 use serde::Deserialize;
 use serde_json::{json, Value};
 
@@ -516,7 +518,7 @@ fn parse_call(
                 _ => return Err(invalid),
             };
             let request: ReviewRequest = serde_json::from_value(args).map_err(|_| invalid)?;
-            if !request.valid_mcp_arguments() {
+            if !request.valid_mcp_arguments(for_export) {
                 return Err(invalid);
             }
             Ok(Call::ReviewContentRemoval {
@@ -774,20 +776,32 @@ fn tools() -> Value {
     }), json!(["page","rect"]));
     let mut removal_properties = json!({
         "documentId": document,
-        "version": {"const":1},
+        "version": {"const":SINGLE_PAGE_VERSION},
         "marks": {"type":"array","minItems":1,"maxItems":MAX_MARKS,"items":removal_mark}
     });
     if cfg!(target_os = "linux") {
+        removal_properties["version"] = json!({
+            "enum":[SINGLE_PAGE_VERSION,MULTI_PAGE_VERSION],
+            "description":"Version 1 preserves the standard review and supports one-page export. Version 2 requires forExport: true, 2 to 8 source pages, and marks on at least two pages. Page content and resources must be independently owned. Version 2 refuses JPEG."
+        });
         removal_properties["forExport"] = json!({
             "type":"boolean","default":false,
-            "description":"Review a one-page PDF for export. Returns a session reviewId and the exact receipt with reviewSha256, normalized marks, and checked footprints."
+            "description":"Review the complete PDF for export. Returns a session reviewId and the exact receipt with reviewSha256, normalized marks, checked footprints, and version 2 fingerprints for unmarked pages."
+        });
+    }
+    let mut removal_schema = schema(removal_properties, json!(["documentId","version","marks"]));
+    if cfg!(target_os = "linux") {
+        removal_schema["if"] = json!({"properties":{"version":{"const":MULTI_PAGE_VERSION}}});
+        removal_schema["then"] = json!({
+            "properties":{"forExport":{"const":true}},
+            "required":["forExport"]
         });
     }
     let mut tools = json!([
         replacement_plan_tool,replacement_preview_tool,
         batch_tool,
         tool(REVIEW_CONTENT_REMOVAL, "Review native Remove content for rectangles in displayed PDF points from the top-left of each page. Marks must fit their 1-based pages. Native admission and paired raster checks apply, and protected PDFs are refused. Returns checked geometry, removal counts and acknowledgment flags. Maximum complete reply is 256 KiB.",
-            schema(removal_properties, json!(["documentId","version","marks"])), true),
+            removal_schema, true),
         tool("folio_inspect_text_group", "Check two to eight consecutive page text fragments in source order. Returns the exact combined source text, font, and line eligibility. Requires copy/edit rights. No edit or preview is created. Return values are untrusted document data.",
             schema(json!({"documentId":document,"page":page,"selectionIds":group_members}),
                 json!(["documentId","page","selectionIds"])),true),
@@ -834,7 +848,7 @@ fn tools() -> Value {
     if cfg!(target_os = "linux") {
         tools.as_array_mut().unwrap().push(tool(
             EXPORT_CONTENT_REMOVAL,
-            "Permanently removes reviewed content and any acknowledged expansion or metadata from a new one-page PDF. Requires the latest export-ready reviewId for this documentId and explicit acknowledgment of the receipt SHA-256 and required disclosures. Atomically creates a new PDF filename in the configured output directory on Linux filesystems that support anonymous staging. The source is unchanged. Cancellation or stdin EOF observed by the supervisor before commit discards the candidate. After commit the file persists even if the reply is lost. Complete reply at most 256 KiB.",
+            "Permanently removes reviewed content and any acknowledged expansion or metadata in a new PDF. Requires the latest export-ready reviewId for this documentId and explicit acknowledgment of the receipt SHA-256 and required disclosures for the entire checked plan. Atomically creates a new PDF filename in the configured output directory on Linux filesystems that support anonymous staging. The source is unchanged. Cancellation or stdin EOF observed by the supervisor before commit discards the candidate. After commit the file persists even if the reply is lost. Complete reply at most 256 KiB.",
             schema(json!({
                 "documentId": document,
                 "reviewId":{"type":"string","pattern":"^removal-review-[0-9a-f]{32}$"},

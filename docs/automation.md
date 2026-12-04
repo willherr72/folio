@@ -353,8 +353,8 @@ For an otherwise admitted 4:2:0 JPEG scan, stderr reports `invalid_request`
 with reason `content-removal-subsampled-jpeg`. An ambiguous image ownership
 refusal uses `invalid_request` without a reason.
 
-The MCP tool `folio_review_content_removal` takes the same `version` and
-`marks` fields plus a live `documentId` from `folio_list_documents`. It uses
+The MCP tool `folio_review_content_removal` takes the same version 1 request
+plus a live `documentId` from `folio_list_documents`. It uses
 the session's immutable document snapshot and launch credentials. The complete
 MCP reply is limited to 256 KiB and carries the same review fields as the CLI.
 Review creates no preview ID, session document, or exported file.
@@ -404,11 +404,19 @@ page passes.
 ### Export reviewed content removal through MCP
 
 On Linux, call `folio_review_content_removal` with `forExport: true` to
-receive `reviewId` and a nested `receipt` with the same fields as the version 1
-CLI review-for-export result for one-page PDFs. Inspect the marks, checked footprints and disclosures,
-then call `folio_export_content_removal` with the same live `documentId`,
+receive `reviewId` and a nested `receipt` matching the CLI review-for-export
+result. Use `"version": 1` for a one-page PDF or `"version": 2` for a PDF
+with 2 to 8 pages and marks on at least two pages. Version 2 uses the same
+native admission as reviewed CLI export, including independent ownership of
+page content and resources and refusal of JPEG. Every marked page must
+contribute a checked removal.
+
+Inspect the marks, checked footprints, unmarked-page fingerprints in
+`unchangedPages` for version 2, and disclosures. Then call
+`folio_export_content_removal` with the same live `documentId`,
 `reviewId`, `acknowledgeReviewSha256` set to the receipt's `reviewSha256`,
-and a new `filename`. Pass `acknowledgeExpansion: true` and
+and a new `filename`. That hash acknowledges the complete checked plan for
+all pages. Pass `acknowledgeExpansion: true` and
 `acknowledgeMetadataOmissions: true` when the corresponding
 `acknowledgmentRequired` fields are true. A successful review with a different
 receipt supersedes the previous review on that document. Closing the document

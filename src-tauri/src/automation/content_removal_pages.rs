@@ -1,4 +1,4 @@
-//! CLI admission and structural preservation for version 2 removal reviews.
+//! Admission and structural preservation for version 2 removal reviews.
 use super::content_removal::REFUSED;
 use super::invalid;
 use crate::{redaction_core::area_page_fingerprints, redaction_numbers::load_pdf, EngineResult};

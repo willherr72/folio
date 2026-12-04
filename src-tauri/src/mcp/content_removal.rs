@@ -4,7 +4,11 @@ use super::{
     protocol,
 };
 use crate::{
-    automation::{self, content_removal::MAX_RECEIPT_BYTES, text_preview::valid_hash},
+    automation::{
+        self,
+        content_removal::{MAX_RECEIPT_BYTES, MULTI_PAGE_VERSION, SINGLE_PAGE_VERSION},
+        text_preview::valid_hash,
+    },
     pdf_output::NewPdfOutput,
     EngineError,
 };
@@ -67,11 +71,12 @@ pub(super) fn retain_review(
 ) -> Value {
     let envelope = automation::success_envelope("review-content-removal", receipt.clone());
     let envelope = format!("{envelope}\n").into_bytes();
-    if receipt["exportReviewVersion"] != 1
+    let version = &receipt["exportReviewVersion"];
+    if !matches!(version.as_u64(), Some(n) if n == u64::from(SINGLE_PAGE_VERSION) || n == u64::from(MULTI_PAGE_VERSION))
+        || receipt["request"]["version"] != *version
         || !receipt["reviewSha256"].as_str().is_some_and(valid_hash)
         || !receipt["sourceSha256"].as_str().is_some_and(valid_hash)
         || !receipt["candidateSha256"].as_str().is_some_and(valid_hash)
-        || !receipt["request"].is_object()
         || !receipt["acknowledgmentRequired"]["expansionBeyondMarks"].is_boolean()
         || !receipt["acknowledgmentRequired"]["metadataOmissions"].is_boolean()
         || envelope.len() as u64 > MAX_RECEIPT_BYTES
