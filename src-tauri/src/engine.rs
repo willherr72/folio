@@ -249,6 +249,7 @@ struct EngineInner {
     sender: mpsc::Sender<WorkerMessage>,
     fonts: Arc<FontRegistry>,
     images: Arc<crate::ImageRegistry>,
+    memory_only: bool,
 }
 
 #[cfg(not(target_os = "linux"))]
@@ -591,8 +592,23 @@ impl PdfEngine {
     }
 
     pub fn start(engine_path: impl AsRef<Path>) -> EngineResult<Self> {
+        Self::start_with_storage(engine_path, false)
+    }
+
+    pub(crate) fn start_with_memory_only_sources(engine_path: impl AsRef<Path>) -> EngineResult<Self> {
+        Self::start_with_storage(engine_path, true)
+    }
+
+    pub(crate) fn has_memory_only_sources(&self) -> bool {
+        self.inner.memory_only
+    }
+
+    fn start_with_storage(engine_path: impl AsRef<Path>, memory_only: bool) -> EngineResult<Self> {
         let path = engine_path.as_ref().to_path_buf();
-        match SHARED_ENGINE.get_or_init(|| start_worker(path)) {
+        match SHARED_ENGINE.get_or_init(|| start_worker(path, memory_only)) {
+            Ok(engine) if engine.has_memory_only_sources() != memory_only => Err(
+                EngineError::Initialization("PDF engine source storage mode is already configured.".into()),
+            ),
             Ok(engine) => Ok(engine.clone()),
             Err(error) => Err(EngineError::Initialization(error.clone())),
         }
@@ -600,7 +616,7 @@ impl PdfEngine {
 
     #[cfg(test)]
     pub(crate) fn start_isolated_for_test(engine_path: impl AsRef<Path>) -> EngineResult<Self> {
-        start_worker(engine_path.as_ref().to_path_buf()).map_err(EngineError::Initialization)
+        start_worker(engine_path.as_ref().to_path_buf(), false).map_err(EngineError::Initialization)
     }
 
     pub fn open_document(&self, path: impl AsRef<Path>) -> EngineResult<DocumentInfo> {
@@ -840,7 +856,7 @@ impl PdfEngine {
     }
 }
 
-fn start_worker(engine_path: PathBuf) -> Result<PdfEngine, String> {
+fn start_worker(engine_path: PathBuf, memory_only: bool) -> Result<PdfEngine, String> {
     let (sender, receiver) = mpsc::channel();
     let (init_sender, init_receiver) = mpsc::sync_channel(1);
     let fonts = Arc::new(FontRegistry::default());
@@ -853,6 +869,9 @@ fn start_worker(engine_path: PathBuf) -> Result<PdfEngine, String> {
         .spawn(
             move || match WorkerRuntime::new(&engine_path, worker_fonts) {
                 Ok(mut runtime) => {
+                    if memory_only {
+                        runtime.source_store = crate::source_storage::SourceStore::memory_only();
+                    }
                     runtime.images = worker_images;
                     let _ = init_sender.send(Ok(runtime.status.clone()));
                     runtime.run(receiver);
@@ -869,7 +888,7 @@ fn start_worker(engine_path: PathBuf) -> Result<PdfEngine, String> {
         .map_err(|_| "PDFium worker exited during initialization".to_string())??;
 
     Ok(PdfEngine {
-        inner: Arc::new(EngineInner { sender, fonts, images }),
+        inner: Arc::new(EngineInner { sender, fonts, images, memory_only }),
     })
 }
 

@@ -322,6 +322,7 @@ fn redaction_preview_worker_facade_round_trip_and_invalid_inputs() {
             sender,
             fonts: Arc::new(FontRegistry::new()),
             images: Arc::new(crate::ImageRegistry::new()),
+            memory_only: false,
         }),
     };
     let (s, m) = info.recv().unwrap();

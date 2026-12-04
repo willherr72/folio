@@ -164,6 +164,52 @@ pub(crate) fn publish(path: &Path, bytes: &[u8]) -> EngineResult<()> {
     publish_impl(path, bytes, None, || {}, |_| {}, false).map(|_| ())
 }
 
+#[cfg(target_os = "linux")]
+pub(crate) fn publish_new_checked(path: &Path, bytes: &[u8], check: impl FnOnce() -> EngineResult<()>) -> EngineResult<()> {
+    use rustix::fs::{self, AtFlags, Mode, OFlags, CWD};
+    use std::os::fd::AsRawFd;
+
+    if bytes.is_empty() || bytes.len() > LIMIT {
+        return Err(EngineError::InvalidRequest("PDF output must be between 1 byte and 512 MiB".into()));
+    }
+    let parent = path.parent().ok_or_else(|| EngineError::InvalidRequest("destination has no parent".into()))?;
+    let name = path.file_name().ok_or_else(|| EngineError::InvalidRequest("destination has no filename".into()))?;
+    let directory = fs::open(parent, OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC, Mode::empty())
+        .map_err(|e| io_error(e.into()))?;
+    // Link the checked file descriptor into the held destination directory.
+    // Until then there is no name that another directory writer could replace.
+    let temporary = fs::openat(&directory, ".", OFlags::TMPFILE | OFlags::WRONLY | OFlags::CLOEXEC, Mode::RUSR | Mode::WUSR)
+        .map_err(|e| {
+            if matches!(e, rustix::io::Errno::OPNOTSUPP | rustix::io::Errno::NOSYS | rustix::io::Errno::ISDIR) {
+                EngineError::InvalidRequest("Choose a destination filesystem that supports anonymous PDF staging.".into())
+            } else {
+                io_error(e.into())
+            }
+        })?;
+    let mut temporary = std::fs::File::from(temporary);
+    temporary.write_all(bytes).map_err(io_error)?;
+    temporary.sync_all().map_err(io_error)?;
+    check()?;
+    let opened = fs::fstat(&directory).map_err(|e| io_error(e.into()))?;
+    let current = fs::stat(parent).map_err(|e| io_error(e.into()))?;
+    if (opened.st_dev, opened.st_ino) != (current.st_dev, current.st_ino) {
+        return Err(EngineError::InvalidRequest("The PDF output directory changed during publication.".into()));
+    }
+    let fd_path = format!("/proc/self/fd/{}", temporary.as_raw_fd());
+    fs::linkat(CWD, fd_path.as_str(), &directory, name, AtFlags::SYMLINK_FOLLOW).map_err(|e| {
+        if e == rustix::io::Errno::EXIST {
+            EngineError::InvalidRequest("Choose a new file. A PDF already exists at this destination.".into())
+        } else {
+            io_error(e.into())
+        }
+    })
+}
+
+#[cfg(not(target_os = "linux"))]
+pub(crate) fn publish_new_checked(_: &Path, _: &[u8], _: impl FnOnce() -> EngineResult<()>) -> EngineResult<()> {
+    Err(EngineError::InvalidRequest("Reviewed content removal export requires Linux.".into()))
+}
+
 pub(crate) fn publish_controlled(path: &Path, bytes: &[u8], control: &crate::PageImageControl, committed: impl FnOnce(), new_file_only: bool) -> EngineResult<bool> {
     publish_impl(path, bytes, Some(control), committed, |_| {}, new_file_only)
 }

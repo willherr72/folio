@@ -359,6 +359,35 @@ the session's immutable document snapshot and launch credentials. The complete
 MCP reply is limited to 256 KiB and carries the same review fields as the CLI.
 Review creates no preview ID, session document, or exported file.
 
+### Export reviewed content removal
+
+```sh
+folio-cli review-content-removal report.pdf --request marks.json --for-export > review.json
+# Inspect review.json and use its result.reviewSha256 value.
+folio-cli export-content-removal report.pdf --request marks.json --review review.json \
+  --acknowledge-review REVIEW_SHA256 --out redacted.pdf \
+  --acknowledge-expansion --acknowledge-metadata-omissions
+```
+
+Reviewed export on Linux supports one-page PDFs within the native removal and
+in-memory source budgets. The destination filesystem must support anonymous
+temporary files, and the CLI publishes through `/proc/self/fd`.
+Keep the review response as emitted. It includes the normalized
+request, the source and candidate PDF fingerprints, and the checked footprint.
+The footprint reports the raster dimensions and bounding boxes for source
+removal and renderer influence as `[left, top, right, bottom]` in top-left raster
+pixels, with exclusive right and bottom edges. The mask fingerprint binds the
+full checked footprint. The receipt includes raster fingerprints and contains
+no extracted text, image data, or PDF bytes.
+
+Pass the reviewed fingerprint to explicitly acknowledge the request and checked
+footprint. Each flag shown in the example is required when its corresponding
+`acknowledgmentRequired` field is true. Export repeats the native content and
+raster checks and requires the same source bytes, normalized marks, receipt,
+and candidate PDF bytes. It writes a separate PDF at a new destination. If the
+review changes, run it again and acknowledge the new receipt. The CLI accepts
+the same `--password-stdin` option and preserves the desktop admission checks.
+
 ### Editable batch split on Linux
 
 `split-pages` writes one editable PDF per group in the requested order. Use a

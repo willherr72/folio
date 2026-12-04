@@ -23,7 +23,8 @@ folio-cli compose-pages --input PDF [--input PDF ...] --out NEW.pdf [--request P
 folio-cli fonts --font FONT [--font FONT ...]\n\
 folio-cli images --image IMAGE [--image IMAGE ...]\n\
 folio-cli preview-image INPUT.pdf --request EDIT.json --out-dir EXISTING_DIR [--image IMAGE ...] [options]\n\
-folio-cli review-content-removal INPUT.pdf --request MARKS.json [options]\n\
+folio-cli review-content-removal INPUT.pdf --request MARKS.json [--for-export] [options]\n\
+folio-cli export-content-removal INPUT.pdf --request MARKS.json --review RECEIPT.json --acknowledge-review SHA256 --out NEW.pdf [--acknowledge-expansion] [--acknowledge-metadata-omissions] [options] (Linux)\n\
 folio-cli inspect-images INPUT.pdf --page N [--offset N] [options]\n\
 folio-cli inspect-forms INPUT.pdf --page N [--offset N] [options]\n\
 folio-cli inspect-comments INPUT.pdf --page N [--offset N] [options]\n\
@@ -102,7 +103,7 @@ fn parse(args: Vec<OsString>) -> Result<Action, &'static str> {
     }
     if (args.len() == 1 && args[0] == "--help")
         || (args.len() == 2
-            && ((args[0] == "split-pages" && cfg!(target_os = "linux")) || matches!(args[0].to_str(), Some("review-content-removal" | "preview-image" | "images" | "inspect-images" | "plan-replacement" | "preview-replacement" | "fonts" | "info" | "export-pages" | "compose-pages" | "text" | "render" | "inspect-nested-text" | "inspect-text" | "inspect-paragraph" | "inspect-text-group" | "preview-text" | "preview-text-batch" | "preview-text-group" | "preview-paragraph" | "preview-form" | "preview-comment" | "inspect-forms" | "inspect-comments" | "save-text-preview")))
+            && ((args[0] == "split-pages" && cfg!(target_os = "linux")) || matches!(args[0].to_str(), Some("review-content-removal" | "export-content-removal" | "preview-image" | "images" | "inspect-images" | "plan-replacement" | "preview-replacement" | "fonts" | "info" | "export-pages" | "compose-pages" | "text" | "render" | "inspect-nested-text" | "inspect-text" | "inspect-paragraph" | "inspect-text-group" | "preview-text" | "preview-text-batch" | "preview-text-group" | "preview-paragraph" | "preview-form" | "preview-comment" | "inspect-forms" | "inspect-comments" | "save-text-preview")))
             && args[1] == "--help")
     {
         return Ok(Action::Help);
@@ -135,7 +136,7 @@ fn parse(args: Vec<OsString>) -> Result<Action, &'static str> {
     }
     if command=="compose-pages"{return parse_compose(&args);}
     let split = cfg!(target_os = "linux") && command == "split-pages";
-    if !split && !matches!(command, "review-content-removal" | "preview-image" | "inspect-images" | "plan-replacement" | "preview-replacement" | "info" | "export-pages" | "text" | "render" | "inspect-nested-text" | "inspect-text" | "inspect-paragraph" | "inspect-text-group" | "preview-text" | "preview-text-batch" | "preview-text-group" | "preview-paragraph" | "preview-form" | "preview-comment" | "inspect-forms" | "inspect-comments" | "save-text-preview") {
+    if !split && !matches!(command, "review-content-removal" | "export-content-removal" | "preview-image" | "inspect-images" | "plan-replacement" | "preview-replacement" | "info" | "export-pages" | "text" | "render" | "inspect-nested-text" | "inspect-text" | "inspect-paragraph" | "inspect-text-group" | "preview-text" | "preview-text-batch" | "preview-text-group" | "preview-paragraph" | "preview-form" | "preview-comment" | "inspect-forms" | "inspect-comments" | "save-text-preview") {
         return Err("Unknown command. See --help.");
     }
     let input = args
@@ -148,6 +149,8 @@ fn parse(args: Vec<OsString>) -> Result<Action, &'static str> {
     let mut selection_id = None;
     let mut group_ids = Vec::new();
     let (mut request_file,mut manifest_hash)=(None,None);
+    let (mut for_export, mut acknowledge_expansion, mut acknowledge_metadata) = (false, false, false);
+    let (mut review_file, mut review_sha256) = (None, None);
     let mut seen = HashSet::new();
     let mut fonts=Vec::new();let mut images=Vec::new();
     let mut i = 2;
@@ -167,12 +170,24 @@ fn parse(args: Vec<OsString>) -> Result<Action, &'static str> {
             i += 1;
             continue;
         }
+        let toggle = match flag {
+            "--for-export" if command == "review-content-removal" => Some(&mut for_export),
+            "--acknowledge-expansion" if command == "export-content-removal" => Some(&mut acknowledge_expansion),
+            "--acknowledge-metadata-omissions" if command == "export-content-removal" => Some(&mut acknowledge_metadata),
+            _ => None,
+        };
+        if let Some(toggle) = toggle {
+            *toggle = true;
+            i += 1;
+            continue;
+        }
         if !(flag == "--engine"
             || (flag=="--image" && command=="preview-image")
             || (flag=="--font" && matches!(command,"preview-text"|"preview-text-batch"|"preview-paragraph"))
-            || (flag == "--out" && (split || matches!(command,"text"|"save-text-preview"|"export-pages")))
+            || (flag == "--out" && (split || matches!(command,"text"|"save-text-preview"|"export-pages"|"export-content-removal")))
             || (flag == "--out-dir" && matches!(command,"preview-image"|"preview-replacement"|"render"|"preview-text"|"preview-text-batch" | "preview-text-group"|"preview-paragraph"|"preview-form"|"preview-comment"))
-            || (flag == "--request" && (split || matches!(command,"review-content-removal"|"preview-image"|"plan-replacement"|"preview-replacement"|"preview-text"|"preview-text-batch" | "preview-text-group"|"preview-paragraph"|"preview-form"|"preview-comment"|"export-pages")))
+            || (flag == "--request" && (split || matches!(command,"review-content-removal"|"export-content-removal"|"preview-image"|"plan-replacement"|"preview-replacement"|"preview-text"|"preview-text-batch" | "preview-text-group"|"preview-paragraph"|"preview-form"|"preview-comment"|"export-pages")))
+            || (matches!(flag, "--review" | "--acknowledge-review") && command == "export-content-removal")
             || (flag == "--manifest-sha256" && command=="save-text-preview")
             || (flag == "--page" && matches!(command,"inspect-images"|"text"|"render"|"inspect-nested-text"|"inspect-text"|"inspect-paragraph"|"inspect-text-group"|"inspect-forms"|"inspect-comments"))
             || (flag == "--selection-id" && matches!(command,"inspect-paragraph"|"inspect-text-group"))
@@ -195,6 +210,12 @@ fn parse(args: Vec<OsString>) -> Result<Action, &'static str> {
             "--out" => out = Some(PathBuf::from(value)),
             "--out-dir" => parent = Some(PathBuf::from(value)),
             "--request"=>request_file=Some(PathBuf::from(value)),
+            "--review" => review_file = Some(PathBuf::from(value)),
+            "--acknowledge-review" => {
+                let hash = value.to_str().filter(|v| automation::text_preview::valid_hash(v))
+                    .ok_or("Provide the lowercase reviewSha256 from the content removal receipt.")?;
+                review_sha256 = Some(hash.to_owned());
+            }
             "--manifest-sha256"=>{
                 let value=value.to_str().filter(|v|automation::text_preview::valid_hash(v)).ok_or("Provide a lowercase SHA256 preview manifest fingerprint.")?;
                 manifest_hash=Some(value.to_owned());
@@ -231,6 +252,19 @@ fn parse(args: Vec<OsString>) -> Result<Action, &'static str> {
     }
     let input = PathBuf::from(input);
     let request = match command {
+        "review-content-removal" if for_export => Request::ReviewContentRemovalForExport {
+            input,
+            request_file: request_file.ok_or("Content removal review requires --request MARKS.json.")?,
+        },
+        "export-content-removal" => Request::ExportContentRemoval {
+            input,
+            request_file: request_file.ok_or("Content removal export requires --request MARKS.json.")?,
+            review_file: review_file.ok_or("Content removal export requires --review RECEIPT.json.")?,
+            review_sha256: review_sha256.ok_or("Content removal export requires --acknowledge-review SHA256.")?,
+            acknowledge_expansion,
+            acknowledge_metadata,
+            output: out.ok_or("Content removal export requires --out NEW.pdf.")?,
+        },
         "review-content-removal" => Request::ReviewContentRemoval {
             input,
             request_file: request_file.ok_or("Content removal review requires --request MARKS.json.")?,
@@ -386,7 +420,7 @@ fn report(error: &mut impl Write, code: &str, message: &str, status: i32, cause:
     status
 }
 fn success_response(command: &str, result: Value) -> Result<Value, EngineError> {
-    let response=json!({"schemaVersion":1,"ok":true,"command":command,"result":result});
+    let response = automation::success_envelope(command, result);
     if matches!(command,"plan-replacement"|"preview-replacement"){automation::replacement::check_response(&response)?;}
     if command=="inspect-paragraph" {
         automation::paragraph_inspection::check_response(&response)?;
@@ -459,8 +493,13 @@ pub fn run(
                 None
             };
             let command = invocation.request.command();
+            let start: fn(PathBuf) -> Result<PdfEngine, EngineError> = match &invocation.request {
+                Request::ReviewContentRemovalForExport { .. } | Request::ExportContentRemoval { .. } =>
+                    PdfEngine::start_with_memory_only_sources,
+                _ => PdfEngine::start,
+            };
             let path = invocation.engine.map(Ok).unwrap_or_else(engine_path);
-            automation::font_inputs::FontInputs::load(&invocation.fonts).and_then(|fonts|automation::image_inputs::ImageInputs::load(&invocation.images).and_then(|images|path.and_then(PdfEngine::start)
+            automation::font_inputs::FontInputs::load(&invocation.fonts).and_then(|fonts|automation::image_inputs::ImageInputs::load(&invocation.images).and_then(|images|path.and_then(start)
                 .and_then(|engine| {
                     automation::execute_with_assets(
                         &engine,

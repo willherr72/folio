@@ -20,6 +20,16 @@ pub(crate) struct ContentRedactionRaster {
     pub source_png: Vec<u8>,
     pub candidate_png: Option<Vec<u8>>,
     pub disclosure_png: Option<Vec<u8>>,
+    #[serde(skip)]
+    pub checked_footprint: Option<CheckedFootprint>,
+}
+
+#[derive(Debug, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct CheckedFootprint {
+    pub source_bounds: Option<[i32; 4]>,
+    pub influence_bounds: Option<[i32; 4]>,
+    pub flags_sha256: String,
 }
 
 fn device(page: [f64; 2], requested: u32) -> EngineResult<[u32; 2]> {
@@ -78,6 +88,7 @@ struct Disclosure {
     size: [u32; 2],
     flags: Vec<u8>,
     work: usize,
+    bounds: [Option<[i32; 4]>; 2],
 }
 impl Disclosure {
     fn new(size: [u32; 2]) -> Self {
@@ -85,6 +96,7 @@ impl Disclosure {
             size,
             flags: vec![0; size[0] as usize * size[1] as usize],
             work: 0,
+            bounds: [None; 2],
         }
     }
     fn pixels(&mut self, rect: [i32; 4], flag: u8) -> EngineResult<()> {
@@ -100,6 +112,18 @@ impl Disclosure {
             .checked_add((right - left) as usize * (bottom - top) as usize)
             .ok_or_else(invalid)?;
         require(self.work <= MAX_MASK_WORK)?;
+        if left < right && top < bottom {
+            for (index, bounds) in self.bounds.iter_mut().enumerate() {
+                if flag & (1 << index) != 0 {
+                    *bounds = Some(match *bounds {
+                        Some([l, t, r, b]) => {
+                            [left.min(l), top.min(t), right.max(r), bottom.max(b)]
+                        }
+                        None => [left, top, right, bottom],
+                    });
+                }
+            }
+        }
         for y in top..bottom {
             let row = y as usize * self.size[0] as usize;
             for v in &mut self.flags[row + left as usize..row + right as usize] {
@@ -305,6 +329,14 @@ impl WorkerRuntime {
             source_png,
             candidate_png,
             disclosure_png,
+            checked_footprint: preview.map(|_| CheckedFootprint {
+                source_bounds: mask.bounds[0],
+                influence_bounds: mask.bounds[1],
+                flags_sha256: Sha256::digest(&mask.flags)
+                    .iter()
+                    .map(|b| format!("{b:02x}"))
+                    .collect(),
+            }),
         })
     }
 }

@@ -34,6 +34,16 @@ use std::{
 
 pub enum Request {
     ReviewContentRemoval { input: PathBuf, request_file: PathBuf },
+    ReviewContentRemovalForExport { input: PathBuf, request_file: PathBuf },
+    ExportContentRemoval {
+        input: PathBuf,
+        request_file: PathBuf,
+        review_file: PathBuf,
+        review_sha256: String,
+        acknowledge_expansion: bool,
+        acknowledge_metadata: bool,
+        output: PathBuf,
+    },
     PreviewImage{input:PathBuf,request_file:PathBuf,parent:PathBuf},
     InspectImages {input:PathBuf,page:u32,offset:usize},
     PlanReplacement{input:PathBuf,request_file:PathBuf},
@@ -77,7 +87,8 @@ pub enum Request {
 impl Request {
     pub fn command(&self) -> &'static str {
         match self {
-            Self::ReviewContentRemoval { .. } => "review-content-removal",
+            Self::ReviewContentRemoval { .. } | Self::ReviewContentRemovalForExport { .. } => "review-content-removal",
+            Self::ExportContentRemoval { .. } => "export-content-removal",
             Self::PreviewImage{..}=>"preview-image",
             Self::InspectImages{..}=>"inspect-images",
             Self::PlanReplacement{..}=>"plan-replacement",
@@ -105,7 +116,9 @@ impl Request {
     }
     fn input(&self) -> &Path {
         match self {
-            Self::ReviewContentRemoval { input, .. } => input,
+            Self::ReviewContentRemoval { input, .. }
+            | Self::ReviewContentRemovalForExport { input, .. }
+            | Self::ExportContentRemoval { input, .. } => input,
             Self::PreviewImage{input,..}=>input,
             Self::InspectImages{input,..}=>input,
             Self::PlanReplacement{input,..}|Self::PreviewReplacement{input,..}=>input,
@@ -183,8 +196,26 @@ pub(crate) fn execute_with_fonts(
 pub(crate) fn execute_with_assets(
     engine:&PdfEngine,request:Request,password:Option<&str>,fonts:&font_inputs::FontInputs,images:&image_inputs::ImageInputs,
 )->EngineResult<Value>{
-    if let Request::ReviewContentRemoval { input, request_file } = &request {
-        return content_removal::review(engine, input, request_file, password);
+    match &request {
+        Request::ReviewContentRemoval { input, request_file } => {
+            return content_removal::review(engine, input, request_file, password, false);
+        }
+        Request::ReviewContentRemovalForExport { input, request_file } => {
+            return content_removal::review(engine, input, request_file, password, true);
+        }
+        Request::ExportContentRemoval {
+            input, request_file, review_file, review_sha256, acknowledge_expansion,
+            acknowledge_metadata, output,
+        } => {
+            let approval = content_removal::Approval {
+                receipt: review_file,
+                sha256: review_sha256,
+                expansion: *acknowledge_expansion,
+                metadata: *acknowledge_metadata,
+            };
+            return content_removal::export(engine, input, request_file, password, approval, output);
+        }
+        _ => {}
     }
     if let Request::SaveTextPreview {input,manifest_hash,output}=&request {
         return text_preview::save(input,manifest_hash,output);
@@ -214,7 +245,9 @@ pub(crate) fn execute_with_assets(
         return Err(invalid("Choose a PDF with 1 to 10,000 pages."));
     }
     match request {
-        Request::ReviewContentRemoval { .. } => unreachable!(),
+        Request::ReviewContentRemoval { .. }
+        | Request::ReviewContentRemovalForExport { .. }
+        | Request::ExportContentRemoval { .. } => unreachable!(),
         Request::PreviewImage{parent,..}=>image_automation::preview(engine,info,image_edit.ok_or_else(||invalid("Missing image edit request."))?,&parent,password,original.as_ref().ok_or_else(||invalid("Missing immutable image input."))?,images),
         Request::InspectImages{page,offset,..}=>image_automation::inspect(engine,info,page,offset),
         Request::PlanReplacement{request_file,..}=>replacement::plan(engine,info,replacement::ReplacementRequest::read(&request_file,false)?),
@@ -340,6 +373,9 @@ pub(crate) fn path_result(mut result: Value, field: &str, path: &Path) -> Value 
         result[format!("{field}Native")] = native;
     }
     result
+}
+pub(crate) fn success_envelope(command: &str, result: Value) -> Value {
+    json!({"schemaVersion": 1, "ok": true, "command": command, "result": result})
 }
 fn ensure_absent(path: &Path) -> EngineResult<()> {
     match fs::symlink_metadata(path) {

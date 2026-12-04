@@ -2,6 +2,17 @@ use super::*;
 use std::sync::Arc;
 
 #[test]
+fn memory_only_sources_refuse_before_creating_a_spill() {
+    let mut store = SourceStore::memory_only();
+    store.encoded_limit = 1024;
+    let source = store.capture(Arc::from(&b"kept source"[..])).unwrap();
+    assert!(store.capture(noise(2048)).is_err());
+    assert_eq!(store.usage().sources, 1);
+    assert_eq!(store.usage().spilled_sources, 0);
+    assert_eq!(source.lease().unwrap().as_ref(), b"kept source");
+}
+
+#[test]
 fn default_hot_cache_releases_decoded_bytes_without_losing_history_sources() {
     const MIB: usize = 1024 * 1024;
     let store = SourceStore::new();

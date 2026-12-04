@@ -457,6 +457,9 @@ fn content_removal_review_reports_checked_geometry_without_publishing() {
     pdf.trailer.set("Root", root);
     pdf.save(&input).unwrap();
     let original = fs::read(&input).unwrap();
+    let protected = dir.path().join("protected.pdf");
+    let ciphertext = protected_fixture::encrypt(&original, lopdf::encryption::Permissions::PRINTABLE);
+    fs::write(&protected, &ciphertext).unwrap();
 
     let request_args = [OsStr::new("--request"), request.as_os_str()];
     for (width, height, expands) in [(8, 4, true), (30, 10, false)] {
@@ -479,9 +482,62 @@ fn content_removal_review_reports_checked_geometry_without_publishing() {
         assert_eq!(result.as_object().unwrap().len(), 6);
     }
 
-    let protected = dir.path().join("protected.pdf");
-    let ciphertext = protected_fixture::encrypt(&original, lopdf::encryption::Permissions::PRINTABLE);
-    fs::write(&protected, &ciphertext).unwrap();
+    #[cfg(target_os = "linux")]
+    {
+        let review_path = dir.path().join("receipt.json");
+        let destination = dir.path().join("removed.pdf");
+        let review = invoke(
+            "review-content-removal",
+            &input,
+            &[request_args[0], request_args[1], OsStr::new("--for-export")],
+            None,
+        );
+        let receipt = serde_json::from_slice::<Value>(&review.stdout).unwrap();
+        let result = success(review);
+        let reviewed_hash = result["reviewSha256"].as_str().unwrap();
+        assert_eq!(result["pages"][0]["checkedFootprint"]["rasterWidth"], 900);
+        fs::write(&review_path, format!("{receipt}\n")).unwrap();
+        let args = [
+            request_args[0], request_args[1],
+            OsStr::new("--review"), review_path.as_os_str(),
+            OsStr::new("--out"), destination.as_os_str(),
+            OsStr::new("--acknowledge-review"), OsStr::new(reviewed_hash),
+            OsStr::new("--acknowledge-metadata-omissions"),
+        ];
+        failure(invoke("export-content-removal", &input, &args[..6], None), 2, "invalid_arguments");
+        failure(invoke("export-content-removal", &input, &args[..8], None), 1, "invalid_request");
+        let mut tampered = receipt.clone();
+        tampered["result"]["pages"][0]["checkedFootprint"]["mask"]["influenceBounds"] = json!([0, 0, 1, 1]);
+        fs::write(&review_path, format!("{tampered}\n")).unwrap();
+        failure(invoke("export-content-removal", &input, &args, None), 1, "invalid_request");
+        assert!(!destination.exists());
+        fs::write(&review_path, format!("{receipt}\n")).unwrap();
+        failure(invoke("export-content-removal", &protected, &args, None), 1, "password_required");
+        let mut credential_args = args.to_vec();
+        credential_args.push(OsStr::new("--password-stdin"));
+        failure(
+            invoke("export-content-removal", &protected, &credential_args, Some(b"reader")),
+            1,
+            "permission_denied",
+        );
+        failure(
+            invoke("export-content-removal", &protected, &credential_args, Some(b"owner")),
+            1,
+            "invalid_request",
+        );
+        assert!(!destination.exists());
+        success(invoke("export-content-removal", &input, &args, None));
+        let published = fs::read(&destination).unwrap();
+        let published_pdf = Document::load_mem(&published).unwrap();
+        let published_page = published_pdf.get_pages()[&1];
+        let content = published_pdf.get_and_decode_page_content(published_page).unwrap();
+        assert!(!content.operations.iter().any(|op| op.operator == "re" || op.operator == "f"));
+        failure(invoke("export-content-removal", &input, &args, None), 1, "invalid_request");
+        assert_eq!(fs::read(&destination).unwrap(), published);
+        fs::remove_file(&destination).unwrap();
+        fs::remove_file(&review_path).unwrap();
+    }
+
     failure(invoke("review-content-removal", &protected, &request_args, None), 1, "password_required");
     let credential_args = [request_args[0], request_args[1], OsStr::new("--password-stdin")];
     let wrong = invoke("review-content-removal", &protected, &credential_args, Some(b"never-echo-me"));

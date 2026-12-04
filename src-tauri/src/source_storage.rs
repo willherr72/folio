@@ -56,12 +56,16 @@ pub(crate) struct SourceStore {
     entries: RefCell<Vec<Weak<Entry>>>,
     encoded_limit: usize,
     raw_limit: usize,
+    allow_spill: bool,
     #[cfg(test)]
     spill_directory: Option<std::path::PathBuf>,
 }
 impl SourceStore {
     // Decoded bytes are hot duplicates; backing retains every history source.
     pub(crate) fn new() -> Self { Self::with_limits(64 * MIB, 64 * MIB) }
+    pub(crate) fn memory_only() -> Self {
+        Self { allow_spill: false, ..Self::new() }
+    }
     #[cfg(test)]
     pub(crate) fn with_test_limits(encoded_limit: usize, raw_limit: usize) -> Self {
         Self::with_limits(encoded_limit, raw_limit)
@@ -78,7 +82,7 @@ impl SourceStore {
         self.live().iter().map(|entry| entry.file_len).sum()
     }
     fn with_limits(encoded_limit: usize, raw_limit: usize) -> Self {
-        Self { entries: RefCell::new(vec![]), encoded_limit, raw_limit,
+        Self { entries: RefCell::new(vec![]), encoded_limit, raw_limit, allow_spill: true,
                #[cfg(test)] spill_directory: None }
     }
     fn live(&self) -> Vec<Rc<Entry>> {
@@ -149,6 +153,9 @@ impl SourceStore {
             } else { None };
             let additional = if shared.is_some() { 0 } else { payload.len() };
             if file.is_none() && additional > available.saturating_sub(resident) {
+                if !self.allow_spill {
+                    return Err(invalid("The retained PDF exceeds the in-memory source budget."));
+                }
                 #[cfg(target_os = "linux")]
                 {
                     spill_key_scope = Some(private_storage::history_spill_key_scope().map_err(io::Error::other)?);
