@@ -54,15 +54,23 @@ fn no_stale_semantics(dict: &Dictionary) -> bool {
     .any(|key| dict.has(key))
 }
 
-// Block placement describes the paragraph's role in the flow and carries no
-// text or geometry to update. Admit only that exact layout attribute.
+// Block placement and spacing before a paragraph describe its layout style.
+// Preserve the spacing verbatim; it is a relative length, not a bounding box.
 fn paragraph_block_placement(root: &Dictionary, dict: &Dictionary, role: &[u8]) -> bool {
     let Ok(Object::Dictionary(attributes)) = dict.get(b"A") else {
         return false;
     };
-    if attributes.len() != 2
-        || attributes.get(b"O").and_then(Object::as_name).ok() != Some(b"Layout")
+    if attributes.get(b"O").and_then(Object::as_name).ok() != Some(b"Layout")
         || attributes.get(b"Placement").and_then(Object::as_name).ok() != Some(b"Block")
+        || !attributes.iter().all(|(key, value)| match key.as_slice() {
+            b"O" | b"Placement" => true,
+            b"SpaceBefore" => match value {
+                Object::Integer(length) => *length >= 0,
+                Object::Real(length) => length.is_finite() && *length >= 0.0,
+                _ => false,
+            },
+            _ => false,
+        })
     {
         return false;
     }

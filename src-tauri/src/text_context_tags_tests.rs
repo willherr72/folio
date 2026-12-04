@@ -146,6 +146,29 @@ fn reciprocal_word_topology_and_unrelated_alternate_text_are_preserved() {
     prove(&f.pdf, f.page, &selected()).unwrap();
 }
 
+#[test]
+fn writer_paragraph_spacing_preserves_ownership_without_admitting_other_layout() {
+    let mut f = fixture();
+    f.pdf.get_dictionary_mut(f.root).unwrap().set("RoleMap", dictionary! {"Standard"=>"P"});
+    let owner = f.pdf.get_dictionary_mut(f.owner).unwrap();
+    owner.set("S", "Standard");
+    owner.set("A", dictionary! {"O"=>"Layout", "Placement"=>"Block", "SpaceBefore"=>0.328_f32});
+    prove(&f.pdf, f.page, &selected()).unwrap();
+
+    for (key, value) in [
+        ("SpaceBefore", (-1).into()),
+        ("SpaceBefore", Object::Real(f32::INFINITY)),
+        ("SpaceBefore", Object::string_literal("0.328")),
+        ("BBox", vec![0.into(), 0.into(), 20.into(), 30.into()].into()),
+        ("TextAlign", Object::Name(b"Center".to_vec())),
+    ] {
+        let mut attrs = dictionary! {"O"=>"Layout", "Placement"=>"Block", "SpaceBefore"=>0.328_f32};
+        attrs.set(key, value);
+        f.pdf.get_dictionary_mut(f.owner).unwrap().set("A", attrs);
+        assert!(prove(&f.pdf, f.page, &selected()).is_err(), "{key}");
+    }
+}
+
 fn table_cell() -> Fixture {
     let mut f = fixture();
     let cell = f.pdf.add_object(dictionary! {
