@@ -23,6 +23,7 @@ folio-cli compose-pages --input PDF [--input PDF ...] --out NEW.pdf [--request P
 folio-cli fonts --font FONT [--font FONT ...]\n\
 folio-cli images --image IMAGE [--image IMAGE ...]\n\
 folio-cli preview-image INPUT.pdf --request EDIT.json --out-dir EXISTING_DIR [--image IMAGE ...] [options]\n\
+folio-cli review-content-removal INPUT.pdf --request MARKS.json [options]\n\
 folio-cli inspect-images INPUT.pdf --page N [--offset N] [options]\n\
 folio-cli inspect-forms INPUT.pdf --page N [--offset N] [options]\n\
 folio-cli inspect-comments INPUT.pdf --page N [--offset N] [options]\n\
@@ -101,7 +102,7 @@ fn parse(args: Vec<OsString>) -> Result<Action, &'static str> {
     }
     if (args.len() == 1 && args[0] == "--help")
         || (args.len() == 2
-            && ((args[0] == "split-pages" && cfg!(target_os = "linux")) || matches!(args[0].to_str(), Some("preview-image" | "images" | "inspect-images" | "plan-replacement" | "preview-replacement" | "fonts" | "info" | "export-pages" | "compose-pages" | "text" | "render" | "inspect-nested-text" | "inspect-text" | "inspect-paragraph" | "inspect-text-group" | "preview-text" | "preview-text-batch" | "preview-text-group" | "preview-paragraph" | "preview-form" | "preview-comment" | "inspect-forms" | "inspect-comments" | "save-text-preview")))
+            && ((args[0] == "split-pages" && cfg!(target_os = "linux")) || matches!(args[0].to_str(), Some("review-content-removal" | "preview-image" | "images" | "inspect-images" | "plan-replacement" | "preview-replacement" | "fonts" | "info" | "export-pages" | "compose-pages" | "text" | "render" | "inspect-nested-text" | "inspect-text" | "inspect-paragraph" | "inspect-text-group" | "preview-text" | "preview-text-batch" | "preview-text-group" | "preview-paragraph" | "preview-form" | "preview-comment" | "inspect-forms" | "inspect-comments" | "save-text-preview")))
             && args[1] == "--help")
     {
         return Ok(Action::Help);
@@ -134,7 +135,7 @@ fn parse(args: Vec<OsString>) -> Result<Action, &'static str> {
     }
     if command=="compose-pages"{return parse_compose(&args);}
     let split = cfg!(target_os = "linux") && command == "split-pages";
-    if !split && !matches!(command, "preview-image" | "inspect-images" | "plan-replacement" | "preview-replacement" | "info" | "export-pages" | "text" | "render" | "inspect-nested-text" | "inspect-text" | "inspect-paragraph" | "inspect-text-group" | "preview-text" | "preview-text-batch" | "preview-text-group" | "preview-paragraph" | "preview-form" | "preview-comment" | "inspect-forms" | "inspect-comments" | "save-text-preview") {
+    if !split && !matches!(command, "review-content-removal" | "preview-image" | "inspect-images" | "plan-replacement" | "preview-replacement" | "info" | "export-pages" | "text" | "render" | "inspect-nested-text" | "inspect-text" | "inspect-paragraph" | "inspect-text-group" | "preview-text" | "preview-text-batch" | "preview-text-group" | "preview-paragraph" | "preview-form" | "preview-comment" | "inspect-forms" | "inspect-comments" | "save-text-preview") {
         return Err("Unknown command. See --help.");
     }
     let input = args
@@ -171,7 +172,7 @@ fn parse(args: Vec<OsString>) -> Result<Action, &'static str> {
             || (flag=="--font" && matches!(command,"preview-text"|"preview-text-batch"|"preview-paragraph"))
             || (flag == "--out" && (split || matches!(command,"text"|"save-text-preview"|"export-pages")))
             || (flag == "--out-dir" && matches!(command,"preview-image"|"preview-replacement"|"render"|"preview-text"|"preview-text-batch" | "preview-text-group"|"preview-paragraph"|"preview-form"|"preview-comment"))
-            || (flag == "--request" && (split || matches!(command,"preview-image"|"plan-replacement"|"preview-replacement"|"preview-text"|"preview-text-batch" | "preview-text-group"|"preview-paragraph"|"preview-form"|"preview-comment"|"export-pages")))
+            || (flag == "--request" && (split || matches!(command,"review-content-removal"|"preview-image"|"plan-replacement"|"preview-replacement"|"preview-text"|"preview-text-batch" | "preview-text-group"|"preview-paragraph"|"preview-form"|"preview-comment"|"export-pages")))
             || (flag == "--manifest-sha256" && command=="save-text-preview")
             || (flag == "--page" && matches!(command,"inspect-images"|"text"|"render"|"inspect-nested-text"|"inspect-text"|"inspect-paragraph"|"inspect-text-group"|"inspect-forms"|"inspect-comments"))
             || (flag == "--selection-id" && matches!(command,"inspect-paragraph"|"inspect-text-group"))
@@ -230,6 +231,10 @@ fn parse(args: Vec<OsString>) -> Result<Action, &'static str> {
     }
     let input = PathBuf::from(input);
     let request = match command {
+        "review-content-removal" => Request::ReviewContentRemoval {
+            input,
+            request_file: request_file.ok_or("Content removal review requires --request MARKS.json.")?,
+        },
         "plan-replacement"=>Request::PlanReplacement{input,request_file:request_file.ok_or("Replacement planning requires --request INTENT.json.")?},
         "preview-replacement"=>Request::PreviewReplacement{input,request_file:request_file.ok_or("Replacement preview requires --request INTENT.json.")?,parent:parent.ok_or("Replacement preview requires --out-dir EXISTING_DIR.")?},
         "info" => Request::Info { input },
@@ -348,6 +353,7 @@ fn error_code(error: &EngineError) -> &'static str {
 fn report(error: &mut impl Write, code: &str, message: &str, status: i32, cause: Option<&EngineError>) -> i32 {
     let mut details = json!({"code":code,"message":message});
     let reason = match cause {
+        Some(EngineError::ContentRemovalSubsampledJpeg) => Some("content-removal-subsampled-jpeg"),
         Some(EngineError::TableColumnFitUnavailable) => Some(crate::engine::TABLE_COLUMN_FIT_REASON),
         Some(EngineError::TextNeighborOverlap | EngineError::TextBatchNeighborOverlap { .. }) => Some(crate::engine::TEXT_NEIGHBOR_OVERLAP_REASON),
         Some(EngineError::GroupStyleMismatch) => Some(automation::text_group_preview::STYLE_MISMATCH_REASON),

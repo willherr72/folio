@@ -322,6 +322,37 @@ open desktop tabs. The same executable provides these workflows through local MC
 
 
 
+### Review content removal
+
+```sh
+folio-cli review-content-removal report.pdf --request marks.json
+```
+
+```json
+{"version":1,"marks":[{"page":1,"rect":{"x":36,"y":106,"width":187.5,"height":56}}]}
+```
+
+Use a JSON file up to 16 KiB with 1 to 64 rectangles. Page numbers are 1-based.
+Rectangles use displayed PDF points measured from the top-left of the page and
+must lie within it. The source is subject to desktop Remove content admission,
+including the refusal of protected PDFs. Authentication uses the standard
+`--password-stdin` option.
+
+The response reports aggregate removal counts and affected pages in page
+order. Each page reports its dimensions, removal counts, the number of source
+image pixels selected for removal, and `extent`, the bounding rectangle of
+disclosed removal geometry in the same coordinate system as the marks.
+The native raster check also accounts for rendering influence outside that
+geometry. The result's `acknowledgmentRequired.expansionBeyondMarks` and
+`acknowledgmentRequired.metadataOmissions` flags describe the disclosures a
+desktop user would acknowledge. `omittedMetadata` lists the affected metadata
+categories.
+
+The command returns JSON on stdout and writes no preview or document files.
+For an otherwise admitted 4:2:0 JPEG scan, stderr reports `invalid_request`
+with reason `content-removal-subsampled-jpeg`. An ambiguous image ownership
+refusal uses `invalid_request` without a reason.
+
 ### Editable batch split on Linux
 
 `split-pages` writes one editable PDF per group in the requested order. Use a

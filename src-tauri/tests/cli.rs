@@ -429,6 +429,84 @@ fn success(out: Output) -> Value {
     assert_eq!(v["schemaVersion"], 1);
     v["result"].clone()
 }
+
+#[test]
+fn content_removal_review_reports_checked_geometry_without_publishing() {
+    use lopdf::{dictionary, Document, Object, Stream};
+    use serde_json::json;
+    use std::fs;
+
+    let dir = tempfile::tempdir().unwrap();
+    let input = dir.path().join("drawing.pdf");
+    let request = dir.path().join("marks.json");
+    let mut pdf = Document::with_version("1.7");
+    let pages = pdf.new_object_id();
+    let content = pdf.add_object(Stream::new(
+        dictionary! {},
+        b"q 1 0 0 rg 20 25 30 10 re f Q".to_vec(),
+    ));
+    let page = pdf.add_object(dictionary! {
+        "Type" => "Page", "Parent" => pages,
+        "MediaBox" => vec![0.into(), 0.into(), 200.into(), 180.into()],
+        "Resources" => dictionary! {}, "Contents" => content,
+    });
+    pdf.objects.insert(pages, dictionary! {
+        "Type" => "Pages", "Kids" => vec![Object::Reference(page)], "Count" => 1,
+    }.into());
+    let root = pdf.add_object(dictionary! {"Type" => "Catalog", "Pages" => pages});
+    pdf.trailer.set("Root", root);
+    pdf.save(&input).unwrap();
+    let original = fs::read(&input).unwrap();
+
+    let request_args = [OsStr::new("--request"), request.as_os_str()];
+    for (width, height, expands) in [(8, 4, true), (30, 10, false)] {
+        let marks = json!({
+            "version": 1,
+            "marks": [{"page": 1, "rect": {"x": 20, "y": 145, "width": width, "height": height}}],
+        });
+        fs::write(&request, marks.to_string()).unwrap();
+        let result = success(invoke("review-content-removal", &input, &request_args, None));
+        assert_eq!(result["removedPaths"], 1);
+        assert_eq!(result["removedCharacters"], 0);
+        assert_eq!(result["affectedImages"], 0);
+        assert_eq!(result["acknowledgmentRequired"]["expansionBeyondMarks"], expands);
+        assert_eq!(result["pages"], json!([{
+            "page": 1, "width": 200.0, "height": 180.0, "removedCharacters": 0,
+            "removedPaths": 1, "affectedImages": 0, "removedImagePixels": 0,
+            "extendsBeyondMarks": expands,
+            "extent": {"x": 20.0, "y": 145.0, "width": 30.0, "height": 10.0},
+        }]));
+        assert_eq!(result.as_object().unwrap().len(), 6);
+    }
+
+    let protected = dir.path().join("protected.pdf");
+    let ciphertext = protected_fixture::encrypt(&original, lopdf::encryption::Permissions::PRINTABLE);
+    fs::write(&protected, &ciphertext).unwrap();
+    failure(invoke("review-content-removal", &protected, &request_args, None), 1, "password_required");
+    let credential_args = [request_args[0], request_args[1], OsStr::new("--password-stdin")];
+    let wrong = invoke("review-content-removal", &protected, &credential_args, Some(b"never-echo-me"));
+    assert!(!String::from_utf8_lossy(&wrong.stderr).contains("never-echo-me"));
+    failure(wrong, 1, "incorrect_password");
+    failure(
+        invoke("review-content-removal", &protected, &credential_args, Some(b"owner")),
+        1,
+        "invalid_request",
+    );
+    fs::write(
+        &request,
+        r#"{"version":1,"marks":[{"page":1,"rect":{"x":0,"y":0,"width":1,"height":1}}]}"#,
+    )
+    .unwrap();
+    failure(
+        invoke("review-content-removal", &input, &request_args, None),
+        1,
+        "invalid_request",
+    );
+    assert_eq!(fs::read(&input).unwrap(), original);
+    assert_eq!(fs::read(&protected).unwrap(), ciphertext);
+    assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 3);
+}
+
 fn plans(info: &folio_engine::DocumentInfo) -> Vec<folio_engine::PagePlan> {
     info.pages
         .iter()
