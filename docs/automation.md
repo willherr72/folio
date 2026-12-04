@@ -1328,6 +1328,69 @@ cannot accept password values.
 
 
 
+### Insert a word into an inspected run
+
+On Linux, start with the corrected two-column report as `05-corrected.pdf` and
+use an empty working directory. The left label reads `Review status: on track`.
+Match it by exact text and left-column bounds, then use the returned
+`selectionId`. Draft from `sourceText` when available, falling back to `text`.
+For this label, splice `still ` after `Review status: ` (15 ASCII characters)
+and send the resulting full run as `replacement`.
+
+```sh
+mkdir previews refusal
+left_run() {
+  jq -e --arg label "$1" '[.result.runs[] | select(.supported and
+    .bounds.x < 270 and (.sourceText // .text) == $label)] |
+    select(length == 1) | .[0]'
+}
+folio-cli inspect-text 05-corrected.pdf --page 1 |
+  left_run 'Review status: on track' > run.json
+jq '{page: 1, selectionId,
+     replacement: ((.sourceText // .text) | .[0:15] + "still " + .[15:])}' \
+  run.json > insert.json
+folio-cli preview-text 05-corrected.pdf --request insert.json \
+  --out-dir previews > preview.json
+```
+
+Review `before.png` and `after.png` in the returned preview folder, save using
+its manifest digest, and inspect the saved PDF to get its fresh run ID.
+
+```sh
+folio-cli save-text-preview "$(jq -r .result.folder preview.json)" \
+  --manifest-sha256 "$(jq -r .result.manifestSha256 preview.json)" --out inserted.pdf
+folio-cli inspect-text inserted.pdf --page 1 |
+  left_run 'Review status: still on track' > reopened-run.json
+jq '{page: 1, selectionId, replacement: ((.sourceText // .text) +
+     " and the crew logged stable levels near the intake.")}' \
+  reopened-run.json > collision.json
+folio-cli preview-text inserted.pdf --request collision.json --out-dir refusal
+```
+
+The final command exits 1 with `invalid_request` and reason
+`text_neighbor_overlap`. The `refusal` directory stays empty.
+
+For MCP, launch `folio-cli mcp --input 05-corrected.pdf --out-dir exports`
+with an existing empty `exports` directory. Use these tool arguments with the
+IDs returned by your session (`document-1` is the sole launch input).
+
+| Tool | Arguments |
+| --- | --- |
+| `folio_inspect_text` | `{"documentId":"document-1","page":1}` |
+| `folio_preview_text` | `{"documentId":"document-1","page":1,"selectionId":"<left label ID>","replacement":"Review status: still on track"}` |
+| `folio_save_preview` | `{"previewId":"<returned preview ID>"}` |
+
+Restart the server with the returned saved PDF path as `--input` and the same
+`--out-dir exports`. Call `folio_inspect_text` again with the same arguments.
+Select `Review status: still on track` and use its fresh ID in this request.
+
+```json
+{"documentId":"document-1","page":1,"selectionId":"<reopened left label ID>","replacement":"Review status: still on track and the crew logged stable levels near the intake."}
+```
+
+`folio_preview_text` returns `invalid_request` with reason
+`text_neighbor_overlap`, supplies no preview ID, and creates no export.
+
 ### Editing consecutive line fragments in development
 
 Use `preview-text-group` when a line is split across two to eight PDF text
