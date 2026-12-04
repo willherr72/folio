@@ -10,6 +10,7 @@ struct Component {
 }
 pub(super) struct Parsed {
     pub header: Header,
+    pub ocr_ycbcr_444: bool,
     components: Vec<Component>,
     tables: [Option<[u8; 64]>; 4],
 }
@@ -46,6 +47,7 @@ pub(super) fn parse(
     let mut bits = [[-1i8; 64]; 3];
     let mut jfif = false;
     let mut adobe = None;
+    let mut canonical_jfif_only = true;
     loop {
         markers += 1;
         if markers > 4096 || bytes.get(at) != Some(&0xff) {
@@ -246,6 +248,11 @@ pub(super) fn parse(
                 }
             }
             0xe0..=0xef | 0xfe => {
+                // The OCR scan path only admits JFIF 1.01 with unitless 1:1
+                // density, no thumbnail, and no other APP or comment data.
+                canonical_jfif_only &= marker == 0xe0
+                    && at == 20
+                    && data == b"JFIF\0\x01\x01\0\0\x01\0\x01\0\0";
                 if marker == 0xe2 && data.starts_with(b"ICC_PROFILE") {
                     return Err(invalid());
                 }
@@ -316,6 +323,15 @@ pub(super) fn parse(
         return Err(invalid());
     }
     Ok(Parsed {
+        ocr_ycbcr_444: canonical_jfif_only
+            && jfif
+            && transform != Transform::Rgb
+            && !progressive
+            && scans == 1
+            && components
+                .iter()
+                .map(|c| (c.id, c.h, c.v))
+                .eq([(1, 1, 1), (2, 1, 1), (3, 1, 1)]),
         header: Header {
             width,
             height,

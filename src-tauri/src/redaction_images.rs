@@ -601,13 +601,16 @@ impl<'a, 'b> PageImages<'a, 'b> {
             images: vec![],
         }
     }
-    pub fn select(&mut self, alias: &[u8]) -> EngineResult<usize> {
+    fn resource(&self, alias: &[u8]) -> EngineResult<&'a Object> {
         require(self.enabled)?;
         let resources = self.resources.ok_or_else(invalid)?;
         let table = resolve(self.pdf, resources.get(b"XObject").map_err(|_| invalid())?)?
             .as_dict()
             .map_err(|_| invalid())?;
-        let value = table.get(alias).map_err(|_| invalid())?;
+        table.get(alias).map_err(|_| invalid())
+    }
+    pub fn select(&mut self, alias: &[u8]) -> EngineResult<usize> {
+        let value = self.resource(alias)?;
         let image = self.registry.load(self.pdf, value)?;
         require(image.jpeg_header().is_none() || self.registry.jpeg_pages)?;
         if let Some(index) = self.images.iter().position(|old| Arc::ptr_eq(old, &image)) {
@@ -626,8 +629,25 @@ impl<'a, 'b> PageImages<'a, 'b> {
         let index = self.select(alias)?;
         let image = &self.images[index];
         if let Some(header) = image.jpeg_header() {
-            // A grayscale MCU has no neighboring chroma samples to reconstruct.
-            require(header.components == 1 && header.mcu_width == 8 && header.mcu_height == 8)?;
+            // Grayscale and 4:4:4 have one independent 8 × 8 block per
+            // component in each MCU. Subsampled chroma can use neighboring MCUs.
+            require(header.mcu_width == 8 && header.mcu_height == 8)?;
+            if header.components != 1 {
+                // Inspect the original stream. Canonical images can share a
+                // cache entry after the codec removes source metadata.
+                let id = self.resource(alias)?.as_reference().map_err(|_| invalid())?;
+                let stream = self
+                    .pdf
+                    .objects
+                    .get(&id)
+                    .and_then(|object| object.as_stream().ok())
+                    .ok_or_else(invalid)?;
+                require(jpeg::is_ocr_ycbcr_444(
+                    &stream.content,
+                    (header.width, header.height, header.components),
+                    jpeg_transform(&stream.dict)?,
+                )?)?;
+            }
             Ok((true, image.verify_paint_prefix(following, &mut self.registry.coverage_budget)?))
         } else {
             Ok((false, 0))

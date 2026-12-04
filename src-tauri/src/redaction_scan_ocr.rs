@@ -395,6 +395,41 @@ mod tests {
     }
 
     #[test]
+    fn color_jpeg_scan_requires_baseline_jfif_444_without_other_metadata() {
+        let rgb = include_bytes!("../tests/fixtures/redaction-jpeg/rgb-sub0-progressive0.jpg");
+        let (mut doc, id) = jpeg_scan(rgb, "DeviceRGB");
+        let target = [mark([20., 16., 34., 32.])];
+        let remove = |doc: &Document| {
+            crate::redaction_area_content::remove_planned_content_with_context(
+                doc,
+                &[],
+                &target,
+                &mut crate::redaction_images::ImageContext::for_jpeg_validation(),
+            )
+        };
+        let changed = remove(&doc).unwrap();
+        assert_eq!(changed.ocr_words.len(), 1);
+        assert!(changed.images[0].jpeg.is_some());
+
+        let stream = doc.objects.get_mut(&id).unwrap().as_stream_mut().unwrap();
+        stream.dict.set("DecodeParms", dictionary! {"ColorTransform"=>0});
+        assert!(remove(&doc).is_err());
+        let stream = doc.objects.get_mut(&id).unwrap().as_stream_mut().unwrap();
+        stream.dict.remove(b"DecodeParms");
+        // The normal coefficient rewrite strips comments. The OCR scan gate
+        // must still see that the original stream had extra metadata.
+        stream.content.splice(20..20, b"\xff\xfe\0\x06test".iter().copied());
+        assert!(remove(&doc).is_err());
+        let mut context = crate::redaction_images::ImageContext::for_jpeg_validation();
+        let (plain, _) = jpeg_scan(rgb, "DeviceRGB");
+        crate::redaction_core::prepare_area_with_context(&plain, &mut context).unwrap();
+        assert!(crate::redaction_core::prepare_area_with_context(&doc, &mut context).is_err());
+        let progressive =
+            include_bytes!("../tests/fixtures/redaction-jpeg/rgb-sub0-progressive1.jpg");
+        assert!(remove(&jpeg_scan(progressive, "DeviceRGB").0).is_err());
+    }
+
+    #[test]
     fn scan_redaction_rebuilds_ocr_and_replaces_only_marked_samples() {
         let (pdf, page) = fixture();
         let old_form = pdf

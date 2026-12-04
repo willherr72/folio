@@ -88,6 +88,13 @@ pub(crate) fn inspect(
 ) -> EngineResult<Header> {
     Ok(format::parse(bytes, expected, transform)?.header)
 }
+pub(crate) fn is_ocr_ycbcr_444(
+    bytes: &[u8],
+    expected: (u32, u32, u32),
+    transform: Transform,
+) -> EngineResult<bool> {
+    Ok(format::parse(bytes, expected, transform)?.ocr_ycbcr_444)
+}
 pub(crate) fn rewrite(
     bytes: &[u8],
     expected: (u32, u32, u32),
