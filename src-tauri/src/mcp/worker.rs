@@ -4,8 +4,9 @@ use super::{
     previews::{Preview, PreviewStore},
     protocol::{self, Call},
 };
-use crate::automation::text_preview::FileProof;
+use crate::automation::content_removal;
 use crate::automation::paragraph_preview::{ANNOTATION_OVERLAP_REASON, AREA_TOO_SMALL_REASON, CONTENT_OVERLAP_REASON, FIT_UNAVAILABLE_HINT, FIT_UNAVAILABLE_REASON};
+use crate::automation::text_preview::FileProof;
 use serde_json::{json, Value};
 use std::{
     fs::File,
@@ -19,6 +20,7 @@ use tempfile::TempDir;
 const MAX_REPLY: u64 = 16 * 1024 * 1024;
 const DEADLINE: Duration = Duration::from_secs(120);
 enum Kind {
+    ReviewContentRemoval,
     PlanReplacement,
     PreviewReplacement,
     MergeDocuments,
@@ -146,6 +148,7 @@ impl Worker {
         preview: Option<&Preview>,
     ) -> Result<Self, &'static str> {
         let (document, kind) = match &call {
+            Call::ReviewContentRemoval { document, .. } => (*document, Kind::ReviewContentRemoval),
             Call::PlanReplacement{document,..}=>(*document,Kind::PlanReplacement),
             Call::PreviewReplacement{document,..}=>(*document,Kind::PreviewReplacement),
             Call::MergeDocuments {documents,..}=>(*documents.first().ok_or("Select at least one document.")?,Kind::MergeDocuments),
@@ -230,7 +233,17 @@ impl Worker {
         } else {
             None
         };
-        let general_stage = || if matches!(
+        let general_stage = || if matches!(kind, Kind::ReviewContentRemoval) {
+            let mut builder = tempfile::Builder::new();
+            builder.prefix("folio-content-review-");
+            #[cfg(unix)]
+            {
+                use std::{fs::Permissions, os::unix::fs::PermissionsExt};
+
+                builder.permissions(Permissions::from_mode(0o700));
+            }
+            builder.tempdir()
+        } else if matches!(
             kind,
             Kind::PlanReplacement | Kind::PreviewReplacement | Kind::Info | Kind::InspectForms | Kind::InspectComments | Kind::PreviewForm | Kind::PreviewComment | Kind::InspectImages | Kind::PreviewImage | Kind::InspectText | Kind::InspectNestedText | Kind::InspectParagraph | Kind::InspectTextGroup | Kind::Preview | Kind::PreviewGroup | Kind::PreviewBatch | Kind::PreviewParagraph | Kind::Apply | Kind::OrganizePages | Kind::MergeDocuments
         ) {
@@ -257,6 +270,7 @@ impl Worker {
         let directory = general_stage().map_err(|_| "Cannot create a private operation folder.")?;
         let mut command = Command::new(&config.executable);
         let verb = match kind {
+            Kind::ReviewContentRemoval => "review-content-removal",
             Kind::PlanReplacement=>"plan-replacement",
             Kind::PreviewReplacement=>"preview-replacement",
             Kind::MergeDocuments|Kind::ExportComposition=>"compose-pages",
@@ -298,6 +312,15 @@ impl Worker {
             command.arg("--image").arg(file.path());image_files.push(file);
         }
         match call {
+            Call::ReviewContentRemoval { request, .. } => {
+                let bytes = serde_json::to_vec(&request).map_err(|_| "Cannot encode content removal marks.")?;
+                if bytes.len() as u64 > content_removal::MAX_REQUEST_BYTES {
+                    return Err("Content removal marks exceed their byte limit.");
+                }
+                let path = directory.path().join("marks.json");
+                std::fs::write(&path, bytes).map_err(|_| "Cannot stage content removal marks.")?;
+                command.arg("--request").arg(path);
+            }
             Call::PlanReplacement{intent,..}|Call::PreviewReplacement{intent,..}=>{
                 let preview=matches!(kind,Kind::PreviewReplacement);intent.validate(preview).map_err(|_|"Invalid replacement intent.")?;
                 let request=directory.path().join("edit.json");
@@ -499,7 +522,11 @@ impl Worker {
     fn finish_stdin(&mut self)->Result<(),()>{if let Some(thread)=self.feeder.take(){thread.join().map_err(|_|())?}else{Ok(())}}
     fn failure(&self, code: &str, message: &str) -> Value {
         let reply=protocol::tool_error(self.id.clone(), self.modern, code, message);
-        if matches!(self.kind,Kind::InspectImages|Kind::PreviewImage){protocol::image_wire_reply(reply)}else{reply}
+        match self.kind {
+            Kind::InspectImages | Kind::PreviewImage => protocol::image_wire_reply(reply),
+            Kind::ReviewContentRemoval => protocol::content_removal_wire_reply(reply),
+            _ => reply,
+        }
     }
     fn pages_completed(&mut self,result:Value,config:&mut Config)->Value{
         let malformed="The page worker returned an invalid document result.";
@@ -589,6 +616,18 @@ impl Worker {
                 if !status.success() || value["ok"] != true {
                     let code = value["error"]["code"].as_str().unwrap_or("worker_failed");
                     let reason = value["error"]["reason"].as_str().unwrap_or_default();
+                    if matches!(self.kind, Kind::ReviewContentRemoval) && code == "invalid_request" {
+                        if reason == content_removal::SUBSAMPLED_JPEG_REASON {
+                            return Some(protocol::content_removal_wire_reply(protocol::tool_result(
+                                self.id.clone(), self.modern, json!({"error": {
+                                    "code": "invalid_request",
+                                    "reason": content_removal::SUBSAMPLED_JPEG_REASON,
+                                    "message": crate::EngineError::ContentRemovalSubsampledJpeg.to_string(),
+                                }}), true,
+                            )));
+                        }
+                        return Some(self.failure("invalid_request", content_removal::REFUSED));
+                    }
                     if matches!(self.kind, Kind::InspectTextGroup | Kind::PreviewGroup) && code == "invalid_request" {
                         if let Some(message) = crate::automation::text_group_preview::refusal_message(reason) {
                             return Some(protocol::tool_result(self.id.clone(), self.modern, json!({
@@ -650,6 +689,9 @@ impl Worker {
                 }
                 if matches!(self.kind,Kind::OrganizePages|Kind::ExportPages|Kind::MergeDocuments|Kind::ExportComposition){return Some(self.pages_completed(result,config));}
                 match self.kind {
+                    Kind::ReviewContentRemoval => return Some(protocol::content_removal_wire_reply(
+                        protocol::tool_result(self.id.clone(), self.modern, result, false),
+                    )),
                     #[cfg(target_os = "linux")]
                     Kind::SplitPages(count) => return Some(self.split_completed(result, count)),
                     Kind::Info => result["name"] = json!(self.name),

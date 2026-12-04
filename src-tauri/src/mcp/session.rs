@@ -30,6 +30,7 @@ impl Session {
     }
     pub fn dispatch(&mut self, value: Value) -> Option<Value> {
         let image=protocol::image_request(&value);
+        let content_removal = protocol::content_removal_request(&value);
         let reply=match self.protocol.dispatch(value, &self.config.documents) {
             Action::Reply(value) => Some(value),
             Action::Call {id,modern,call:Call::ListImages}=>Some(match protocol::image_result(id.clone(),modern,self.config.images.catalog()){Ok(value)=>value,Err(message)=>protocol::tool_error(id,modern,"limit_exceeded",message)}),
@@ -52,7 +53,13 @@ impl Session {
             }
             Action::None => None,
         };
-        if image {reply.map(protocol::image_wire_reply)}else{reply}
+        if image {
+            reply.map(protocol::image_wire_reply)
+        } else if content_removal {
+            reply.map(protocol::content_removal_wire_reply)
+        } else {
+            reply
+        }
     }
     fn call(&mut self, id: Value, modern: bool, call: Call) -> Option<Value> {
         if self.active.is_some() {

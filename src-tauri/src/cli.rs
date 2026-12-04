@@ -353,7 +353,7 @@ fn error_code(error: &EngineError) -> &'static str {
 fn report(error: &mut impl Write, code: &str, message: &str, status: i32, cause: Option<&EngineError>) -> i32 {
     let mut details = json!({"code":code,"message":message});
     let reason = match cause {
-        Some(EngineError::ContentRemovalSubsampledJpeg) => Some("content-removal-subsampled-jpeg"),
+        Some(EngineError::ContentRemovalSubsampledJpeg) => Some(crate::automation::content_removal::SUBSAMPLED_JPEG_REASON),
         Some(EngineError::TableColumnFitUnavailable) => Some(crate::engine::TABLE_COLUMN_FIT_REASON),
         Some(EngineError::TextNeighborOverlap | EngineError::TextBatchNeighborOverlap { .. }) => Some(crate::engine::TEXT_NEIGHBOR_OVERLAP_REASON),
         Some(EngineError::GroupStyleMismatch) => Some(automation::text_group_preview::STYLE_MISMATCH_REASON),

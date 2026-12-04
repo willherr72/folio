@@ -1,7 +1,7 @@
 //! Saved-file automation using the desktop engine. Not a network authorization boundary.
 mod inspection;
 pub(crate) mod comment_inspection;
-mod content_removal;
+pub(crate) mod content_removal;
 pub(crate) mod image_automation;
 pub(crate) mod image_inputs;
 mod original_snapshot;

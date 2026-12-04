@@ -353,6 +353,12 @@ For an otherwise admitted 4:2:0 JPEG scan, stderr reports `invalid_request`
 with reason `content-removal-subsampled-jpeg`. An ambiguous image ownership
 refusal uses `invalid_request` without a reason.
 
+The MCP tool `folio_review_content_removal` takes the same `version` and
+`marks` fields plus a live `documentId` from `folio_list_documents`. It uses
+the session's immutable document snapshot and launch credentials. The complete
+MCP reply is limited to 256 KiB and carries the same review fields as the CLI.
+Review creates no preview ID, session document, or exported file.
+
 ### Editable batch split on Linux
 
 `split-pages` writes one editable PDF per group in the requested order. Use a

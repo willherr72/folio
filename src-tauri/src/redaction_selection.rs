@@ -55,6 +55,8 @@ pub(super) struct TextRedactionPlan {
     bounds: Vec<TextMarkRect>,
 }
 impl TextMarkRect {
+    pub(crate) const COORDINATE_LIMIT: f64 = 1_000_000.;
+
     pub(super) fn valid(&self) -> bool {
         [
             self.x,
@@ -65,9 +67,16 @@ impl TextMarkRect {
             self.y + self.height,
         ]
         .iter()
-        .all(|x| x.is_finite() && x.abs() <= 1_000_000.)
+        .all(|x| x.is_finite() && x.abs() <= Self::COORDINATE_LIMIT)
             && self.width > 0.
             && self.height > 0.
+    }
+    pub(crate) fn valid_area(&self) -> bool {
+        self.valid()
+            && self.x >= 0.
+            && self.y >= 0.
+            && self.x + self.width > self.x
+            && self.y + self.height > self.y
     }
     fn intersects(&self, other: &Self) -> bool {
         self.x < other.x + other.width
@@ -91,11 +100,7 @@ impl PageTextSelection {
         )?;
         for rect in rects {
             require(
-                rect.valid()
-                    && rect.x >= 0.
-                    && rect.y >= 0.
-                    && rect.x + rect.width > rect.x
-                    && rect.y + rect.height > rect.y
+                rect.valid_area()
                     && rect.x + rect.width <= self.width
                     && rect.y + rect.height <= self.height,
             )?;

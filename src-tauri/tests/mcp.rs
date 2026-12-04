@@ -667,7 +667,7 @@ fn current_discovery_tools_and_metadata_validation() {
         .contains(&json!("2026-07-28")));
     let v = s.request(2, "tools/list", json!({}));
     let tools = v["result"]["tools"].as_array().unwrap();
-    assert_eq!(tools.len(), 30 + usize::from(cfg!(target_os = "linux")));
+    assert_eq!(tools.len(), 31 + usize::from(cfg!(target_os = "linux")));
     #[cfg(target_os = "linux")]
     {
         let split = tools.iter().find(|tool| tool["name"] == "folio_split_pages").unwrap();
@@ -729,7 +729,7 @@ fn legacy_handshake_and_modern_requests_do_not_share_version_state() {
     s.send(json!({"jsonrpc":"2.0","method":"notifications/initialized"}));
     s.send(json!({"jsonrpc":"2.0","id":2,"method":"tools/list"}));
     let v = s.receive();
-    assert_eq!(v["result"]["tools"].as_array().unwrap().len(), 30 + usize::from(cfg!(target_os = "linux")));
+    assert_eq!(v["result"]["tools"].as_array().unwrap().len(), 31 + usize::from(cfg!(target_os = "linux")));
     assert!(v["result"]["tools"].as_array().unwrap().iter().any(|tool|tool["name"]=="folio_preview_text_batch"));
     assert!(v["result"].get("resultType").is_none());
     let v = s.request(3, "tools/list", json!({}));
@@ -780,6 +780,9 @@ fn success(v: Value) -> Value {
     assert_eq!(v["result"]["isError"], false, "{v}");
     v["result"]["structuredContent"].clone()
 }
+
+#[path = "support/content_removal_mcp.rs"]
+mod content_removal;
 
 #[test]
 fn applied_previews_support_consecutive_edits_and_stable_document_ids() {

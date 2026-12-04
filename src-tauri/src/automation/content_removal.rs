@@ -2,27 +2,40 @@
 use super::{invalid, selected, text_preview::read_bounded, Source};
 use crate::engine::{TextRedactionMark, TextRedactionRect};
 use crate::{EngineError, EngineResult, ExportRequest, PdfEngine};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::path::Path;
 
-const MAX_REQUEST_BYTES: u64 = 16 * 1024;
+pub(crate) const MAX_REQUEST_BYTES: u64 = 16 * 1024;
+pub(crate) const MAX_MARKS: usize = 64;
+pub(crate) const MAX_PAGES: usize = 1000;
 // Match the viewport requested by the desktop removal dialog.
 const REVIEW_WIDTH: u32 = 900;
-const REFUSED: &str = "Content removal could not be verified for this PDF and these marks.";
+pub(crate) const REFUSED: &str = "Content removal could not be verified for this PDF and these marks.";
+pub(crate) const SUBSAMPLED_JPEG_REASON: &str = "content-removal-subsampled-jpeg";
 
-#[derive(Deserialize)]
+#[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
-struct ReviewRequest {
+pub(crate) struct ReviewRequest {
     version: u8,
     marks: Vec<Mark>,
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 struct Mark {
     page: usize,
     rect: TextRedactionRect,
+}
+
+impl ReviewRequest {
+    pub(crate) fn valid_mcp_arguments(&self) -> bool {
+        self.version == 1
+            && (1..=MAX_MARKS).contains(&self.marks.len())
+            && self.marks.iter().all(|mark| {
+                (1..=MAX_PAGES).contains(&mark.page) && mark.rect.valid_area()
+            })
+    }
 }
 
 pub(super) fn review(
@@ -35,7 +48,7 @@ pub(super) fn review(
     let request: ReviewRequest = serde_json::from_slice(&bytes)
         .map_err(|_| invalid("Content removal request does not match the version 1 schema."))?;
     if request.version != 1
-        || !(1..=64).contains(&request.marks.len())
+        || !(1..=MAX_MARKS).contains(&request.marks.len())
         || request.marks.iter().any(|mark| mark.page == 0)
     {
         return Err(invalid(
@@ -55,7 +68,7 @@ pub(super) fn review(
         error => error,
     })?;
     let source = Source { engine, info };
-    if !(1..=1000).contains(&source.info.pages.len())
+    if !(1..=MAX_PAGES).contains(&source.info.pages.len())
         || source.info.bookmark_error.is_some()
         || request
             .marks
